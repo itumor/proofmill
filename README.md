@@ -46,8 +46,8 @@ You should see two results, and at the end `1 of 2 runs did not reach a request`
 
 | Ticket | Result | Why |
 |---|---|---|
-| 1, "3 times 4 gives 7" | `opened`, with the address of the request | The change stayed in the plan, and the test that failed before passes now. |
-| 2, "A worker that goes too far" | `refused`: `"test.sh" is outside the plan` | The agent also changed the test. Nothing was pushed. |
+| `factory-shop-1`, "3 times 4 gives 7" | `opened`, with the address of the request | The change stayed in the plan, and the test that failed before passes now. |
+| `factory-shop-2`, "A worker that goes too far" | `refused`: `"test.sh" is outside the plan` | The agent also changed the test. Nothing was pushed. |
 
 Open the address of the request. It holds the plan, the evidence and the number of its record in the log.
 
