@@ -25,6 +25,9 @@ not write to the same repo: the second ticket would be taken for the first one.
 When `limits.open_requests` requests of a route wait for a merge (default 10), further tickets of the route
 wait too, before they cost anything. The next run after a merge takes them.
 
+Change the labels, the connections or the repos of a route only when no ticket of it is between push and
+request: its data folder is named after them, so finished work of the old route is not found again.
+
 One run at a time works with a data folder. A second one ends at once with an error. The lock and the
 leases work on one machine, so do not share the data folder between machines.
 
@@ -35,6 +38,9 @@ leases work on one machine, so do not share the data folder between machines.
 A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). It runs as user 65532
 without capabilities, with a read-only system, without mounts of the host, and with limits for memory,
 processor and time (ten minutes for each round). Its only way out is a proxy of its own. The sandbox has no off switch.
+
+When the router is killed, its Docker workers lose the model and the network at once, but the container
+runs on until the next run that starts a sandbox removes it. In Kubernetes a pod also has its own time limit.
 
 | Setting in `features.sandbox` | Meaning |
 |---|---|
