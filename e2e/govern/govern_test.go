@@ -260,8 +260,27 @@ func (s *server) inProcess(t *testing.T, repo, script, extra string) (router.Res
 	return r.Results()[0], dir
 }
 
-// onGitea reads and merges requests on the real Gitea. The factory's own adapter for this belongs
-// to the Connect session.
+// adapter is the factory's own Gitea adapter, or onGitea as long as that cannot merge yet.
+func (s *server) adapter(t *testing.T, repo string) ports.Forge {
+	t.Helper()
+	token := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(token, []byte(s.token), 0o600)
+	c := &config.Config{Connections: map[string]config.Connection{"g": {Type: "gitea", URL: s.url, Token: "file:" + token}}}
+	var r config.Route
+	r.To.Connection, r.To.Repos = "g", []string{repo}
+	f, err := router.Forge(ports.Env{Config: c, Route: r, Record: func(string, string, any) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.State(t.Context(), repo, "1"); err != nil && strings.Contains(err.Error(), "not built yet") {
+		t.Log("with the adapter of this test")
+		return onGitea{t: t, s: s}
+	}
+	t.Log("with the factory's own adapter")
+	return f
+}
+
+// onGitea reads and merges requests on the real Gitea.
 type onGitea struct {
 	ports.Forge
 	t *testing.T
@@ -318,7 +337,7 @@ func TestAutonomyOnGitea(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := onGitea{t: t, s: s}
+	f := s.adapter(t, full)
 	sweep := func() {
 		t.Helper()
 		if _, err := (autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Route: route, Protected: c.Protected(), Test: true}).Sweep(t.Context()); err != nil {
