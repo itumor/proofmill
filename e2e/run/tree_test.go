@@ -23,7 +23,8 @@ var binary = sync.OnceValues(func() (string, error) {
 })
 
 var factoryImage = sync.OnceValues(func() (string, error) {
-	const name = "proofmill:run-test"
+	name := "proofmill:run-test-" + random() // other worktrees run the same tests at the same time
+	atExit(func() { exec.Command("docker", "rmi", name).Run() })
 	cmd := exec.Command("docker", "build", "-q", "-f", "deploy/Dockerfile", "-t", name, "--label", label, ".")
 	cmd.Dir = "../.."
 	if out, err := cmd.CombinedOutput(); err != nil {

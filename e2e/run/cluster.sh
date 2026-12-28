@@ -19,6 +19,7 @@ YAML
   # gVisor (Apache-2.0) runs inside the node only. The node has no zstd, so this machine unpacks it.
   if ! docker exec "$name-control-plane" test -d /usr/local/bin/gvisor-bin; then
     dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
     url=https://storage.googleapis.com/gvisor/releases/release/20261228/$(docker exec "$name-control-plane" uname -m)
     (cd "$dir" && curl -fsSL --retry 3 -O "$url/gvisor.tar.zstd" -O "$url/gvisor.tar.zstd.sha512" &&
       shasum -a 512 -c gvisor.tar.zstd.sha512 && mkdir out && tar -xf gvisor.tar.zstd -C out)

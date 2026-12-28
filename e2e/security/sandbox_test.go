@@ -81,7 +81,7 @@ func sandboxImage(t testing.TB) string {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			sandboxBuilt.err = string(out)
 		} else {
-			sandboxBuilt.name = "proofmill:security-sandbox"
+			sandboxBuilt.name = strings.TrimSpace(string(out)) // the ID: another worktree may move the tag to its own build
 		}
 	})
 	if sandboxBuilt.err != "" {
@@ -305,6 +305,7 @@ func sandboxStubImage(t testing.TB) string {
 			sandboxStubBuilt.err = err.Error()
 			return
 		}
+		defer os.RemoveAll(dir)
 		arch := sandboxDocker(t, "version", "-f", "{{.Server.Arch}}")
 		os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM "+sandboxWorker+"\nCOPY stub /stub\nUSER 65532\nENTRYPOINT [\"/stub\"]\n"), 0o600)
 		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "stub"), "./stub")
@@ -317,7 +318,7 @@ func sandboxStubImage(t testing.TB) string {
 		if out, err := exec.Command("docker", "build", "-q", "--label", sandboxLabel, "-t", "proofmill-sec-stub:test", dir).CombinedOutput(); err != nil {
 			sandboxStubBuilt.err = string(out)
 		} else {
-			sandboxStubBuilt.name = "proofmill-sec-stub:test"
+			sandboxStubBuilt.name = strings.TrimSpace(string(out))
 		}
 	})
 	if sandboxStubBuilt.err != "" {
