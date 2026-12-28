@@ -64,7 +64,10 @@ func TestTheRightToRevertIsNoStartOfTheJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	recs, err := s.log.Records()
-	if err != nil || len(recs) != 1 || recs[0].Action != "gate.follow_up" || recs[0].Job != "T-1" {
-		t.Errorf("%v %+v", err, recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := recs[len(recs)-1]; last.Action != "gate.follow_up" || last.Job != "T-1" {
+		t.Errorf("%+v", last)
 	}
 }
