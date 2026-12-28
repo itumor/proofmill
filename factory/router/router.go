@@ -572,7 +572,12 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	if j.kept != nil {
 		return "", nil
 	}
-	if err := j.record("plan", j.ticket.Key, map[string]any{"plan": p, "lessons": lessonPaths(in.Lessons)}); err != nil {
+	detail := map[string]any{"plan": p, "lessons": lessonPaths(in.Lessons)}
+	// The replay of a lesson needs the ticket as it was, and the tracker only has the text of today.
+	if patch.FindSecret([]byte(j.ticket.Title+"\n"+j.ticket.Body), nil) == "" {
+		detail["ticket"] = j.ticket
+	}
+	if err := j.record("plan", j.ticket.Key, detail); err != nil {
 		return "failed", err
 	}
 	return "", nil
