@@ -16,7 +16,11 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
   the ticket or the config changes. A forge or tracker that does not answer does not count as a try.
 - **Finished work that has no request yet.** After a crash the next run delivers it, without a new run of
   the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
-  commit follows the old one on the same branch.
+  commit follows the old one on the same branch. A ticket whose request is already open gets no second one.
+  When a person has pushed to the branch, the push fails and the ticket waits for that person.
+
+The branch of a ticket is named after its key. Two trackers whose tickets have the same key must therefore
+not write to the same repo: the second ticket would be taken for the first one.
 
 When `limits.open_requests` requests of a route wait for a merge (default 10), further tickets of the route
 wait too, before they cost anything. The next run after a merge takes them.
@@ -62,8 +66,9 @@ allows only the configured model, counts tokens and cost, and refuses a call tha
 The limit belongs to one run of a job. After a crash or a stop the next run starts with a new limit.
 
 The proxy passes on only the fields of a request that it knows. It refuses what costs extra or reaches
-other hosts on the side of the provider: hosted tools, stored conversations, linked files and documents
-that are not text. A request may have 8 MB, and a worker may have 8 calls open at the same time.
+other hosts on the side of the provider: hosted tools, stored conversations, linked files, sound,
+video, and documents other than their plain text. A request may have 8 MB, and a worker may have 8 calls
+open at the same time.
 
 | Provider | `key` | `url` |
 |---|---|---|
