@@ -102,7 +102,7 @@ func TestMainPipeline(t *testing.T) {
 	commit := s.merge(t, repo, opened(t, j, repo), "merge")
 	set := func(state string) {
 		if c := s.api(t, "POST", "/repos/"+repo+"/statuses/"+commit, map[string]string{"state": state, "context": "main"}, nil); c != 201 {
-			t.Fatal("status:", c)
+			t.Fatalf("status of %q: %d, main is at %v", commit, c, s.branches(t, repo))
 		}
 	}
 	// No answer is no evidence, so nothing is reverted.

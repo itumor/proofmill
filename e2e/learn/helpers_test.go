@@ -20,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sortie-ai/sortie/internal/waittest"
 )
 
 const (
@@ -79,20 +81,21 @@ func start(t *testing.T) (*server, string) {
 		port := l.Addr().(*net.TCPAddr).Port
 		l.Close()
 		s := &server{name: "proofmill-learn-gitea-" + random()[:8], url: fmt.Sprintf("http://127.0.0.1:%d", port)}
-		docker(t, "run", "-d", "--pull", "missing", "--name", s.name, "--label", "proofmill.ws=learn", "--memory", "512m",
+		docker(t, "run", "-d", "--pull", "missing", "--name", s.name, "--label", "proofmill.ws=learn", "--memory", "1g",
+			"--tmpfs", "/var/lib/gitea:exec,uid=1000,gid=1000,mode=0750", // a busy disk makes its database take a minute
 			"-p", fmt.Sprintf("127.0.0.1:%d:3000", port),
 			"-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3",
 			"-e", "GITEA__server__ROOT_URL="+s.url+"/", "-e", "GITEA__server__OFFLINE_MODE=true",
 			"-e", "GITEA__service__DISABLE_REGISTRATION=true", gitea)
 		shared = s
-		for i := 0; ; i++ {
+		for began := time.Now(); ; {
 			if resp, err := http.Get(s.url + "/api/healthz"); err == nil {
 				resp.Body.Close()
 				if resp.StatusCode == 200 {
 					break
 				}
 			}
-			if i > 120 {
+			if time.Since(began) > waittest.HangGuard {
 				t.Fatal("Gitea did not start: " + docker(t, "logs", "--tail", "20", s.name))
 			}
 			time.Sleep(500 * time.Millisecond)
@@ -227,7 +230,9 @@ func (s *server) merge(t *testing.T, repo string, p pull, style string) string {
 		t.Fatalf("merge %s: %d", style, code)
 	}
 	var now pull
-	s.api(t, "GET", fmt.Sprintf("/repos/%s/pulls/%d", repo, p.Number), nil, &now)
+	if c := s.api(t, "GET", fmt.Sprintf("/repos/%s/pulls/%d", repo, p.Number), nil, &now); c != 200 || !now.Merged || now.MergeID == "" {
+		t.Fatalf("merge %s: the forge says %d %+v", style, c, now)
+	}
 	return now.MergeID
 }
 
