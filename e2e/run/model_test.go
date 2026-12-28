@@ -69,7 +69,7 @@ func stub(t testing.TB, network string, env ...string) string {
 	return name
 }
 
-func program(t *testing.T) string {
+func sources(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "times.sh"), []byte("#!/bin/sh\necho $(($1 + $2))\n"), 0o644)
@@ -109,7 +109,7 @@ func TestHarness(t *testing.T) {
 			limits := small
 			limits.MemoryMB = 1024
 			result := t.TempDir()
-			o, err := s.Run(t.Context(), ports.Run{Image: w.Image, Source: program(t), Command: w.Command, Limits: limits, Role: "writer", Result: result})
+			o, err := s.Run(t.Context(), ports.Run{Image: w.Image, Source: sources(t), Command: w.Command, Limits: limits, Role: "writer", Result: result})
 			log := docker(t, "logs", server)
 			if err != nil || o.ExitCode != 0 {
 				t.Fatalf("%v, exit code %d\n%s\nmodel server: %s", err, o.ExitCode, o.Log, log)

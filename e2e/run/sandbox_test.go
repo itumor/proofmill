@@ -33,22 +33,6 @@ func docker(t testing.TB, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// image builds the image of the factory from this tree, once for each test run.
-func image(t testing.TB) string {
-	t.Helper()
-	const name = "proofmill:run-test"
-	built.Do(func() {
-		out, err := exec.Command("docker", "build", "-q", "-f", "../../deploy/Dockerfile", "-t", name, "--label", label, "../..").CombinedOutput()
-		if err != nil {
-			buildErr = string(out)
-		}
-	})
-	if buildErr != "" {
-		t.Fatal(buildErr)
-	}
-	return name
-}
-
 // site starts an HTTP server in its own network and returns its address.
 func site(t *testing.T, network, name, script string) string {
 	t.Helper()

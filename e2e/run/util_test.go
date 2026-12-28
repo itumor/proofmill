@@ -5,15 +5,16 @@ import (
 	"encoding/hex"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 var (
-	built    sync.Once
-	buildErr string
+	built    atomic.Bool // tree has made its folder
 	stubbed  sync.Once
 	stubErr  string
+	cleanups []func()
 	loading  sync.Mutex
 	loaded   = map[string]bool{}
 	folders  sync.Map // sandbox to its data folder
@@ -36,5 +37,16 @@ func until(t testing.TB, ok func() bool) {
 func TestMain(m *testing.M) {
 	os.Setenv("PROOFMILL_FAKE_SECRET", "must-stay-outside") // no sandbox may show it
 	os.Setenv("PROOFMILL_FAKE_MODEL_KEY", fakeKey)
-	m.Run()
+	code := m.Run()
+	for _, f := range cleanups {
+		f()
+	}
+	if built.Load() {
+		dir, _ := tree()
+		os.RemoveAll(dir)
+	}
+	os.Exit(code)
 }
+
+// atExit runs f after the last test, for things that all tests share.
+func atExit(f func()) { cleanups = append(cleanups, f) }
