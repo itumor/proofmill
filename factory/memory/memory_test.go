@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -164,6 +165,19 @@ func TestAReplayUsesNoMoreLessonsThanAJob(t *testing.T) {
 	files[24].Text = strings.Repeat("x", maxText+1)
 	if out, err := d.judge(t.Context(), "a/b", files[24].Path, files, t.TempDir()); err == nil || out.Decision != "" {
 		t.Errorf("%+v %v", out, err)
+	}
+}
+
+func TestAReplayOfAnUnknownLesson(t *testing.T) {
+	all := []string{"lessons/a/b/x.md", "lessons/a/b/y.md"}
+	if got, err := pick(all, "a/b", nil); err != nil || len(got) != 2 {
+		t.Error(got, err)
+	}
+	if got, err := pick(all, "a/b", []string{"y.md"}); err != nil || !slices.Equal(got, all[1:]) {
+		t.Error(got, err)
+	}
+	if got, err := pick(all, "a/b", []string{"z.md"}); err == nil || !strings.Contains(err.Error(), "z.md") || !strings.Contains(err.Error(), "x.md, y.md") {
+		t.Error(got, err)
 	}
 }
 

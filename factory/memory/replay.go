@@ -49,11 +49,12 @@ func replayAll(ctx context.Context, e command.Env, repo string, only []string, s
 	if err != nil {
 		return err
 	}
+	todo, err := pick(names(files), repo, only)
+	if err != nil {
+		return err
+	}
 	bad := 0
-	for _, name := range names(files) {
-		if len(only) > 0 && path.Base(name) != only[0] {
-			continue
-		}
+	for _, name := range todo {
 		res, err := d.judge(ctx, repo, name, files, tmp)
 		if err != nil {
 			// No verdict is no reason to remove a lesson.
@@ -72,6 +73,21 @@ func replayAll(ctx context.Context, e command.Env, repo string, only []string, s
 		return fmt.Errorf("%d lessons could not be judged", bad)
 	}
 	return ctx.Err()
+}
+
+// pick returns the lessons to judge. A name that no lesson has must not look like a clean replay.
+func pick(all []string, repo string, only []string) ([]string, error) {
+	if len(only) == 0 {
+		return all, nil
+	}
+	var known []string
+	for _, name := range all {
+		if path.Base(name) == only[0] {
+			return []string{name}, nil
+		}
+		known = append(known, path.Base(name))
+	}
+	return nil, fmt.Errorf("%s has no lesson %q on the default branch, only: %s", repo, only[0], strings.Join(known, ", "))
 }
 
 func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson, tmp string) (Judged, error) {
