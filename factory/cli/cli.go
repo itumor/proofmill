@@ -7,26 +7,29 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	proofmill "github.com/sortie-ai/sortie"
+	_ "github.com/sortie-ai/sortie/factory/all" // every built-in provider
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/router"
 	"github.com/sortie-ai/sortie/internal/agent/factoryjob"
-	"github.com/sortie-ai/sortie/internal/factory/audit"
-	"github.com/sortie-ai/sortie/internal/factory/config"
-	"github.com/sortie-ai/sortie/internal/factory/forge"
-	"github.com/sortie-ai/sortie/internal/factory/router"
-	"github.com/sortie-ai/sortie/internal/factory/sandbox"
 )
 
 const usage = `usage: proofmill [flags] <command>
   doctor             check the config and every connection
   run                handle every waiting ticket once
   audit checkpoint   print the position to store outside this machine
-  audit verify       check the log against --seq and --hash
-flags:`
+  audit verify       check the log against --seq and --hash`
 
 // Engine starts the orchestrator with its own arguments and returns its exit code.
 type Engine func(ctx context.Context, args []string, stdout, stderr io.Writer) int
@@ -48,7 +51,14 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	offline := fs.Bool("offline", false, "doctor: skip the live checks")
 	seq := fs.Int("seq", 0, "audit verify: record number of the checkpoint")
 	hash := fs.String("hash", "", "audit verify: hash of the checkpoint")
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, usage); fs.PrintDefaults() }
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, usage)
+		for _, name := range slices.Sorted(maps.Keys(command.All)) {
+			fmt.Fprintf(os.Stderr, "  %-18s %s\n", name, command.All[name].Help)
+		}
+		fmt.Fprintln(os.Stderr, "flags:")
+		fs.PrintDefaults()
+	}
 	fs.Parse(args)
 
 	logFile := filepath.Join(*data, "audit.jsonl")
@@ -90,8 +100,23 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return nil
 		}
 	}
+	if extra, ok := command.All[fs.Arg(0)]; ok {
+		c, err := config.Load(*file)
+		if err != nil {
+			return err
+		}
+		return extra.Run(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role}, fs.Args()[1:])
+	}
 	fs.Usage()
 	return fmt.Errorf("unknown command")
+}
+
+// actor is the person at this terminal.
+func actor() string {
+	if u, err := user.Current(); err == nil {
+		return "local:" + u.Username
+	}
+	return "local"
 }
 
 // jobs hands each route to the orchestrator, one after the other.
@@ -104,31 +129,28 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, role string, eng
 	if err != nil {
 		return err
 	}
-	who := "local"
-	if u, err := user.Current(); err == nil {
-		who = "local:" + u.Username
-	}
+	who := actor()
 	total, bad := 0, 0
 	for i, route := range c.Routes {
-		r := &router.Router{Config: c, Route: route, Audit: log, Actor: who, Role: role}
-		issues, err := r.Load()
+		dir := filepath.Join(data, fmt.Sprintf("route-%d", i+1))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		r, err := router.New(c, route, log, who, role, dir)
+		if err != nil {
+			return fmt.Errorf("route %d: %w", i+1, err)
+		}
+		flow, err := workflow(c, r.Intake, dir)
 		if err != nil {
 			return err
 		}
-		code := 0
-		if len(issues) > 0 {
-			flow, err := workflow(c, filepath.Join(data, fmt.Sprintf("route-%d", i+1)), issues)
-			if err != nil {
-				return err
-			}
-			factoryjob.Active = r
-			code = engine(ctx, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
-		}
+		factoryjob.Active = r
+		code := engine(ctx, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
 		for _, res := range r.Results() {
 			b, _ := json.Marshal(res)
 			fmt.Println(string(b))
 			total++
-			if res.State == "failed" || res.State == "refused" {
+			if res.Bad() {
 				bad++
 			}
 		}
@@ -143,43 +165,31 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, role string, eng
 }
 
 // workflow writes the orchestrator's own config for one route and returns its path.
-func workflow(c *config.Config, dir string, issues []map[string]any) (string, error) {
+func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	b, err := json.Marshal(issues)
+	front, err := in.Workflow(dir)
 	if err != nil {
 		return "", err
 	}
-	list := filepath.Join(dir, "issues.json")
-	if err := os.WriteFile(list, b, 0o600); err != nil {
-		return "", err
+	if t, ok := front["tracker"].(map[string]any); ok {
+		t["handoff_evidence"] = "off" // the request itself is the evidence
 	}
-	backoff := 300_000
-	if c.Limit("repair_rounds") == 0 {
-		backoff = 1 // the retry timer only finds that no run is left
-	}
+	front["workspace"] = map[string]any{"root": filepath.Join(dir, "workspaces")}
+	front["db_path"] = filepath.Join(dir, "sortie.db")
+	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
+	// Repair rounds are inside one run, so the orchestrator starts a job once.
+	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 1, "max_retry_backoff_ms": 1,
+		"max_concurrent_agents": int(c.Limit("parallel")), "max_cost_usd": c.Limit("usd_per_run"), "max_daily_cost_usd": c.Limit("usd_per_day")}
 	// JSON is valid YAML, so nothing in a path can change the structure.
-	front, err := json.MarshalIndent(map[string]any{
-		"tracker": map[string]any{"kind": "file", "active_states": []string{"To Do"}, "terminal_states": []string{"Done"},
-			"handoff_state": "Review", "handoff_evidence": "off"}, // the request itself is the evidence
-		"file":        map[string]any{"path": list},
-		"workspace":   map[string]any{"root": filepath.Join(dir, "workspaces")},
-		"db_path":     filepath.Join(dir, "sortie.db"),
-		"price_table": map[string]any{"fetch": false}, // no outside call that nobody configured
-		"agent": map[string]any{"kind": "proofmill", "max_turns": 1, "max_retry_backoff_ms": backoff,
-			"max_concurrent_agents": int(c.Limit("parallel")), "max_sessions": 1 + int(c.Limit("repair_rounds")),
-			"max_cost_usd": c.Limit("usd_per_run"), "max_daily_cost_usd": c.Limit("usd_per_day")},
-	}, "", "  ")
+	b, err := json.MarshalIndent(front, "", "  ")
 	if err != nil {
 		return "", err
 	}
 	flow := filepath.Join(dir, "WORKFLOW.md")
-	return flow, os.WriteFile(flow, []byte("---\n"+string(front)+"\n---\n{{ .issue.title }}\n"), 0o600)
+	return flow, os.WriteFile(flow, []byte("---\n"+string(b)+"\n---\n{{ .issue.title }}\n"), 0o600)
 }
 
 func doctor(ctx context.Context, file string, offline bool) error {
@@ -192,7 +202,7 @@ func doctor(ctx context.Context, file string, offline bool) error {
 	for _, port := range config.Ports {
 		state := "off"
 		if f := c.Feature(port); f.On {
-			state = "on, " + f.Name()
+			state = "on, " + strings.Join(f.Names(), ", ")
 		} else if config.Built[port] == nil {
 			state = "off, not built yet"
 		}
@@ -214,26 +224,27 @@ func doctor(ctx context.Context, file string, offline bool) error {
 
 func live(ctx context.Context, c *config.Config) []string {
 	var out []string
-	if err := sandbox.Ready(ctx, c.Feature("sandbox").Image); err != nil {
-		out = append(out, err.Error())
-	}
 	for i, r := range c.Routes {
-		conn := c.Connections[r.To.Connection]
-		if conn.Type != "gitea" {
+		if !slices.Contains(config.Forges, c.Connections[r.To.Connection].Type) {
 			continue // Problems already names it
 		}
-		token, err := config.Secret(conn.Token)
-		if err != nil {
-			out = append(out, fmt.Sprintf("Connection %s has no usable token: %v.", r.To.Connection, err))
-			continue
+		env := ports.Env{Config: c, Route: r}
+		if m, ok, err := ports.One[ports.Models](env, "model_choice"); err != nil || !ok {
+			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, err))
+		} else if w, err := m.Worker("writer"); err != nil {
+			out = append(out, fmt.Sprintf("Route %d has no writer: %v.", i+1, err))
+		} else if s, ok, err := ports.One[ports.Sandbox](env, "sandbox"); err != nil || !ok {
+			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, err))
+		} else if err := s.Ready(ctx, w.Image); err != nil {
+			out = append(out, err.Error())
 		}
-		g, err := forge.NewGitea(conn.URL, token, conn.CAFile)
+		f, err := router.Forge(env)
 		if err != nil {
 			out = append(out, fmt.Sprintf("Connection %s cannot be used: %v.", r.To.Connection, err))
 			continue
 		}
 		for _, repo := range r.To.Repos {
-			if _, err := g.CanPush(ctx, repo); err != nil {
+			if _, err := f.Base(ctx, repo); err != nil {
 				out = append(out, fmt.Sprintf("Route %d cannot write to %s: %v.", i+1, repo, err))
 			}
 		}

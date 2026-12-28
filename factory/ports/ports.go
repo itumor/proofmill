@@ -1,0 +1,222 @@
+// Package ports holds one Go interface for each feature that the router calls, and the list of
+// providers. The JSON form for external providers is in contracts/.
+package ports
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/internal/domain"
+)
+
+// Env is everything a provider gets when it is made.
+type Env struct {
+	Config *config.Config
+	Route  config.Route
+	// Name is the configured provider, for example "docker" or "exec:./my-check".
+	Name string
+	// Settings is the feature's block in factory.yaml.
+	Settings map[string]any
+	// Data is a private folder for state that must survive a restart.
+	Data string
+	// Record writes to the audit log. Work stops when it fails.
+	Record func(action, job string, detail any) error
+}
+
+// Intake connects a tracker (feature 1).
+type Intake interface {
+	// Workflow returns the tracker's part of the orchestrator config. dir is a folder for its files.
+	Workflow(dir string) (map[string]any, error)
+	// Ticket turns an issue into a ticket. The plan is nil unless a person wrote one in the ticket.
+	Ticket(ctx context.Context, issue domain.Issue) (contract.Ticket, *contract.Plan, error)
+}
+
+// Planner writes the plan (feature 2).
+type Planner interface {
+	Plan(ctx context.Context, in PlanIn) (contract.Plan, contract.Usage, error)
+}
+
+type PlanIn struct {
+	Ticket  contract.Ticket
+	Given   *contract.Plan
+	Repos   []string
+	Lessons []Lesson
+}
+
+// Scheduler gives one writer at a time each area, for example "team/app:web/" (feature 3).
+type Scheduler interface {
+	Acquire(ctx context.Context, job string, areas []string) (release func(), err error)
+}
+
+// Sandbox runs untrusted work (feature 4).
+type Sandbox interface {
+	Ready(ctx context.Context, image string) error
+	Run(ctx context.Context, r Run) (Outcome, error)
+}
+
+type Run struct {
+	Image    string
+	Source   string // folder that is copied in as /work/src
+	Plan     contract.Plan
+	Ticket   contract.Ticket
+	Feedback string // why the last round failed; the worker finds it in /work/job/feedback.txt
+	Command  []string
+	Limits   contract.Limits
+	Role     string // model role that may be used; empty: no model
+	Result   string // folder that receives the changed files; empty: nothing comes back
+}
+
+type Outcome struct {
+	ExitCode int
+	Log      string // last part of the worker's output
+	Usage    contract.Usage
+}
+
+// Forge is where code and requests live (feature 5).
+type Forge interface {
+	// Base checks that the router may push to repo and returns the default branch.
+	Base(ctx context.Context, repo string) (string, error)
+	// Remote returns the clone address without a credential, the variables that give git the
+	// credential, and every form of the secret, so that the router can look for it in patches.
+	Remote(repo string) (url string, env, secrets []string)
+	// Find returns the request of a branch, or ErrNotFound.
+	Find(ctx context.Context, repo, base, branch string) (Request, error)
+	Open(ctx context.Context, in OpenIn) (Request, error)
+	State(ctx context.Context, repo, id string) (RequestState, error)
+	// Merge refuses when the head is not expectedHead any more.
+	Merge(ctx context.Context, repo, id, expectedHead string) error
+}
+
+var ErrNotFound = errors.New("not found")
+
+type OpenIn struct {
+	Repo, Base, Branch, Title, Body string
+	DependsOn                       []string // addresses of requests that must merge first
+}
+
+type Request struct{ ID, URL, Head string }
+
+type RequestState struct {
+	State     string // open, merged, closed
+	Head      string
+	CI        string // none, pending, passed, failed
+	Approvals []string
+	CILog     string
+}
+
+// Check judges a patch. Features 6 (tests), 7 (review_agent) and 8 (deeper_checks) have this form.
+type Check interface {
+	Check(ctx context.Context, in CheckIn) ([]contract.Evidence, contract.Usage, error)
+}
+
+type CheckIn struct {
+	Job         string
+	Ticket      contract.Ticket
+	Plan        contract.Plan
+	Repo        string
+	Clone       string // HEAD is the base; the patch is staged and in the working tree
+	Patch       []byte
+	Packs       []string
+	Image       string
+	WriterModel string
+	Sandbox     Sandbox
+	Models      Models
+}
+
+// Memory returns lessons for a repo (feature 10).
+type Memory interface {
+	Recall(ctx context.Context, repo string, t contract.Ticket) ([]Lesson, error)
+}
+
+type Lesson struct{ Path, Text string }
+
+// Gates decides who may do what, and what happens to an open request (feature 11).
+type Gates interface {
+	Authorize(r AuthRequest) Decision
+	// Approved says whether work may start on this plan. Wait means that a person has to decide.
+	Approved(ctx context.Context, job, requester string, p contract.Plan) (Decision, error)
+	// Opened records or makes the merge decision. level comes from the config and is already
+	// lowered for protected classes.
+	Opened(ctx context.Context, o Opened) (Decision, error)
+}
+
+type AuthRequest struct{ Actor, Role, Action, Job, Requester, Class string }
+
+type Decision struct {
+	Allow  bool   `json:"allow"`
+	Wait   bool   `json:"wait,omitempty"`
+	Reason string `json:"reason"`
+	Policy string `json:"policy"`
+}
+
+type Opened struct {
+	Job, Repo, Class, Level string
+	Request                 Request
+	Evidence                []contract.Evidence
+	Forge                   Forge
+}
+
+// Models chooses a model and prices its use (feature 13).
+type Models interface {
+	// Worker returns the image and the command that run the harness of a role.
+	Worker(role string) (Worker, error)
+}
+
+type Worker struct {
+	Image   string
+	Command []string
+	Model   string // provider and model, for the audit log and for "not the writer's model"
+}
+
+type entry struct{ port, name string }
+
+var providers = map[entry]any{}
+
+// Register adds a provider in an init function. For programs outside, the name is "exec".
+func Register[T any](port, name string, make func(Env) (T, error)) {
+	if !slices.Contains(config.Ports, port) {
+		panic("unknown port " + port)
+	}
+	providers[entry{port, name}] = make
+	config.Built[port] = append(config.Built[port], name)
+}
+
+// Get makes the configured providers of a port. A port that is off returns none.
+func Get[T any](env Env, port string) ([]T, error) {
+	f := env.Config.Feature(port)
+	if !f.On {
+		return nil, nil
+	}
+	var out []T
+	for _, name := range f.Names() {
+		key, _, _ := strings.Cut(name, ":")
+		make, ok := providers[entry{port, key}].(func(Env) (T, error))
+		if !ok {
+			return nil, fmt.Errorf("feature %s has no provider %q", port, name)
+		}
+		env.Name, env.Settings = name, f.Settings
+		p, err := make(env)
+		if err != nil {
+			return nil, fmt.Errorf("feature %s: %w", port, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// One is Get for a port with exactly one provider. ok is false when the port is off.
+func One[T any](env Env, port string) (p T, ok bool, err error) {
+	all, err := Get[T](env, port)
+	if err != nil || len(all) == 0 {
+		return p, false, err
+	}
+	if len(all) > 1 {
+		return p, false, fmt.Errorf("feature %s takes one provider", port)
+	}
+	return all[0], true, nil
+}

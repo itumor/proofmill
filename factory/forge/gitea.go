@@ -14,28 +14,47 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/ports"
 )
 
-var ErrNotFound = errors.New("not found")
+func init() {
+	config.Forges = append(config.Forges, "gitea")
+	ports.Register("request", "builtin", New)
+}
+
+// New returns the forge of the route's target connection.
+func New(e ports.Env) (ports.Forge, error) {
+	conn := e.Config.Connections[e.Route.To.Connection]
+	token, err := config.Secret(conn.Token)
+	if err != nil {
+		return nil, err
+	}
+	switch conn.Type {
+	case "gitea":
+		return newGitea(conn.URL, token, conn.CAFile)
+	}
+	return nil, fmt.Errorf("no forge of type %s", conn.Type)
+}
 
 type Gitea struct {
 	base, token, ca string
 	client          *http.Client
 }
 
-type Request struct {
+type pull struct {
 	Number int    `json:"number"`
 	URL    string `json:"html_url"`
-	State  string `json:"state"`
-	Body   string `json:"body"`
 	Head   struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
 }
 
-func NewGitea(base, token, caFile string) (*Gitea, error) {
+func newGitea(base, token, caFile string) (*Gitea, error) {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)
@@ -54,17 +73,14 @@ func NewGitea(base, token, caFile string) (*Gitea, error) {
 	return &Gitea{strings.TrimRight(base, "/"), token, caFile, &http.Client{Transport: t, Timeout: 30 * time.Second}}, nil
 }
 
-// CloneURL has no credential in it. GitEnv carries it, so that it is not visible in the process list.
-func (g *Gitea) CloneURL(repo string) string { return g.base + "/" + repo + ".git" }
-
-func (g *Gitea) GitEnv() []string {
+func (g *Gitea) Remote(repo string) (string, []string, []string) {
 	basic := base64.StdEncoding.EncodeToString([]byte("proofmill:" + g.token))
 	env := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http." + g.base + "/.extraHeader",
 		"GIT_CONFIG_VALUE_0=Authorization: Basic " + basic}
 	if g.ca != "" {
 		env = append(env, "GIT_SSL_CAINFO="+g.ca)
 	}
-	return env
+	return g.base + "/" + repo + ".git", env, []string{g.token, basic}
 }
 
 func (g *Gitea) do(ctx context.Context, method, path string, in, out any) error {
@@ -92,7 +108,7 @@ func (g *Gitea) do(ctx context.Context, method, path string, in, out any) error 
 		return err
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("%s %s: %w", method, path, ErrNotFound)
+		return fmt.Errorf("%s %s: %w", method, path, ports.ErrNotFound)
 	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%s %s: %s", method, path, resp.Status)
@@ -103,8 +119,7 @@ func (g *Gitea) do(ctx context.Context, method, path string, in, out any) error 
 	return json.Unmarshal(b, out)
 }
 
-// CanPush checks address, token, repo and write permission, and returns the default branch.
-func (g *Gitea) CanPush(ctx context.Context, repo string) (string, error) {
+func (g *Gitea) Base(ctx context.Context, repo string) (string, error) {
 	var r struct {
 		DefaultBranch string `json:"default_branch"`
 		Permissions   struct {
@@ -120,16 +135,27 @@ func (g *Gitea) CanPush(ctx context.Context, repo string) (string, error) {
 	return r.DefaultBranch, nil
 }
 
-// Find returns the request for a branch, or ErrNotFound.
-func (g *Gitea) Find(ctx context.Context, repo, base, branch string) (Request, error) {
-	var r Request
-	err := g.do(ctx, "GET", "/repos/"+repo+"/pulls/"+url.PathEscape(base)+"/"+url.PathEscape(branch), nil, &r)
-	return r, err
+func (p pull) request() ports.Request {
+	return ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}
 }
 
-func (g *Gitea) Open(ctx context.Context, repo, base, branch, title, body string) (Request, error) {
-	var r Request
-	err := g.do(ctx, "POST", "/repos/"+repo+"/pulls",
-		map[string]string{"base": base, "head": branch, "title": title, "body": body}, &r)
-	return r, err
+func (g *Gitea) Find(ctx context.Context, repo, base, branch string) (ports.Request, error) {
+	var p pull
+	err := g.do(ctx, "GET", "/repos/"+repo+"/pulls/"+url.PathEscape(base)+"/"+url.PathEscape(branch), nil, &p)
+	return p.request(), err
+}
+
+func (g *Gitea) Open(ctx context.Context, in ports.OpenIn) (ports.Request, error) {
+	var p pull
+	err := g.do(ctx, "POST", "/repos/"+in.Repo+"/pulls",
+		map[string]string{"base": in.Base, "head": in.Branch, "title": in.Title, "body": in.Body}, &p)
+	return p.request(), err
+}
+
+func (g *Gitea) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
+	return ports.RequestState{}, errors.New("gitea: State is not built yet")
+}
+
+func (g *Gitea) Merge(ctx context.Context, repo, id, expectedHead string) error {
+	return errors.New("gitea: Merge is not built yet")
 }

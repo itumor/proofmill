@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/factory/contract"
+	"github.com/sortie-ai/sortie/factory/contract"
 )
 
 // ErrRetry is returned when the provider exits with 10.

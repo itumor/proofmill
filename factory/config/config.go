@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	proofmill "github.com/sortie-ai/sortie"
-	"github.com/sortie-ai/sortie/internal/factory/contract"
+	"github.com/sortie-ai/sortie/factory/contract"
 )
 
 type Connection struct {
@@ -63,22 +64,33 @@ func (r Route) Level(class string, protected []string) string {
 }
 
 type Feature struct {
-	On       bool     `json:"on"`
-	Provider any      `json:"provider"`
-	Image    string   `json:"image"`   // sandbox only
-	Command  []string `json:"command"` // sandbox only: the worker started by the stub harness
+	On       bool
+	Settings map[string]any // the whole block, for the provider
 }
 
-// Name returns the first configured provider, or "builtin".
-func (f Feature) Name() string {
-	switch p := f.Provider.(type) {
-	case string:
-		return p
-	case []any:
-		s, _ := p[0].(string)
-		return s
+func (f *Feature) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, &f.Settings); err != nil {
+		return err
 	}
-	return "builtin"
+	f.On, _ = f.Settings["on"].(bool)
+	return nil
+}
+
+// Names returns the configured providers, or "builtin".
+func (f Feature) Names() []string {
+	switch p := f.Settings["provider"].(type) {
+	case string:
+		return []string{p}
+	case []any:
+		var out []string
+		for _, n := range p {
+			if n, ok := n.(string); ok {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	return []string{"builtin"}
 }
 
 type Model struct {
@@ -99,19 +111,17 @@ type Config struct {
 	Dir            string                `json:"-"` // folder of the file, base for relative paths
 }
 
-// Ports lists features 1 to 13 in order. Built says which providers exist in this version.
+// Ports lists features 1 to 13 in order.
 var Ports = []string{"intake", "plan", "scheduler", "sandbox", "request", "tests", "review_agent",
 	"deeper_checks", "after_merge", "memory", "gates", "audit", "model_choice"}
 
-var Built = map[string][]string{
-	"intake":  {"builtin"},
-	"plan":    {"builtin"},
-	"sandbox": {"docker"},
-	"request": {"builtin"},
-	"tests":   {"builtin"},
-	"gates":   {"builtin"},
-	"audit":   {"builtin"},
-}
+// Providers add themselves here when the binary starts, see package ports.
+var (
+	Built    = map[string][]string{"audit": {"builtin"}}
+	Trackers []string // connection types that work in from
+	Forges   []string // connection types that work in to
+	Engines  = []string{"", "builtin"}
+)
 
 var alwaysOn = []string{"sandbox", "gates", "audit"}
 
@@ -121,14 +131,19 @@ var protected = []string{"data_deletion", "identity_access", "network_exposure",
 // Protected returns the built-in protected classes plus those the overlay adds.
 func (c *Config) Protected() []string { return append(slices.Clone(protected), c.ExtraProtected...) }
 
-// Feature applies defaults: what is built is on, what is not built is off.
+// Feature applies defaults: what is built is on, what is not built is off, and the three
+// features that protect everything else are always on.
 func (c *Config) Feature(port string) Feature {
 	f, ok := c.Features[port]
 	if !ok {
-		f.On = Built[port] != nil
+		f.On = Built[port] != nil || slices.Contains(alwaysOn, port)
 	}
-	if port == "sandbox" && f.Provider == nil {
-		f.Provider = "docker"
+	if port == "sandbox" && f.Settings["provider"] == nil {
+		f.Settings = maps.Clone(f.Settings)
+		if f.Settings == nil {
+			f.Settings = map[string]any{}
+		}
+		f.Settings["provider"] = "docker"
 	}
 	return f
 }
@@ -189,19 +204,16 @@ func (c *Config) Problems() []string {
 				add("Route %d uses connection %q, which is not defined.", n, name)
 			}
 		}
-		if from, ok := c.Connections[r.From.Connection]; ok && from.Type != "file" {
-			add("Route %d reads from %s, which this version cannot do yet; only type file works.", n, from.Type)
+		if from, ok := c.Connections[r.From.Connection]; ok && !slices.Contains(Trackers, from.Type) {
+			add("Route %d reads from %s, which this version cannot do yet.", n, from.Type)
 		}
-		if to, ok := c.Connections[r.To.Connection]; ok && to.Type != "gitea" {
-			add("Route %d writes to %s, which this version cannot do yet; only type gitea works.", n, to.Type)
-		}
-		if len(r.To.Repos) > 1 {
-			add("Route %d names several repos, which this version cannot do yet.", n)
+		if to, ok := c.Connections[r.To.Connection]; ok && !slices.Contains(Forges, to.Type) {
+			add("Route %d writes to %s, which this version cannot do yet.", n, to.Type)
 		}
 		if len(r.To.Order) > 0 && !sameSet(r.To.Order, r.To.Repos) {
 			add("Route %d has an order that does not list the same repos as repos.", n)
 		}
-		if strings.HasPrefix(r.Engine, "exec:") {
+		if engine, _, _ := strings.Cut(r.Engine, ":"); !slices.Contains(Engines, engine) {
 			add("Route %d uses an external engine, which this version cannot do yet.", n)
 		}
 		levels := []any{r.Autonomy}
@@ -226,12 +238,11 @@ func (c *Config) Problems() []string {
 			}
 			continue
 		}
-		if !slices.Contains(Built[port], f.Name()) {
-			add("Feature %s is on with provider %q, which this version does not have yet.", port, f.Name())
+		for _, name := range f.Names() {
+			if key, _, _ := strings.Cut(name, ":"); !slices.Contains(Built[port], key) {
+				add("Feature %s is on with provider %q, which this version does not have yet.", port, name)
+			}
 		}
-	}
-	if f := c.Feature("sandbox"); f.Image == "" || len(f.Command) == 0 {
-		add("Feature sandbox needs an image and a command, because no agent harness is built yet.")
 	}
 	for role, m := range c.Models {
 		if !slices.Contains(speaks[m.Harness], m.Provider) {

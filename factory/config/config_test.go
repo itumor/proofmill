@@ -18,6 +18,12 @@ features:
   sandbox: { on: true, provider: docker, image: alpine, command: [sh, work.sh] }
 `
 
+func TestMain(m *testing.M) {
+	Trackers, Forges = []string{"file"}, []string{"gitea"}
+	Built["sandbox"], Built["gates"] = []string{"docker"}, []string{"builtin"}
+	m.Run()
+}
+
 func load(t *testing.T, text string) (*Config, error) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "factory.yaml")
@@ -44,7 +50,7 @@ func TestGoodConfig(t *testing.T) {
 }
 
 func TestExampleParses(t *testing.T) {
-	if _, err := Load("../../../examples/factory.example.yaml"); err != nil {
+	if _, err := Load("../../examples/factory.example.yaml"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -63,14 +69,13 @@ func TestSchemaRefuses(t *testing.T) {
 
 func TestProblems(t *testing.T) {
 	for want, text := range map[string]string{
-		"cannot be switched off":   good + "  audit: { on: false }\n",
-		"does not have yet":        good + "  review_agent: { on: true }\n",
-		"is not defined":           strings.Replace(good, "from: { connection: tickets }", "from: { connection: nope }", 1),
-		"does not speak the API":   good + "models:\n  w: { harness: claude-code, provider: openai-compatible, model: m }\n",
-		"always stays at propose":  strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: { default: propose, secrets: auto }", 1),
-		"asks for shadow or auto":  strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: auto", 1),
-		"does not list the same":   strings.Replace(good, "repos: [a/b]", "repos: [a/b], order: [a/c]", 1),
-		"needs an image and a com": strings.Replace(good, "image: alpine, ", "", 1),
+		"cannot be switched off":  good + "  audit: { on: false }\n",
+		"does not have yet":       good + "  review_agent: { on: true }\n",
+		"is not defined":          strings.Replace(good, "from: { connection: tickets }", "from: { connection: nope }", 1),
+		"does not speak the API":  good + "models:\n  w: { harness: claude-code, provider: openai-compatible, model: m }\n",
+		"always stays at propose": strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: { default: propose, secrets: auto }", 1),
+		"asks for shadow or auto": strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: auto", 1),
+		"does not list the same":  strings.Replace(good, "repos: [a/b]", "repos: [a/b], order: [a/c]", 1),
 	} {
 		c, err := load(t, text)
 		if err != nil {

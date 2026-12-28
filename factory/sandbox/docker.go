@@ -15,24 +15,18 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/factory/contract"
-	"github.com/sortie-ai/sortie/internal/factory/provider"
+	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/provider"
 )
 
-type Run struct {
-	Image   string
-	Source  string // folder that is copied in as /work/src
-	Plan    contract.Plan
-	Ticket  contract.Ticket
-	Command []string
-	Limits  contract.Limits
-	Result  string // folder that receives the changed files; empty: nothing comes back
+func init() {
+	ports.Register("sandbox", "docker", func(ports.Env) (ports.Sandbox, error) { return Docker{}, nil })
 }
 
-type Outcome struct {
-	ExitCode int
-	Log      string // last part of the worker's output
-}
+// Docker needs only the docker command. No folder, socket, variable or network of this machine
+// reaches the container.
+// ponytail: no network at all. The model proxy and the outbound proxy come with the Run workstream.
+type Docker struct{}
 
 // script unpacks stdin, runs the command with its output on stderr, and returns the files on stdout.
 const script = `tar -xf - -C /work && cd /work/src || exit 125
@@ -41,9 +35,7 @@ rc=$?
 [ -z "$RETURN" ] || tar -cf - -C /work/src . || exit 125
 exit $rc`
 
-// Docker runs r. No folder, socket, variable or network of this machine reaches the container.
-// ponytail: no network at all. The model proxy and the outbound proxy come with the Run workstream.
-func Docker(ctx context.Context, r Run) (Outcome, error) {
+func (Docker) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(r.Limits.TimeoutS)*time.Second)
 	defer cancel()
 	id := make([]byte, 8)
@@ -75,14 +67,14 @@ func Docker(ctx context.Context, r Run) (Outcome, error) {
 	cmd.Stderr = log
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return Outcome{}, err
+		return ports.Outcome{}, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return Outcome{}, err
+		return ports.Outcome{}, err
 	}
 	if err := cmd.Start(); err != nil {
-		return Outcome{}, err
+		return ports.Outcome{}, err
 	}
 	sent := make(chan error, 1)
 	go func() {
@@ -100,7 +92,7 @@ func Docker(ctx context.Context, r Run) (Outcome, error) {
 	err = cmd.Wait()
 	sendErr := <-sent
 
-	out := Outcome{Log: log.String()}
+	out := ports.Outcome{Log: log.String()}
 	var exit *exec.ExitError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -119,16 +111,20 @@ func Docker(ctx context.Context, r Run) (Outcome, error) {
 	return out, sendErr
 }
 
-func feed(w io.Writer, r Run) error {
+func feed(w io.Writer, r ports.Run) error {
 	tw := tar.NewWriter(w)
 	if err := pack(tw, r.Source, "src"); err != nil {
 		return err
 	}
-	for name, v := range map[string]any{"job/plan.json": r.Plan, "job/ticket.json": r.Ticket} {
-		b, err := json.MarshalIndent(v, "", "  ")
-		if err != nil {
-			return err
-		}
+	plan, err := json.MarshalIndent(r.Plan, "", "  ")
+	if err != nil {
+		return err
+	}
+	ticket, err := json.MarshalIndent(r.Ticket, "", "  ")
+	if err != nil {
+		return err
+	}
+	for name, b := range map[string][]byte{"job/plan.json": plan, "job/ticket.json": ticket, "job/feedback.txt": []byte(r.Feedback)} {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(b))}); err != nil {
 			return err
 		}
@@ -146,7 +142,7 @@ func remove(name string) {
 }
 
 // Ready reports in one sentence why the sandbox cannot start, or nil.
-func Ready(ctx context.Context, image string) error {
+func (Docker) Ready(ctx context.Context, image string) error {
 	if err := exec.CommandContext(ctx, "docker", "version").Run(); err != nil {
 		return errors.New("Docker does not answer, so no sandbox can start.")
 	}

@@ -54,6 +54,24 @@ type Limits struct {
 	USD      float64 `json:"usd"`
 }
 
+type Usage struct {
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	USD          float64 `json:"usd"`
+	Measured     bool    `json:"measured"`
+}
+
+// Add sums two figures. The sum is measured only if both are, or if one is empty.
+func (u Usage) Add(v Usage) Usage {
+	if u == (Usage{}) {
+		return v
+	}
+	if v == (Usage{}) {
+		return u
+	}
+	return Usage{u.InputTokens + v.InputTokens, u.OutputTokens + v.OutputTokens, u.USD + v.USD, u.Measured && v.Measured}
+}
+
 var (
 	mu       sync.Mutex
 	compiled = map[string]*jsonschema.Schema{}

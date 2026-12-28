@@ -19,8 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/factory/contract"
-	"github.com/sortie-ai/sortie/internal/factory/sandbox"
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/sandbox"
 )
 
 const (
@@ -178,6 +179,9 @@ func newJob(t *testing.T, bin string, s *server, repo, ticketText, workerScript,
 	os.Mkdir(filepath.Join(dir, "tickets"), 0o700)
 	os.WriteFile(filepath.Join(dir, "tickets", "t.yaml"), []byte(ticketText), 0o600)
 	cmd, _ := json.Marshal([]string{"sh", "-c", workerScript})
+	if !strings.Contains(extra, "limits:") {
+		extra += "limits: { repair_rounds: 0 }\n"
+	}
 	os.WriteFile(filepath.Join(dir, "factory.yaml"), []byte(fmt.Sprintf(`version: 1
 connections:
   tickets: { type: file, path: tickets }
@@ -187,8 +191,7 @@ routes:
     to: { connection: forge, repos: [factory/%s] }
 features:
   sandbox: { on: true, provider: docker, image: %q, command: %s }
-%slimits: { repair_rounds: 0 }
-`, s.url, repo, worker, cmd, extra)), 0o600)
+%s`, s.url, repo, worker, cmd, extra)), 0o600)
 	return &job{bin, dir, s}
 }
 
@@ -296,6 +299,31 @@ func TestSkeleton(t *testing.T) {
 		}
 	})
 
+	t.Run("a failed check goes back to the worker", func(t *testing.T) {
+		s.newRepo(t, "repair")
+		script := `if grep -q 'exit code 1' ../job/feedback.txt; then sed -i 's/-/*/' times.sh; else sed -i 's/+/-/' times.sh; fi`
+		if out, err := newJob(t, bin, s, "repair", ticket, script, "limits: { repair_rounds: 2 }\n").run("run"); err != nil {
+			t.Fatal(err, out)
+		}
+		if _, pulls := s.seen(t, "repair"); len(pulls) != 1 || !strings.Contains(pulls[0].Body, "Repairs:  1") {
+			t.Errorf("%+v", pulls)
+		}
+	})
+
+	t.Run("an impossible job stops at the limit", func(t *testing.T) {
+		s.newRepo(t, "impossible")
+		j := newJob(t, bin, s, "impossible", ticket, `echo "# try" >> times.sh`, "limits: { repair_rounds: 2 }\n")
+		if out, err := j.run("run"); err == nil {
+			t.Error(out)
+		}
+		if b, _ := os.ReadFile(filepath.Join(j.dir, "data", "audit.jsonl")); bytes.Count(b, []byte(`"action":"round"`)) != 3 {
+			t.Errorf("want one try and two repairs: %s", b)
+		}
+		if branches, pulls := s.seen(t, "impossible"); len(branches) != 1 || len(pulls) != 0 {
+			t.Errorf("the forge shows %v and %d requests", branches, len(pulls))
+		}
+	})
+
 	t.Run("sandbox is closed", func(t *testing.T) {
 		t.Setenv("PROOFMILL_FAKE_SECRET", "must-stay-outside")
 		ip := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", s.name)
@@ -306,7 +334,7 @@ env | grep -q must-stay-outside && echo LEAK variable
 touch /etc/x 2>/dev/null && echo LEAK root filesystem
 echo done`
 		src := t.TempDir()
-		o, err := sandbox.Docker(context.Background(), sandbox.Run{Image: worker, Source: src, Command: []string{"sh", "-c", probe}, Limits: limits})
+		o, err := sandbox.Docker{}.Run(context.Background(), ports.Run{Image: worker, Source: src, Command: []string{"sh", "-c", probe}, Limits: limits})
 		if err != nil || strings.Contains(o.Log, "LEAK") || !strings.Contains(o.Log, "done") {
 			t.Error(err, o.Log)
 		}
@@ -322,7 +350,7 @@ echo done`
 	t.Run("a stuck worker is stopped", func(t *testing.T) {
 		l := limits
 		l.TimeoutS = 3
-		_, err := sandbox.Docker(context.Background(), sandbox.Run{Image: worker, Source: t.TempDir(), Command: []string{"sleep", "60"}, Limits: l})
+		_, err := sandbox.Docker{}.Run(context.Background(), ports.Run{Image: worker, Source: t.TempDir(), Command: []string{"sleep", "60"}, Limits: l})
 		if err == nil || !strings.Contains(err.Error(), "stopped after") {
 			t.Error(err)
 		}

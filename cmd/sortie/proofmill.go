@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	proofmill "github.com/sortie-ai/sortie"
-	"github.com/sortie-ai/sortie/internal/factory/cli" // also registers agent kind "proofmill"
+	"github.com/sortie-ai/sortie/factory/cli" // also registers agent kind "proofmill"
 )
 
 // entry starts proofmill when the binary has that name, and the plain orchestrator otherwise.

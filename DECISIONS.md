@@ -43,7 +43,7 @@ Docker, Kubernetes and git run with their own empty configuration, so no existin
 GitHub was slow (about 50 KB/s), so the pinned commit came from the Go module proxy. Compared with the git clone (3,916 commits) at the same commit: no file differs. The proxy copy only lacks `tools/qualify`.
 
 ## D6. How the factory sits on Sortie
-Our code is below `internal/factory`, `internal/agent/factoryjob`, `contracts`, `e2e` and `cmd/sortie/proofmill.go`. The binary is the orchestrator with a second name: called `proofmill`, it reads `factory.yaml`, writes Sortie's workflow file for each route and starts the orchestrator in the same process. Limits map to Sortie's: `parallel`, `usd_per_run`, `usd_per_day`, and `repair_rounds` + 1 sessions.
+Our code is in `factory/`, `internal/agent/factoryjob`, `contracts`, `e2e` and `cmd/sortie/proofmill.go`. The binary is the orchestrator with a second name: called `proofmill`, it reads `factory.yaml`, writes Sortie's workflow file for each route and starts the orchestrator in the same process. Limits map to Sortie's: `parallel`, `usd_per_run`, `usd_per_day`, and one session for each job, because repair rounds run inside the job.
 
 The Go module keeps Sortie's path, because renaming it would make every merge from upstream conflict. It must change before anything is published. The price table download is off.
 
@@ -53,6 +53,7 @@ The sandbox contract says that a patch comes back. The Docker provider receives 
 ## D8. Limits of the Phase 1 path
 - A ticket contains its plan, and the worker is a command from the config. No model is called.
 - The sandbox has no network at all. The allow list and the model proxy belong to the Run workstream.
+- A ticket whose job was refused is not tried again after an edit, because the orchestrator counts its earlier run. The Run workstream owns this.
 - Checks run in a second sandbox on the patched files. Code under test could still fake its own result, so hidden tests stay necessary (feature 6).
 - One route after the other, one poll. Limits on money have no effect until the model proxy reports usage.
 - The audit log is a JSON Lines file. It moves into the database with the router's other state.
@@ -65,3 +66,11 @@ This repository uses `proofmill <proofmill@localhost>` in its local git config, 
 
 ## D10. Sortie code on this machine
 Until D1 it ran only in containers. The end-to-end test now runs the joined binary on the host, with an environment that contains only `PATH`, a temporary `HOME`, the Docker address and one throwaway token.
+
+## D11. Ports in Go
+`factory/ports` has one Go interface for each port that the router calls. A provider registers itself in an `init` function, and `factory/all` links it in. The router, the config loader and the command line know no provider, so workstreams add packages and do not edit the core. Subcommands register in `factory/command`.
+
+Our code is not below `internal/`, because a test of Sortie applies its own house rules to everything there (for example one helper for every process start). Moving out was better than changing that test.
+
+## D12. Security of the check step
+Checks see the patched files as a copy in a sandbox. What the router commits is the staged patch it judged itself, so a check cannot change it.
