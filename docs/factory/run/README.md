@@ -35,6 +35,8 @@ to read the CI of each repo that has one.
 You can change the labels, the connections or the repos of a route at any time. Its data folder is named
 after them, and a ticket that comes back finds its finished work in the folder of the old route, as long as
 one repo is in both. The same holds for a ticket that you move to another route of the same tracker. If no repo is in both, the ticket starts from the beginning.
+Only finished work comes along: a plan that waits for an approval is made and asked again, a refused or
+failed ticket is tried again, and requests in a repo that the route no longer has do not count for `open_requests`.
 
 One run at a time works with a data folder. A second one ends at once with an error. The lock and the
 leases work on one machine, so do not share the data folder between machines.
@@ -45,10 +47,11 @@ leases work on one machine, so do not share the data folder between machines.
 
 A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). It runs as user 65532
 without capabilities, with a read-only system, without mounts of the host, and with limits for memory,
-processor and time (ten minutes for each round). Its only way out is a proxy of its own. The sandbox has no off switch.
+processor and time (ten minutes for each round). `/work` and `/tmp` are in memory and hold 512 MB each
+(1 GB for the checks); no setting changes that. Its only way out is a proxy of its own. The sandbox has no off switch.
 
 When the router is killed, its Docker workers lose the model and the network at once, but the container
-runs on until the next run that starts a sandbox removes it. In Kubernetes a pod also has its own time limit.
+runs on until the next `proofmill run` removes it. In Kubernetes a pod also has its own time limit.
 
 | Setting in `features.sandbox` | Meaning |
 |---|---|
@@ -57,16 +60,19 @@ runs on until the next run that starts a sandbox removes it. In Kubernetes a pod
 | `proxy_image` | The image of the factory. Default: `proofmill:latest`. |
 | `network` | Docker: the network through which the proxy goes out. Default: `bridge`. |
 | `runtime` | `default` or `gvisor`. |
-| `namespace`, `context`, `kubeconfig`, `pull_secret` | Kubernetes only. |
+| `namespace`, `context`, `kubeconfig`, `pull_secret` | Kubernetes only. Without `context` the current one of the kubeconfig counts, so name it. |
 
 Docker needs version 28 or later. Kubernetes needs a network plugin that enforces network policies:
 the first container of each worker tests this, and the worker does not start when the test fails.
 
 Kubernetes has no setting for the number of processes of one pod. Set `podPidsLimit` on the nodes.
 
-These addresses are closed whatever the settings say: metadata services of the clouds, the machine
-itself, link-local addresses, and IPv4 addresses hidden in IPv6 ones. In an IPv6-only network with NAT64
-the workers therefore reach no IPv4 host.
+An unknown word in this block stops the factory, so that a typo leaves no protection off.
+
+These addresses are closed whatever the settings say: metadata services of the clouds, loopback and
+link-local addresses, and IPv4 addresses hidden in IPv6 ones. In an IPv6-only network with NAT64 the workers therefore
+reach no IPv4 host. The other addresses of the machine itself are closed unless `private_ranges` covers
+them, so keep these ranges small.
 
 The allow list sees names, not content. A worker can send data to every host on the list, so keep the
 list short.
