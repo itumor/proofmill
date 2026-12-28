@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -24,12 +25,15 @@ type Outbound struct {
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error) // tests replace it
 }
 
-// never holds addresses that no setting opens: cloud metadata and link-local.
-var never = prefixes("169.254.0.0/16", "fe80::/10", "fd00:ec2::/32", "100.100.100.200/32", "168.63.129.16/32", "192.0.0.192/32")
+// never holds addresses that no setting opens: cloud metadata, link-local, and the IPv6 forms that
+// hide an IPv4 address.
+var never = prefixes("169.254.0.0/16", "fe80::/10", "fec0::/10", "100.100.100.200/32", "168.63.129.16/32", "192.0.0.192/32",
+	"fd00:ec2::/32", "fd20:ce::/32", "fd00:c1::/32", "fd00:42::/32",
+	"64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32", "::/96", "::ffff:0:0:0/96")
 
 // internal holds everything else that is not the public internet, beyond what netip knows.
 var internal = prefixes("0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24",
-	"203.0.113.0/24", "240.0.0.0/4", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32", "2001:db8::/32", "100::/64", "::/96")
+	"203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32", "100::/64")
 
 func prefixes(list ...string) []netip.Prefix {
 	out := make([]netip.Prefix, len(list))
@@ -94,7 +98,7 @@ func (o *Outbound) dial(ctx context.Context, network, addr string) (net.Conn, er
 	}
 	err = errRefused
 	for _, a := range addrs {
-		if !o.reachable(a) {
+		if !o.reachable(a) || (port == OutboundPort || port == ModelPort) && own(a) {
 			continue
 		}
 		var c net.Conn
@@ -103,6 +107,15 @@ func (o *Outbound) dial(ctx context.Context, network, addr string) (net.Conn, er
 		}
 	}
 	return nil, err
+}
+
+// own reports whether a is an address of this container. Its ports are not a way around anything.
+func own(a netip.Addr) bool {
+	list, err := net.InterfaceAddrs()
+	return err != nil || slices.ContainsFunc(list, func(n net.Addr) bool {
+		p, err := netip.ParsePrefix(n.String())
+		return err != nil || p.Addr().Unmap() == a.Unmap()
+	})
 }
 
 func (o *Outbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +146,8 @@ func (o *Outbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	io.Copy(w, resp.Body)
 }
 
+var tunnelRest = 2 * time.Minute
+
 func (o *Outbound) tunnel(w http.ResponseWriter, r *http.Request) {
 	up, err := o.dial(r.Context(), "tcp", r.Host)
 	if err != nil {
@@ -157,6 +172,9 @@ func (o *Outbound) tunnel(w http.ResponseWriter, r *http.Request) {
 	go pipe(up, buf)
 	go pipe(down, up)
 	<-done
+	late := time.Now().Add(tunnelRest) // the other side may still have something to say, but not forever
+	up.SetDeadline(late)
+	down.SetDeadline(late)
 	<-done
 }
 

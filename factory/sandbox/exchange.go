@@ -54,6 +54,8 @@ func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (o
 		return out, fmt.Errorf("stopped: %w", cause(ctx))
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return out, fmt.Errorf("stopped after %d seconds", r.Limits.TimeoutS)
+	case ctx.Err() != nil && unpackErr == nil:
+		return out, errors.New("the run was cancelled")
 	case errors.As(err, &exit):
 		out.ExitCode = exit.ExitCode()
 	case err != nil && unpackErr == nil:
@@ -98,7 +100,11 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, job 
 	s := &session{cmd: cmd, stdin: stdin, used: make(chan contract.Usage, 1)}
 	ready, ended := make(chan struct{}), make(chan struct{})
 	go func() {
-		u := c.watch(job, events, ready, stop)
+		most := 0.0 // what a proxy that died without a word may have spent
+		if m := way.Model; m != nil && m.Price != (proxy.Price{}) {
+			most = m.LimitUSD
+		}
+		u := c.watch(job, events, most, ready, stop)
 		close(ended)
 		s.used <- u
 	}()

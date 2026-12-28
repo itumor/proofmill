@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +46,8 @@ func init() {
 // grace is the time that open model calls get at the end, so that their cost is still counted.
 const grace = 10 * time.Second
 
+var listen = net.Listen // tests replace it
+
 // Serve reads one Config from in, writes events to out and ends when in closes: the job is over or
 // the router is gone then.
 func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
@@ -65,6 +68,9 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	report := func(e Event) {
 		mu.Lock()
 		defer mu.Unlock()
+		if len(e.Text) > 500 { // the worker may have written it, and the router reads lines
+			e.Text = strings.ToValidUTF8(e.Text[:500], "") + "..."
+		}
 		b, _ := json.Marshal(e)
 		out.Write(append(b, '\n'))
 	}
@@ -86,7 +92,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	failed := make(chan error, len(servers))
 	for port, h := range servers {
-		l, err := net.Listen("tcp", net.JoinHostPort(host, port))
+		l, err := listen("tcp", net.JoinHostPort(host, port))
 		if err != nil {
 			return fmt.Errorf("proxy: %w", err)
 		}
@@ -106,6 +112,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 		if model != nil {
 			model.close()
 		}
+		report(Event{Type: "end"}) // without it the router knows that calls may be missing
 		return nil
 	case err := <-failed:
 		return err

@@ -29,7 +29,7 @@ type Upstream struct {
 
 // Event is one line from the proxy to the router.
 type Event struct {
-	Type         string  `json:"type"` // ready, usage, limit, refused
+	Type         string  `json:"type"` // ready, usage, limit, refused, end
 	InputTokens  int64   `json:"input_tokens,omitempty"`
 	OutputTokens int64   `json:"output_tokens,omitempty"`
 	USD          float64 `json:"usd,omitempty"`
@@ -48,6 +48,9 @@ type Model struct {
 	report func(Event)
 	now    func() time.Time
 
+	slots   chan struct{} // open calls
+	reading sync.Mutex    // one body at a time is taken apart, because that needs much memory
+
 	mu       sync.Mutex
 	spent    float64
 	reserved float64
@@ -64,7 +67,7 @@ func NewModel(up Upstream, report func(Event)) (*Model, error) {
 	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" || base.User != nil {
 		return nil, fmt.Errorf("model server %s needs a url", up.Provider)
 	}
-	m := &Model{up: up, base: base, report: report, now: time.Now, client: &http.Client{
+	m := &Model{up: up, base: base, report: report, now: time.Now, slots: make(chan struct{}, 8), client: &http.Client{
 		Timeout:       30 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key stays with the configured host
 	}}
@@ -129,6 +132,26 @@ func (m *Model) deny(w http.ResponseWriter, code int, text string) {
 	json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]string{"type": "proofmill", "message": "proofmill: " + text}})
 }
 
+const maxBody = 8 << 20
+
+// read takes one request. The memory of this container is small, so size and number are limited.
+func (m *Model) read(w http.ResponseWriter, r *http.Request, path string, plain bool) (body []byte, usd float64, code int, err error) {
+	m.reading.Lock()
+	defer m.reading.Unlock()
+	c := http.NewResponseController(w)
+	c.SetReadDeadline(time.Now().Add(time.Minute))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		return nil, 0, http.StatusRequestEntityTooLarge, err
+	}
+	c.SetReadDeadline(time.Time{})
+	if plain {
+		path = m.vertex(raw)
+	}
+	body, usd, err = m.prepare(raw, path)
+	return body, usd, http.StatusForbidden, err
+}
+
 func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" && (r.URL.Path == "/v1/models" || r.URL.Path == "/models") {
 		w.Header().Set("Content-Type", "application/json")
@@ -142,19 +165,20 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.deny(w, http.StatusForbidden, "this call is not open to workers")
 		return
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxEvent))
-	if err != nil {
+	m.slots <- struct{}{}
+	defer func() { <-m.slots }()
+	body, asked, code, err := m.read(w, r, path, plain)
+	if code == http.StatusRequestEntityTooLarge {
 		m.deny(w, http.StatusRequestEntityTooLarge, "the request is too large")
 		return
 	}
-	if plain {
-		path = m.vertex(raw)
-	}
-	body, asked, err := m.prepare(raw, path)
 	if err != nil {
 		m.report(Event{Type: "refused", Text: err.Error()})
 		m.deny(w, http.StatusForbidden, err.Error())
 		return
+	}
+	if plain {
+		path = m.vertex(body)
 	}
 	free := strings.HasSuffix(path, "/count_tokens")
 	if free {

@@ -19,8 +19,11 @@ func guard(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	addr := net.JoinHostPort(os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT"))
-	return closed(ctx, addr, wait)
+	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
+	if host == "" || port == "" {
+		return errors.New("proxy: this is not a pod, so there is nothing to test")
+	}
+	return closed(ctx, net.JoinHostPort(host, port), wait)
 }
 
 func closed(ctx context.Context, addr string, wait time.Duration) error {
@@ -30,6 +33,8 @@ func closed(ctx context.Context, addr string, wait time.Duration) error {
 		if err == nil {
 			c.Close()
 			quiet = 0
+		} else if ctx.Err() != nil {
+			return ctx.Err()
 		} else if quiet++; quiet == 2 {
 			return nil
 		}

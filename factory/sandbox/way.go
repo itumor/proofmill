@@ -32,10 +32,9 @@ type core struct {
 	mu    sync.Mutex
 	spent map[string]float64 // USD of each job, so that repair rounds share one limit
 
-	once  sync.Once
-	lock  *os.File
-	owner string
-	err   error
+	claimed sync.Mutex
+	lock    *os.File
+	owner   string // empty until nothing of an earlier process is left
 }
 
 // settings is the sandbox block of factory.yaml.
@@ -130,9 +129,17 @@ func variables(p *proxy.Config, host string) map[string]string {
 }
 
 // watch reads the events of a proxy. It closes ready after the first one, sums up the usage and
-// calls stop when the job reached its limit.
-func (c *core) watch(job string, events io.Reader, ready chan<- struct{}, stop func(error)) contract.Usage {
+// calls stop when the job reached its limit. When the proxy ends without its last event, calls may
+// be missing, so the whole limit counts as spent.
+func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error)) contract.Usage {
 	var used contract.Usage
+	add := func(u contract.Usage) {
+		used = used.Add(u)
+		c.mu.Lock()
+		c.spent[job] += u.USD
+		c.mu.Unlock()
+	}
+	ended := false
 	s := bufio.NewScanner(events)
 	s.Buffer(nil, 1<<20)
 	for s.Scan() {
@@ -147,12 +154,18 @@ func (c *core) watch(job string, events io.Reader, ready chan<- struct{}, stop f
 				ready = nil
 			}
 		case "usage":
-			used = used.Add(contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
-			c.mu.Lock()
-			c.spent[job] += e.USD
-			c.mu.Unlock()
+			add(contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
 		case "limit":
 			stop(errors.New(e.Text))
+		case "end":
+			ended = true
+		}
+	}
+	if !ended && ready == nil {
+		stop(errors.New("the proxy of the sandbox broke"))
+		io.Copy(io.Discard, events) // or the proxy could never end
+		if rest := most - used.USD; rest > 0 {
+			add(contract.Usage{USD: rest})
 		}
 	}
 	return used
@@ -164,30 +177,41 @@ func (c *core) claim(reap func(owner string) error) error {
 	if c == nil || c.data == "" {
 		return nil
 	}
-	c.once.Do(func() {
-		if c.err = os.MkdirAll(c.data, 0o700); c.err != nil {
-			return
+	c.claimed.Lock()
+	defer c.claimed.Unlock()
+	if c.owner != "" {
+		return nil
+	}
+	if c.lock == nil {
+		if err := os.MkdirAll(c.data, 0o700); err != nil {
+			return err
 		}
-		if c.lock, c.err = os.OpenFile(filepath.Join(c.data, "sandbox.owner"), os.O_RDWR|os.O_CREATE, 0o600); c.err != nil {
-			return
+		f, err := os.OpenFile(filepath.Join(c.data, "sandbox.owner"), os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			return err
 		}
-		if syscall.Flock(int(c.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-			c.err = errors.New("another router works with this data folder")
-			return
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+			f.Close()
+			return errors.New("another router works with this data folder")
 		}
-		b, err := io.ReadAll(io.LimitReader(c.lock, 64))
-		if c.err = err; err != nil {
-			return
+		c.lock = f
+	}
+	b, err := io.ReadAll(io.NewSectionReader(c.lock, 0, 64))
+	if err != nil {
+		return err
+	}
+	owner := strings.TrimSpace(string(b))
+	if owner == "" {
+		owner = randomID()
+		if _, err := c.lock.WriteAt([]byte(owner), 0); err != nil {
+			return err
 		}
-		if c.owner = strings.TrimSpace(string(b)); c.owner == "" {
-			c.owner = randomID()
-			if _, c.err = c.lock.WriteString(c.owner); c.err != nil {
-				return
-			}
-		}
-		c.err = reap(c.owner)
-	})
-	return c.err
+	}
+	if err := reap(owner); err != nil { // the next run tries again
+		return err
+	}
+	c.owner = owner
+	return nil
 }
 
 func randomID() string { b := make([]byte, 8); rand.Read(b); return hex.EncodeToString(b) }

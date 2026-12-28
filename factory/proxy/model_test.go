@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
@@ -10,8 +11,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -277,5 +280,75 @@ func TestServeEndsWithTheRouter(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Error("the proxy outlives the router")
+	}
+}
+
+// At the end an open call gets time, its cost is counted, and the last line says that nothing is missing.
+func TestServeCountsOpenCalls(t *testing.T) {
+	arrived, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(arrived)
+		<-release
+		io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":7}}`)
+	}))
+	defer server.Close()
+	defer func() { listen = net.Listen }()
+	asked, at := "", ""
+	listen = func(network, addr string) (net.Listener, error) {
+		l, err := net.Listen(network, "127.0.0.1:0")
+		if err == nil {
+			asked, at = addr, l.Addr().String()
+		}
+		return l, err
+	}
+	c, _ := json.Marshal(Config{Listen: netip.MustParsePrefix("127.0.0.0/8"), Model: &Upstream{Provider: "anthropic", Key: fakeKey, Model: "m", URL: server.URL, Price: Price{Input: 1, Output: 1}, LimitUSD: 1}})
+	in, router := io.Pipe()
+	events, out := io.Pipe()
+	go func() { Serve(t.Context(), in, out); out.Close() }()
+	router.Write(append(c, '\n'))
+	lines := bufio.NewScanner(events)
+	next := func() (e Event) { lines.Scan(); json.Unmarshal(lines.Bytes(), &e); return e }
+	if e := next(); e.Type != "ready" || asked != "127.0.0.1:"+ModelPort {
+		t.Fatalf("%+v, listens on %q", e, asked)
+	}
+	go http.Post("http://"+at+"/v1/messages", "", strings.NewReader(`{"tools":[{"type":"`+strings.Repeat("x", 2<<20)+`"}]}`))
+	if e := next(); e.Type != "refused" || len(e.Text) > 600 {
+		t.Errorf("%s: a line of %d bytes", e.Type, len(e.Text))
+	}
+	go http.Post("http://"+at+"/v1/messages", "", strings.NewReader(`{"max_tokens":9}`))
+	<-arrived
+	router.Close()
+	close(release)
+	if e := next(); e.Type != "usage" || e.OutputTokens != 7 || !e.Measured {
+		t.Errorf("%+v", e)
+	}
+	if e := next(); e.Type != "end" {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestConfigErrorHidesTheKey(t *testing.T) {
+	err := Serve(t.Context(), strings.NewReader(`{"model":{"key":"`+fakeKey+"\"}\n"), io.Discard)
+	if err == nil || strings.Contains(err.Error(), "FAKE") {
+		t.Error(err)
+	}
+}
+
+func TestBodySize(t *testing.T) {
+	proxy, got, _ := serve(t, Upstream{Provider: "anthropic", Key: fakeKey, Model: "m"}, "application/json", `{"usage":{"input_tokens":1,"output_tokens":1}}`)
+	if code, _ := post(t, proxy+"/v1/messages", `{"system":"`+strings.Repeat("x", maxBody)+`"}`); code != 413 || got.path != "" {
+		t.Error(code, got.path)
+	}
+	if code, _ := post(t, proxy+"/v1/messages", `{"system":"`+strings.Repeat("x", maxBody/2)+`"}`); code != 200 {
+		t.Error("control:", code)
+	}
+}
+
+// The session token is part of what is signed.
+func TestSignSession(t *testing.T) {
+	r, _ := http.NewRequest("POST", "https://example.amazonaws.com/", nil)
+	signAWS(r, nil, "AKIDEXAMPLE", "fake/secret", "fake-session", "us-east-1", "service", time.Now())
+	if r.Header.Get("X-Amz-Security-Token") != "fake-session" || !strings.Contains(r.Header.Get("Authorization"), "x-amz-security-token") {
+		t.Error(r.Header)
 	}
 }

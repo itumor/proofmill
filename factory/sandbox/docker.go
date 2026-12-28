@@ -127,7 +127,7 @@ func (d Docker) open(ctx context.Context, name string, labels []string, way *pro
 	}
 	args = append([]string{"create", "--rm", "-i", "--pull", "never", "--name", side, "--network", d.set.Network,
 		"--read-only", "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--pids-limit", "256", "--memory", "256m", "--memory-swap", "256m"}, labels...)
+		"--pids-limit", "256", "--memory", "512m", "--memory-swap", "512m"}, labels...)
 	if _, err = docker(ctx, append(args, append([]string{d.set.ProxyImage}, proxyCommand...)...)...); err != nil {
 		return "", end, err
 	}

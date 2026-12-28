@@ -2,14 +2,20 @@ package proxy
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/sortie-ai/sortie/internal/waittest"
 )
 
 func TestReachable(t *testing.T) {
@@ -24,6 +30,20 @@ func TestReachable(t *testing.T) {
 		if got := o.reachable(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("%s: %v", addr, got)
 		}
+	}
+}
+
+// No setting opens these, whatever range a person writes.
+func TestNeverReachable(t *testing.T) {
+	o := &Outbound{Private: prefixes("0.0.0.0/0", "::/0")}
+	for _, addr := range []string{"169.254.169.254", "fd00:ec2::254", "fd20:ce::254", "fd00:c1::a9fe:a9fe", "fd00:42::42", "fec0::1", "fe80::1", "::1", "127.0.0.1",
+		"100.100.100.200", "168.63.129.16", "64:ff9b::a9fe:a9fe", "64:ff9b:1::a9fe:a9fe", "2002:a9fe:a9fe::1", "::a9fe:a9fe", "::ffff:0:a9fe:a9fe", "::ffff:169.254.169.254"} {
+		if o.reachable(netip.MustParseAddr(addr)) {
+			t.Error(addr)
+		}
+	}
+	if !o.reachable(netip.MustParseAddr("fd12:3456::1")) || !o.reachable(netip.MustParseAddr("10.0.0.1")) {
+		t.Error("control: the setting opens nothing")
 	}
 }
 
@@ -93,6 +113,13 @@ func TestForward(t *testing.T) {
 	if b, _ := io.ReadAll(r.Body); string(b) != "hello good.test:"+port {
 		t.Errorf("%d %q", r.StatusCode, b)
 	}
+	req, _ := http.NewRequest("GET", "http://good.test:"+port, nil)
+	req.Host = "other.test"
+	if r, err := c.Do(req); err != nil {
+		t.Error(err)
+	} else if b, _ := io.ReadAll(r.Body); strings.Contains(string(b), "other.test") {
+		t.Errorf("the site saw another host: %s", b)
+	}
 	if r, err := c.Get("http://good.test:" + port + "/away"); err != nil || r.StatusCode != 403 {
 		t.Error("the redirect was followed:", err, r)
 	}
@@ -107,6 +134,88 @@ func TestForward(t *testing.T) {
 	c, _ = through(t, &Outbound{Allow: allow}, ip)
 	if r, err := c.Get("http://good.test:" + port); err != nil || r.StatusCode != 403 {
 		t.Error("a private address was reached without a setting:", err, r)
+	}
+}
+
+// The name is asked once, and the connection goes to the address that was checked.
+func TestDialUsesTheCheckedAddress(t *testing.T) {
+	ip := ownAddress(t)
+	l, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Skip("cannot listen on", ip)
+	}
+	defer l.Close()
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	// "localhost" resolves to loopback everywhere, so a second lookup would end there and fail.
+	o := &Outbound{Allow: []string{"localhost:" + port, "localhost:" + ModelPort}, Private: []netip.Prefix{netip.PrefixFrom(netip.MustParseAddr(ip), 32)},
+		lookup: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr(ip)}, nil }}
+	c, err := o.dial(t.Context(), "tcp", "localhost:"+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if _, err := o.dial(t.Context(), "tcp", "localhost:"+ModelPort); !errors.Is(err, errRefused) {
+		t.Error("the proxy opens its own port:", err)
+	}
+}
+
+func TestTunnelEndsWithoutTheSite(t *testing.T) {
+	defer func(d time.Duration) { tunnelRest = d }(tunnelRest)
+	tunnelRest = 50 * time.Millisecond
+	ip := ownAddress(t)
+	l, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Skip("cannot listen on", ip)
+	}
+	defer l.Close()
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	o := &Outbound{Allow: []string{"x.test:" + port}, Private: []netip.Prefix{netip.PrefixFrom(netip.MustParseAddr(ip), 32)},
+		lookup: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr(ip)}, nil }}
+	ended := make(chan struct{})
+	p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { o.ServeHTTP(w, r); close(ended) }))
+	defer p.Close()
+	worker, err := net.Dial("tcp", p.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(worker, "CONNECT x.test:%s HTTP/1.1\r\nHost: x\r\n\r\n", port)
+	site, err := l.Accept() // it never closes
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer site.Close()
+	worker.Close()
+	select {
+	case <-ended:
+	case <-time.After(waittest.HangGuard):
+		t.Error("the tunnel stays open")
+	}
+}
+
+func TestGuard(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	open := l.Addr().(*net.TCPAddr)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "127.0.0.1")
+	t.Setenv("KUBERNETES_SERVICE_PORT", strconv.Itoa(open.Port))
+	if guard(t.Context(), []string{"500ms"}) == nil {
+		t.Error("an address that answers passes")
+	}
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	if guard(ended, []string{"500ms"}) == nil {
+		t.Error("a test that did not run passes")
+	}
+	l.Close()
+	if err := guard(t.Context(), []string{"5s"}); err != nil {
+		t.Error("control: a closed address:", err)
+	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	if guard(t.Context(), []string{"500ms"}) == nil {
+		t.Error("no address passes")
 	}
 }
 

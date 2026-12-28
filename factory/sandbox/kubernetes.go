@@ -76,7 +76,7 @@ func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, er
 	objects := []any{k.policy(name, way)}
 	if way != nil {
 		objects = append(objects, k.proxyPolicy(name), k.pod(name+"-proxy", "proxy", r.Limits.TimeoutS, object{
-			"name": "main", "image": k.set.ProxyImage, "command": sleep(r.Limits.TimeoutS), "resources": resources(1, 256), "securityContext": locked(),
+			"name": "main", "image": k.set.ProxyImage, "command": sleep(r.Limits.TimeoutS), "resources": resources(1, 512), "securityContext": locked(),
 		}, nil))
 	}
 	if err := k.create(ctx, objects...); err != nil {
