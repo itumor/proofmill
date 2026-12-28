@@ -9,8 +9,8 @@ factory: ## Build bin/proofmill
 	CGO_ENABLED=0 $(GO) build -trimpath -o bin/proofmill ./cmd/sortie
 
 factory-test: ## Test the factory itself; needs Go, git and Docker
-	$(GO) vet ./cmd/sortie ./factory/... ./internal/agent/factoryjob ./e2e
-	$(GO) test -count=1 ./factory/... ./internal/agent/factoryjob ./e2e
+	$(GO) vet ./cmd/sortie ./factory/... ./internal/agent/factoryjob ./e2e/...
+	$(GO) test -count=1 ./factory/... ./internal/agent/factoryjob ./e2e/...
 
 demo: ## One ticket to one request on a local Gitea that keeps running
 	PROOFMILL_KEEP=1 $(GO) test -count=1 -v -run 'TestSkeleton/ticket' ./e2e

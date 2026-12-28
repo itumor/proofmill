@@ -97,6 +97,9 @@ var ErrNotFound = errors.New("not found")
 type OpenIn struct {
 	Repo, Base, Branch, Title, Body string
 	DependsOn                       []string // addresses of requests that must merge first
+	Draft                           bool     // the forge must not offer to merge it yet
+	PatchSHA256                     string
+	Evidence                        []contract.Evidence
 }
 
 type Request struct{ ID, URL, Head string }
@@ -172,6 +175,10 @@ type Worker struct {
 	Command []string
 	Model   string // provider and model, for the audit log and for "not the writer's model"
 }
+
+// NewEngine makes the external writer of a route from the part of `engine` after "exec:". Package
+// engine sets it. The patch it returns passes the same checks as any other.
+var NewEngine func(env Env, command string) (Sandbox, error)
 
 type entry struct{ port, name string }
 

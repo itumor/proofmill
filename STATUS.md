@@ -4,10 +4,10 @@
 |---|---|
 | 0. Prove the base | **done**: Sortie is the base (D1 in `DECISIONS.md`) |
 | 1. Walking skeleton | **done**: `make demo` runs the path through Sortie's orchestrator |
-| 2. Five workstreams | briefs ready in `docs/factory/briefs`, sessions not started: the app needs the user to say so |
+| 2. Five workstreams | working: Connect, Run, Judge, Govern, Learn, each in its own session and worktree (briefs in `docs/factory/briefs`) |
 | 3 to 5 | not started |
 
-Next step: start the five sessions (one worktree each), then take in their hand-backs (rules in `WORKSTREAMS.md`).
+Next step: take in the hand-backs of the five sessions (rules in `WORKSTREAMS.md`).
 
 Commands: `make factory-test` (ours, needs Docker), `make test` (Sortie and ours; run it in a container), `make demo`, `make demo-clean`, `python3 contracts/check.py`.
 
