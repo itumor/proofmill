@@ -35,10 +35,10 @@ func TestUndoRevertsAllReposInReverseOrder(t *testing.T) {
 	first, second := s.repo(t, "first", app), s.repo(t, "second", app)
 	j := newJob(t, []string{first, second}, ticket, fix, "", "  plan: { on: true, provider: 'exec:./plan.sh' }\n")
 	write(t, j.dir+"/plan.sh", twoRepos(first, second))
-	j.must(t, "run")
+	out := j.must(t, "run")
 	a, b := s.pulls(t, first), s.pulls(t, second)
 	if len(a) != 1 || len(b) != 1 {
-		t.Fatalf("%+v %+v", a, b)
+		t.Fatalf("%d and %d requests after: %s", len(a), len(b), out)
 	}
 	// Nothing is merged yet, so there is nothing to undo.
 	j.refused(t, "nothing to revert", "undo", "T-1")
