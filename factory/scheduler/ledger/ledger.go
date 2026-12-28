@@ -32,6 +32,9 @@ type entry struct {
 	State  string `json:"state"`
 	Reason string `json:"reason"`
 	Failed int    `json:"failed"`
+	// Plan is the plan that a person was asked about. An approval counts for exactly this plan, and a
+	// model would write another one the next time.
+	Plan json.RawMessage `json:"plan,omitempty"`
 }
 
 // Open uses a folder below data, the private folder of a route.
@@ -102,13 +105,35 @@ func (l *Ledger) Save(key, print, state, reason string, worked bool) error {
 	e := entry{Print: print, State: state, Reason: reason}
 	if state == "failed" {
 		if old.Print == print {
-			e.Failed = old.Failed
+			e.Failed, e.Plan = old.Failed, old.Plan
 		}
 		if worked {
 			e.Failed++
 		}
 	}
 	return Replace(l.file(key), e)
+}
+
+// Wait stores the plan of a ticket that waits for a person.
+func (l *Ledger) Wait(key, print, reason string, plan any) error {
+	b, err := json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return Replace(l.file(key), entry{Print: print, State: "waiting", Reason: reason, Plan: b})
+}
+
+// Planned reads the plan that Wait stored into plan, and reports whether there is one for this print.
+func (l *Ledger) Planned(key, print string, plan any) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, err := l.read(key)
+	if err != nil || e.Print != print || len(e.Plan) == 0 {
+		return false, err
+	}
+	return true, json.Unmarshal(e.Plan, plan)
 }
 
 // Outbox returns the folder that keeps the finished commits of a job until its requests are open.

@@ -102,6 +102,9 @@ func (adapter) RunTurn(ctx context.Context, s domain.Session, p domain.RunTurnPa
 		ev = agentcore.TurnEvidence{Terminal: agentcore.TerminalCancelled, TerminalMessage: ctx.Err().Error()}
 	case err != nil:
 		ev = agentcore.TurnEvidence{Terminal: agentcore.TerminalFailure, TerminalMessage: err.Error()}
+		if !st.verify { // no second try in this run: the ledger of the factory decides about the next one
+			ev.TerminalErrorKind = domain.ErrTurnRefused
+		}
 	}
 	r, agentErr := agentcore.FinalizeTurn(p.OnEvent, nil, ev, agentcore.TurnMeta{SessionID: s.ID, UsageMeasured: true}, spend)
 	r.Usage = st.usage

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	proofmill "github.com/sortie-ai/sortie"
@@ -150,7 +151,16 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return err
 	}
-	log, err := audit.Discard(), error(nil)
+	// Two runs would write one audit log and one database. The kernel frees the lock after a crash.
+	lock, err := os.OpenFile(filepath.Join(data, "run.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return fmt.Errorf("another run works with the data folder %s", data)
+	}
+	log := audit.Discard()
 	if c.Feature("audit").On {
 		log, err = audit.Open(logFile)
 	}
@@ -169,13 +179,6 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 		}
 		flow, err := workflow(c, r.Intake, dir)
 		if err != nil {
-			return err
-		}
-		recs, err := log.Records()
-		if err != nil {
-			return err
-		}
-		if err := policy.Resume(ctx, filepath.Join(dir, "sortie.db"), recs); err != nil {
 			return err
 		}
 		factoryjob.Active = r
@@ -227,8 +230,12 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	front["workspace"] = map[string]any{"root": filepath.Join(dir, "workspaces")}
 	front["db_path"] = filepath.Join(dir, "sortie.db")
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
-	// Repair rounds are inside one run, so the orchestrator starts a job once.
-	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 1, "max_retry_backoff_ms": 1,
+	// Repair rounds are inside one run, so the orchestrator starts a job once for each run of the factory.
+	// It must not count earlier runs, because an edited ticket gets a new try: the ledger decides.
+	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 0, "max_retry_backoff_ms": 1,
+		// A job gives no sign of life while its worker runs, or while it waits for another writer. The
+		// sandbox has its own time limit.
+		"stall_timeout_ms": 0, "turn_timeout_ms": int((24 * time.Hour).Milliseconds()),
 		"max_concurrent_agents": int(c.Limit("parallel")), "max_cost_usd": c.Limit("usd_per_run"), "max_daily_cost_usd": c.Limit("usd_per_day")}
 	// JSON is valid YAML, so nothing in a path can change the structure.
 	b, err := json.MarshalIndent(front, "", "  ")
@@ -321,6 +328,8 @@ func reachTracker(ctx context.Context, env ports.Env) error {
 	conf, _ := flow["tracker"].(map[string]any)
 	conf = maps.Clone(conf)
 	kind, _ := conf["kind"].(string)
+	own, _ := flow[kind].(map[string]any) // settings of one kind have a block of their own
+	maps.Copy(conf, own)
 	if key, ok := conf["api_key"].(string); ok {
 		conf["api_key"] = os.ExpandEnv(key)
 	}

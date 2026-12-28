@@ -1,17 +1,9 @@
 package policy
 
 import (
-	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"io/fs"
-	"os"
-	"strings"
-
-	_ "modernc.org/sqlite" // the orchestrator's database, see Resume
 
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/contract"
@@ -79,41 +71,4 @@ func Open(recs []audit.Record) []Wanted {
 		}
 	}
 	return out
-}
-
-// Resume lets jobs run again whose plan got an answer. The orchestrator starts a ticket once and
-// counts the run that ended with waiting, so that run is set aside in its history. Call it while
-// the orchestrator does not run. db is its database file.
-func Resume(ctx context.Context, db string, recs []audit.Record) error {
-	if _, err := os.Stat(db); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	answered := map[string]bool{}
-	for _, r := range recs {
-		switch {
-		case r.Action == "job.waiting":
-			answered[r.Job] = false
-		case r.Action == "approval.answer":
-			if _, waits := answered[r.Job]; waits {
-				answered[r.Job] = true
-			}
-		case strings.HasPrefix(r.Action, "job."):
-			delete(answered, r.Job)
-		}
-	}
-	d, err := sql.Open("sqlite", db)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	for job, yes := range answered {
-		if !yes {
-			continue
-		}
-		if _, err := d.ExecContext(ctx, `UPDATE run_history SET issue_id = 'waited:' || id || ':' || issue_id
-			WHERE identifier = ? AND issue_id NOT LIKE 'waited:%'`, job); err != nil {
-			return err
-		}
-	}
-	return nil
 }

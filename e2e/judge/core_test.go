@@ -36,7 +36,7 @@ func TestCoreCI(t *testing.T) {
 	t.Run("a CI that always fails stops at the limit", func(t *testing.T) {
 		t.Parallel()
 		r := run(t, ciJob("date +%N >> times.sh", func(int) ports.RequestState { return ports.RequestState{CI: "failed", CILog: "no"} }))
-		if r.State != "failed" || !strings.Contains(r.Reason, "no repair round is left") || r.rounds != 3 {
+		if r.State != "refused" || !strings.Contains(r.Reason, "no repair round is left") || r.rounds != 3 {
 			t.Errorf("%s: %s, %d rounds", r.State, r.Reason, r.rounds)
 		}
 	})
