@@ -133,6 +133,14 @@ func (c *Config) Feature(port string) Feature {
 	return f
 }
 
+// Limit returns a limit, or the default that factory.schema.json documents.
+func (c *Config) Limit(name string) float64 {
+	if v, ok := c.Limits[name]; ok {
+		return v
+	}
+	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 2, "usd_per_run": 5, "usd_per_day": 20}[name]
+}
+
 // Load reads and validates the file. It resolves no secret and opens no connection.
 func Load(path string) (*Config, error) {
 	raw, err := os.ReadFile(path)

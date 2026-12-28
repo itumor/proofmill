@@ -1,0 +1,19 @@
+# make reads this file before Sortie's Makefile, which stays unchanged for easy merges.
+include Makefile
+
+##@ Proofmill
+
+.PHONY: factory factory-test demo demo-clean
+
+factory: ## Build bin/proofmill
+	CGO_ENABLED=0 $(GO) build -trimpath -o bin/proofmill ./cmd/sortie
+
+factory-test: ## Test the factory itself; needs Go, git and Docker
+	$(GO) vet ./cmd/sortie ./internal/factory/... ./internal/agent/factoryjob ./e2e
+	$(GO) test -count=1 ./internal/factory/... ./internal/agent/factoryjob ./e2e
+
+demo: ## One ticket to one request on a local Gitea that keeps running
+	PROOFMILL_KEEP=1 $(GO) test -count=1 -v -run 'TestSkeleton/ticket' ./e2e
+
+demo-clean: ## Remove the Gitea containers that demo started
+	docker ps -aq --filter label=proofmill.test=1 | xargs -r docker rm -f -v

@@ -2,13 +2,13 @@
 
 | Phase | State |
 |---|---|
-| 0. Prove the base | **open**: Sortie has not been built or run (D1 in `DECISIONS.md`) |
-| 1. Walking skeleton | **done**: `make demo` from a clean clone leaves a request with evidence |
-| 2 to 5 | not started. Phase 2 waits for the base, because all five workstreams build on it |
+| 0. Prove the base | **done**: Sortie is the base (D1 in `DECISIONS.md`) |
+| 1. Walking skeleton | **done**: `make demo` runs the path through Sortie's orchestrator |
+| 2 to 5 | not started |
 
-Next step: build Sortie at the pinned commit in a container, run one mock job, then the sandbox trial.
+Next step: Phase 2, five workstreams.
 
-Commands: `make test` (everything, needs Docker), `make demo`, `make demo-clean`, `python3 contracts/check.py`.
+Commands: `make factory-test` (ours, needs Docker), `make test` (Sortie and ours; run it in a container), `make demo`, `make demo-clean`, `python3 contracts/check.py`.
 
 States: `todo`, `working`, `proven`, `failed`, `UNPROVEN`. No feature is `proven` yet: the tests so far were written by the builder, and the rules ask for a separate Breaker.
 

@@ -1,10 +1,10 @@
 # Third-party code
 
-No third-party code is in this repository yet. Licence files read on 2026-12-28 at these commits:
+Sortie is the base of this repository: all files outside those named in D6 of `DECISIONS.md` are theirs, under `LICENSE` and `NOTICE`. Changes to their files: one line in `cmd/sortie/main.go`, additions to `go.mod`, `go.sum` and `.gitignore`. Licence files read on 2026-12-28 at these commits:
 
 | Project | Commit | Licence file says | Files taken |
 |---|---|---|---|
-| sortie-ai/sortie | `ae6062fd7ffc42fa7cfb457545e74f23c97b4c76` | Apache-2.0. Its NOTICE covers a price table from LiteLLM (MIT) | none |
+| sortie-ai/sortie | `ae6062fd7ffc42fa7cfb457545e74f23c97b4c76` | Apache-2.0. Its NOTICE covers a price table from LiteLLM (MIT) | all, with history |
 | jonwiggins/optio | `9abc15e0f9ac0d08bda12936b98ca9371995e002` | MIT | none |
 | runkora/kora | `d94a966aae0b5fccbf18ef9d841b6d9293ac39d3` | Apache-2.0 | none |
 | kelos-dev/kelos | `8b51d589ecc4115330e14babb4f8606861824fb7` | Apache-2.0 | none |

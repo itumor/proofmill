@@ -1,0 +1,202 @@
+## 15. Security and Operational Safety
+
+### 15.1 Trust Boundary Assumption
+
+Each deployment defines its own trust boundary.
+
+Operational safety requirements:
+
+- Deployments should state clearly whether they are intended for trusted environments, more restrictive environments, or both.
+- Deployments should state clearly whether they rely on auto-approved actions, operator approvals, stricter sandboxing, or some combination of those controls.
+- Workspace isolation and path validation are important baseline controls, but they are not a substitute for whatever approval and sandbox policy a deployment chooses.
+- The HTTP server authenticates every caller through the chain of Section 15.8. A deployment is a multi-user application: people and machines are principals holding roles on scopes, and a deployment that has no administrator yet keeps the compatibility behavior that Section 15.8 states.
+
+### 15.2 Filesystem Safety Requirements
+
+Mandatory:
+
+- Workspace path must remain under configured workspace root.
+- Coding-agent cwd must be the per-issue workspace path for the current run.
+- Workspace directory names must use sanitized identifiers.
+
+Recommended additional hardening:
+
+- Run under a dedicated OS user.
+- Restrict workspace root permissions.
+- Mount workspace root on a dedicated volume if possible.
+
+### 15.3 Secret Handling
+
+- Support `$VAR` indirection in workflow config.
+- Validate presence of secrets without printing them.
+- Every log record and every runtime-derived text Sortie stores or shows an operator has each secret value it holds replaced by a fixed marker. The values are those Sortie holds under a name that marks a credential (its environment variables and environment file, configuration keys, and the environment entries and headers of the tool servers it hands a runtime), the tracker API key, the credentials in a URL's userinfo, and notification endpoint URLs, which grant access to whoever holds them. A value too short to mask is named in a warning, never shown. Matching is exact, and every bound that cuts such text applies after masking. The one exception is the agent's stop statement, which Sortie reads only up to a byte bound before it can mask anything; there masking also removes a trailing fragment that is a prefix of a held value, so the cut cannot leave the start of one behind. A value Sortie never held, one it holds under a name no convention marks as a credential, or one its producer transforms before printing it, is outside what masking recognizes.
+- The workflow shape the state API serves is an allowlist of settings that hold no credential. It carries no endpoint, key, command, hook or triage script, settings block, reaction extra key, or notification destination, and its configuration strings are served unmasked.
+- A pending reaction row of the state API carries CI check names and outcome counts, never a log excerpt or a check's details link, because a log excerpt is not safe to expose through the state API, which every viewer reads. Every runtime-derived string of the row (the issue's title, link, type, labels, and state, the repository, the pull request link, the head branch, the head commits, and each failing check name) is masked as above, in the snapshot rather than in the state it is copied from.
+- The prices route serves a price-table address as its scheme, host, and path only, serves `price_table.replace_file` as the setting value (after `$VAR` resolution, before `~` expansion and path joining), and masks every error as the Health workflow check's error is masked, so it serves no credential and no path Sortie resolved.
+
+### 15.4 Hook Script Safety
+
+Workspace hooks are arbitrary shell scripts from `WORKFLOW.md`.
+
+Implications:
+
+- Hooks are fully trusted configuration.
+- Hooks run inside the workspace directory.
+- Hook output should be truncated in logs.
+- Hook timeouts are required to avoid hanging the orchestrator.
+
+### 15.5 Harness Hardening Guidance
+
+Running coding agents against repositories, issue trackers, and other inputs that may contain sensitive data or externally-controlled content can be dangerous. A permissive deployment can lead to data leaks, destructive mutations, or full machine compromise if the agent is induced to execute harmful commands or use overly-powerful integrations.
+
+Deployments should explicitly evaluate their own risk profile and harden the execution harness where appropriate. Sortie does not mandate a single hardening posture, but deployments should not assume that tracker data, repository contents, prompt inputs, or tool arguments are fully trustworthy just because they originate inside a normal workflow.
+
+Prompt injection risk: issue descriptions, comments, and labels are untrusted input that flows directly into agent prompts. Workflow prompts should include defensive instructions to reduce the risk of injected content manipulating agent behavior.
+
+Possible hardening measures include:
+
+- Tightening agent approval and sandbox settings instead of running with a maximally permissive configuration.
+- Adding external isolation layers such as OS/container/VM sandboxing, network restrictions, or separate credentials beyond the built-in agent policy controls.
+- Using `tracker.query_filter` to restrict which issues are eligible for dispatch (e.g., by label, component, epic, or other tracker-native criteria) so untrusted or out-of-scope tasks do not automatically reach the agent.
+- Scoping the `tracker_api` tool (Section 10.4.5) so it can only read or mutate data inside the intended project scope, rather than exposing general tracker access.
+- Reducing the set of registered tools, credentials, filesystem paths, and network destinations available to the agent to the minimum needed for the workflow.
+- Bounding what an unattended deployment spends with the per-issue ceilings (`agent.max_sessions`, `agent.max_tokens`, `agent.max_cost_usd`) and the instance-wide ceilings on a UTC calendar day, a UTC week from Monday, and a UTC calendar month (`agent.max_daily_cost_usd`, `agent.max_weekly_cost_usd`, `agent.max_monthly_cost_usd`). An instance ceiling starts no new agent session while its window's estimated spend stands at the ceiling, and it stops no running session, so a window's final spend can pass the ceiling by what running sessions spend. The figure is Sortie's estimate, not the provider's bill.
+
+The correct controls are deployment-specific, but deployments should document them clearly and treat harness hardening as part of the core safety model rather than an optional afterthought.
+
+### 15.6 Workspace Content as Agent Configuration
+
+Some agent runtimes read configuration out of the working directory they are handed, and start helper processes from what they find there. Sortie creates a workspace, checks repository content into it, and gives that directory to the agent as its working directory, so repository content reaches the runtime's configuration loader. Content that arrives with a checkout can therefore shape how the agent runs, and on a runtime that launches processes from configuration it can execute on the host under the account Sortie runs as.
+
+Processes an agent runtime starts on its own behalf are not confined by that agent's sandbox setting. The sandbox governs commands the agent executes; it does not govern the transports and helper processes the runtime launches to serve the session. Nor does it govern whether workspace configuration is read at all. A runtime that gates that reading on a recorded trust decision consults the sandbox only when deciding whether to record trust for a path it has not seen before, so a restrictive sandbox prevents the decision rather than the loading. On a path that has never been trusted it therefore does protect: no decision is recorded, so nothing project scoped is read and no helper declared there is started. A path already carrying that decision keeps loading its configuration, and keeps starting the processes that configuration declares, whatever the sandbox says on the run that reaches it. The approval policy makes no difference to any of this. Tightening the sandbox setting therefore does not close the exposure, which is the limit of the hardening guidance above.
+
+Sortie derives a workspace path from the issue identifier, so runs for the same unit of work share a path. A trust decision recorded against that path outlives both the run and the workspace content that earned it, so the first permissive run for an issue arms every later run at the same path.
+
+The workspace Sortie creates and hands over is the boundary that matters, and two operator-facing controls act on it. Give the agent runtime a configuration home scoped to the run, so whatever it records while running dies with the run instead of accumulating in the operator's own configuration; this is demonstrated workable rather than theoretical. Control what lands in the checkout, because the exposure is bounded by who can place a file in the checked-out tree: a workflow that checks out contributor-supplied refs widens it well beyond one that builds only the default branch.
+
+Sortie launches a local agent with the orchestrator's environment, so any credential present there is readable by an agent running with approvals disabled in a write-capable sandbox. Whether a tracker credential is present depends on how it is supplied. A value named indirectly through an environment variable, or supplied by an environment override, sits in the orchestrator's environment and is inherited. A value written literally into workflow configuration does not, and reaches the tracker client without passing through the environment, although it then sits in the configuration file instead.
+
+Dispatching a run to a remote host bounds this differently. Only the variables the operator names plus the credential variables the agent kind declares, less the variables the operator disallows, cross to the remote host, delivered outside any process argument list, so the remote agent inherits that set rather than the orchestrator's environment, and the exposure is still the size of that set.
+
+The sandbox does not help in either case. It governs filesystem and network reach, not what a process reads from the environment it was started with.
+
+Which runtimes read workspace configuration, which files they key on, and how any of this differs between their releases are adapter concerns and belong in the adapter notes.
+
+### 15.7 Outbound Requests on Sortie's Own Account
+
+Every destination Sortie reaches belongs to an integration or a component the operator configures (the tracker, the forge and CI provider, the notification backends, the agent runtimes, the execution hosts, and a PostgreSQL store when one is selected) except one: the price-table download (Section 13.5). It is on by default: a default install contacts `price_table.fetch_url` at startup and once every 24 hours. A download that fails is tried again after 1 minute, and each further failure doubles the wait up to 1 hour, so a deployment whose network returns has a table within the hour; while tries keep failing, a download sends at most 29 requests in its first 24 hours and 24 a day after. Its default address, the published LiteLLM price file, is the only endpoint literal compiled into the binary that does not belong to a configured integration.
+
+- An operator in an audited or network-restricted environment turns the download of the shared table off with `price_table.fetch: false` in WORKFLOW.md, or with `SORTIE_PRICE_TABLE_FETCH=false` in the process environment, which overrides the workflow file. With it off and no `price_table.replace_url`, Sortie makes no request on its own account, and runs are priced from `token_rates` and the embedded table; a table kept from an earlier download never prices a run while the download is off. The download of the shared table runs whenever `price_table.fetch` is on, whether or not an operator table is configured. A download of an operator table happens only when the operator names one with `price_table.replace_url`, which is that operator's explicit choice of destination and is not gated by `price_table.fetch`.
+- The request is a download of a public file, not a reporting feature: it sends no run data, no configuration, and no operator-authored string, in its address, its headers, or anywhere else, beyond the address the operator wrote into `price_table.fetch_url` or `price_table.replace_url`.
+- A failed or unanswered download never blocks or fails startup, dispatch, or a workflow reload; it is logged, and a deployment without network access keeps pricing from the last table that passed validation, stored beside the database, or from the embedded table.
+- Sortie checks a downloaded table's shape, not its truth: it authenticates the publishing host through HTTPS for an `https` address and does not authenticate the content. A redirect from an `https` address to a target that is not `https` fails the try, so the default address cannot be downgraded; an `http` address is requested as written. A table that parses with false but plausible rates is accepted, and because money ceilings enforce on the recorded estimate, a forged lower rate lets spend pass a ceiling before it holds. An operator who needs reviewed prices points `price_table.fetch_url` at a pinned revision or an internal mirror, names a table of their own with `price_table.replace_file`, or turns the download off.
+- A log line about a download carries the address's scheme, host, and path only, never its userinfo or query, and the table kept beside the database records the address as a digest, so a credential the operator writes into an address reaches neither.
+- It goes through the standard proxy settings, `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`, like every other client Sortie builds.
+
+### 15.8 Operator authentication
+
+The HTTP server serves one listener whose trust is configured. Every request resolves to a principal through one ordered authenticator chain, and the authorizer decides the request from that principal alone. The model is recorded in ADR-0047. The server keys named here belong to the process-level configuration, or to the front matter of the single workflow when there is no process-level file, except `server.data_dir`, which belongs to the process-level configuration only. Every one of them requires a restart.
+
+#### Principals, roles, and bindings
+
+- A principal is a `user`, a `service`, or a well-known principal without a stored credential: `local`, the credential-free caller on the loopback interface, `host`, the caller on the host socket, and `network`, a caller that does not match `local` and that legacy trust or `server.trust_network` serves. Execution-host principals and a hub are service-shaped principals.
+- Roles are nested. `viewer` MAY call every `GET` route, the change stream and `/metrics` included. `operator` holds `viewer` and MAY call every state-changing route. `admin` holds `operator` and MAY manage principals, credentials, and bindings.
+- A binding grants one role to one principal on one scope of the scope tree. The authorizer evaluates `can(principal, action, scope)`. A binding written before team and workflow scopes exist MUST name the root deployment scope, and the schema change that introduces identity creates the root scope row when it is absent. A binding subject MAY be a group asserted by an identity provider.
+- An administrator is any principal that holds `admin` on the root scope, a person or a service account.
+- Users, credentials, sessions, invites, bindings, and the authentication state live in the store and nowhere else (Section 19.4). Every write MUST record its acting principal, and every log line about a request MUST carry the principal and the authentication method. A nullable on-behalf-of subject is reserved on those records for a hub.
+- Disabling a user ends that user's sessions and personal tokens on the next request.
+
+#### The authenticator chain
+
+- Each authenticator answers one of three things: not mine, mine and valid, or mine and invalid. The first valid answer stops the chain with a principal, and an invalid answer stops it with `401`.
+- A session cookie that is expired, revoked, or unknown is ignored on the anonymous paths, and the response clears it, so a browser holding a stale cookie still loads the dashboard and signs in again. On every other route it answers `401` and the response clears it.
+- A bearer token routes to its authenticator by its type prefix.
+- The anonymous authenticator is last and matches only the listed paths: the probes, `GET /`, the dashboard document and its static assets, the credential-exchange routes, and, under the rules below, `/metrics`. These are the anonymous paths.
+- The credential-exchange routes are `POST /api/v1/auth/sign-in`, which takes a user name and a password, and `POST /api/v1/auth/exchange`, which takes the single-use token of an invite, a reset, or setup. The setup route is the exchange of a setup token. Each validates the credential it receives, answers `401` on a wrong one under the back-off of the account, and starts a session on success. Every other route under `/api/v1/auth/`, such as `POST /api/v1/auth/sign-out`, acts on the caller's own session or credentials and requires an authenticated principal of any role.
+- Handlers and the authorizer MUST NOT branch on the authentication mode. The principal travels in the request context.
+
+#### Modes
+
+- The mode is stored state, and a deployment starts in mode `off`. Mode `on` begins in the same transaction that creates the first administrator, or that reconciles a declared service account bound to `admin`, and that transaction ends the validity of the setup token.
+- Mode `on` persists when no administrator remains. The API MUST refuse to disable, delete, or demote the last administrator. A reconciliation that leaves no administrator keeps mode `on` and logs an error, and recovery goes through the host socket. No configuration key turns authentication off. Only the host socket returns the deployment to mode `off`, and it refuses while the declaration binds a service account to `admin`.
+- `local` exists only in mode `off` and holds `admin`. It matches only when the peer address of the connection is in `127.0.0.0/8` or is `::1` after unmapping an IPv4-mapped address, the `Host` header names loopback, and the request carries none of `Forwarded`, `X-Forwarded-For`, and `X-Real-IP`. A same-host proxy that rewrites `Host` to a loopback name and adds no forwarding header matches as well, so creating the first administrator MUST require a setup token, the host socket, or an `access` declaration and never `local` alone.
+- A caller in mode `off` that does not match `local` is served by the history of the store. Such a caller is a non-loopback peer, or a loopback peer such as a same-host proxy that passes a public `Host` or a forwarding header. A store that existed before authentication shipped carries a legacy-trust marker, recorded by the schema change that introduces identity, and serves such a caller as the `network` principal. A store without the marker answers such a caller on the anonymous paths only, and every other route answers `401` with a message that names the remedy. `server.trust_network: true` serves such a caller as `network` on any store.
+- `network` holds `operator` on the root scope, which covers every read and every state-changing action that a client performs without credentials today, and it never holds `admin`. A `network` caller can neither create the first administrator nor manage credentials.
+- While a deployment is reachable beyond loopback in mode `off` and serves `network`, Sortie MUST log a warning at every start, and the dashboard MUST show a banner.
+- The remedy a `401` of a store without the marker names is to complete setup and give each client a credential, or to set `server.trust_network: true`. Where the store does not persist across starts, setup survives only once a volume holds the store, and a persisted store created after authentication shipped still needs setup or `server.trust_network: true`.
+
+#### Host allowlist
+
+The server MUST check the `Host` header of every request against an allowlist that holds the loopback names, IP literals, the host of `server.public_url`, and the names in `server.allowed_hosts`. A request whose `Host` is outside the list is refused. In mode `off` with the legacy-trust marker or `server.trust_network`, where the caller is `network`, such a request is logged once and shown in the banner and is served.
+
+#### Browser sessions
+
+- A session is an opaque server-side identifier of at least 128 bits, stored hashed, regenerated at every login, with a 12 hour idle timeout and a 7 day absolute timeout.
+- The session cookie is `__Host-sortie_session_<port>` with `Secure; HttpOnly; SameSite=Strict; Path=/`. On a loopback `Host` over plain HTTP, or under `server.allow_insecure_transport`, it is `sortie_session_<port>` without `Secure`.
+- The dashboard holds no bearer. Its same-origin `EventSource` authenticates by the cookie.
+- A state-changing request that a cookie authenticates MUST be refused when it carries neither `Sec-Fetch-Site` nor `Origin`, in addition to the cross-origin refusal of Section 13.7. A bearer request is unaffected, no `GET` changes state, and the server sends no CORS headers.
+
+#### Machine access
+
+- A machine sends `Authorization: Bearer` on every route, the change stream and `/metrics` included. No credential is accepted in a query string.
+- An open change stream MUST check its credential again every 60 seconds and close when the check fails.
+- `/livez` and `/readyz` are anonymous in every mode with unchanged bodies. `/metrics` is anonymous in mode `off` and requires `viewer` in mode `on`, unless `server.metrics_anonymous` is `true`.
+
+#### Plain HTTP
+
+The server accepts a credential only when at least one of these holds for the request: the peer address is loopback and the `Host` names loopback, the connection is native TLS, the peer address is in `server.trusted_proxies` and the request reports `https` through `X-Forwarded-Proto` or `Forwarded: proto=https`, or `server.allow_insecure_transport` is `true`. Any other request that presents a credential MUST answer `403` with the error code `insecure_transport` and the reason, and MUST NOT redirect. The test runs per request and never from the bind address. Native TLS is configured by `server.tls.cert_file` and `server.tls.key_file`.
+
+#### Passwords, invites, and tokens
+
+- A password MUST be hashed with argon2id at or above the current OWASP minimum parameters and MUST be at least 15 characters long. The store holds per-account back-off counters, and the number of concurrent hashes is capped.
+- An administrator issues a single-use invite whose token sits in the URL fragment and is exchanged once, and the invited person sets their own password. An administrator never sets another person's password. A reset is a new invite or recovery through the host socket. No recovery goes through e-mail.
+- An API token is a type prefix, `_`, at least 128 random bits, and a CRC32 checksum. The store keeps its SHA-256 hash and a public token identifier. The plaintext is shown once. `last_used_at` is written at most once a minute. A token has an optional expiry, and the dashboard proposes a finite one. A principal MAY hold several tokens. The effective grant of a token is the lesser of its role cap and the current bindings of its owner.
+- Service accounts own automation tokens and outlive their creators. Personal tokens follow their owner.
+
+#### Bootstrap and recovery
+
+- While no administrator exists and the store carries no legacy-trust marker, the coordinator generates a setup token at start. It stores only the hash and writes the plaintext to a file in the data directory with mode `0600`, never to the log. The token is single-use, valid only while no administrator exists, and replaced at every start. The coordinator writes no setup file for a store with the marker.
+- The first administrator is created only through a setup token, the host socket, or an `access` declaration that binds a service account to `admin`, on every store. The declaration counts because only the operator controls the process-level configuration and its environment. On any store without an administrator, `sortie admin setup-link` generates a setup token on demand through the host socket, or with the coordinator stopped, and prints the setup URL from `server.public_url` or `--base-url`. The environment variable `SORTIE_SETUP_TOKEN` lets automation choose the value.
+- The host socket is a Unix socket in the data directory with mode `0600` and a peer-UID check on Linux and macOS. It yields the `host` principal with `admin` on the root scope and serves the command line for setup, enabling authentication, and recovery while the coordinator runs. It is unavailable on Windows, where the command line runs with the coordinator stopped and holds the writer lock.
+- Reaching the port first MUST NOT grant any principal or any role.
+- The data directory is `server.data_dir`. It defaults to the directory of the SQLite store, and with a PostgreSQL store to the directory of the workflow file or of the process-level configuration file.
+
+#### Declarative access
+
+An `access` key of the process-level configuration declares service accounts, their bindings, and their tokens. Every token secret is a `$VAR` reference and never a literal.
+
+```yaml
+access:
+  revision: 1
+  service_accounts:
+    - name: ci
+      bindings:
+        - role: operator
+      tokens:
+        - name: ci-main
+          secret: $SORTIE_CI_TOKEN
+          role: viewer
+```
+
+- `bindings[].scope` is optional and names the root deployment scope when absent. `tokens[].role` is optional and caps the token below the account's bindings.
+- The coordinator reconciles the declaration into hashed store rows at every start: a changed secret replaces the stored hash, an entry removed from the declaration is disabled, and the API serves declared rows as read-only. `revision` is an integer the operator raises with every change to the declaration, a change of a resolved `$VAR` value included. The store keeps the revision it last applied and a digest of the resolved declaration, its secrets and bindings. A coordinator MUST refuse to start when its declaration carries a lower revision, or the same revision with a different digest, so a standby that starts with an older declaration or a stale secret cannot restore a rotated or removed token.
+- The coordinator MUST remove every variable an `access` declaration names from the environment it passes to agents and hooks, so a declared token never reaches an agent. A `$VAR` reference reconciled into a hashed store row is not a credential kept in a local file.
+
+#### Server keys
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `server.trust_network` | boolean | `false` | Serves non-loopback peers in mode `off` as `network` with `operator`, for any store. |
+| `server.data_dir` | path | the directory of the SQLite store, else of the workflow or process-level configuration file | Holds the setup file and the host socket. Process-level configuration only. |
+| `server.allowed_hosts` | list of strings | empty | Host names added to the `Host` allowlist. |
+| `server.trusted_proxies` | list of IP addresses or CIDR ranges | empty | Peers whose `X-Forwarded-Proto` and `Forwarded` are believed, and the only sources of plain identity headers. |
+| `server.public_url` | string (URL) | none | The address operators and invitees use. Its host joins the allowlist, and it forms the setup and invite URLs. |
+| `server.tls.cert_file`, `server.tls.key_file` | path | none | Certificate and key for native TLS. Both or neither. |
+| `server.allow_insecure_transport` | boolean | `false` | Accepts credentials over plain HTTP from any `Host`. |
+| `server.metrics_anonymous` | boolean | `false` | Keeps `/metrics` anonymous in mode `on`. |
+
+#### Growth to single sign-on
+
+OIDC sign-in uses the authorization code flow with PKCE at the server and ends in the same session row. An external identity links by the pair of issuer and subject and never by e-mail. Users are provisioned on first sign-in. Groups of the identity provider map to bindings whose subject is a group, a strict switch refuses a sign-in that maps to no role, and groups are read again at session refresh. Local administrators remain as break-glass. The cookie that spans the redirect to the identity provider is `SameSite=Lax`. SAML is reached only through an OIDC broker.
+
+A proxy-assertion authenticator MAY precede native OIDC. It verifies a signed JWT against the proxy's keys, checking audience and issuer, and accepts plain identity headers only from `server.trusted_proxies`. It links into the same identity table. Without SCIM, the personal tokens of a deprovisioned single sign-on user stop after a period with no sign-in.

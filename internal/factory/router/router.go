@@ -11,10 +11,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
 	proofmill "github.com/sortie-ai/sortie"
+	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/factory/audit"
 	"github.com/sortie-ai/sortie/internal/factory/config"
 	"github.com/sortie-ai/sortie/internal/factory/contract"
@@ -38,6 +40,8 @@ type ticketFile struct {
 		AcceptanceChecks []contract.Check `yaml:"acceptance_checks"`
 		ExpectedResult   string           `yaml:"expected_result"`
 	} `yaml:"plan"`
+
+	file string
 }
 
 type Result struct {
@@ -47,44 +51,105 @@ type Result struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// Router does the jobs of one route.
 type Router struct {
 	Config *config.Config
+	Route  config.Route
 	Audit  *audit.Log
 	Actor  string
 	Role   string
+
+	mu      sync.Mutex
+	tickets map[string]ticketFile
+	results []Result
 }
 
 var validKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
-// Run handles every ticket of every route once.
-func (r *Router) Run(ctx context.Context) ([]Result, error) {
-	var out []Result
-	for _, route := range r.Config.Routes {
-		dir := r.Config.Connections[route.From.Connection].Path
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(r.Config.Dir, dir)
-		}
-		files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-		if err != nil {
-			return out, err
-		}
-		for _, f := range files {
-			t, err := readTicket(f)
-			if err != nil {
-				out = append(out, Result{Ticket: filepath.Base(f), State: "refused", Reason: err.Error()})
-				continue
-			}
-			if !hasAll(t.Labels, route.From.Labels) {
-				continue
-			}
-			res := r.job(ctx, route, t, f)
-			if _, err := r.Audit.Append(r.Actor, "job."+res.State, t.Key, res); err != nil {
-				return out, err // without a record, no more work
-			}
-			out = append(out, res)
-		}
+// Load reads the waiting tickets of the route. It returns them in the format of the
+// orchestrator's file tracker. An unusable file becomes a refused result.
+func (r *Router) Load() ([]map[string]any, error) {
+	dir := r.Config.Connections[r.Route.From.Connection].Path
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(r.Config.Dir, dir)
 	}
-	return out, nil
+	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	r.tickets = map[string]ticketFile{}
+	issues := []map[string]any{}
+	for _, f := range files {
+		t, err := readTicket(f)
+		if err == nil && r.tickets[t.Key].Key != "" {
+			err = fmt.Errorf("ticket %s exists twice", t.Key)
+		}
+		if err != nil {
+			if err := r.record(Result{Ticket: filepath.Base(f), State: "refused", Reason: err.Error()}); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if !hasAll(t.Labels, r.Route.From.Labels) {
+			continue
+		}
+		t.file = filepath.Base(f)
+		r.tickets[t.Key] = t
+		issues = append(issues, map[string]any{"id": t.Key, "identifier": t.Key, "title": t.Title,
+			"description": t.Body, "state": "To Do", "labels": t.Labels, "url": "file:" + t.file})
+	}
+	return issues, nil
+}
+
+// Results returns what happened so far.
+func (r *Router) Results() []Result {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.results)
+}
+
+func (r *Router) record(res Result) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.results = append(r.results, res)
+	_, err := r.Audit.Append(r.Actor, "job."+res.State, res.Ticket, res)
+	return err
+}
+
+// Verify implements factoryjob.Runner.
+func (r *Router) Verify(ctx context.Context) error {
+	g, _, err := r.forge()
+	if err != nil {
+		return err
+	}
+	_, err = g.CanPush(ctx, r.Route.To.Repos[0])
+	return err
+}
+
+// Do implements factoryjob.Runner.
+func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
+	t, ok := r.tickets[issue.Identifier]
+	if !ok {
+		return domain.TokenUsage{}, fmt.Errorf("no ticket %s", issue.Identifier)
+	}
+	res := r.job(ctx, t)
+	if err := r.record(res); err != nil {
+		return domain.TokenUsage{}, err // without a record, no success
+	}
+	if res.State == "refused" || res.State == "failed" {
+		return domain.TokenUsage{}, errors.New(res.Reason)
+	}
+	return domain.TokenUsage{}, nil
+}
+
+func (r *Router) forge() (*forge.Gitea, string, error) {
+	conn := r.Config.Connections[r.Route.To.Connection]
+	token, err := config.Secret(conn.Token)
+	if err != nil {
+		return nil, "", err
+	}
+	g, err := forge.NewGitea(conn.URL, token, conn.CAFile)
+	return g, token, err
 }
 
 func hasAll(have, want []string) bool {
@@ -113,7 +178,8 @@ func readTicket(file string) (ticketFile, error) {
 	return t, nil
 }
 
-func (r *Router) job(ctx context.Context, route config.Route, tf ticketFile, file string) Result {
+func (r *Router) job(ctx context.Context, tf ticketFile) Result {
+	route := r.Route
 	res := Result{Ticket: tf.Key}
 	end := func(state string, err error) Result {
 		res.State = state
@@ -123,7 +189,7 @@ func (r *Router) job(ctx context.Context, route config.Route, tf ticketFile, fil
 		return res
 	}
 	repo := route.To.Repos[0]
-	ticket := contract.Ticket{Key: tf.Key, Title: tf.Title, Body: tf.Body, Author: tf.Author, URL: "file:" + filepath.Base(file), Labels: tf.Labels}
+	ticket := contract.Ticket{Key: tf.Key, Title: tf.Title, Body: tf.Body, Author: tf.Author, URL: "file:" + tf.file, Labels: tf.Labels}
 
 	ok, why := gates.Authorize(gates.Request{Actor: r.Actor, Role: r.Role, Action: "start"})
 	if _, err := r.Audit.Append(r.Actor, "gate", tf.Key, map[string]any{"action": "start", "allow": ok, "reason": why, "policy": gates.PolicyVersion}); err != nil {
@@ -149,12 +215,7 @@ func (r *Router) job(ctx context.Context, route config.Route, tf ticketFile, fil
 		return end("planned", nil)
 	}
 
-	conn := r.Config.Connections[route.To.Connection]
-	token, err := config.Secret(conn.Token)
-	if err != nil {
-		return end("failed", err)
-	}
-	g, err := forge.NewGitea(conn.URL, token, conn.CAFile)
+	g, token, err := r.forge()
 	if err != nil {
 		return end("failed", err)
 	}

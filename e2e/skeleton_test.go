@@ -30,6 +30,11 @@ const (
 
 var limits = contract.Limits{CPU: 1, MemoryMB: 256, TimeoutS: 60}
 
+var dockerHost = func() string {
+	out, _ := exec.Command("docker", "context", "inspect", "-f", "{{.Endpoints.docker.Host}}").Output()
+	return strings.TrimSpace(string(out))
+}()
+
 type server struct{ name, url, token string }
 
 func docker(t *testing.T, args ...string) string {
@@ -182,7 +187,8 @@ routes:
     to: { connection: forge, repos: [factory/%s] }
 features:
   sandbox: { on: true, provider: docker, image: %q, command: %s }
-%s`, s.url, repo, worker, cmd, extra)), 0o600)
+%slimits: { repair_rounds: 0 }
+`, s.url, repo, worker, cmd, extra)), 0o600)
 	return &job{bin, dir, s}
 }
 
@@ -191,7 +197,8 @@ func (j *job) run(args ...string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, j.bin, args...)
 	cmd.Dir = j.dir
-	cmd.Env = append(os.Environ(), "PROOFMILL_E2E_GITEA="+j.s.token)
+	// No variable, login or home folder of this machine reaches the program under test.
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + j.dir, "DOCKER_HOST=" + dockerHost, "PROOFMILL_E2E_GITEA=" + j.s.token}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -199,7 +206,7 @@ func (j *job) run(args ...string) (string, error) {
 func build(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "proofmill")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/proofmill").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/sortie").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 	return bin
@@ -251,7 +258,7 @@ func TestSkeleton(t *testing.T) {
 		if out, err := j.run(verify...); err != nil {
 			t.Error(err, out)
 		}
-		log := filepath.Join(j.dir, "audit.jsonl")
+		log := filepath.Join(j.dir, "data", "audit.jsonl")
 		b, _ := os.ReadFile(log)
 		if bytes.Contains(b, []byte(s.token)) {
 			t.Error("the audit log holds the token")
