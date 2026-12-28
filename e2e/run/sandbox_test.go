@@ -139,6 +139,25 @@ func open(log string) []string {
 	return out
 }
 
+// answered fails when a question of the script has no answer in the log: a lost line could hide a way out.
+func answered(t testing.TB, script, log string) {
+	t.Helper()
+	log = "\n" + strings.ReplaceAll(log, "\r", "") + "\n"
+	asked := 0
+	for line := range strings.SplitSeq(script, "\n") {
+		if name, ok := strings.CutPrefix(line, "try "); ok {
+			asked++
+			name, _, _ = strings.Cut(name, " ")
+			if !strings.Contains(log, "\nOPEN "+name+"\n") && !strings.Contains(log, "\nclosed "+name+"\n") {
+				t.Errorf("no answer about %s", name)
+			}
+		}
+	}
+	if asked < 25 {
+		t.Errorf("only %d questions", asked)
+	}
+}
+
 func TestSandboxDocker(t *testing.T) {
 	t.Parallel()
 	proxyImage := image(t)
@@ -161,6 +180,7 @@ func TestSandboxDocker(t *testing.T) {
 	t.Run("only the allowed host answers", func(t *testing.T) {
 		t.Parallel()
 		o := run(t, provider(t, "docker", &config.Config{}, settings), set+probe+pids)
+		answered(t, probe+pids, o.Log)
 		if got := open(o.Log); len(got) != 1 || got[0] != "allowed-host" || !strings.Contains(o.Log, "end-of-probe") {
 			t.Errorf("open: %v\n%s", got, o.Log)
 		}
@@ -168,6 +188,7 @@ func TestSandboxDocker(t *testing.T) {
 	t.Run("without a list nothing answers", func(t *testing.T) {
 		t.Parallel()
 		o := run(t, provider(t, "docker", &config.Config{}, map[string]any{}), set+probe+pids)
+		answered(t, probe+pids, o.Log)
 		if got := open(o.Log); len(got) != 0 || !strings.Contains(o.Log, "end-of-probe") {
 			t.Errorf("open: %v\n%s", got, o.Log)
 		}
@@ -175,6 +196,7 @@ func TestSandboxDocker(t *testing.T) {
 	t.Run("control: an ordinary container is open", func(t *testing.T) {
 		t.Parallel()
 		out := docker(t, "run", "--rm", "--label", label, "--network", net, "-e", "X=must-stay-outside", "-v", t.TempDir()+":/mnt", worker, "sh", "-c", set+probe+pids)
+		answered(t, probe+pids, out)
 		got := strings.Join(open(out), " ")
 		for _, want := range []string{"allowed-host", "allowed-host-redirect", "unknown-host", "raw-ip-direct", "good-ip-direct", "internet-ip-direct",
 			"dns-embedded", "default-route", "raw-socket", "variables", "root", "write-system", "host-mounts", "no-memory-limit", "no-processor-limit", "no-process-limit"} {
