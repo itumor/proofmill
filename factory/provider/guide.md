@@ -178,7 +178,8 @@ tests:
 checks:
   - name: no print
     steps:                     # findings go to a file, one on each line; only new ones count
-      - run: grep -rn --include='*.py' 'print(' . | cut -d: -f1 > .proofmill-run/out/findings || true
+      - run: |
+          grep -rn --include='*.py' 'print(' . | cut -d: -f1 > .proofmill-run/out/findings
 ```
 
 Optional files: `prompts/plan.md`, `prompts/write.md`, `prompts/review.md` and

@@ -1,0 +1,12 @@
+version: 1
+connections:
+  tickets: { type: file, path: ./tickets }
+  forge: { type: gitea, url: "https://git.harbor-lantern.example", token: "env:PROOFMILL_FORGE_TOKEN" }
+routes:
+  - from: { connection: tickets }
+    to: { connection: forge, repos: [platform/lighthouse] }
+    autonomy: propose
+features:
+  sandbox: { on: true, provider: docker, image: "alpine:3.25", command: [sh, work.sh] }
+limits: { open_requests: 5, usd_per_day: 20 }
+extra_protected_classes: [billing]
