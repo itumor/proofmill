@@ -61,6 +61,10 @@ func TestOfPatch(t *testing.T) {
 		{"migration", "db/migrations/0002_add.sql", "", "ALTER TABLE users ADD age int;", "production_database"},
 		{"database server", "rds.tf", "", `resource "aws_db_instance" "main" {`, "production_database"},
 
+		{"requirements in a folder", "requirements/prod.txt", "", "left-pad==1.0", "dependency"},
+		{"input of pip-compile", "requirements.in", "", "left-pad", "dependency"},
+		{"build script with the ending of a text", "lib/CMakeLists.txt", "", "add_library(a a.c)", "code"},
+
 		{"workflow", ".github/workflows/x.yml", "", "on: push", "ci_config"},
 		{"nested pipeline", "sub/.gitlab-ci.yml", "", "a: b", "ci_config"},
 		{"own rules", ".proofmill/checks.yaml", "", "tests: []", "factory_policy"},
