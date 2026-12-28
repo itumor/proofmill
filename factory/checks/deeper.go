@@ -129,7 +129,7 @@ func (r deeper) steps(ctx context.Context, in ports.CheckIn, dir, tree string, p
 		for name, b := range prefixed("out/", o.out) {
 			files[name] = b
 		}
-		next, err := r.run(ctx, in, tree, command{image: s.Image, run: s.Run, pack: p.FS, in: files, out: true})
+		next, err := r.run(ctx, in, tree, shell{image: s.Image, run: s.Run, pack: p.FS, in: files, out: true})
 		if err != nil || next.exit != 0 {
 			return next, err
 		}

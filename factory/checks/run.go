@@ -96,7 +96,7 @@ func (r *runner) used(c *change, base string) ([]packs.Pack, error) {
 	return append(out, p), nil
 }
 
-type command struct {
+type shell struct {
 	image, run, passed string
 	pack               fs.FS
 	in                 map[string][]byte // files for .proofmill-run
@@ -104,7 +104,7 @@ type command struct {
 }
 
 // run starts one command in tree. Everything it needs beside the tree is in .proofmill-run.
-func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c command) (outcome, error) {
+func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell) (outcome, error) {
 	image := c.image
 	if known, ok := r.images[image]; ok {
 		image = known

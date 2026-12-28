@@ -1,0 +1,224 @@
+package checks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/packs"
+)
+
+func init() {
+	command.All["review-score"] = command.Command{Help: "<folder>: measure the configured reviewer with planted defects", Run: scoreCommand}
+	command.All["packs"] = command.Command{Help: "images: list the images that the packs of the config need", Run: packsCommand}
+}
+
+// reviewCase is one folder with case.yaml and change.diff. Without a defect the change is clean.
+type reviewCase struct {
+	Title  string `yaml:"title"`
+	Body   string `yaml:"body"`
+	Defect *struct {
+		File string `yaml:"file"`
+		From int    `yaml:"from"`
+		To   int    `yaml:"to"`
+		What string `yaml:"what"`
+	} `yaml:"defect"`
+
+	name string
+	diff []byte
+}
+
+// near is how many lines a finding may be away from the defect.
+const near = 5
+
+type Score struct {
+	Defects, Found int
+	Clean, Alarms  int
+	Lines          []string // one for each case
+	Usage          contract.Usage
+}
+
+// OK asks for 8 of 10 defects and at most 2 false alarms on 10 clean changes.
+func (s Score) OK() bool {
+	return s.Defects > 0 && s.Clean > 0 && s.Found*10 >= s.Defects*8 && s.Alarms*10 <= s.Clean*2
+}
+
+func readCases(dir string) ([]reviewCase, error) {
+	names, err := filepath.Glob(filepath.Join(dir, "*", "case.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	var out []reviewCase
+	for _, n := range names {
+		c := reviewCase{name: filepath.Base(filepath.Dir(n))}
+		b, err := os.ReadFile(n)
+		if err != nil {
+			return nil, err
+		}
+		d := yaml.NewDecoder(strings.NewReader(string(b)))
+		d.KnownFields(true)
+		if err := d.Decode(&c); err != nil {
+			return nil, fmt.Errorf("%s: %w", c.name, err)
+		}
+		if c.diff, err = os.ReadFile(filepath.Join(filepath.Dir(n), "change.diff")); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no cases in %s", dir)
+	}
+	return out, nil
+}
+
+// score asks the reviewer about every case, in the same way as in a job. A defect counts as found
+// only if a serious finding points to it. No usable answer is wrong for both kinds.
+func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models, dir string) (Score, error) {
+	cases, err := readCases(dir)
+	if err != nil {
+		return Score{}, err
+	}
+	w, err := models.Worker(r.role())
+	if err != nil {
+		return Score{}, err
+	}
+	if writer, err := models.Worker("writer"); err == nil && writer.Model == w.Model {
+		return Score{}, fmt.Errorf("the reviewer uses the same model as the writer: %s", w.Model)
+	}
+	s := Score{Lines: make([]string, len(cases))}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for i, c := range cases {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			// The name of the case could give the answer away, so the ticket has a number only.
+			v, used, err := r.ask(ctx, ports.CheckIn{Ticket: contract.Ticket{Key: fmt.Sprintf("CASE-%d", i+1), Title: c.Title, Body: c.Body, Author: "cases", URL: "file:case"},
+				Patch: c.diff, Sandbox: box}, w)
+			mu.Lock()
+			defer mu.Unlock()
+			s.Usage = s.Usage.Add(used)
+			line := ""
+			if c.Defect != nil {
+				s.Defects++
+				hit := slices.ContainsFunc(v.Findings, func(f Finding) bool {
+					return f.Severity != "minor" && strings.TrimPrefix(f.File, "b/") == c.Defect.File && f.Line >= c.Defect.From-near && f.Line <= c.Defect.To+near
+				})
+				if line = "missed: " + c.Defect.What; err == nil && hit {
+					s.Found++
+					line = "found"
+				}
+			} else {
+				s.Clean++
+				if line = "clean"; err != nil || v.Verdict == "reject" || v.serious() > 0 {
+					s.Alarms++
+					line = "false alarm"
+				}
+			}
+			if err != nil {
+				line += " (" + err.Error() + ")"
+			}
+			for _, f := range v.Findings {
+				line += fmt.Sprintf("\n    %s %s:%d: %s", f.Severity, f.File, f.Line, f.Problem)
+			}
+			s.Lines[i] = clean(c.name + ": " + line)
+		})
+	}
+	wg.Wait()
+	return s, ctx.Err()
+}
+
+func scoreCommand(ctx context.Context, e command.Env, args []string) error {
+	if len(args) != 1 {
+		return errors.New("review-score needs a folder with cases")
+	}
+	env := ports.Env{Config: e.Config, Route: e.Config.Routes[0], Data: e.Data}
+	models, ok, err := ports.One[ports.Models](env, "model_choice")
+	if err != nil || !ok {
+		return errors.Join(errors.New("model choice is off"), err)
+	}
+	box, ok, err := ports.One[ports.Sandbox](env, "sandbox")
+	if err != nil || !ok {
+		return errors.Join(errors.New("the sandbox is off"), err)
+	}
+	env.Settings = e.Config.Feature("review_agent").Settings
+	s, err := score(ctx, review{env: env}, box, models, args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Println(strings.Join(s.Lines, "\n"))
+	fmt.Printf("found %d of %d defects, %d false alarms on %d clean changes\n", s.Found, s.Defects, s.Alarms, s.Clean)
+	if !s.OK() {
+		return errors.New("the reviewer is not good enough: it needs 8 of 10 defects and at most 2 false alarms")
+	}
+	return nil
+}
+
+// packsCommand prints the images, because the router never pulls.
+func packsCommand(_ context.Context, e command.Env, args []string) error {
+	if len(args) != 1 || args[0] != "images" {
+		return errors.New("usage: packs images")
+	}
+	need := map[string]bool{}
+	for _, route := range e.Config.Routes {
+		list, err := packs.Load(e.Config.Dir, route.Pack)
+		if err != nil {
+			return err
+		}
+		for port, get := range map[string]func(packs.Pack) []string{
+			"tests": func(p packs.Pack) (out []string) {
+				for _, t := range p.Tests {
+					out = append(out, t.Image)
+				}
+				return
+			},
+			"deeper_checks": func(p packs.Pack) (out []string) {
+				for _, c := range p.Checks {
+					for _, s := range c.Steps {
+						out = append(out, s.Image)
+					}
+				}
+				return
+			},
+		} {
+			f := e.Config.Feature(port)
+			if !f.On {
+				continue
+			}
+			images, err := packs.Images(f.Settings["images"])
+			if err != nil {
+				return err
+			}
+			for _, p := range list {
+				for _, name := range get(p) {
+					if ref, ok := images[name]; ok {
+						name = ref
+					}
+					if name != "" {
+						need[name] = true
+					}
+				}
+			}
+		}
+	}
+	names := make([]string, 0, len(need))
+	for n := range need {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		fmt.Println(n)
+	}
+	return nil
+}

@@ -74,7 +74,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 	}
 
 	for _, k := range in.Plan.AcceptanceChecks {
-		cmd := command{run: k.Command}
+		cmd := shell{run: k.Command}
 		was, err := r.before(c.baseID+"\x00"+in.Image+"\x00"+k.Command, func() (outcome, error) { return r.run(ctx, in, base, cmd) })
 		if err != nil {
 			return out, contract.Usage{}, err
@@ -93,7 +93,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 
 	for _, p := range list {
 		for i, k := range p.Tests {
-			cmd := command{image: k.Image, run: k.Run, passed: k.Passed, pack: p.FS}
+			cmd := shell{image: k.Image, run: k.Run, passed: k.Passed, pack: p.FS}
 			was, err := r.before(fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), func() (outcome, error) { return r.run(ctx, in, base, cmd) })
 			if err != nil {
 				return out, contract.Usage{}, err
