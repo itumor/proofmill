@@ -126,8 +126,10 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			e := contract.Evidence{Name: p.Name + ": " + k.Name, Result: "passed", Summary: fmt.Sprintf("exit code %d", o.exit), Log: o.log}
 			// A repo with a test that already fails can still be changed, but a person has to look.
 			// Without a count only a command of a pack gets that, because it may not fit the repo.
-			old := was.exit != 0 && (k.Passed == "" && p.Name != "repo" || was.passed > 0 && o.passed >= was.passed)
+			old := was.exit != 0 && o.passed >= was.passed && (k.Passed != "" || p.Name != "repo")
 			switch {
+			case o.exit != 0 && old && lost(was, o) != "":
+				e.Result, e.Summary = "failed", fmt.Sprintf("a test that passed before the change does not pass now: %s", lost(was, o))
 			case o.exit != 0 && old:
 				e.Result, e.Summary = "skipped", fmt.Sprintf("exit code %d, before the change %d; %d tests passed, before the change %d", o.exit, was.exit, o.passed, was.passed)
 			case o.exit != 0:
@@ -147,7 +149,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			if len(added) == 0 {
 				continue
 			}
-			first := o.passed
+			first := o
 			if o, err = r.run(ctx, in, withNew, cmd); err != nil {
 				return out, contract.Usage{}, err
 			}
@@ -157,9 +159,11 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			}
 			if o.exit != 0 {
 				e.Result = "failed"
-				if old && (k.Passed == "" || o.passed >= first) {
+				if old && o.passed >= first.passed && lost(first, o) == "" {
 					e.Result = "skipped"
 				}
+			} else if o.passed < first.passed {
+				e.Result, e.Summary = "failed", fmt.Sprintf("only %d tests passed, without the new test files %d", o.passed, first.passed)
 			}
 			if out = append(out, e); e.Result == "failed" {
 				return out, contract.Usage{}, nil

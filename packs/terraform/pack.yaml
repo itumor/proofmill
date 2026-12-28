@@ -5,6 +5,7 @@ tests:
   - name: tofu validate
     image: opentofu
     run: sh .proofmill-run/pack/each.sh validate
+    passed: '^every root checked$'
 checks:
   - name: infrastructure plan
     steps:

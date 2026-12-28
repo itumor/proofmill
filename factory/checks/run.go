@@ -29,24 +29,34 @@ const stopAfter = 600
 const (
 	maxLog = 8 << 10
 	maxOut = 32 << 20
+	// The sandbox keeps the last 64 kB of the output. ponytail: a red suite with more names than
+	// this is compared by its count alone.
+	maxNames = 40 << 10
 )
 
 // wrap runs $1 and keeps the end of its output. With the pattern $2 it also counts matching lines
-// and prints the count behind $3, a word that the code under test does not know.
+// and prints the count behind $3, a word that the code under test does not know. A test that TAP
+// calls skipped did not run, so it does not count. When the command fails, the matching lines
+// follow without numbers and times, so that the same test looks the same in two runs.
 const wrap = `log=/tmp/proofmill.log
 t=
 command -v timeout >/dev/null 2>&1 && t="timeout -s KILL $4"
 $t sh -c "$1" >"$log" 2>&1 </dev/null
 rc=$?
 tail -c 20000 "$log"
-[ -z "$2" ] || printf '\n%s %s\n' "$3" "$(grep -cE -- "$2" "$log")"
+if [ -n "$2" ]; then
+	grep -E -- "$2" "$log" | grep -viE ' # (skip|todo)' >/tmp/proofmill.passed
+	printf '\n%s %s\n' "$3" "$(grep -c '' /tmp/proofmill.passed)"
+	[ $rc = 0 ] || sed -E 's/ *\([0-9.]+m?s\)//; s/^( *)ok [0-9]+/\1ok/; s/ # time=.*//; s/ *\[ *[0-9]+%\]//' /tmp/proofmill.passed | head -c $5
+fi
 [ $rc = 125 ] && rc=1
 exit $rc`
 
 // base is what a command did before the change. It is the same for every round and job.
 type outcome struct {
 	exit, passed int
-	step         int // the step of a check that ended it
+	names        string // the passed tests, when the command failed
+	step         int    // the step of a check that ended it
 	log          string
 	out          map[string][]byte
 }
@@ -140,7 +150,7 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 	}
 	job := ports.Run{Image: image, Source: tree, Plan: in.Plan, Ticket: in.Ticket, Limits: contract.Limits{CPU: 2, MemoryMB: 2048, TimeoutS: stopAfter + 60}}
 	word := rand.Text()
-	job.Command = []string{"sh", "-c", wrap, "sh", c.run, c.passed, word, strconv.Itoa(stopAfter)}
+	job.Command = []string{"sh", "-c", wrap, "sh", c.run, c.passed, word, strconv.Itoa(stopAfter), strconv.Itoa(maxNames)}
 	if c.out {
 		var err error
 		if job.Result, err = os.MkdirTemp("", "proofmill-out-"); err != nil {
@@ -154,7 +164,9 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 	}
 	res := outcome{exit: o.ExitCode, log: o.Log}
 	if i := strings.LastIndex(res.log, "\n"+word+" "); i >= 0 {
-		res.passed, _ = strconv.Atoi(strings.TrimSpace(res.log[i+len(word)+2:]))
+		count, names, _ := strings.Cut(res.log[i+len(word)+2:], "\n")
+		res.passed, _ = strconv.Atoi(strings.TrimSpace(count))
+		res.names = names
 		res.log = res.log[:i]
 	}
 	res.log = clean(res.log)
@@ -164,7 +176,11 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 	return res, err
 }
 
-// before gives the outcome in the base, which every round and job shares.
+// killed is the exit code of a command that ran out of time or memory.
+const killed = 137
+
+// before gives the outcome in the base, which every round and job shares. A command that was
+// killed runs again the next time, because the machine may only have been busy.
 func (r *runner) before(key string, run func() (outcome, error)) (outcome, error) {
 	r.mu.Lock()
 	o, ok := r.base[key]
@@ -173,7 +189,7 @@ func (r *runner) before(key string, run func() (outcome, error)) (outcome, error
 		return o, nil
 	}
 	o, err := run()
-	if err == nil {
+	if err == nil && o.exit != killed {
 		r.mu.Lock()
 		r.base[key] = o
 		r.mu.Unlock()
@@ -279,6 +295,18 @@ func short(names []string) string {
 		fmt.Fprintf(&b, "%q", n)
 	}
 	return b.String()
+}
+
+// lost names a test that passed before the change and does not now. Both commands failed, so the
+// exit code says nothing, and the count alone would take one repaired test for one broken one.
+func lost(was, now outcome) string {
+	if len(was.names) >= maxNames || len(now.names) >= maxNames {
+		return ""
+	}
+	if gone := newLines([]byte(now.names), []byte(was.names)); len(gone) > 0 {
+		return strings.TrimSpace(gone[0])
+	}
+	return ""
 }
 
 // newLines returns the lines of now that before does not have, each as often as it is new.

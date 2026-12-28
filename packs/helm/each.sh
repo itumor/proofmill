@@ -1,5 +1,7 @@
 # usage: each.sh lint|template. Works on every chart. It has no other verb.
-# A chart below charts/ of another chart is rendered with that one.
+# A chart below charts/ of another chart is rendered with that one. A chart is rendered with its
+# own values, and once more with each file of ci/ and each file for an environment, such as
+# values-prod.yaml, values.prod.yaml or values/prod.yaml.
 verb=$1
 case $verb in lint | template) ;; *) exit 3 ;; esac
 out=$PWD/.proofmill-run/out
@@ -27,14 +29,19 @@ while IFS= read -r d; do
 	fi
 	! grep -qE "^type: *[\"']?library" "$d/Chart.yaml" || continue
 	key=$(printf %s "$d" | sed 's|^\./||; s|^\.$|root|; s|[^A-Za-z0-9._-]|_|g' | cut -c1-100)-$(printf %s "$d" | cksum | cut -d' ' -f1)
-	i=0
+	for v in "$d"/values-*.y*ml "$d"/values.*.y*ml "$d"/values/*.y*ml; do [ ! -f "$v" ] || set -- "$@" "$v"; done
 	for v in "" "$@"; do
-		i=$((i + 1))
-		if ! helm template check ${v:+--values "$v"} "$d" > "$out/manifest-$key-$i.yaml"; then
-			rm -f "$out/manifest-$key-$i.yaml"
+		name=manifest-$key-$(printf %s "${v#"$d"/}" | cksum | cut -d' ' -f1).yaml
+		if ! helm template check --include-crds ${v:+--values "$v"} "$d" > "$out/$name"; then
+			rm -f "$out/$name"
 			echo "$d: cannot be rendered with ${v:-its own values}" >> "$out/skipped"
-			# A chart with ci values may need some value that has no default.
-			[ -z "$v" ] && [ $ci -gt 0 ] || echo "$d: cannot be rendered with ${v:-its own values}" >> "$out/findings"
+			case $v in
+			# A chart with other files of values may need some value that has no default.
+			"") [ $# -gt 0 ] && [ ! -e ".proofmill-run/base/$name" ] || echo "$d: cannot be rendered with its own values" >> "$out/findings" ;;
+			"$d"/ci/*) echo "$d: cannot be rendered with $v" >> "$out/findings" ;;
+			# A file for an environment may hold only a part of what the chart needs.
+			*) [ ! -e ".proofmill-run/base/$name" ] || echo "$d: cannot be rendered with $v" >> "$out/findings" ;;
+			esac
 		fi
 	done
 done < /tmp/charts

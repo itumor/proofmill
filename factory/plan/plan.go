@@ -97,6 +97,9 @@ func verify(p contract.Plan) error {
 				packs.Match(anyName, []string{clean}) || packs.Match(anyName+"/"+anyName, []string{clean}) {
 				return fmt.Errorf("the scope %q is too wide or outside the repo", f)
 			}
+			if strings.TrimSuffix(f, "/") != clean {
+				return fmt.Errorf("the scope %q matches no file, write %q", f, clean)
+			}
 		}
 	}
 	return nil

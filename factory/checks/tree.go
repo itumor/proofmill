@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -24,6 +25,15 @@ var own = []string{"/.proofmill/"}
 
 // usualTests are test files that every repo is likely to have, for repos without a pack.
 var usualTests = []string{"*_test.*", "test_*.*", "*.test.*", "*.spec.[jt]s", "*.spec.[jt]sx", "*.spec.[cm][jt]s", "*_spec.rb", "test.sh", "tests.sh", "test/", "tests/", "__tests__/", "testdata/", "conftest.py"}
+
+// environment matches settings of an environment that has the name "test", such as
+// envs/test/main.tf, inventories/test/hosts.yml and values.test.yaml. They are no tests.
+var environment = regexp.MustCompile(`(^|/)(envs?|environments?|inventor(y|ies)|overlays|clusters|stages?)/(.*/)?tests?/(.*/)?([^./][^/]*\.(ya?ml|json|ini|cfg|conf|properties|toml|j2)|hosts)$|\.(tf|tofu|tfvars)(\.json)?$|(^|/)values\.tests?\.ya?ml$`)
+
+// fromBase reports whether a file comes from the base when the patterns name it.
+func fromBase(file string, patterns []string) bool {
+	return packs.Match(file, own) || packs.Match(file, patterns) && !environment.MatchString(file)
+}
 
 // emptyFile is the content of every empty file, so it does not show that one was moved.
 const emptyFile = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
@@ -131,7 +141,7 @@ func (c *change) restored(patterns []string, keepNew bool) listing {
 	out, back, moved := listing{}, map[string]bool{}, map[string]bool{}
 	content := func(line string) string { id, _, _ := strings.Cut(line, "\t"); return id }
 	for f, line := range c.base {
-		if packs.Match(f, patterns) {
+		if fromBase(f, patterns) {
 			back[f] = true
 			if c.now[f] == "" && !strings.Contains(line, " "+emptyFile+"\t") {
 				moved[content(line)] = true
@@ -139,7 +149,7 @@ func (c *change) restored(patterns []string, keepNew bool) listing {
 		}
 	}
 	for f, line := range c.now {
-		if packs.Match(f, patterns) && (!keepNew || c.base[f] != "" || moved[content(line)]) {
+		if fromBase(f, patterns) && (!keepNew || c.base[f] != "" || moved[content(line)]) {
 			continue
 		}
 		covered := false
@@ -178,7 +188,7 @@ func (c *change) moved() map[string]string {
 // touched splits the changed files that match into those that the base has and new ones.
 func (c *change) touched(patterns []string) (edited, added []string) {
 	for _, f := range c.files {
-		if !packs.Match(f, patterns) {
+		if !fromBase(f, patterns) {
 			continue
 		}
 		if c.base[f] != "" {

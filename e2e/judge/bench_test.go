@@ -176,7 +176,7 @@ func run(t *testing.T, j job) result {
 	if err != nil {
 		return result{Result: router.Result{State: "failed", Reason: err.Error()}}
 	}
-	r.Do(t.Context(), domain.Issue{Identifier: "T-1"})
+	r.Do(t.Context(), domain.Issue{ID: "1", Identifier: "1"})
 	res := result{Result: r.Results()[0], text: b.text, repo: bare}
 	res.branch = gitIn(t, bare, "for-each-ref", "--format=%(refname)", "refs/heads/proofmill") != ""
 	records, err := log.Records()

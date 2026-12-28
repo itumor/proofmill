@@ -57,7 +57,8 @@ var files = []rule{
 	r("secrets", `(^|/)(\.env(\.[^/]*)?|\.netrc|\.pgpass|id_(rsa|ed25519|ecdsa)|[^/]*secrets?\.(ya?ml|json|tfvars|env)|[^/]*\.(pem|key|p12|pfx|jks|kdbx)|\.aws/credentials|\.?secrets?/[^/]*\.(ya?ml|json|env|txt|tfvars|ini|conf|properties))$`),
 	r("production_database", `(^|/)(migrations?|migrate|alembic|flyway|liquibase)/.*\.(sql|py|rb|js|ts|go|xml|ya?ml)$`),
 	r("identity_access", `(^|/)(rbac|iam|authorized_keys|sudoers)([._/-]|$)`),
-	r("dependency", `(^|/)(go\.(mod|sum|work)|package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|(requirements|constraints)[^/]*\.txt|pyproject\.toml|setup\.py|pipfile(\.lock)?|poetry\.lock|uv\.lock|cargo\.(toml|lock)|gemfile(\.lock)?|pom\.xml|build\.gradle(\.kts)?|chart\.(yaml|lock)|\.terraform\.lock\.hcl|galaxy\.ya?ml|\.gitmodules|(collections|roles)/requirements\.ya?ml)$|(^|/)(vendor|node_modules|third_party)/`),
+	r("dependency", `(^|/)(go\.(mod|sum|work)|package(-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|(requirements|constraints)[^/]*\.(txt|in)|requirements/[^/]*\.(txt|in)|pyproject\.toml|setup\.py|pipfile(\.lock)?|poetry\.lock|uv\.lock|cargo\.(toml|lock)|gemfile(\.lock)?|pom\.xml|build\.gradle(\.kts)?|chart\.(yaml|lock)|\.terraform\.lock\.hcl|galaxy\.ya?ml|\.gitmodules|(collections|roles)/requirements\.ya?ml)$|(^|/)(vendor|node_modules|third_party)/`),
+	r("code", `(^|/)cmakelists\.txt$`),
 	r("docs", `(\.(md|markdown|rst|adoc|txt|png|jpe?g|gif|ico|webp|avif|woff2?|ttf|otf|eot|pdf|mp[34]|webm)|(^|/)(license|notice|authors|changelog))$`),
 }
 
