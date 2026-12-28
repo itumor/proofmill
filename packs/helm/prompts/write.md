@@ -1,0 +1,1 @@
+Quote strings with `quote`. Give every container a memory limit and an image with a fixed version. Put new settings into `values.yaml` with a comment and a safe default. Charts the chart depends on must be in `charts/`, because the sandbox has no network. Raise `version` in `Chart.yaml`.

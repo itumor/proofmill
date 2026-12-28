@@ -1,0 +1,302 @@
+package checks
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/packs"
+)
+
+// A check may run for stopAfter seconds. The sandbox itself stops a little later, so that a test
+// that hangs is a failed test and goes back to the worker.
+const stopAfter = 600
+
+const (
+	maxLog = 8 << 10
+	maxOut = 32 << 20
+)
+
+// wrap runs $1 and keeps the end of its output. With the pattern $2 it also counts matching lines
+// and prints the count behind $3, a word that the code under test does not know.
+const wrap = `log=/tmp/proofmill.log
+t=
+command -v timeout >/dev/null 2>&1 && t="timeout -s KILL $4"
+$t sh -c "$1" >"$log" 2>&1 </dev/null
+rc=$?
+tail -c 20000 "$log"
+[ -z "$2" ] || printf '\n%s %s\n' "$3" "$(grep -cE -- "$2" "$log")"
+[ $rc = 125 ] && rc=1
+exit $rc`
+
+// base is what a command did before the change. It is the same for every round and job.
+type outcome struct {
+	exit, passed int
+	log          string
+	out          map[string][]byte
+}
+
+// runner starts commands of packs and repos in fresh sandboxes.
+type runner struct {
+	packs  []packs.Pack
+	images map[string]string
+
+	mu   sync.Mutex
+	base map[string]outcome
+}
+
+func newRunner(e ports.Env, names []string) (*runner, error) {
+	p, err := packs.Load(e.Config.Dir, names)
+	if err != nil {
+		return nil, err
+	}
+	images, err := packs.Images(e.Settings["images"])
+	return &runner{packs: p, images: images, base: map[string]outcome{}}, err
+}
+
+// used returns the packs that fit the repo, and the repo's own checks from the base commit.
+func (r *runner) used(c *change, base string) ([]packs.Pack, error) {
+	var out []packs.Pack
+	for _, p := range r.packs {
+		if len(p.When) == 0 || c.has(p.When) {
+			out = append(out, p)
+		}
+	}
+	root, err := os.OpenRoot(base) // no symbolic link of the repo leads out of it
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	b, err := root.ReadFile(".proofmill/checks.yaml")
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	p, err := packs.Parse(b, nil)
+	if err != nil {
+		return nil, fmt.Errorf(".proofmill/checks.yaml in the base is broken: %w", err)
+	}
+	p.Name = "repo"
+	return append(out, p), nil
+}
+
+type command struct {
+	image, run, passed string
+	pack               fs.FS
+	in                 map[string][]byte // files for .proofmill-run
+	out                bool              // whether .proofmill-run/out comes back
+}
+
+// run starts one command in tree. Everything it needs beside the tree is in .proofmill-run.
+func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c command) (outcome, error) {
+	image := c.image
+	if known, ok := r.images[image]; ok {
+		image = known
+	}
+	if image == "" {
+		image = in.Image
+	}
+	if image != in.Image {
+		if err := in.Sandbox.Ready(ctx, image); err != nil {
+			return outcome{}, err
+		}
+	}
+	dir := filepath.Join(tree, runDir)
+	if err := os.RemoveAll(dir); err != nil {
+		return outcome{}, err
+	}
+	defer os.RemoveAll(dir)
+	for _, d := range []string{"out", "base", "pack"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			return outcome{}, err
+		}
+	}
+	if c.pack != nil {
+		if err := copyPack(filepath.Join(dir, "pack"), c.pack); err != nil {
+			return outcome{}, err
+		}
+	}
+	for name, b := range c.in {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), b, 0o600); err != nil {
+			return outcome{}, err
+		}
+	}
+	job := ports.Run{Image: image, Source: tree, Plan: in.Plan, Ticket: in.Ticket, Limits: contract.Limits{CPU: 2, MemoryMB: 2048, TimeoutS: stopAfter + 60}}
+	word := rand.Text()
+	job.Command = []string{"sh", "-c", wrap, "sh", c.run, c.passed, word, strconv.Itoa(stopAfter)}
+	if c.out {
+		var err error
+		if job.Result, err = os.MkdirTemp("", "proofmill-out-"); err != nil {
+			return outcome{}, err
+		}
+		defer os.RemoveAll(job.Result)
+	}
+	o, err := in.Sandbox.Run(ctx, job)
+	if err != nil {
+		return outcome{}, err
+	}
+	res := outcome{exit: o.ExitCode, log: o.Log}
+	if i := strings.LastIndex(res.log, "\n"+word+" "); i >= 0 {
+		res.passed, _ = strconv.Atoi(strings.TrimSpace(res.log[i+len(word)+2:]))
+		res.log = res.log[:i]
+	}
+	res.log = clean(res.log)
+	if c.out {
+		res.out, err = readOut(job.Result)
+	}
+	return res, err
+}
+
+// before gives the outcome in the base, which every round and job shares.
+func (r *runner) before(key string, run func() (outcome, error)) (outcome, error) {
+	r.mu.Lock()
+	o, ok := r.base[key]
+	r.mu.Unlock()
+	if ok {
+		return o, nil
+	}
+	o, err := run()
+	if err == nil {
+		r.mu.Lock()
+		r.base[key] = o
+		r.mu.Unlock()
+	}
+	return o, err
+}
+
+func copyPack(to string, pack fs.FS) error {
+	return fs.WalkDir(pack, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(to, name), 0o700)
+		}
+		b, err := fs.ReadFile(pack, name)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, name), b, 0o600)
+	})
+}
+
+// readOut takes the normal files that a check wrote, and follows no link.
+func readOut(result string) (map[string][]byte, error) {
+	root, err := os.OpenRoot(result)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	list, err := fs.ReadDir(root.FS(), path.Join(runDir, "out"))
+	if err != nil {
+		return nil, fmt.Errorf("the check removed its output folder: %w", err)
+	}
+	out, total := map[string][]byte{}, int64(0)
+	for _, d := range list {
+		info, err := d.Info()
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if total += info.Size(); total > maxOut {
+			return nil, errors.New("the check wrote too much output")
+		}
+		f, err := root.Open(path.Join(runDir, "out", d.Name()))
+		if err != nil {
+			return nil, err
+		}
+		b, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		out[d.Name()] = b
+	}
+	return out, nil
+}
+
+var escape = regexp.MustCompile(`\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)?|.)`)
+
+// clean makes output of untrusted code readable text: no terminal codes, no invisible or
+// reordering characters, and not more than maxLog bytes from its end.
+func clean(s string) string {
+	s = escape.ReplaceAllString(strings.ToValidUTF8(s, "?"), "")
+	s = strings.Map(func(c rune) rune {
+		switch {
+		case c == '\n' || c == '\t':
+			return c
+		case c < 0x20, c >= 0x7f && c < 0xa0, c >= 0x200b && c <= 0x200f, c >= 0x202a && c <= 0x202e, c >= 0x2060 && c <= 0x206f, c == 0xfeff, c >= 0xe0000 && c <= 0xe007f:
+			return -1
+		}
+		return c
+	}, s)
+	if len(s) > maxLog {
+		s = "[...]\n" + strings.ToValidUTF8(s[len(s)-maxLog:], "")
+	}
+	return strings.TrimSpace(s)
+}
+
+func short(names []string) string {
+	const most = 5
+	var b strings.Builder
+	for i, n := range names {
+		if i == most {
+			fmt.Fprintf(&b, " and %d more", len(names)-most)
+			break
+		}
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "%q", n)
+	}
+	return b.String()
+}
+
+// newLines returns the lines of now that before does not have, each as often as it is new.
+func newLines(before, now []byte) []string {
+	count := map[string]int{}
+	for _, l := range strings.Split(string(before), "\n") {
+		count[l]++
+	}
+	var out []string
+	for _, l := range strings.Split(string(now), "\n") {
+		if count[l]--; count[l] < 0 && strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func prefixed(prefix string, m map[string][]byte) map[string][]byte {
+	out := map[string][]byte{}
+	for k := range maps.Keys(m) {
+		out[prefix+k] = m[k]
+	}
+	return out
+}
+
+func all(list []packs.Pack, get func(packs.Pack) []string) []string {
+	out := slices.Clone(own)
+	for _, p := range list {
+		out = append(out, get(p)...)
+	}
+	return out
+}

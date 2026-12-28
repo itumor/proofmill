@@ -1,0 +1,1 @@
+Look for: a task that changes something on every run, `shell` with a variable that is not quoted, a file mode without quotes, `ignore_errors: true`, a secret without `no_log`, a handler name that nothing notifies, a `when` with `{{ }}`, a loop variable that collides with an outer one.

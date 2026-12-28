@@ -1,0 +1,14 @@
+# Images of the packs, pinned by digest (linux/amd64 and linux/arm64). The router never pulls:
+#   proofmill packs images | xargs -n1 docker pull
+# Images named proofmill/... are built here, see images/Dockerfile.
+go: golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+node: node:24-alpine3.23@sha256:5628fc5dfc8988bba1d56977ef27a39c4d42e3f33f6cf59c207e19e1379c8b35
+python: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+helm: alpine/helm:3.17.3@sha256:d899e6316789fec04ee95300a18e454b7942539cbb3d89bde3e0655d6ca2e895
+opentofu: ghcr.io/opentofu/opentofu:1.10.7@sha256:01b52d71efd6f40aa7b2a07c555b47719c980bd6e4b30c9ee1d12a242c553ae0
+ansible: pipelinecomponents/ansible-lint:0.79.60@sha256:449cb4156796760b59b0f54e5f2a5021201ba08f5affb52ce8bf160c2a86a64c
+conftest: openpolicyagent/conftest:v0.71.1@sha256:0e77cdf7c1fcde035f3c579e4aaa6664ee2a8be5777eaa9af9f520cdd02280c0
+gitleaks: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+gosec: ghcr.io/securego/gosec:2.31.0@sha256:14a4b22f6c669e131048604e336c0da7340da9af797acf8918e4a54fb7857305
+bandit: proofmill/bandit:1.9.4
+browser: proofmill/browser:1.66.1

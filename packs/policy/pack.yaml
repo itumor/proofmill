@@ -1,0 +1,11 @@
+# Provider "conftest": the repo's own rules in .proofmill/policy, from the base commit.
+name: policy
+config: [conftest.toml]
+checks:
+  - name: repo policy
+    when: ["/.proofmill/policy/*.rego"]
+    steps:
+      - image: conftest
+        run: |
+          tr '\0' '\n' < .proofmill-run/files0 | grep -E '\.(ya?ml|json|tf|toml|ini)$|(^|/)Dockerfile$' > /tmp/files || exit 0
+          sh .proofmill-run/pack/conftest.sh .proofmill/policy /tmp/files

@@ -3,23 +3,182 @@ package plan
 
 import (
 	"context"
+	_ "embed"
 	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/patch"
+	"github.com/sortie-ai/sortie/factory/plan/ask"
+	"github.com/sortie-ai/sortie/factory/plan/risk"
 	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/router"
+	"github.com/sortie-ai/sortie/packs"
 )
 
-func init() {
-	ports.Register("plan", "builtin", func(ports.Env) (ports.Planner, error) { return fromTicket{}, nil })
+//go:embed planner.md
+var prompt string
+
+func init() { ports.Register("plan", "builtin", newPlanner) }
+
+func newPlanner(e ports.Env) (ports.Planner, error) {
+	p, err := packs.Load(e.Config.Dir, e.Route.Pack)
+	role, _ := e.Settings["model"].(string)
+	return planner{env: e, role: role, packs: p}, err
 }
 
-// fromTicket uses the plan that a person wrote in the ticket.
-// ponytail: a model writes the plan once the Judge workstream lands.
-type fromTicket struct{}
+// planner takes the plan that a person wrote in the ticket. Without one it asks the model with the
+// role "planner", or the role in features.plan.model.
+type planner struct {
+	env   ports.Env
+	role  string
+	packs []packs.Pack
+}
 
-func (fromTicket) Plan(_ context.Context, in ports.PlanIn) (contract.Plan, contract.Usage, error) {
+func (p planner) Plan(ctx context.Context, in ports.PlanIn) (contract.Plan, contract.Usage, error) {
 	if in.Given == nil {
-		return contract.Plan{}, contract.Usage{}, errors.New("the ticket has no plan")
+		return p.write(ctx, in)
 	}
-	return *in.Given, contract.Usage{}, nil
+	given := *in.Given
+	if contract.ValidatePlan(given) != nil {
+		return given, contract.Usage{}, nil // the router refuses it and names the field
+	}
+	if err := verify(given); err != nil {
+		return given, contract.Usage{}, fmt.Errorf("refused: %w", err)
+	}
+	// A person said something that is not true, so a person has to correct it.
+	if class, why := classOf(given); risk.Rank(class) > risk.Rank(given.RiskClass) {
+		return given, contract.Usage{}, fmt.Errorf("refused: the plan says class %s, but %s belongs to class %s", given.RiskClass, why, class)
+	}
+	return given, contract.Usage{}, nil
+}
+
+func classOf(p contract.Plan) (class, why string) {
+	var all []string
+	for _, c := range p.Changes {
+		all = append(all, c.Files...)
+	}
+	return risk.OfFiles(all)
+}
+
+// nothing matches one simple command that always ends with 0.
+var (
+	nothing = regexp.MustCompile(`^\s*(true|:|exit(\s+0)?|echo(\s.*)?|printf\s.*|sleep\s.*|cd\s.*|pwd|ls|date)?\s*$`)
+	parts   = regexp.MustCompile(`&&|\|\||[;|\n]`)
+	ignored = regexp.MustCompile(`((\|\||;|\n)\s*(true|:|exit\s+0|echo(\s[^;&|]*)?)|\|\s*(cat|tee|tail|head)(\s[^;&|]*)?)\s*;?\s*$`)
+)
+
+// verify finds what the schema cannot express: checks that cannot fail and a scope without a limit.
+func verify(p contract.Plan) error {
+	for _, c := range p.AcceptanceChecks {
+		if ignored.MatchString(c.Command) || !slices.ContainsFunc(parts.Split(c.Command, -1), func(s string) bool { return !nothing.MatchString(s) }) {
+			return fmt.Errorf("check %q proves nothing, because it cannot fail: %q", c.Name, c.Command)
+		}
+	}
+	for _, c := range p.Changes {
+		for _, f := range c.Files {
+			clean := path.Clean(f)
+			if path.IsAbs(f) || clean == "." || strings.HasPrefix(clean, "..") || strings.Trim(clean, "*/?") == "" {
+				return fmt.Errorf("the scope %q is too wide or outside the repo", f)
+			}
+		}
+	}
+	return nil
+}
+
+func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan, used contract.Usage, err error) {
+	role := p.role
+	if role == "" {
+		role = "planner"
+	}
+	models, ok, err := ports.One[ports.Models](p.env, "model_choice")
+	if err != nil || !ok {
+		return out, used, errors.Join(errors.New("the ticket has no plan, and model choice is off"), err)
+	}
+	w, err := models.Worker(role)
+	if err != nil {
+		return out, used, fmt.Errorf("the ticket has no plan: %w", err)
+	}
+	box, ok, err := ports.One[ports.Sandbox](p.env, "sandbox")
+	if err != nil || !ok {
+		return out, used, errors.Join(errors.New("the planner needs a sandbox"), err)
+	}
+	dir, err := os.MkdirTemp("", "proofmill-plan-")
+	if err != nil {
+		return out, used, err
+	}
+	defer os.RemoveAll(dir)
+	if err := p.clone(ctx, dir, in.Repos); err != nil {
+		return out, used, err
+	}
+	if err := os.Mkdir(filepath.Join(dir, "lessons"), 0o700); err != nil {
+		return out, used, err
+	}
+	for i, l := range in.Lessons {
+		if err := os.WriteFile(filepath.Join(dir, "lessons", fmt.Sprintf("%d.md", i+1)), []byte(l.Text), 0o600); err != nil {
+			return out, used, err
+		}
+	}
+	var text strings.Builder
+	text.WriteString(prompt + "\n## Repositories\n\n")
+	for _, r := range in.Repos {
+		fmt.Fprintf(&text, "- %q in `repos/%s`\n", r, r)
+	}
+	text.WriteString(packs.Text(p.packs, "plan"))
+
+	used, err = ask.Do(ctx, ask.Question{Sandbox: box, Worker: w, Role: role, Ticket: in.Ticket, Dir: dir, Prompt: text.String(), Answer: "plan.json",
+		Limits: contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: p.env.Config.Limit("usd_per_run")},
+		Take: func(b []byte) error {
+			out = contract.Plan{}
+			if err := ask.JSON(b, &out); err != nil {
+				return err
+			}
+			if err := contract.ValidatePlan(out); err != nil {
+				return err
+			}
+			for _, c := range out.Changes {
+				if !slices.Contains(in.Repos, c.Repo) {
+					return fmt.Errorf("repo %q is not in the list", c.Repo)
+				}
+			}
+			return verify(out)
+		}})
+	if err != nil {
+		return contract.Plan{}, used, err
+	}
+	class, _ := classOf(out)
+	out.RiskClass = risk.Stricter(out.RiskClass, class)
+	return out, used, nil
+}
+
+// clone fetches each repo. The sandbox leaves out .git, so no address or credential goes in.
+func (p planner) clone(ctx context.Context, dir string, repos []string) error {
+	f, err := router.Forge(p.env)
+	if err != nil {
+		return err
+	}
+	for _, r := range repos {
+		if !filepath.IsLocal(r) {
+			return fmt.Errorf("repo name %q is not usable as a folder", r)
+		}
+		base, err := f.Base(ctx, r)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dir, "repos", r)
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			return err
+		}
+		url, env, _ := f.Remote(r)
+		if _, err := patch.Git(ctx, dir, env, nil, "clone", "--quiet", "--depth", "1", "--no-tags", "--branch", base, "--", url, to); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -1,0 +1,1 @@
+A good check is `node --test path/to/x.test.js`, or the repo's own command. A change of `package.json` or a lock file is class `dependency`, and new packages only work when they are already in the image or the repo, because the sandbox has no network.

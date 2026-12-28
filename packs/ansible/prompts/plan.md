@@ -1,0 +1,1 @@
+Name the role or playbook files. Good checks are `ansible-playbook --syntax-check -i localhost, site.yml` and `ansible-lint --offline <file>`. No job of the factory contacts a host. `state: absent` is class `data_deletion`; users, sudo and keys are `identity_access`; firewall rules are `network_exposure`.

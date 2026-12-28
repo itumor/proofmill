@@ -1,0 +1,1 @@
+Run `tofu fmt`. Pin provider versions. Use `for_each` with stable keys, not `count`, for things that keep data, because a removed list item shifts every later one. When you rename a resource, add a `moved` block. Never put a secret into a variable default. The only commands you need are `fmt`, `init`, `validate` and `plan`.
