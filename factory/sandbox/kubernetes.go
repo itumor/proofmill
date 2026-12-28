@@ -198,7 +198,14 @@ func (k Kubernetes) create(ctx context.Context, objects ...any) error {
 	if err != nil {
 		return err
 	}
-	_, err = k.kubectl(ctx, b, "create", "-f", "-")
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// The end of a job does not interrupt this: the cluster would make the pod all the same, after
+	// remove looked for it.
+	slow, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	_, err = k.kubectl(slow, b, "create", "-f", "-")
 	return err
 }
 
