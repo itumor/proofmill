@@ -2,6 +2,7 @@ package forge
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -201,7 +202,7 @@ const pullPath = "/repos/o/a/pulls/1"
 func TestGiteaCI(t *testing.T) {
 	status := func(s string, n int) (out []m) {
 		for range n {
-			out = append(out, m{"status": s, "context": "c", "description": "why"})
+			out = append(out, m{"status": s, "context": "c", "description": "why " + token})
 		}
 		return
 	}
@@ -222,7 +223,7 @@ func TestGiteaCI(t *testing.T) {
 				from := min(50*int(page[0]-'1'), len(c.statuses))
 				return m{"state": "success", "statuses": c.statuses[from:min(from+50, len(c.statuses))]}
 			}})
-		if s, err := f.State(t.Context(), "o/a", "1"); err != nil || s.CI != c.want || (c.want == "failed") != (s.CILog != "") {
+		if s, err := f.State(t.Context(), "o/a", "1"); err != nil || s.CI != c.want || (c.want == "failed") != (s.CILog != "") || strings.Contains(s.CILog, token) {
 			t.Errorf("%s: got %q %q, want %q: %v", name, s.CI, s.CILog, c.want, err)
 		}
 	}
@@ -304,5 +305,123 @@ func TestLocate(t *testing.T) {
 		if repo, id, err := connect(t, c.typ, c.web, token).locate(c.link); repo != c.repo || (err == nil) != (id == "1") {
 			t.Error(c, repo, id, err)
 		}
+	}
+}
+
+// Merge decides on its own, before the forge is asked: no merge call may leave.
+func TestMergeRefusesBeforeItCalls(t *testing.T) {
+	pull := m{"number": 1, "state": "open", "mergeable": true, "head": m{"sha": shaA}}
+	calls, notReady := 0, 0
+	a := m{"GET /repos/o/a": m{"allow_merge_commit": true}, "PUT /repos/o/a/pulls/1/merge": func(m) (int, any) {
+		if calls++; notReady > 0 {
+			notReady--
+			return 405, m{"message": "not mergeable"}
+		}
+		return 200, m{"merged": true}
+	}}
+	f := answers(t, "github", a)
+	try := func(id, head string, change m) error {
+		p := m{}
+		for _, x := range []m{pull, change} {
+			for k, v := range x {
+				p[k] = v
+			}
+		}
+		a["GET /repos/o/a/pulls/1"], calls = p, 0
+		return f.Merge(t.Context(), "o/a", id, head)
+	}
+	for name, err := range map[string]error{
+		"another head": try("1", shaB, nil), "no head": try("1", "", m{"head": m{"sha": ""}}), "short head": try("1", "aaaa", m{"head": m{"sha": "aaaa"}}),
+		"closed": try("1", shaA, m{"state": "closed"}), "no number": try("x", shaA, nil), "path": try("1/../2", shaA, nil), "zero": try("0", shaA, nil),
+		"GitHub never finishes its check": try("1", shaA, m{"mergeable": nil}),
+	} {
+		if err == nil || calls != 0 {
+			t.Error(name, err, calls)
+		}
+	}
+	if notReady = 2; try("1", shaA, nil) != nil || calls != 3 {
+		t.Error("control: a refusal while the forge calculates is no end", calls)
+	}
+	if notReady = 100; try("1", shaA, nil) == nil || calls != 11 {
+		t.Error("it must give up at some point", calls)
+	}
+	a["PUT /repos/o/a/pulls/1/merge"] = m{"merged": false}
+	if try("1", shaA, nil) == nil {
+		t.Error("GitHub did not merge, but the call succeeded")
+	}
+}
+
+func TestGitHubCI(t *testing.T) {
+	run := func(status, conclusion string, n int) (out []m) {
+		for range n {
+			out = append(out, m{"name": "job", "status": status, "conclusion": conclusion})
+		}
+		return
+	}
+	for name, c := range map[string]struct {
+		runs   []m
+		status m
+		want   string
+	}{
+		"none":                    {nil, nil, "none"},
+		"passed":                  {run("completed", "success", 1), nil, "passed"},
+		"running":                 {append(run("completed", "success", 1), run("in_progress", "", 1)...), nil, "pending"},
+		"skipped proves nothing":  {run("completed", "skipped", 2), nil, "none"},
+		"timed out":               {run("completed", "timed_out", 1), nil, "failed"},
+		"failure on page 2":       {append(run("completed", "success", 100), run("completed", "failure", 1)...), nil, "failed"},
+		"old status passed":       {nil, m{"state": "success", "total_count": 1}, "passed"},
+		"old status pending":      {run("completed", "success", 1), m{"state": "pending", "total_count": 1}, "pending"},
+		"old status failed":       {run("completed", "success", 1), m{"state": "failure", "total_count": 1}, "failed"},
+		"pending without any job": {run("completed", "success", 1), m{"state": "pending", "total_count": 0}, "passed"},
+	} {
+		commit := "GET /repos/o/a/commits/" + shaA
+		f := answers(t, "github", m{"GET /repos/o/a/pulls/1": m{"number": 1, "state": "open", "head": m{"sha": shaA}}, "GET /repos/o/a/pulls/1/reviews": []m{},
+			commit + "/status": c.status, commit + "/check-runs": func(page string) any {
+				from := min(100*int(page[0]-'1'), len(c.runs))
+				return m{"check_runs": c.runs[from:min(from+100, len(c.runs))]}
+			}})
+		if s, err := f.State(t.Context(), "o/a", "1"); err != nil || s.CI != c.want {
+			t.Errorf("%s: got %q, want %q: %v", name, s.CI, c.want, err)
+		}
+	}
+}
+
+func TestGitHubDismissedReview(t *testing.T) {
+	review := func(state string) m { return m{"state": state, "commit_id": shaA, "user": m{"login": "ann"}} }
+	for state, want := range map[string]int{"DISMISSED": 0, "CHANGES_REQUESTED": 0, "COMMENTED": 1} {
+		f := answers(t, "github", m{"GET /repos/o/a/pulls/1": m{"number": 1, "state": "open", "head": m{"sha": shaA}},
+			"GET /repos/o/a/pulls/1/reviews":                 []m{review("APPROVED"), review(state)},
+			"GET /repos/o/a/commits/" + shaA + "/check-runs": m{}, "GET /repos/o/a/commits/" + shaA + "/status": m{},
+			"GET /repos/o/a/collaborators/ann/permission": m{"permission": "write"}})
+		if s, err := f.State(t.Context(), "o/a", "1"); err != nil || len(s.Approvals) != want {
+			t.Error(state, s.Approvals, err)
+		}
+	}
+}
+
+func TestReadersMayNotPush(t *testing.T) {
+	for _, typ := range []string{"github", "gitea"} {
+		for _, push := range []bool{false, true} {
+			f := answers(t, typ, m{"GET /repos/o/a": m{"default_branch": "main", "permissions": m{"push": push}}})
+			if _, err := f.Base(t.Context(), "o/a"); (err == nil) != push {
+				t.Error(typ, push, err)
+			}
+		}
+	}
+}
+
+// A list that is too long is an error. A part of it could miss the request of a ticket.
+func TestEndlessList(t *testing.T) {
+	f := answers(t, "github", m{"GET /repos/o/a/pulls": func(string) any { return []m{{"number": 1}} }})
+	if _, err := f.Find(t.Context(), "o/a", "main", "b"); err == nil || errors.Is(err, ports.ErrNotFound) {
+		t.Error(err)
+	}
+}
+
+func TestGiteaMergedIsNotClosed(t *testing.T) {
+	f := answers(t, "gitea", m{"GET " + pullPath: m{"number": 1, "state": "closed", "merged": true, "head": m{"sha": shaA}}, "GET " + pullPath + "/reviews": []m{},
+		"GET /repos/o/a/assignees": []m{}, "GET /repos/o/a/commits/" + shaA + "/status": m{}})
+	if s, err := f.State(t.Context(), "o/a", "1"); err != nil || s.State != "merged" {
+		t.Error(s, err)
 	}
 }

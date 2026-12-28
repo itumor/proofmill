@@ -65,7 +65,7 @@ func startGitLab(t *testing.T) (s *server, ca string) {
 	_, port, _ := strings.Cut(strings.Split(docker(t, "port", name), "\n")[0], "127.0.0.1:")
 	ca = filepath.Join(t.TempDir(), "ca.crt")
 	s = &server{url: "https://localhost:" + port, api: "https://localhost:" + port + "/api/v4"}
-	wait(t, name, 10*time.Minute, func() bool {
+	wait(t, name, 20*time.Minute, func() bool {
 		if s.client == nil {
 			pem, err := exec.Command("docker", "exec", name, "cat", "/etc/gitlab/ssl/ca.crt").Output()
 			pool := x509.NewCertPool()
@@ -289,6 +289,9 @@ func TestGitLab(t *testing.T) {
 		}
 		if err := f.Merge(t.Context(), path, r.ID, st.Head); err != nil || mrs(t, id)[0].State != "merged" {
 			t.Fatal("control: the right head must merge:", err)
+		}
+		if now := state(); now.State != "merged" || now.Head != st.Head {
+			t.Errorf("after the merge: %+v", now)
 		}
 	})
 

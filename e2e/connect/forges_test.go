@@ -193,10 +193,13 @@ func TestGiteaStateAndMerge(t *testing.T) {
 	if err := f.Merge(t.Context(), repo, r.ID, st.Head); err != nil || !merged() {
 		t.Fatal(err)
 	}
-	if st := state(); st.State != "merged" {
+	if now := state(); now.State != "merged" || now.Head != st.Head {
 		t.Errorf("%+v", st)
 	}
 	s.must(t, "DELETE", "/repos/"+repo+"/branches/b", nil, nil)
+	if now := state(); now.Head != st.Head {
+		t.Error("the head is lost with the branch:", now.Head)
+	}
 	if again, err := f.Find(t.Context(), repo, "main", "b"); err != nil || again.ID != r.ID {
 		t.Error("a merged request must still be found, or its ticket runs twice:", err)
 	}

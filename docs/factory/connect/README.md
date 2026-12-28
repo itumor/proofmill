@@ -69,11 +69,11 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 | | GitHub | GitLab | Gitea |
 |---|---|---|---|
 | Token needs | contents, pull requests: write; checks, commit statuses: read | role Developer, or Maintainer to merge into a protected branch; scope `api` | write access |
-| Approvals that count | of this head, by people with write access | of this head, by Developer and above | the same, official and not stale |
-| CI | check runs and commit statuses | head pipeline, with the logs of failed jobs | commit statuses |
+| Approvals that count | of this head, by people with write access | of this head, by Developer and above; one from the first seconds after opening may not count | of this head, official, not stale, and the person can still write |
+| CI | check runs and commit statuses | head pipeline or that of the merged result, with the logs of failed jobs | commit statuses |
 
 - **Merge** works only for an open request whose head is the judged commit. The factory compares it, and the forge compares it again in the merge call.
-- **Several repos:** requests open in the order of `order`. Each names the earlier ones in its last line, `Merge first: ...`, and the factory refuses to merge out of order. A person can still do that by hand on the forge.
+- **Several repos:** requests open in the order of `order`. Each names the earlier ones in the line `Merge first: ...` below the patch hash, and the factory refuses to merge out of order. Text below that line does no harm. Whoever removes the line, or merges by hand on the forge, removes the order.
 - **Redirects are refused.** Use the final address of the server and the current name of a repo.
-- **CI "none"** also means "has not started yet" shortly after a push.
+- **CI "none"** also means that only skipped jobs ran, or, shortly after a push, that nothing has started yet.
 - **`ca_file`** of a tracker is trusted for all connections of the process that have no `ca_file` of their own.
