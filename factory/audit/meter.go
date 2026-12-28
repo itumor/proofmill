@@ -85,7 +85,7 @@ func Report(ctx context.Context, role, model string, u contract.Usage) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stage = contract.Usage{InputTokens: m.stage.InputTokens + u.InputTokens, OutputTokens: m.stage.OutputTokens + u.OutputTokens, USD: m.stage.USD + u.USD}
-	return m.book(role, model, u)
+	return m.book(role, model, u, u.Measured || u.USD > 0) // the proxy reports the highest possible price when the real one is unknown
 }
 
 // Settle books what a finished stage of the run used, minus what Report booked since the last
@@ -108,10 +108,10 @@ func Settle(ctx context.Context, stage contract.Usage) error {
 	if rest.InputTokens == 0 && rest.OutputTokens == 0 && rest.USD >= 0 && rest.USD < 1e-9 {
 		return m.stop
 	}
-	return m.book("rest", "", rest)
+	return m.book("rest", "", rest, rest.Measured)
 }
 
-func (m *meter) book(role, model string, u contract.Usage) error {
+func (m *meter) book(role, model string, u contract.Usage, known bool) error {
 	// NaN compares false with everything, so it would pass each limit below.
 	if !(u.USD >= 0) || math.IsInf(u.USD, 0) || u.InputTokens < 0 || u.OutputTokens < 0 {
 		return m.halt(fmt.Errorf("%w: a model call reported an impossible usage", ErrLimit))
@@ -124,7 +124,7 @@ func (m *meter) book(role, model string, u contract.Usage) error {
 	switch {
 	case err != nil:
 		return m.halt(fmt.Errorf("%w: usage cannot be recorded: %w", ErrLimit, err))
-	case !u.Measured:
+	case !known:
 		return m.halt(fmt.Errorf("%w: a model call has no price, so the limits cannot be checked", ErrLimit))
 	case m.usd > m.run:
 		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)", ErrLimit, m.usd, m.run))

@@ -72,7 +72,7 @@ func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err er
 	if r.Result != "" {
 		ret = "1"
 	}
-	args := append([]string{"run", "--rm", "-i", "--pull", "never", "--name", name}, labels...)
+	args := append([]string{"--rm", "-i", "--pull", "never", "--name", name}, labels...)
 	for k, v := range variables(way, host) {
 		args = append(args, "--env", k+"="+v)
 	}
@@ -86,13 +86,16 @@ func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err er
 		"--cpus", strconv.FormatFloat(r.Limits.CPU, 'f', -1, 64),
 		"--env", "RETURN="+ret,
 		"--entrypoint", "sh", r.Image, "-c", script, "sh")
-	cmd := exec.CommandContext(ctx, "docker", append(args, r.Command...)...)
+	defer remove(name)
+	if err := create(ctx, "create", append(args, r.Command...)...); err != nil {
+		return out, err
+	}
+	cmd := exec.CommandContext(ctx, "docker", "start", "-a", "-i", name)
 	cmd.Cancel = func() error {
 		remove(name) // killing only the client would leave the container running
 		return cmd.Process.Kill()
 	}
 	cmd.WaitDelay = 5 * time.Second
-	defer remove(name)
 
 	used := out.Usage
 	out, err = exchange(ctx, cancel, cmd, r)
@@ -114,8 +117,8 @@ func (d Docker) open(ctx context.Context, name string, labels []string, way *pro
 	}
 	// "isolated" takes the address of this machine out of the network. Older versions of Docker
 	// refuse the option, and then nothing runs.
-	args := append([]string{"network", "create", "--internal", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated"}, labels...)
-	if _, err = docker(ctx, append(args, name)...); err != nil {
+	args := append([]string{"create", "--internal", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated"}, labels...)
+	if err = create(ctx, "network", append(args, name)...); err != nil {
 		return "", end, err
 	}
 	subnet, err := docker(ctx, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", name)
@@ -125,17 +128,17 @@ func (d Docker) open(ctx context.Context, name string, labels []string, way *pro
 	if way.Listen, err = netip.ParsePrefix(subnet); err != nil {
 		return "", end, err
 	}
-	args = append([]string{"create", "--rm", "-i", "--pull", "never", "--name", side, "--network", d.set.Network,
+	args = append([]string{"--rm", "-i", "--pull", "never", "--name", side, "--network", d.set.Network,
 		"--read-only", "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "256", "--memory", "512m", "--memory-swap", "512m"}, labels...)
-	if _, err = docker(ctx, append(args, append([]string{d.set.ProxyImage}, proxyCommand...)...)...); err != nil {
+	if err = create(ctx, "create", append(args, append([]string{d.set.ProxyImage}, proxyCommand...)...)...); err != nil {
 		return "", end, err
 	}
 	if _, err = docker(ctx, "network", "connect", name, side); err != nil {
 		return "", end, err
 	}
 	// Not bound to ctx: at a timeout the proxy still has to report what the job used.
-	if p, err = d.start(ctx, exec.Command("docker", "start", "-a", "-i", side), way, r.Ticket.Key, stop); err != nil {
+	if p, err = d.start(ctx, exec.Command("docker", "start", "-a", "-i", side), way, r, stop); err != nil {
 		return "", end, err
 	}
 	host, err = docker(ctx, "inspect", "-f", "{{(index .NetworkSettings.Networks \""+name+"\").IPAddress}}", side)
@@ -154,6 +157,18 @@ func docker(ctx context.Context, args ...string) (string, error) {
 		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(problem.String()))
 	}
 	return strings.TrimSpace(out.String()), nil
+}
+
+// create makes a container or a network. The end of a job does not interrupt it: Docker would make
+// the thing all the same, after remove looked for it.
+func create(ctx context.Context, verb string, args ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	slow, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	_, err := docker(slow, append([]string{verb}, args...)...)
+	return err
 }
 
 func clean(network string) {

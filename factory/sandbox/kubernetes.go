@@ -88,7 +88,7 @@ func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, er
 			return out, err
 		}
 		args := append([]string{"exec", "-i", name + "-proxy", "-c", "main", "--", "proofmill"}, proxyCommand...)
-		if p, err = k.start(ctx, k.command(context.Background(), args...), way, r.Ticket.Key, stop); err != nil {
+		if p, err = k.start(ctx, k.command(context.Background(), args...), way, r, stop); err != nil {
 			return out, err
 		}
 	}

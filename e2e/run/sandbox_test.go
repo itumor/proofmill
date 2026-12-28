@@ -4,6 +4,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,6 +59,7 @@ func network(t *testing.T, args ...string) (name, subnet string) {
 
 func provider(t *testing.T, name string, c *config.Config, settings map[string]any) ports.Sandbox {
 	t.Helper()
+	settings = maps.Clone(settings) // tests that run side by side share it
 	settings["on"], settings["provider"] = true, name
 	b, _ := json.Marshal(settings)
 	var f config.Feature
@@ -241,4 +243,22 @@ func owned(t *testing.T, s ports.Sandbox) string {
 	t.Helper()
 	f := "label=proofmill.owner=" + owner(t, s)
 	return docker(t, "ps", "-aq", "--filter", f) + docker(t, "network", "ls", "-q", "--filter", f)
+}
+
+// Docker goes on making a container after its client is gone, so a job that ends in that moment
+// could leave one behind.
+func TestAJobThatEndsAtOnceLeavesNoContainer(t *testing.T) {
+	t.Parallel()
+	s := provider(t, "docker", &config.Config{}, map[string]any{})
+	for _, after := range []time.Duration{0, 20 * time.Millisecond, 60 * time.Millisecond, 120 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond} {
+		ctx, cancel := context.WithTimeout(t.Context(), after)
+		if _, err := s.Run(ctx, ports.Run{Image: worker, Source: t.TempDir(), Command: []string{"sleep", "60"}, Limits: small}); err == nil {
+			t.Error(after, "the job did not stop")
+		}
+		cancel()
+	}
+	time.Sleep(2 * time.Second) // what Docker would still make in the background
+	if left := owned(t, s); left != "" {
+		t.Error("left behind:", left)
+	}
 }

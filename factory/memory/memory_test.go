@@ -93,7 +93,11 @@ func fakeDesk(t *testing.T, f *fake) (desk, string) {
 		c.Features[port] = config.Feature{On: true, Settings: map[string]any{"provider": name}}
 	}
 	e := ports.Env{Config: c, Data: dir, Record: func(string, string, any) error { return nil }}
-	return desk{Session: afterwards.Session{Env: command.Env{Config: c, Data: dir}}, env: e, forge: f, keep: local{}, store: "team/lessons"}, run("rev-parse", "HEAD")
+	session, err := afterwards.Open(command.Env{Config: c, Data: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return desk{Session: session, env: e, forge: f, keep: local{}, store: "team/lessons"}, run("rev-parse", "HEAD")
 }
 
 // local judges like the built-in keeper.

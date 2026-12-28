@@ -1,12 +1,14 @@
 package run
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
@@ -77,6 +79,66 @@ func sources(t *testing.T) string {
 	return dir
 }
 
+// metered is the context that the router gives to a sandbox.
+func metered(t *testing.T, run, day float64) (context.Context, func()) {
+	t.Helper()
+	log, err := audit.Open(filepath.Join(t.TempDir(), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return audit.Watch(t.Context(), log, "test", "J", run, day)
+}
+
+// The limits hold for each call, not for each stage. The control is TestHarness, where the same
+// job needs at least two calls and ends well.
+func TestALimitStopsAHarnessBetweenTwoCalls(t *testing.T) {
+	t.Parallel()
+	proxyImage := image(t)
+	net, _ := network(t)
+	harnessImage(t, "opencode")
+	for name, c := range map[string]struct {
+		run, day float64
+		want     string
+	}{
+		"day":      {1, .001, "usd_per_day"},
+		"run":      {.001, 1, "usd_per_run"},
+		"no meter": {0, 0, "no meter"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := stub(t, net)
+			conf := &config.Config{Models: map[string]config.Model{"writer": {Harness: "opencode", Provider: "openai-compatible", Model: "test-model",
+				Key: "env:PROOFMILL_FAKE_MODEL_KEY", URL: "http://" + server + ":8000/v1"}}, Features: map[string]config.Feature{"model_choice": {On: true,
+				Settings: map[string]any{"prices": map[string]any{"test-model": map[string]any{"input": 1, "output": 10}}}}}}
+			s := provider(t, "docker", conf, map[string]any{"network": net, "proxy_image": proxyImage})
+			models, _, err := ports.One[ports.Models](ports.Env{Config: conf}, "model_choice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, err := models.Worker("writer")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			if c.run > 0 {
+				var done func()
+				ctx, done = metered(t, c.run, c.day)
+				defer done()
+			}
+			limits := small // its own limit is 1 USD, so only the meter can stop the job
+			limits.MemoryMB = 1024
+			_, err = s.Run(ctx, ports.Run{Image: w.Image, Source: sources(t), Command: w.Command, Limits: limits, Role: "writer", Result: t.TempDir()})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("got %v, want %q", err, c.want)
+			}
+			// A harness may have a second call open at the same time, for the title of its session.
+			if log := docker(t, "logs", server); strings.Count(log, `"path"`) > 2 {
+				t.Error("the job went on:", log)
+			}
+		})
+	}
+}
+
 func TestHarness(t *testing.T) {
 	t.Parallel()
 	proxyImage := image(t)
@@ -109,7 +171,9 @@ func TestHarness(t *testing.T) {
 			limits := small
 			limits.MemoryMB = 1024
 			result := t.TempDir()
-			o, err := s.Run(t.Context(), ports.Run{Image: w.Image, Source: sources(t), Command: w.Command, Limits: limits, Role: "writer", Result: result})
+			ctx, done := metered(t, 1, 1)
+			defer done()
+			o, err := s.Run(ctx, ports.Run{Image: w.Image, Source: sources(t), Command: w.Command, Limits: limits, Role: "writer", Result: result})
 			log := docker(t, "logs", server)
 			if err != nil || o.ExitCode != 0 {
 				t.Fatalf("%v, exit code %d\n%s\nmodel server: %s", err, o.ExitCode, o.Log, log)

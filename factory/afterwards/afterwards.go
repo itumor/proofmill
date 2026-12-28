@@ -90,6 +90,11 @@ func (s Session) Record(action, job string, detail any) error {
 	return err
 }
 
+// Watch starts the cost meter for as much work as jobs would do.
+func (s Session) Watch(ctx context.Context, name string, jobs int) (context.Context, func()) {
+	return audit.Watch(ctx, s.log, s.Actor, name, float64(jobs)*s.Config.Limit("usd_per_run"), s.Config.Limit("usd_per_day"))
+}
+
 // RouteEnv is what the providers of a route get.
 func (s Session) RouteEnv(route int) ports.Env {
 	return ports.Env{Config: s.Config, Route: s.Config.Routes[route], Record: s.Record,

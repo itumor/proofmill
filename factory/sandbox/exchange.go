@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/ports"
 	"github.com/sortie-ai/sortie/factory/provider"
@@ -79,7 +80,7 @@ type session struct {
 
 // start runs the proxy with cmd and returns when it listens. The key goes to it through its
 // standard input, so that no variable, argument or file of a container holds it.
-func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, job string, stop func(error)) (*session, error) {
+func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r ports.Run, stop func(error)) (*session, error) {
 	config, err := json.Marshal(way)
 	if err != nil {
 		return nil, err
@@ -101,10 +102,18 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, job 
 	ready, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		most := 0.0 // what a proxy that died without a word may have spent
-		if m := way.Model; m != nil && m.Price != (proxy.Price{}) {
-			most = m.LimitUSD
+		book := func(contract.Usage) error { return nil }
+		if m := way.Model; m != nil {
+			free := m.Price == (proxy.Price{})
+			if !free {
+				most = m.LimitUSD
+			}
+			book = func(u contract.Usage) error {
+				u.Measured = u.Measured || free // it costs nothing, also when its server counts no tokens
+				return audit.Report(ctx, r.Role, m.Model, u)
+			}
 		}
-		u := c.watch(job, events, most, ready, stop)
+		u := c.watch(r.Ticket.Key, events, most, ready, stop, book)
 		close(ended)
 		s.used <- u
 	}()

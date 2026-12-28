@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/sortie-ai/sortie/factory/afterwards"
+	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/patch"
@@ -75,6 +76,9 @@ func replayAll(ctx context.Context, e command.Env, repo string, only []string, s
 
 func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson, tmp string) (Judged, error) {
 	out := Judged{Lesson: name}
+	// The replays of one lesson may cost as much as the same number of jobs.
+	ctx, done := d.Watch(ctx, "lesson:"+path.Base(name), 2*replays)
+	defer done()
 	i := slices.IndexFunc(files, func(f ports.Lesson) bool { return f.Path == replayFile(name) })
 	if i < 0 {
 		return out, errors.New("it has no replay file")
@@ -109,6 +113,9 @@ func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson
 			dir := filepath.Join(tmp, fmt.Sprintf("%s-%d-%d", path.Base(name), n, len(kind.lessons)))
 			ok, used, err := d.once(ctx, r, kind.lessons, dir)
 			out.Usage = out.Usage.Add(used)
+			if limit := audit.Settle(ctx, used); limit != nil {
+				err = limit
+			}
 			if err != nil {
 				return out, err
 			}

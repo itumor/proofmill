@@ -130,14 +130,18 @@ func variables(p *proxy.Config, host string) map[string]string {
 
 // watch reads the events of a proxy. It closes ready after the first one, sums up the usage and
 // calls stop when the job reached its limit. When the proxy ends without its last event, calls may
-// be missing, so the whole limit counts as spent.
-func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error)) contract.Usage {
+// be missing, so the whole limit counts as spent. book is the meter of the whole run, which also
+// knows the other roles and the other runs of the day.
+func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error), book func(contract.Usage) error) contract.Usage {
 	var used contract.Usage
 	add := func(u contract.Usage) {
 		used = used.Add(u)
 		c.mu.Lock()
 		c.spent[job] += u.USD
 		c.mu.Unlock()
+		if err := book(u); err != nil {
+			stop(err)
+		}
 	}
 	ended := false
 	s := bufio.NewScanner(events)

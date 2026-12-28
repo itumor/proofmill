@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sortie-ai/sortie/factory/contract"
 )
 
 func TestSpending(t *testing.T) {
@@ -23,10 +25,23 @@ func TestSpending(t *testing.T) {
 	} {
 		k := &core{spent: map[string]float64{}}
 		stopped := false
-		u := k.watch("J", strings.NewReader(c.events), 5, make(chan struct{}), func(error) { stopped = true })
+		booked := 0.0
+		u := k.watch("J", strings.NewReader(c.events), 5, make(chan struct{}), func(error) { stopped = true }, func(u contract.Usage) error { booked += u.USD; return nil })
+		if booked != u.USD {
+			t.Errorf("%s: the meter saw %v of %v", name, booked, u.USD)
+		}
 		if u.USD != c.usd || k.spent["J"] != c.usd || u.Measured != c.measured || stopped != c.stopped {
 			t.Errorf("%s: %+v, spent %v, stopped %v", name, u, k.spent, stopped)
 		}
+	}
+}
+
+func TestTheMeterOfTheRunStopsIt(t *testing.T) {
+	var why error
+	(&core{spent: map[string]float64{}}).watch("J", strings.NewReader(`{"type":"ready"}`+"\n"+`{"type":"usage","usd":1}`+"\n"+`{"type":"end"}`), 5, make(chan struct{}),
+		func(err error) { why = err }, func(contract.Usage) error { return errors.New("the day is over") })
+	if why == nil || why.Error() != "the day is over" {
+		t.Error(why)
 	}
 }
 
