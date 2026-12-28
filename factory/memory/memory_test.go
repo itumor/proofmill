@@ -342,3 +342,12 @@ func TestALessonBeyondTheLimitIsNotJudged(t *testing.T) {
 		t.Errorf("%+v %v", out, err)
 	}
 }
+
+func TestTheSizeOfALesson(t *testing.T) {
+	if got := problem(strings.Repeat("a", 4<<10), nil); got != "" {
+		t.Error("4 KiB:", got)
+	}
+	if got := problem(strings.Repeat("a", 4<<10+1), nil); got != "it has more than 4096 bytes" {
+		t.Errorf("one byte more: %q", got)
+	}
+}
