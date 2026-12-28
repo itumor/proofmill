@@ -157,7 +157,7 @@ Gives lessons that a person has merged to later jobs.
 
 ### gates
 
-Decides who may start, approve and merge. Off only with the start flag `--unsafe`.
+Decides who may start and approve, and what may merge alone. Off only with the start flag `--unsafe`.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|

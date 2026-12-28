@@ -45,7 +45,13 @@ plan_approval: [dependency]     # classes whose plan waits for a person, or [all
 
 - Nobody approves their own job, also not an admin. `also` connects the names of one person.
 - Nobody can approve a job whose requester is not in the file.
-- The first answer to a plan is final. A changed plan needs a new answer.
+- Only the classes in `plan_approval` wait. The plan of any other class is built without a question,
+  also of a protected one. A person still merges it.
+- The first answer to a plan is final. A changed ticket, plan or config needs a new answer, and only
+  the newest question stays open.
+- An approval ends when the policy file takes that right from the person before the job has started.
+  Then the plan waits for somebody else.
+- The question of a ticket that was closed in the tracker stays until somebody answers it.
 - Each decision in the audit log names the version and hash of the policy.
 - Once a policy file was in use, the factory refuses to run without one.
 
@@ -53,7 +59,12 @@ plan_approval: [dependency]     # classes whose plan waits for a person, or [all
 
 `panel` listens on `127.0.0.1:8470`. For other machines put a proxy with TLS in front and name its
 address: `panel --listen 0.0.0.0:8470 --url https://factory.example.com`. Register `<url>/callback`
-at the provider. The panel does not start without a login in the policy file.
+at the provider. `--url` ends after the host: the panel cannot stand under a path. The panel does not
+start without a login in the policy file.
+
+A login lasts eight hours. It ends earlier when the person logs out, when the panel starts again, and
+when the policy file names another provider or claim. A person who is taken out of the policy file is
+refused on the next click.
 
 See it first with sample jobs, without a factory or a login: `make ui-demo`, then open
 `http://127.0.0.1:8470`.
@@ -64,13 +75,15 @@ See it first with sample jobs, without a factory or a login: `make ui-demo`, the
 | a job | its plan, each attempt with its evidence, the cost of each model, and all records |
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
-| Cost | the last 30 days, by model, by job and by day |
+| Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
 | Setup | routes, features, models and limits, without secrets |
 
 An open page follows the log every five seconds. The Approvals page never changes by itself: it says
 that there is news, so that no other plan slides under the button. Everything works without
-JavaScript too, after a reload. "Merge" stays with the sign of a person at the levels observe and
+JavaScript too, after a reload. A job whose run was stopped from outside shows as moving until the
+next run takes it up. On the Cost page the chart shows 30 days and the tables count the whole log.
+"Merge" stays with the sign of a person at the levels observe and
 propose, because the factory does not follow a request there.
 
 ## Autonomy
@@ -91,13 +104,19 @@ with several requests, a branch that somebody changed, a repo without CI, or a r
 passed check besides the patch check. It finds protected changes by patterns. That is a help and
 no proof: a deletion hidden in ordinary code is a matter for the review and the checks.
 
-The panel looks at open requests every minute. Without the panel, run `autonomy` from a timer.
+The panel looks at open requests every minute (`--every`). Without the panel, run `autonomy` from a
+timer.
 
 ## Audit log and cost
 
 - `audit-export --from 1 --limit 1000` prints records and the position to go on from.
-- `audit-otlp` sends finished runs as traces to `features.audit.otlp`. No ticket text is sent.
-- Each record holds the hash of the one before. Store the last number and hash on another machine:
-  without that, somebody who can write the file can also cut its end or write all of it again.
-- `usd_per_run` and `usd_per_day` (UTC) stop a running job. A model call without a price also stops
+- `audit-otlp` sends finished runs as traces to `features.audit.otlp`, and an open panel does so by
+  itself. No ticket text is sent. A run that was stopped from outside sends nothing.
+- Each record holds the hash of the one before. `audit checkpoint` prints the last number and hash.
+  Store them on another machine, and check later with `audit verify --seq N --hash H`: without that,
+  somebody who can write the file can also cut its end or write all of it again.
+- `usd_per_run` and `usd_per_day` (UTC) stop a running job. The model proxy counts the
+  highest possible price before a call. A provider that names its cost only at the end, such as a
+  planner of your own, can go over the limit with its last call. A job over `usd_per_run` is tried three times, and then again only
+  after a change of the ticket or the config. A model call without a price also stops
   it, because the limit cannot be checked.
