@@ -31,11 +31,13 @@ Run the commands from the root of the repo. They need Docker and the images from
 
 Three fresh Breakers attacked the work. The first two found about 95 forms of attack that passed (31 are lines with a too weak class, 14 are checks that cannot fail) and 22 normal changes that were refused; the third looked at the fixes and found 8 and 13 more. After the two fixer rounds that the rules allow, everything they found is closed or is one of the known limits. Their attacks are in `e2e/judge/breaker_*_test.go`. Nobody attacked the second round of fixes.
 
-Known limits (the full list is in [README.md](README.md)): code written to deceive its own test runner; test helpers in folders with an unusual name; an equal finding that takes the place of an old one in the same file; a chart that behaves differently for another release name. The tests of these run too, but only log the outcome.
+Known limits (the full list is in [README.md](README.md)): code written to deceive its own test runner; test helpers in folders with an unusual name; an equal finding that takes the place of an old one in the same file; a chart that behaves differently for another release name. Except for the unusual folder names, the suite runs an example of each and only logs the outcome.
+
+The long suite ran in parts, side by side. After its last full run only `packs/go/gosec.sh` changed, and the Go cases ran again on that version (27 passed, 0 failed).
 
 ## 3. New dependencies and reused code
 
-No Go module was added or changed; `golang.org/x/text` and `gopkg.in/yaml.v3` were direct dependencies already. No code of others was copied. These programs run as separate processes in containers without network, pinned by digest in `packs/images.yaml`:
+No Go module was added or changed; `golang.org/x/text` and `gopkg.in/yaml.v3` were direct dependencies already. No code of others was copied. These programs run as separate processes in containers without network, pinned by digest in `packs/images.yaml`. The two local images have a version tag only:
 
 | Program | Licence | Why |
 |---|---|---|
