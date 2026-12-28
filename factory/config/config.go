@@ -166,6 +166,9 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("%s is not valid YAML: %w", path, err)
 	}
+	if doc, err = overlay(path, doc); err != nil {
+		return nil, err
+	}
 	if err := contract.ValidateJSON("factory.yaml", proofmill.ConfigSchema, "", doc); err != nil {
 		return nil, err
 	}

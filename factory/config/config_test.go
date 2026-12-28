@@ -114,3 +114,10 @@ func TestOnlyBuiltinProvidersSwitchThemselvesOn(t *testing.T) {
 		}
 	}
 }
+
+func TestALiteralSecretIsNotShown(t *testing.T) {
+	_, err := load(t, good+"models:\n  writer: { harness: stub, provider: stub, model: m, key: \"it's-a-literal\" }\n")
+	if err == nil || strings.Contains(err.Error(), "literal") || !strings.Contains(err.Error(), "/models/writer/key") {
+		t.Error(err)
+	}
+}

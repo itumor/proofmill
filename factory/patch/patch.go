@@ -51,6 +51,13 @@ func Diff(ctx context.Context, clone, tree string) ([]byte, error) {
 	return Git(ctx, tree, env, nil, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD")
 }
 
+// Text is the staged change of clone as text, also where git or an attribute of the repo says
+// "binary". Diff keeps such files as they are, but nobody can read them in it.
+func Text(ctx context.Context, clone string, args ...string) ([]byte, error) {
+	args = append([]string{"diff", "--cached", "--text", "--no-renames", "--no-ext-diff", "--no-textconv"}, args...)
+	return Git(ctx, clone, nil, nil, append(args, "HEAD")...)
+}
+
 func Sum(p []byte) string {
 	h := sha256.Sum256(p)
 	return hex.EncodeToString(h[:])
@@ -155,7 +162,7 @@ func Apply(ctx context.Context, clone string, p []byte, scope, known []string) (
 	if len(files) > MaxFiles {
 		return nil, fmt.Errorf("refused: %d files changed, the limit is %d", len(files), MaxFiles)
 	}
-	text, err := Git(ctx, clone, nil, nil, "diff", "--cached", "--text", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD")
+	text, err := Text(ctx, clone, "-U0")
 	if err != nil {
 		return nil, err
 	}

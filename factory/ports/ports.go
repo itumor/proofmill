@@ -65,6 +65,7 @@ type Run struct {
 	Plan     contract.Plan
 	Ticket   contract.Ticket
 	Feedback string // why the last round failed; the worker finds it in /work/job/feedback.txt
+	Guide    string // what the packs say about the language; /work/job/guide.md
 	Command  []string
 	Limits   contract.Limits
 	Role     string // model role that may be used; empty: no model

@@ -124,7 +124,7 @@ func feed(w io.Writer, r ports.Run) error {
 	if err != nil {
 		return err
 	}
-	for name, b := range map[string][]byte{"job/plan.json": plan, "job/ticket.json": ticket, "job/feedback.txt": []byte(r.Feedback)} {
+	for name, b := range map[string][]byte{"job/plan.json": plan, "job/ticket.json": ticket, "job/feedback.txt": []byte(r.Feedback), "job/guide.md": []byte(r.Guide)} {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(b))}); err != nil {
 			return err
 		}
