@@ -348,7 +348,7 @@ func TestAutonomyOnGitea(t *testing.T) {
 	open := func(text string) (job, id string) {
 		t.Helper()
 		n++
-		job, name := fmt.Sprintf("A-%d", n), fmt.Sprintf("n%d.txt", n)
+		job, name := fmt.Sprintf("A-%d", n), fmt.Sprintf("n%d.md", n)
 		s.file(t, repo, name, text+"\n", "main", job)
 		var p pull
 		if c := s.api(t, "POST", "/repos/"+full+"/pulls", map[string]string{"base": "main", "head": job, "title": job}, &p); c != 201 {
