@@ -17,6 +17,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,6 +82,26 @@ func TestExam(t *testing.T) {
 	if strings.HasPrefix(key, "sk-ant-oat") {
 		t.Fatal("this is the login token of a Claude subscription, and the exam needs an API key from the Claude Console")
 	}
+	roles := map[string]string{"planner": env("PLANNER", "claude-opus-5-5"), "writer": env("WRITER", "claude-sonnet-5-5"), "reviewer": env("REVIEWER", "claude-opus-5-5")}
+	if key != "" { // a wrong key or name must not look like ten hard issues; this question is free
+		for role, name := range roles {
+			q, _ := http.NewRequestWithContext(t.Context(), "GET", "https://api.anthropic.com/v1/models/"+url.PathEscape(name), nil)
+			q.Header.Set("X-Api-Key", key)
+			q.Header.Set("Anthropic-Version", "2023-06-01")
+			a, err := http.DefaultClient.Do(q)
+			if err != nil {
+				t.Fatal("the model server does not answer:", err)
+			}
+			a.Body.Close()
+			switch a.StatusCode {
+			case 200:
+			case 401, 403:
+				t.Fatalf("the model server refuses the key with status %d: is it a complete and active API key of the Claude Console?", a.StatusCode)
+			default:
+				t.Fatalf("the model server answers %d for the %s %s", a.StatusCode, role, name)
+			}
+		}
+	}
 	if key == "" && env("ALL", "") == "" { // one for each verdict
 		issues = slices.DeleteFunc(issues, func(i issue) bool { return !slices.Contains([]int{1, 3, 7, 9}, i.ID) })
 	}
@@ -139,7 +161,7 @@ func TestExam(t *testing.T) {
 		}
 	} else {
 		fmt.Sscan(env("USD", "20"), &budget)
-		for role, name := range map[string]string{"planner": env("PLANNER", "claude-opus-5-5"), "writer": env("WRITER", "claude-sonnet-5-5"), "reviewer": env("REVIEWER", "claude-opus-5-5")} {
+		for role, name := range roles {
 			models += fmt.Sprintf("  %s: { harness: opencode, provider: anthropic, model: %s, key: %s }\n", role, name, "env:PROOFMILL_ANTHROPIC_KEY")
 		}
 		prices = os.Getenv("PROOFMILL_EXAM_PRICES")
