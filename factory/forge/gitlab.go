@@ -74,9 +74,9 @@ func (g gitlab) Base(ctx context.Context, repo string) (string, error) {
 	return p.DefaultBranch, nil
 }
 
-func (g gitlab) find(ctx context.Context, repo, base, branch string) ([]request, error) {
+func (g gitlab) find(ctx context.Context, repo, _, branch string) ([]request, error) {
 	all, err := pages[mergeRequest](ctx, g.client, project(repo)+"/merge_requests?state=all&order_by=created_at&sort=desc&source_branch="+
-		url.QueryEscape(branch)+"&target_branch="+url.QueryEscape(base))
+		url.QueryEscape(branch))
 	var out []request
 	for _, m := range all {
 		if m.Source == m.Target {

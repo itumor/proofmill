@@ -369,7 +369,12 @@ func TestSameProjectOnTwoServers(t *testing.T) {
 			t.Error("two tickets can share a branch, seen from", r.From.Connection)
 		}
 	}
+	// The audit log, the approvals and undo know a job by its key, so other repos do not help.
 	e.Config.Routes[1].To.Repos = []string{"o/other"}
+	if _, err := newIntake(e); err == nil {
+		t.Error("two tickets can share a name")
+	}
+	e.Config.Connections["b"] = conn("https://a/") // the same tickets with another token
 	if _, err := newIntake(e); err != nil {
 		t.Error("control:", err)
 	}

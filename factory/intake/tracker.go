@@ -24,6 +24,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/ports"
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/internal/registry"
 )
 
 // tracker uses Sortie's own adapters for polling, paging and status changes. It adds what they
@@ -51,15 +52,20 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 	if t.project == "" {
 		return nil, fmt.Errorf("connection %s needs a path: the project key, the team key or the repo that holds the tickets", t.name)
 	}
-	// Ticket KAN-12 of two servers would share a branch, and one of them would never be done.
+	// Ticket KAN-12 of two servers would share a branch, an approval and an undo.
 	for _, r := range e.Config.Routes {
 		other := e.Config.Connections[r.From.Connection]
 		if other.Path == "" && r.From.Connection == r.To.Connection && len(r.To.Repos) > 0 {
 			other.Path = r.To.Repos[0]
 		}
-		if r.From.Connection != t.name && other.Type != "file" && strings.EqualFold(other.Path, t.project) && r.To.Connection == e.Route.To.Connection &&
-			slices.ContainsFunc(r.To.Repos, func(repo string) bool { return slices.Contains(t.repos, repo) }) {
-			return nil, fmt.Errorf("connections %s and %s both have tickets of %s: send them to different repos", t.name, r.From.Connection, t.project)
+		if r.From.Connection == t.name || other.Type == "file" || !strings.EqualFold(other.Path, t.project) {
+			continue
+		}
+		// On one server these are the same tickets, and two routes may do different work for them.
+		sameServer := other.Type == conn.Type && strings.TrimRight(other.URL, "/") == strings.TrimRight(conn.URL, "/")
+		sameRepo := r.To.Connection == e.Route.To.Connection && slices.ContainsFunc(r.To.Repos, func(repo string) bool { return slices.Contains(t.repos, repo) })
+		if !sameServer || sameRepo {
+			return nil, fmt.Errorf("connections %s and %s both have tickets of %s, so two jobs would have one name: give one of them a factory of its own, with its own data folder", t.name, r.From.Connection, t.project)
 		}
 	}
 	for _, l := range append([]string{t.project}, t.labels...) {
@@ -282,6 +288,50 @@ func (t *tracker) Ticket(ctx context.Context, issue domain.Issue) (contract.Tick
 	return out, p, err
 }
 
+// ByKey reads the ticket of an earlier job. The job has the name that key made, and the tracker does
+// not know it.
+func (t *tracker) ByKey(ctx context.Context, key string) (contract.Ticket, error) {
+	zero, err := t.key("0")
+	if err != nil {
+		return contract.Ticket{}, err
+	}
+	id, ok := strings.CutPrefix(key, strings.TrimSuffix(zero, "0"))
+	if !ok {
+		return contract.Ticket{}, fmt.Errorf("%s is no ticket of %s", key, t.project)
+	}
+	flow, err := t.Workflow("")
+	if err != nil {
+		return contract.Ticket{}, err
+	}
+	a, err := Adapter(flow)
+	if err != nil {
+		return contract.Ticket{}, err
+	}
+	issue, err := a.FetchIssueByID(ctx, id)
+	if err != nil {
+		return contract.Ticket{}, err
+	}
+	out, _, err := t.Ticket(ctx, issue)
+	return out, err
+}
+
+// Adapter opens the tracker of a workflow in the way the orchestrator does.
+func Adapter(flow map[string]any) (domain.TrackerAdapter, error) {
+	conf, _ := flow["tracker"].(map[string]any)
+	conf = maps.Clone(conf)
+	kind, _ := conf["kind"].(string)
+	own, _ := flow[kind].(map[string]any) // settings of one kind have a block of their own
+	maps.Copy(conf, own)
+	if key, ok := conf["api_key"].(string); ok {
+		conf["api_key"] = os.ExpandEnv(key)
+	}
+	open, err := registry.Trackers.Get(kind)
+	if err != nil {
+		return nil, err
+	}
+	return open(conf)
+}
+
 // author reads who created the issue, which Sortie does not report. The rule that nobody approves
 // their own request needs it, so an unknown author is an error.
 func (t *tracker) author(ctx context.Context, issue domain.Issue) (string, error) {
@@ -315,6 +365,9 @@ func (t *tracker) author(ctx context.Context, issue domain.Issue) (string, error
 	}
 	if err := json.Unmarshal(b, &a); err != nil {
 		return "", err
+	}
+	if len(a.Errors) > 0 {
+		return "", errors.New(a.Errors[0].Message)
 	}
 	people := []*person{a.User, a.Author, a.Fields.Creator}
 	if i := a.Data.Issue; i != nil {
@@ -387,7 +440,8 @@ func (t *tracker) editors(ctx context.Context, issue domain.Issue, author string
 		if err := read("GET", t.endpoint+"/rest/api/"+t.jiraVersion()+"/issue/"+id+"?fields=creator&expand=changelog", nil, &a); err != nil {
 			return nil, err
 		}
-		if a.Changelog == nil || a.Changelog.Total > len(a.Changelog.Histories) {
+		// The cloud returns the newest hundred, and by its description "total" counts only these.
+		if a.Changelog == nil || a.Changelog.Total > len(a.Changelog.Histories) || t.conn.Flavor == "cloud" && len(a.Changelog.Histories) >= most {
 			add(nil)
 			return who, nil
 		}
@@ -484,12 +538,10 @@ func fetch(ctx context.Context, method, address, auth string, body []byte) ([]by
 			}
 			if err == nil {
 				err = errors.New(resp.Status)
-				if resp.StatusCode != http.StatusTooManyRequests && (resp.StatusCode < 502 || resp.StatusCode > 504) {
+				busy := false
+				if busy, delay = ports.Busy(resp, b, try); !busy {
 					return nil, err
 				}
-			}
-			if s, bad := strconv.Atoi(resp.Header.Get("Retry-After")); bad == nil && s >= 0 {
-				delay = min(time.Duration(s)*time.Second, time.Minute)
 			}
 		}
 		if try == 4 {

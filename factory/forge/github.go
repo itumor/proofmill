@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -57,13 +58,20 @@ func (g github) Base(ctx context.Context, repo string) (string, error) {
 	if !r.Permissions.Push {
 		return "", fmt.Errorf("the token may not push to %s", repo)
 	}
+	// Without this the first request is open before anybody hears that its CI cannot be read.
+	err := g.do(ctx, "GET", "/repos/"+repo+"/commits/"+url.PathEscape(r.DefaultBranch)+"/check-runs?per_page=1", nil, nil)
+	var h *httpError
+	if errors.As(err, &h) && h.code == http.StatusForbidden {
+		return "", fmt.Errorf("the token may not read the check runs of %s. No fine-grained token can: use a classic one with the scope repo, or one of a GitHub App: %w", repo, err)
+	}
 	return r.DefaultBranch, nil
 }
 
-func (g github) find(ctx context.Context, repo, base, branch string) ([]request, error) {
+func (g github) find(ctx context.Context, repo, _, branch string) ([]request, error) {
 	owner, _, _ := strings.Cut(repo, "/") // owner:branch leaves out forks
+	// Any base counts: the default branch may have changed, and somebody may have moved the request.
 	all, err := pages[githubPull](ctx, g.client, "/repos/"+repo+"/pulls?state=all&sort=created&direction=desc&head="+
-		url.QueryEscape(owner+":"+branch)+"&base="+url.QueryEscape(base))
+		url.QueryEscape(owner+":"+branch))
 	var out []request
 	for _, p := range all {
 		// The owner can have a fork of its own repo.

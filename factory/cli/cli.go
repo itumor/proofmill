@@ -24,11 +24,11 @@ import (
 	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/sortie-ai/sortie/factory/intake"
 	"github.com/sortie-ai/sortie/factory/ports"
 	"github.com/sortie-ai/sortie/factory/router"
 	"github.com/sortie-ai/sortie/factory/web"
 	"github.com/sortie-ai/sortie/internal/agent/factoryjob"
-	"github.com/sortie-ai/sortie/internal/registry"
 )
 
 const usage = `usage: proofmill [flags] <command>
@@ -372,19 +372,7 @@ func reachTracker(ctx context.Context, env ports.Env) error {
 	if err != nil {
 		return err
 	}
-	conf, _ := flow["tracker"].(map[string]any)
-	conf = maps.Clone(conf)
-	kind, _ := conf["kind"].(string)
-	own, _ := flow[kind].(map[string]any) // settings of one kind have a block of their own
-	maps.Copy(conf, own)
-	if key, ok := conf["api_key"].(string); ok {
-		conf["api_key"] = os.ExpandEnv(key)
-	}
-	open, err := registry.Trackers.Get(kind)
-	if err != nil {
-		return err
-	}
-	t, err := open(conf)
+	t, err := intake.Adapter(flow)
 	if err != nil {
 		return err
 	}
