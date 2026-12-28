@@ -12,6 +12,8 @@ import (
 var (
 	built    sync.Once
 	buildErr string
+	stubbed  sync.Once
+	stubErr  string
 	loading  sync.Mutex
 	loaded   = map[string]bool{}
 	folders  sync.Map // sandbox to its data folder
@@ -33,5 +35,6 @@ func until(t testing.TB, ok func() bool) {
 
 func TestMain(m *testing.M) {
 	os.Setenv("PROOFMILL_FAKE_SECRET", "must-stay-outside") // no sandbox may show it
+	os.Setenv("PROOFMILL_FAKE_MODEL_KEY", fakeKey)
 	m.Run()
 }

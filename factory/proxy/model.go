@@ -112,6 +112,14 @@ func (m *Model) target(path string) (string, bool) {
 	return "", false
 }
 
+// vertex returns the path for a request in the plain Anthropic form.
+func (m *Model) vertex(body []byte) string {
+	var v struct{ Stream bool }
+	json.Unmarshal(body, &v)
+	verb := map[bool]string{true: "streamRawPredict", false: "rawPredict"}[v.Stream]
+	return "/publishers/anthropic/models/" + m.up.Model + ":" + verb
+}
+
 // deny answers in the error form that the harnesses show to a person.
 func (m *Model) deny(w http.ResponseWriter, code int, text string) {
 	w.Header().Set("Content-Type", "application/json")
@@ -126,6 +134,8 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path, ok := m.target(r.URL.Path)
+	plain := m.up.Provider == "vertex" && r.URL.Path == "/v1/messages" // a harness that knows nothing of Vertex
+	ok = ok || plain
 	if r.Method != "POST" || !ok {
 		m.deny(w, http.StatusForbidden, "this call is not open to workers")
 		return
@@ -140,6 +150,9 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.report(Event{Type: "refused", Text: err.Error()})
 		m.deny(w, http.StatusForbidden, err.Error())
 		return
+	}
+	if plain {
+		path = m.vertex(body)
 	}
 	free := strings.HasSuffix(path, "/count_tokens")
 	if free {
@@ -314,6 +327,9 @@ func (m *Model) prepare(raw []byte) (body []byte, usd float64, err error) {
 		}
 	case "vertex", "bedrock":
 		delete(v, "model") // the path names it
+		if m.up.Provider == "vertex" && v["anthropic_version"] == nil {
+			v["anthropic_version"] = "vertex-2023-10-16"
+		}
 	}
 	out := int64(defaultOutput)
 	limits := []any{v["max_tokens"], v["max_completion_tokens"], v["max_output_tokens"]}

@@ -140,6 +140,8 @@ func TestEveryProvider(t *testing.T) {
 			"/model/the%3Amodel/converse-stream", "Bearer plain-bedrock-key", 100, 50, 600.0 / 1e6},
 		"vertex": {Upstream{Provider: "vertex", Key: string(account), URL: "/v1/projects/p/locations/eu"}, "/v1/projects/evil/locations/x/publishers/anthropic/models/m:streamRawPredict", "text/event-stream", anthropicStream,
 			"/v1/projects/p/locations/eu/publishers/anthropic/models/the:model:streamRawPredict", "Bearer short-lived", 1100, 50, (100 + 1000*0.1 + 500) / 1e6},
+		"vertex, plain form": {Upstream{Provider: "vertex", Key: "plain-access-token", URL: "/v1/projects/p/locations/eu"}, "/v1/messages", "text/event-stream", anthropicStream,
+			"/v1/projects/p/locations/eu/publishers/anthropic/models/the:model:streamRawPredict", "Bearer plain-access-token", 1100, 50, (100 + 1000*0.1 + 500) / 1e6},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c.up.Model, c.up.Price = "the:model", price
