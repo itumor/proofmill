@@ -115,6 +115,7 @@
 <p class="lead">{{t .Title}}</p>
 <pre tabindex="0">{{t .Text}}</pre>
 <dl>
+{{if web .URL}}<dt>In the tracker</dt><dd><a href="{{.URL}}">{{t .URL}}</a></dd>{{end}}
 <dt>Requested by</dt><dd>{{t .Requester}}</dd>
 {{if .EditorsUnknown}}<dt>Text changed by</dt><dd>unknown: this tracker does not say who changed a ticket. Approve only text that you did not write.</dd>{{else if .Editors}}<dt>Text changed by</dt><dd>{{range .Editors}}{{t .}} {{end}}</dd>{{end}}
 </dl></div>

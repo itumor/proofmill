@@ -111,7 +111,7 @@ func newServer(ctx context.Context, e command.Env, public string) (*server, erro
 	if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "is": func(b *bool) bool { return b != nil && *b }, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(embedded, "page.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(embedded, "page.html")
 	return s, err
 }
 

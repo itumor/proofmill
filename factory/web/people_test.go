@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/gates/autonomy"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
 
@@ -200,5 +202,23 @@ func TestAnotherClaimEndsTheSession(t *testing.T) {
 	os.WriteFile(filepath.Join(p.dir, "policy.yaml"), []byte("version: 3\nlogin: { issuer: '"+p.op.URL+"', client_id: "+op.Client+", claim: sub }\n"+people), 0o600)
 	if status, _ := p.get(c, "/"); status != http.StatusSeeOther {
 		t.Error("a login by mail address goes on after the claim became sub:", status)
+	}
+}
+
+// The page shows the start of a long ticket and sends the reader to the rest, so it needs the way there.
+func TestApprovalsLeadToTheTicket(t *testing.T) {
+	p := newPanel(t)
+	for i, link := range []string{"https://git.example.com/a/issues/1", "javascript:alert(1)"} {
+		w := policy.Want(contract.Ticket{Key: fmt.Sprint("J-", i), Title: "x", Author: "rita-tracker", URL: link}, contract.Plan{RiskClass: "code"})
+		p.s.log.Append("x", "gate.start", w.Job, ports.Decision{Allow: true})
+		p.s.log.Append("x", "approval.wanted", w.Job, w.Detail())
+	}
+	c, _, _ := p.login("anna@example.com", nil, nil)
+	_, page := p.get(c, "/approvals")
+	if !strings.Contains(page, `href="https://git.example.com/a/issues/1"`) {
+		t.Error("no way to the ticket")
+	}
+	if strings.Contains(page, `href="javascript:`) {
+		t.Error("a link runs a script")
 	}
 }
