@@ -194,11 +194,11 @@ func TestLimit(t *testing.T) {
 	}
 	// An answer without a figure counts with its highest price.
 	proxy, _, events = serve(t, up, "application/json", `{}`)
-	post(t, proxy+"/v1/messages", `{"max_tokens":900,"messages":[]}`)
-	if e := events(); len(e) != 1 || e[0].Measured || e[0].USD < 0.009 {
+	post(t, proxy+"/v1/messages", `{"max_tokens":700,"messages":[]}`)
+	if e := events(); len(e) != 1 || e[0].Measured || e[0].USD < 0.007 {
 		t.Errorf("%+v", e)
 	}
-	if code, _ := post(t, proxy+"/v1/messages", `{"max_tokens":900,"messages":[]}`); code != 403 {
+	if code, _ := post(t, proxy+"/v1/messages", `{"max_tokens":700,"messages":[]}`); code != 403 {
 		t.Error("work went on after the limit")
 	}
 }

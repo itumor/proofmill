@@ -30,7 +30,7 @@ type meter struct {
 	kind   string // content type
 	buf    []byte
 	tokens Tokens
-	found  bool
+	found  bool // a final figure came
 	broken bool
 }
 
@@ -80,7 +80,7 @@ func (m *meter) done() (Tokens, bool) {
 	default:
 		m.event(m.buf)
 	}
-	return m.tokens, m.found
+	return m.tokens, m.found && !m.broken
 }
 
 func (m *meter) line(b []byte) {
@@ -98,13 +98,15 @@ type usageJSON struct {
 		Long int64 `json:"ephemeral_1h_input_tokens"`
 	} `json:"cache_creation"`
 	InputDetails *struct {
-		Cached int64 `json:"cached_tokens"`
+		Cached  int64 `json:"cached_tokens"`
+		Written int64 `json:"cache_write_tokens"`
 	} `json:"input_tokens_details"`
 
 	Prompt        *int64 `json:"prompt_tokens"`
 	Completion    *int64 `json:"completion_tokens"`
 	PromptDetails struct {
-		Cached int64 `json:"cached_tokens"`
+		Cached  int64 `json:"cached_tokens"`
+		Written int64 `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 
 	InputC      *int64 `json:"inputTokens"`
@@ -129,9 +131,12 @@ func (m *meter) event(b []byte) {
 		}
 		return
 	}
-	for _, u := range []*usageJSON{v.Usage, v.Message.Usage, v.Response.Usage} {
-		if u != nil {
-			m.add(u)
+	if v.Message.Usage != nil { // the start of a message; its output figure is not the final one
+		m.add(v.Message.Usage)
+	}
+	for _, u := range []*usageJSON{v.Usage, v.Response.Usage} {
+		if u != nil && m.add(u) {
+			m.found = true
 		}
 	}
 }
@@ -140,28 +145,35 @@ func val(p *int64) int64 {
 	if p == nil {
 		return 0
 	}
-	return max(*p, 0)
+	return *p
 }
 
-// add keeps the highest figure of each class: every API repeats running totals.
-func (m *meter) add(u *usageJSON) {
+// add keeps the highest figure of each class: every API repeats running totals. It reports whether
+// the figure makes sense.
+func (m *meter) add(u *usageJSON) bool {
 	if u.Input == nil && u.Output == nil && u.Prompt == nil && u.Completion == nil && u.InputC == nil && u.OutputC == nil {
-		return
+		return false
 	}
-	m.found = true
 	var t Tokens
 	switch {
 	case u.Prompt != nil || u.Completion != nil: // OpenAI chat: cached tokens are part of the prompt
-		t = Tokens{Input: val(u.Prompt) - u.PromptDetails.Cached, CacheRead: u.PromptDetails.Cached, Output: val(u.Completion)}
+		d := u.PromptDetails
+		t = Tokens{Input: val(u.Prompt) - d.Cached - d.Written, CacheRead: d.Cached, CacheWrite: d.Written, Output: val(u.Completion)}
 	case u.InputC != nil || u.OutputC != nil: // Bedrock converse
 		t = Tokens{Input: val(u.InputC), CacheRead: u.CacheReadC, CacheWrite: u.CacheWriteC, Output: val(u.OutputC)}
 	case u.InputDetails != nil: // OpenAI responses
-		t = Tokens{Input: val(u.Input) - u.InputDetails.Cached, CacheRead: u.InputDetails.Cached, Output: val(u.Output)}
+		d := u.InputDetails
+		t = Tokens{Input: val(u.Input) - d.Cached - d.Written, CacheRead: d.Cached, CacheWrite: d.Written, Output: val(u.Output)}
 	default: // Anthropic
 		long := min(u.CacheCreation.Long, u.CacheWrite)
 		t = Tokens{Input: val(u.Input), CacheRead: u.CacheRead, CacheWrite: u.CacheWrite - long, CacheWriteLong: long, Output: val(u.Output)}
 	}
+	if min(t.Input, t.CacheRead, t.CacheWrite, t.CacheWriteLong, t.Output) < 0 {
+		m.broken = true
+		return false
+	}
 	o := &m.tokens
 	o.Input, o.CacheRead, o.CacheWrite = max(o.Input, t.Input), max(o.CacheRead, t.CacheRead), max(o.CacheWrite, t.CacheWrite)
 	o.CacheWriteLong, o.Output = max(o.CacheWriteLong, t.CacheWriteLong), max(o.Output, t.Output)
+	return true
 }

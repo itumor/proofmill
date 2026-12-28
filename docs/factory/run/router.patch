@@ -15,7 +15,7 @@ index a9378708..13648a80 100644
  	// JSON is valid YAML, so nothing in a path can change the structure.
  	b, err := json.MarshalIndent(front, "", "  ")
 diff --git a/factory/router/router.go b/factory/router/router.go
-index 553dccb3..df6b25c4 100644
+index b0c4c5ea..201ed6da 100644
 --- a/factory/router/router.go
 +++ b/factory/router/router.go
 @@ -4,6 +4,7 @@
@@ -34,7 +34,7 @@ index 553dccb3..df6b25c4 100644
  	"github.com/sortie-ai/sortie/internal/domain"
  )
  
-@@ -48,6 +50,7 @@ type Router struct {
+@@ -49,6 +51,7 @@ type Router struct {
  	memory    ports.Memory
  	gates     ports.Gates
  	models    ports.Models
@@ -42,7 +42,7 @@ index 553dccb3..df6b25c4 100644
  
  	mu      sync.Mutex
  	results []Result
-@@ -58,6 +61,9 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
+@@ -59,6 +62,9 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
  	r := &Router{cfg: c, route: route, log: log, actor: actor, role: role}
  	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
  	var err error
@@ -52,7 +52,7 @@ index 553dccb3..df6b25c4 100644
  	one := func(port string, get func() (bool, error)) {
  		if err != nil {
  			return
-@@ -145,8 +151,15 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
+@@ -153,8 +159,15 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
  	r.results = append(r.results, j.res)
  	r.mu.Unlock()
  	used := domain.TokenUsage{InputTokens: j.usage.InputTokens, OutputTokens: j.usage.OutputTokens, TotalTokens: j.usage.InputTokens + j.usage.OutputTokens}
@@ -70,7 +70,7 @@ index 553dccb3..df6b25c4 100644
  	}
  	if j.res.Bad() {
  		return used, errors.New(j.res.Reason)
-@@ -162,6 +175,9 @@ type job struct {
+@@ -170,6 +183,9 @@ type job struct {
  	ticket contract.Ticket
  	plan   contract.Plan
  	units  []*unit
@@ -80,7 +80,7 @@ index 553dccb3..df6b25c4 100644
  }
  
  // unit is the part of a job in one repo.
-@@ -189,6 +205,16 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
+@@ -197,6 +213,16 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
  	if j.ticket, given, err = j.Intake.Ticket(ctx, issue); err != nil {
  		return "failed", err
  	}
@@ -97,7 +97,7 @@ index 553dccb3..df6b25c4 100644
  	d := j.gates.Authorize(ports.AuthRequest{Actor: j.actor, Role: j.role, Action: "start", Job: j.ticket.Key})
  	if ok, err := j.allowed(d, "start"); err != nil {
  		return "failed", err
-@@ -196,6 +222,12 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
+@@ -204,6 +230,12 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
  		return "refused", errors.New(d.Reason)
  	}
  
@@ -110,7 +110,7 @@ index 553dccb3..df6b25c4 100644
  	if state, err := j.makePlan(ctx, given); state != "" {
  		return state, err
  	}
-@@ -417,9 +449,19 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
+@@ -428,9 +460,19 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
  	return "", nil
  }
  
@@ -125,15 +125,15 @@ index 553dccb3..df6b25c4 100644
 +}
 +
 +type boxUnit struct {
-+	Repo, Base, Git, Text string
-+	Evidence              []contract.Evidence
++	Repo, Base, Git, Text, Sum string
++	Evidence                   []contract.Evidence
 +}
 +
 +// publish commits every repo, stores the result and delivers it.
  func (j *job) publish(ctx context.Context, level string) (string, error) {
  	title := j.ticket.Key + ": " + oneLine(j.ticket.Title)
  	seq, hash := j.log.Checkpoint()
-@@ -436,26 +478,63 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+@@ -447,27 +489,64 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
  			return "failed", err
  		}
  	}
@@ -149,7 +149,7 @@ index 553dccb3..df6b25c4 100644
 +		if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(filepath.Join(u.clone, ".git"))); err != nil {
  			return "failed", err
  		}
-+		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, Text: texts[i], Evidence: u.evidence})
++		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, Text: texts[i], Sum: patch.Sum(u.patch), Evidence: u.evidence})
  	}
 -	var opened []ports.Request
 -	for i, u := range j.units {
@@ -180,7 +180,8 @@ index 553dccb3..df6b25c4 100644
 +		} else if !errors.Is(err, ports.ErrNotFound) {
 +			return "failed", err
  		}
--		req, err := j.forge.Open(ctx, ports.OpenIn{Repo: u.repo, Base: u.base, Branch: j.branch(), Title: title, Body: text, DependsOn: slices.Clone(j.res.Requests)})
+-		req, err := j.forge.Open(ctx, ports.OpenIn{Repo: u.repo, Base: u.base, Branch: j.branch(), Title: title, Body: text, DependsOn: slices.Clone(j.res.Requests),
+-			PatchSHA256: patch.Sum(u.patch), Evidence: u.evidence})
 -		if err != nil {
 +		url, env, _ := j.forge.Remote(u.Repo)
 +		git := filepath.Join(dir, u.Git)
@@ -199,7 +200,8 @@ index 553dccb3..df6b25c4 100644
 +			if len(j.res.Requests) > 0 {
 +				text += "\nMerge first: " + strings.Join(j.res.Requests, ", ") + "\n"
 +			}
-+			if opened[i], err = j.forge.Open(ctx, ports.OpenIn{Repo: u.Repo, Base: u.Base, Branch: j.branch(), Title: b.Title, Body: text, DependsOn: slices.Clone(j.res.Requests)}); err != nil {
++			if opened[i], err = j.forge.Open(ctx, ports.OpenIn{Repo: u.Repo, Base: u.Base, Branch: j.branch(), Title: b.Title, Body: text, DependsOn: slices.Clone(j.res.Requests),
++				PatchSHA256: u.Sum, Evidence: u.Evidence}); err != nil {
 +				return "failed", err
 +			}
 +		}
@@ -210,7 +212,7 @@ index 553dccb3..df6b25c4 100644
  		if err != nil {
  			return "failed", err
  		}
-@@ -463,6 +542,9 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+@@ -475,6 +554,9 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
  			return "failed", err
  		}
  	}

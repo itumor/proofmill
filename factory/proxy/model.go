@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -145,14 +147,14 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.deny(w, http.StatusRequestEntityTooLarge, "the request is too large")
 		return
 	}
-	body, asked, err := m.prepare(raw)
+	if plain {
+		path = m.vertex(raw)
+	}
+	body, asked, err := m.prepare(raw, path)
 	if err != nil {
 		m.report(Event{Type: "refused", Text: err.Error()})
 		m.deny(w, http.StatusForbidden, err.Error())
 		return
-	}
-	if plain {
-		path = m.vertex(body)
 	}
 	free := strings.HasSuffix(path, "/count_tokens")
 	if free {
@@ -165,9 +167,14 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The worker may hang up, but what the model server does is still paid for, so the call goes on.
-	resp, err := m.call(context.WithoutCancel(r.Context()), path, r.Header, body)
+	resp, sent, err := m.call(context.WithoutCancel(r.Context()), path, r.Header, body)
 	if err != nil {
-		m.settle(asked, 0)
+		if sent && asked > 0 { // the server may have done the work
+			m.settle(asked, asked)
+			m.report(Event{Type: "usage", USD: asked})
+		} else {
+			m.settle(asked, 0)
+		}
 		m.deny(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -175,9 +182,9 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode/100 != 2 {
 		m.settle(asked, 0)
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		if c := resp.StatusCode; c == 401 || c == 403 || c/100 == 3 || len(m.up.Key) > 0 && bytes.Contains(text, []byte(m.up.Key)) {
+		if c := resp.StatusCode; c == 401 || c == 403 || c/100 == 3 || m.secret(text, resp.Request.Header) {
 			m.report(Event{Type: "refused", Text: fmt.Sprintf("the model server answered with status %d", c)})
-			m.deny(w, http.StatusBadGateway, fmt.Sprintf("the model server answered with status %d", c)) // its text may repeat the key
+			m.deny(w, http.StatusBadGateway, fmt.Sprintf("the model server answered with status %d", c))
 			return
 		}
 		copyHeader(w, resp)
@@ -192,6 +199,7 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	flush := http.NewResponseController(w)
 	in := io.TeeReader(resp.Body, count)
 	buf := make([]byte, 32<<10)
+	complete := false
 	for gone := false; ; {
 		n, err := in.Read(buf)
 		if n > 0 && !gone {
@@ -199,6 +207,7 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			gone = werr != nil || flush.Flush() != nil
 		}
 		if err != nil {
+			complete = err == io.EOF
 			break
 		}
 	}
@@ -208,11 +217,17 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usd := m.up.Price.cost(tokens)
-	if !found {
-		usd = asked // nobody knows what it cost, so the highest possible price counts
+	if found = found && complete; !found {
+		usd = max(usd, asked) // nobody knows what it cost, so the highest possible price counts
 	}
 	m.settle(asked, usd)
 	m.report(Event{Type: "usage", InputTokens: tokens.Input + tokens.CacheRead + tokens.CacheWrite + tokens.CacheWriteLong, OutputTokens: tokens.Output, USD: usd, Measured: found})
+}
+
+// secret reports whether a text repeats a credential of the request.
+func (m *Model) secret(text []byte, sent http.Header) bool {
+	words := append(strings.Split(m.up.Key, ":"), m.up.Key, strings.TrimPrefix(sent.Get("Authorization"), "Bearer "), sent.Get("X-Amz-Security-Token"))
+	return slices.ContainsFunc(words, func(s string) bool { return len(s) >= 8 && bytes.Contains(text, []byte(s)) })
 }
 
 func copyHeader(w http.ResponseWriter, resp *http.Response) {
@@ -223,20 +238,22 @@ func copyHeader(w http.ResponseWriter, resp *http.Response) {
 	}
 }
 
-// call sends the body with the router's credential. Nothing but a few harmless headers of the worker passes.
-func (m *Model) call(ctx context.Context, path string, from http.Header, body []byte) (*http.Response, error) {
+// call sends the body with the router's credential, and says whether the model server may have got it. Nothing but a few harmless headers of the worker passes.
+func (m *Model) call(ctx context.Context, path string, from http.Header, body []byte) (resp *http.Response, sent bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", m.base.String()+path, bytes.NewReader(body))
 	if err != nil {
-		return nil, errors.New("the model server has no valid address")
+		return nil, false, errors.New("the model server has no valid address")
 	}
-	for _, k := range []string{"Accept", "Content-Type", "Anthropic-Version", "Anthropic-Beta", "X-Amzn-Bedrock-Accept"} {
+	for _, k := range []string{"Accept", "Content-Type", "Anthropic-Version", "X-Amzn-Bedrock-Accept"} {
 		if v := from.Get(k); v != "" {
 			req.Header.Set(k, v)
 		}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if beta := req.Header.Get("Anthropic-Beta"); beta != "" {
-		req.Header.Set("Anthropic-Beta", dearBeta.ReplaceAllString(beta, ""))
+	if m.up.Provider == "anthropic" || m.up.Provider == "vertex" {
+		if b := betas(strings.Split(strings.Join(from.Values("Anthropic-Beta"), ","), ",")); len(b) > 0 {
+			req.Header.Set("Anthropic-Beta", strings.Join(b, ","))
+		}
 	}
 	switch m.up.Provider {
 	case "anthropic":
@@ -257,19 +274,16 @@ func (m *Model) call(ctx context.Context, path string, from http.Header, body []
 	case "vertex":
 		token, err := m.google.access(ctx, m.now())
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return nil, errors.New("the model server does not answer") // the error text holds the address
+	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent = true }}))
+	if resp, err = m.client.Do(req); err != nil {
+		return nil, sent, errors.New("the model server does not answer") // the error text holds the address
 	}
-	return resp, nil
+	return resp, true, nil
 }
-
-// dearBeta matches switches that raise the price above the one that the proxy counts with.
-var dearBeta = regexp.MustCompile(`(context-1m|fast-mode)-[0-9-]+,?`)
 
 func (m *Model) reserve(usd float64) bool {
 	m.mu.Lock()
@@ -296,131 +310,4 @@ func (m *Model) close() {
 	if open > 1e-12 {
 		m.report(Event{Type: "usage", USD: open})
 	}
-}
-
-const defaultOutput = 32_000 // tokens that count when a request sets no limit of its own
-
-// prepare rewrites the request and returns the most that it can cost.
-func (m *Model) prepare(raw []byte) (body []byte, usd float64, err error) {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var v map[string]any
-	if d.Decode(&v) != nil || v == nil {
-		return nil, 0, errors.New("the request is not a JSON object")
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return nil, 0, errors.New("the request is not one JSON object")
-	}
-	if what := leavesSandbox(v); what != "" {
-		return nil, 0, errors.New("the model server may not open " + what + " for a worker")
-	}
-	for _, k := range []string{"service_tier", "speed", "inference_geo", "performanceConfig", "serviceTier", "n"} { // they change the price
-		delete(v, k)
-	}
-	switch m.up.Provider {
-	case "anthropic":
-		v["model"] = m.up.Model
-	case "openai", "openai-compatible":
-		v["model"] = m.up.Model
-		if s, _ := v["stream"].(bool); s && v["messages"] != nil {
-			v["stream_options"] = map[string]any{"include_usage": true}
-		}
-	case "vertex", "bedrock":
-		delete(v, "model") // the path names it
-		if m.up.Provider == "vertex" && v["anthropic_version"] == nil {
-			v["anthropic_version"] = "vertex-2023-10-16"
-		}
-	}
-	out := int64(defaultOutput)
-	limits := []any{v["max_tokens"], v["max_completion_tokens"], v["max_output_tokens"]}
-	if c, ok := v["inferenceConfig"].(map[string]any); ok {
-		limits = append(limits, c["maxTokens"])
-	}
-	for _, l := range limits {
-		if n, ok := l.(json.Number); ok {
-			if i, err := n.Int64(); err == nil && i > 0 {
-				out = i
-				break
-			}
-		}
-	}
-	if body, err = json.Marshal(v); err != nil {
-		return nil, 0, err
-	}
-	dearest := max(m.up.Price.Input, m.up.Price.CacheWrite)
-	if m.up.Price.CacheWrite > 0 {
-		dearest = max(dearest, 2*m.up.Price.Input)
-	}
-	// A token has at least two bytes on average, in code as well as in text.
-	return body, (float64(len(body))/2*dearest + float64(out)*m.up.Price.Output) / 1e6, nil
-}
-
-// clientTools are tool types that the harness runs itself, inside the sandbox.
-var clientTools = regexp.MustCompile(`^(function|custom|local_shell|shell|apply_patch|tool_search|namespace|(bash|text_editor|computer|memory)_\d+)$`)
-
-// leavesSandbox finds features that make the model server open an address or run code. With them a
-// worker could reach hosts that the allow list closes.
-func leavesSandbox(v map[string]any) string {
-	for _, k := range []string{"mcp_servers", "container", "background", "web_search_options", "prompt", "conversation"} {
-		if x, ok := v[k]; ok && x != nil && x != false {
-			return k
-		}
-	}
-	if tools, ok := v["tools"].([]any); ok {
-		for _, t := range tools {
-			t, _ := t.(map[string]any)
-			if kind, ok := t["type"].(string); ok && !clientTools.MatchString(kind) {
-				return "the tool " + kind
-			}
-		}
-	}
-	for _, k := range []string{"messages", "input", "system"} {
-		if linked(v[k]) {
-			return "a linked file"
-		}
-	}
-	return ""
-}
-
-// linked finds content that names an address instead of holding the data.
-func linked(v any) bool {
-	switch v := v.(type) {
-	case []any:
-		for _, x := range v {
-			if linked(x) {
-				return true
-			}
-		}
-	case map[string]any:
-		kind, _ := v["type"].(string)
-		remote := func(x any) bool {
-			if o, ok := x.(map[string]any); ok {
-				x = o["url"]
-			}
-			s, ok := x.(string)
-			return ok && !strings.HasPrefix(s, "data:")
-		}
-		switch kind {
-		case "url", "file":
-			if remote(v["url"]) || v["file_id"] != nil {
-				return true
-			}
-		case "image_url", "input_image", "input_file":
-			if remote(v["image_url"]) || remote(v["file_url"]) || v["file_id"] != nil {
-				return true
-			}
-		}
-		if v["s3Location"] != nil {
-			return true
-		}
-		for k, x := range v {
-			if kind == "tool_use" && k == "input" { // arguments of an earlier tool call are only text
-				continue
-			}
-			if linked(x) {
-				return true
-			}
-		}
-	}
-	return false
 }

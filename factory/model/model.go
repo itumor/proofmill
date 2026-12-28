@@ -8,6 +8,7 @@ import (
 
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/proxy"
 )
 
 func init() {
@@ -46,6 +47,14 @@ func (x choice) Worker(role string) (ports.Worker, error) {
 	script, err := harness(m)
 	if err != nil {
 		return ports.Worker{}, err
+	}
+	// The proxy would refuse these later. Here the answer comes before a job starts.
+	up, err := Upstream(x.c, role)
+	if err == nil && up != nil {
+		_, err = proxy.NewModel(*up, nil)
+	}
+	if err != nil {
+		return ports.Worker{}, fmt.Errorf("role %s: %w", role, err)
 	}
 	return ports.Worker{Image: image, Command: []string{"sh", "-c", prompt + script, "harness"}, Model: m.Provider + "/" + m.Model}, nil
 }

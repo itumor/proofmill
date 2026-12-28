@@ -190,7 +190,7 @@ func TestSandboxDocker(t *testing.T) {
 		}()
 		var first string
 		for i := 0; first == "" && i < 200; i++ {
-			for id := range strings.FieldsSeq(docker(t, "ps", "-q", "--filter", "label=proofmill.sandbox=1", "--filter", "ancestor="+worker)) {
+			for id := range strings.FieldsSeq(docker(t, "ps", "-q", "--filter", "label=proofmill.owner="+owner(t, s), "--filter", "ancestor="+worker)) {
 				if out, _ := exec.Command("docker", "exec", id, "cat", "/work/secret").Output(); strings.Contains(string(out), marker) {
 					first = id
 				}
