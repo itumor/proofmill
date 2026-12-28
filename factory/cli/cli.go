@@ -67,6 +67,12 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
+	cmd, verb := fs.Arg(0), fs.Arg(1)
+	if cmd == "audit" && fs.NArg() > 2 { // people paste what checkpoint printed behind the command
+		if fs.Parse(fs.Args()[2:]); fs.NArg() > 0 {
+			return fmt.Errorf("audit %s does not know %q", verb, fs.Arg(0))
+		}
+	}
 
 	logFile := audit.File(*data)
 	policy.Unsafe = *unsafe
@@ -88,13 +94,13 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return jobs(ctx, c, *data, logFile, actor, role, engine)
 	}
 
-	switch fs.Arg(0) {
+	switch cmd {
 	case "doctor":
 		c, err := load()
 		if err != nil {
 			return err
 		}
-		return doctor(ctx, c, *offline)
+		return doctor(ctx, c, logFile, *offline)
 	case "run":
 		c, err := load()
 		if err != nil {
@@ -102,7 +108,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 		return start(ctx, c, actor(), *role)
 	case "audit":
-		switch fs.Arg(1) {
+		switch verb {
 		case "checkpoint":
 			log, err := audit.Open(logFile)
 			if err != nil {
@@ -126,7 +132,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return nil
 		}
 	}
-	if extra, ok := command.All[fs.Arg(0)]; ok {
+	if extra, ok := command.All[cmd]; ok {
 		c, err := load()
 		if err != nil {
 			return err
@@ -288,7 +294,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	return flow, os.WriteFile(flow, []byte("---\n"+string(b)+"\n---\n{{ .issue.title }}\n"), 0o600)
 }
 
-func doctor(ctx context.Context, c *config.Config, offline bool) error {
+func doctor(ctx context.Context, c *config.Config, logFile string, offline bool) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for _, port := range config.Ports {
@@ -301,6 +307,14 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 		fmt.Printf("%-14s %s\n", port, state)
 	}
 	problems := c.Problems()
+	if g := c.Feature("gates"); g.On && slices.Contains(g.Names(), "builtin") && c.Feature("audit").On {
+		// A run compares the policy file with the one in the log, so what it would refuse is a problem now.
+		if _, err := policy.Load(c); err == nil { // Problems names a file that cannot be read
+			if _, err := policy.Current(c, logFile, func(string, string, any) error { return nil }); err != nil {
+				problems = append(problems, err.Error()+".")
+			}
+		}
+	}
 	if !offline {
 		problems = append(problems, live(ctx, c)...)
 	}

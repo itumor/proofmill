@@ -10,6 +10,7 @@ import (
 	"time"
 
 	_ "github.com/sortie-ai/sortie/factory/all"
+	"github.com/sortie-ai/sortie/factory/audit"
 )
 
 const text = `version: 1
@@ -57,5 +58,73 @@ func TestARouteWithoutWorkEnds(t *testing.T) {
 	err := run(t.Context(), []string{"--config", file, "--data", filepath.Join(dir, "data"), "run"}, engine)
 	if err == nil || !strings.Contains(err.Error(), "route 2: the tracker held tickets back") {
 		t.Error(err)
+	}
+}
+
+// Checkpoint prints "--seq N --hash H", and people paste that behind the command.
+func TestAuditFlagsMayStandBehindTheCommand(t *testing.T) {
+	data := t.TempDir()
+	log, err := audit.Open(audit.File(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := log.Append("a", "x", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		ok   bool
+	}{
+		{[]string{"--data", data, "--seq", "1", "--hash", r.Hash, "audit", "verify"}, true},
+		{[]string{"--data", data, "audit", "verify", "--seq", "1", "--hash", r.Hash}, true},
+		{[]string{"audit", "verify", "--data", data, "--seq", "1", "--hash", r.Hash}, true},
+		{[]string{"--data", data, "audit", "verify", "--seq", "1", "--hash", "wrong"}, false},
+		{[]string{"--data", data, "audit", "verify", "--seq", "2", "--hash", r.Hash}, false},
+		{[]string{"--data", data, "audit", "verify"}, false},
+		{[]string{"--data", data, "audit", "verify", "--seq", "1", "--hash", r.Hash, "more"}, false},
+	} {
+		if err := run(t.Context(), c.args, nil); (err == nil) != c.ok {
+			t.Errorf("%q: %v", c.args, err)
+		}
+	}
+}
+
+// A run refuses a policy file that changed without a new version, so doctor must name it.
+func TestDoctorSeesThePolicyThatARunRefuses(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_FORGE", "not-a-real-value")
+	dir := t.TempDir()
+	file, policy, data := filepath.Join(dir, "factory.yaml"), filepath.Join(dir, "policy.yaml"), filepath.Join(dir, "data")
+	write := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doctor := func() error {
+		return run(t.Context(), []string{"--config", file, "--data", data, "--offline", "doctor"}, nil)
+	}
+	write(file, text+"  gates: { on: true, policy: policy.yaml }\n")
+	write(policy, "version: 1\n")
+	if err := doctor(); err != nil {
+		t.Fatal("control, before the first run:", err)
+	}
+	if _, err := os.Stat(data); err == nil {
+		t.Error("doctor made a data folder")
+	}
+	run(t.Context(), []string{"--config", file, "--data", data, "run"}, func(context.Context, []string, io.Writer, io.Writer) int { return 0 })
+	if err := doctor(); err != nil {
+		t.Fatal("control, after a run:", err)
+	}
+	write(policy, "version: 1\nplan_approval: [all]\n")
+	if doctor() == nil {
+		t.Error("no problem found, but a run refuses this policy file")
+	}
+	write(policy, "version: 2\nplan_approval: [all]\n")
+	if err := doctor(); err != nil {
+		t.Error("control, with a new version:", err)
+	}
+	recs, _ := audit.Read(audit.File(data))
+	if n := len(recs); n != 1 {
+		t.Errorf("doctor wrote to the log: %d records", n)
 	}
 }
