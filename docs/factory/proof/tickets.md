@@ -12,19 +12,20 @@ request closed or merged by a person; the data folder lost.
 
 | Claim | What was done | What was seen | Control | Result |
 |---|---|---|---|---|
-| A ticket is planned once, waits, and is built from the approved plan | life cycle on Gitea, repos `shop` and `Web_Shop.2` | PENDING-LIFE | a changed text is planned and asked again | UNPROVEN |
+| A ticket is planned once, waits, and is built from the approved plan | life cycle on Gitea, repos `shop` and `Web_Shop.2` | one plan, one request with exactly this plan, a new plan only after an edit | a changed text is planned and asked again | proven |
 | The same on an own GitLab, with a Developer account | life cycle on GitLab CE, nested groups, private certificate | PENDING-GITLAB | as above | UNPROVEN |
-| The same number in two projects, and on two routes, is two tickets | three routes, two projects, one code repo on Gitea | PENDING-LIFE | each request holds the change of its own ticket | UNPROVEN |
+| The same number in two projects, and on two routes, is two tickets | three routes, two projects, one code repo on Gitea | three plans, two approved, two requests; the ticket nobody approved kept its label | each request holds the change of its own ticket | proven |
 | Every tracker works with every forge | Jira Data Center, Jira Cloud, Linear, GitHub, Gitea to GitHub and Gitea: doctor, plan, wait, approve, build, run again | PENDING-PAIRS | the plan built is compared with the plan approved | UNPROVEN |
 | The same pairs with GitLab on one side | the five trackers to GitLab, GitLab to GitHub, Gitea and another GitLab project | PENDING-GITLAB | as above | UNPROVEN |
-| More than one page of tickets is read | 120 tickets on Gitea and on GitLab | PENDING-LIFE | the number read is compared with the number made | UNPROVEN |
-| A second request is never opened, also when the data is lost | life cycle, the data folder removed between runs | PENDING-LIFE | the requests on the server are counted | UNPROVEN |
+| More than one page of tickets is read | 120 tickets on Gitea and on GitLab | all 120 on Gitea; GitLab has not run yet | the number read is compared with the number made | UNPROVEN |
+| A second request is never opened, also when the data is lost | life cycle, the data folder removed between runs | still one request for each ticket after it was closed, merged or put back, and no new plan | the requests on the server are counted | proven |
 | Limits of a server do not end a job | 429, 403 with a rate limit, 502 to 504 and `Retry-After` on GitHub, GitLab, Gitea and all trackers | the call waits, at most a minute, and goes on | a 403 for a missing right is not repeated and says its reason | fixed |
 | The names of branches, jobs and tickets fit together | a ticket is looked up by the name of its job, on every kind of tracker | the ticket is found, with odd project names too | a name of another project finds nothing | fixed |
 | Two servers with the same project key need separate repos | two Jira servers, two forges with one project path | the factory refuses to start | the same server with another token is accepted | fixed |
 | Webhook: signature, answers 201, 200, 409, 500, own names, size | the example that GitHub publishes for its signature; wrong key, body and header | only the signed body is taken | wrong key, body or no header: 401 | proven |
 | The webhook listens on this machine only | started the binary, asked the system for its address | `127.0.0.1:8099` | none needed | proven |
 | A schedule makes one ticket for each period and makes up for none | clock moved over Mondays and over weeks without a run | one ticket each Monday at 03:00 UTC | 02:59 gives none | proven |
+| The guide names the rights that a Gitea token needs | an account that may only write to the repo, scopes as in the guide | the whole life cycle passed | without `read:user` `doctor` names the missing scope | fixed |
 | The config examples of the guides load | cut out of the GitHub, GitLab, Jira and air-gapped guides, `doctor --offline` | all five: no problems found; `packs images` lists the images | a route with a wrong form and a key given twice are refused | proven |
 | `ca_file` is relative to `factory.yaml` | started the factory in another folder | the file was not found | an absolute path worked | fixed |
 | An author cannot approve their own text | creator and later editors on Jira, GitHub and GitLab | not counted; a full page of changes counts as somebody unknown | another person is counted | fixed |
@@ -48,6 +49,7 @@ request closed or merged by a person; the data folder lost.
 | Jira Cloud: a full page of changes hid older editors, who could then approve their own text | `285a0196` | `TestAFullPageOfJiraChangesHidesOlderOnes` |
 | Two servers with one project path shared the names of jobs and branches | `285a0196` | `TestSameProjectOnTwoServers` |
 | `undo` did not find a repo written with other capitals than the forge uses | `54fbacda` | `TestUndoKnowsTheRepoInAnySpelling` |
+| The documents asked for "write access" on Gitea; a token without the scope `read:user` was refused | `7ec5accb` | `TestLifecycleOnGitea` |
 | `ca_file` was looked up in the current folder, not beside `factory.yaml` | `866956cd` | `TestTheCertificateLiesBesideTheConfig` |
 
 The fakes of GitHub, Jira and Linear in `e2e/connect/stub` were more lenient than the public API. They

@@ -65,7 +65,7 @@ login: { issuer: "http://127.0.0.1:1", client_id: x }
 plan_approval: [code]
 people:
   - { id: paul@example.com, role: approver }
-  - { id: ann@example.com, also: [ann, factory, root] } # whoever writes the tickets of these tests
+  - { id: ann@example.com, also: [ann, account-ann, factory, root] } # whoever writes the tickets of these tests
 `
 
 func (f *factory) records(t *testing.T) []audit.Record {
