@@ -75,7 +75,7 @@ Keeps two jobs out of the same files, also after a crash. Off means that jobs ru
 
 ### sandbox
 
-Runs each job in a container of its own. Off only with the start flag `--unsafe`.
+Runs each job in a container of its own. Off only with the start flag `--unsafe`, and then no job runs, because no other place to run a job exists yet.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|

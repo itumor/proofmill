@@ -340,12 +340,16 @@ func live(ctx context.Context, c *config.Config) []string {
 			continue // Problems already names it
 		}
 		env := ports.Env{Config: c, Route: r}
-		if m, ok, err := ports.One[ports.Models](env, "model_choice"); err != nil || !ok {
+		if m, ok, err := ports.One[ports.Models](env, "model_choice"); err != nil {
 			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, err))
+		} else if !ok {
+			out = append(out, fmt.Sprintf("Route %d: feature model_choice is off, and no job runs without it.", i+1))
 		} else if w, err := m.Worker("writer"); err != nil {
 			out = append(out, fmt.Sprintf("Route %d has no writer: %v.", i+1, err))
-		} else if s, ok, err := ports.One[ports.Sandbox](env, "sandbox"); err != nil || !ok {
+		} else if s, ok, err := ports.One[ports.Sandbox](env, "sandbox"); err != nil {
 			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, err))
+		} else if !ok {
+			out = append(out, fmt.Sprintf("Route %d: feature sandbox is off, and no job runs without it.", i+1))
 		} else if err := s.Ready(ctx, w.Image); err != nil {
 			out = append(out, err.Error())
 		}

@@ -11,6 +11,7 @@ import (
 
 	_ "github.com/sortie-ai/sortie/factory/all"
 	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/config"
 )
 
 const text = `version: 1
@@ -126,5 +127,21 @@ func TestDoctorSeesThePolicyThatARunRefuses(t *testing.T) {
 	recs, _ := audit.Read(audit.File(data))
 	if n := len(recs); n != 1 {
 		t.Errorf("doctor wrote to the log: %d records", n)
+	}
+}
+
+func TestDoctorNamesASwitchedOffSandbox(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_FORGE", "not-a-real-value")
+	file := filepath.Join(t.TempDir(), "factory.yaml")
+	if err := os.WriteFile(file, []byte(strings.Replace(text, "sandbox: { on: true", "sandbox: { on: false", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(live(t.Context(), c), " ")
+	if strings.Contains(got, "nil") || !strings.Contains(got, "sandbox is off, and no job runs without it") {
+		t.Error(got)
 	}
 }
