@@ -198,7 +198,7 @@ func (d desk) request(ctx context.Context, c change) (string, error) {
 	defer os.RemoveAll(tmp)
 	url, env, secrets := d.forge.Remote(d.store)
 	dir := filepath.Join(tmp, "clone")
-	if _, err := patch.Git(ctx, tmp, env, nil, "clone", "--quiet", "--depth", "1", "--no-tags", "--branch", base, "--", url, dir); err != nil {
+	if _, err := patch.Git(ctx, tmp, env, nil, "clone", "--quiet", "--no-tags", "--branch", base, "--", url, dir); err != nil {
 		return "", err
 	}
 	root, err := os.OpenRoot(dir) // a symbolic link in the repo cannot lead outside

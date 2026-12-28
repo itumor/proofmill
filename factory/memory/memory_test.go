@@ -26,6 +26,7 @@ type fake struct {
 	lessons int // the most that a planner got
 	verdict func(lessons int) string
 	last    int
+	both    *[2]string // results of the acceptance check and of another one
 	opens   int
 }
 
@@ -43,6 +44,9 @@ func (*fake) Worker(string) (ports.Worker, error) {
 	return ports.Worker{Image: "i", Command: []string{"x"}, Model: "m"}, nil
 }
 func (f *fake) Check(context.Context, ports.CheckIn) ([]contract.Evidence, contract.Usage, error) {
+	if f.both != nil {
+		return []contract.Evidence{{Name: "t", Result: f.both[0]}, {Name: "other", Result: f.both[1]}}, contract.Usage{}, nil
+	}
 	if v := f.verdict(f.last); v != "" {
 		return []contract.Evidence{{Name: "t", Result: v}}, contract.Usage{}, nil
 	}
@@ -130,6 +134,17 @@ func TestNoVerdictIsNoPass(t *testing.T) {
 	}
 }
 
+func TestASkippedAcceptanceCheckIsNoPass(t *testing.T) {
+	for results, want := range map[[2]string]bool{{"passed", "passed"}: true, {"passed", "skipped"}: true, {"skipped", "passed"}: false, {"passed", "error"}: false} {
+		f := &fake{both: &results}
+		d, base := fakeDesk(t, f)
+		r := replay{Repo: "a/b", Base: base, Ticket: contract.Ticket{Key: "J-1", Title: "t"}, Checks: []contract.Check{{Name: "t", Command: "sh t"}}}
+		if ok, _, err := d.once(t.Context(), r, nil, t.TempDir()); ok != want || (err == nil) != want {
+			t.Errorf("%v: %v %v", results, ok, err)
+		}
+	}
+}
+
 func TestAReplayUsesNoMoreLessonsThanAJob(t *testing.T) {
 	f := &fake{verdict: func(int) string { return "passed" }}
 	d, base := fakeDesk(t, f)
@@ -170,6 +185,28 @@ func TestProposeAfterAFailedRequest(t *testing.T) {
 	}
 	if before == "" || branch() != before {
 		t.Error("the branch moved")
+	}
+
+	// The same change on top of a commit of somebody else is not ours.
+	run := func(args ...string) {
+		t.Helper()
+		if _, err := patch.Git(t.Context(), f.url, afterwards.Identity(), nil, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("checkout", "-qb", "proofmill/lesson-y")
+	run("commit", "-q", "--allow-empty", "-m", "foreign")
+	os.WriteFile(filepath.Join(f.url, "foreign"), []byte("x\n"), 0o600)
+	run("add", ".")
+	run("commit", "-qm", "foreign file")
+	os.MkdirAll(filepath.Join(f.url, "lessons/a/b"), 0o700)
+	os.WriteFile(filepath.Join(f.url, "lessons/a/b/x.md"), []byte("text\n"), 0o644)
+	run("add", ".")
+	run("commit", "-qm", "the lesson")
+	run("checkout", "-q", "main")
+	c.branch = "lesson-y"
+	if _, err := d.request(t.Context(), c); err == nil || !strings.Contains(err.Error(), "other content") {
+		t.Error("a branch with a foreign commit is used:", err)
 	}
 }
 

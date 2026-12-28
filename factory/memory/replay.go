@@ -206,7 +206,13 @@ func (d desk) once(ctx context.Context, r replay, lessons []ports.Lesson, dir st
 		if slices.ContainsFunc(ev, func(e contract.Evidence) bool { return e.Result == "failed" }) {
 			return false, used, nil
 		}
-		passed = passed || slices.ContainsFunc(ev, func(e contract.Evidence) bool { return e.Result == "passed" })
+		for _, e := range ev {
+			mine := slices.ContainsFunc(r.Checks, func(c contract.Check) bool { return c.Name == e.Name })
+			if e.Result != "passed" && (mine || e.Result != "skipped") {
+				return false, used, fmt.Errorf("the check %q gave no verdict", e.Name)
+			}
+			passed = passed || e.Result == "passed"
+		}
 	}
 	if !passed {
 		return false, used, errors.New("no check gave a verdict")

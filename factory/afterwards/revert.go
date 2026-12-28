@@ -295,7 +295,7 @@ func prepare(ctx context.Context, m merged, key string) (draft, error) {
 }
 
 // Pushed says whether the branch is on the forge with the change of HEAD. A crash between push and
-// request leaves it there, and then it is taken up again. Other content is not ours to touch.
+// request leaves it there, and then it is taken up again. The clone needs its history. Other content is not ours to touch.
 func Pushed(ctx context.Context, dir string, env []string, remote, branch string) (bool, error) {
 	const old = "refs/" + proofmill.Name + "/old"
 	have, err := git(ctx, dir, env, nil, "ls-remote", remote, "refs/heads/"+branch)
@@ -313,7 +313,9 @@ func Pushed(ctx context.Context, dir string, env []string, remote, branch string
 	if err != nil {
 		return false, err
 	}
-	if len(a) != 1 || len(b) != 1 || a[0][0] != b[0][0] {
+	// One commit on top of the base, and nothing of somebody else below it.
+	_, err = git(ctx, dir, nil, nil, "merge-base", "--is-ancestor", old+"~1", "HEAD~1")
+	if err != nil || len(a) != 1 || len(b) != 1 || a[0][0] != b[0][0] {
 		return false, fmt.Errorf("branch %s exists with other content, so a person has to look", branch)
 	}
 	return true, nil
