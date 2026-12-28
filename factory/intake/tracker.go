@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -245,24 +246,9 @@ func (t *tracker) author(ctx context.Context, issue domain.Issue) (string, error
 		body, _ = json.Marshal(map[string]any{"query": "query($id: String!) { issue(id: $id) { creator { name email } botActor { name } } }",
 			"variables": map[string]string{"id": issue.ID}})
 	}
-	req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
+	b, err := fetch(ctx, method, address, auth, body)
 	if err != nil {
 		return "", err
-	}
-	req.Header.Set("Authorization", auth)
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s", resp.Status)
 	}
 	if err := json.Unmarshal(b, &a); err != nil {
 		return "", err
@@ -282,4 +268,40 @@ func (t *tracker) author(ctx context.Context, issue domain.Issue) (string, error
 		}
 	}
 	return "", fmt.Errorf("the tracker names no author")
+}
+
+// fetch reads once, or again while the tracker is busy. The orchestrator starts a job only once, so
+// a short rate limit must not end it.
+func fetch(ctx context.Context, method, address, auth string, body []byte) ([]byte, error) {
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for try := 0; ; try++ {
+		req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		resp.Body.Close()
+		if err != nil || resp.StatusCode == http.StatusOK {
+			return b, err
+		}
+		busy := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 502 && resp.StatusCode <= 504
+		if !busy || try == 4 {
+			return nil, fmt.Errorf("%s", resp.Status)
+		}
+		delay := time.Duration(1<<try) * time.Second
+		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
+			delay = min(time.Duration(s)*time.Second, time.Minute)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }

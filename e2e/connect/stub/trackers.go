@@ -31,6 +31,7 @@ type Tracker struct {
 	Comments []string
 	Page     int // largest page the server gives, whatever the client asks for
 	Calls    []string
+	Limited  int      // this many calls get 429
 	Bad      []string // calls that the documented API would refuse
 }
 
@@ -75,10 +76,15 @@ func NewJira(t testing.TB, cloud bool) *Tracker {
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.Calls = append(s.Calls, r.Method+" "+r.URL.Path)
+		s.Calls = append(s.Calls, r.Method+" "+r.URL.RequestURI())
+		if s.Limited > 0 {
+			s.Limited--
+			w.Header().Set("Retry-After", "0")
+			reply(w, 429, map[string]string{"message": "Rate limit exceeded."})
+			return
+		}
 		want := "Bearer " + s.Token
-		if cloud {
-			user, pass, _ := strings.Cut(s.Token, ":")
+		if user, pass, ok := strings.Cut(s.Token, ":"); ok { // Data Center takes user and password too
 			want = Basic(user, pass)
 		}
 		if r.Header.Get("Authorization") != want {
@@ -164,8 +170,12 @@ func (s *Tracker) jira(w http.ResponseWriter, r *http.Request, path string, clou
 		tr, _ := in["transition"].(map[string]any)
 		text, _ := tr["id"].(string)
 		k, err := strconv.Atoi(text)
+		if text == "" {
+			s.bad(w, 400, "no transition specified")
+			return
+		}
 		if err != nil || k < 11 || k-11 >= len(s.Statuses) {
-			s.bad(w, 400, "no transition "+text)
+			s.bad(w, 500, "wrong transition "+text)
 			return
 		}
 		s.Items[n].Status = s.Statuses[k-11]
