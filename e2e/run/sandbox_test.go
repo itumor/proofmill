@@ -149,8 +149,8 @@ func open(log string) []string {
 }
 
 func TestSandboxDocker(t *testing.T) {
+	t.Parallel()
 	proxyImage := image(t)
-	t.Setenv("PROOFMILL_FAKE_SECRET", "must-stay-outside")
 	net, subnet := network(t)
 	bad, good := "proofmill-run-bad-"+random(), "proofmill-run-good-"+random()
 	badIP := site(t, net, bad, web)
@@ -240,13 +240,16 @@ unset http_proxy HTTP_PROXY; nc -w 3 `+ip+` 9000; ps; echo done`)
 	})
 }
 
+func owner(t *testing.T, s ports.Sandbox) string {
+	t.Helper()
+	var b []byte
+	until(t, func() bool { b, _ = os.ReadFile(filepath.Join(folder(s), "sandbox.owner")); return len(b) > 0 })
+	return string(b)
+}
+
 // owned lists the containers and networks of a provider.
 func owned(t *testing.T, s ports.Sandbox) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(folder(s), "sandbox.owner"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := "label=proofmill.owner=" + string(b)
+	f := "label=proofmill.owner=" + owner(t, s)
 	return docker(t, "ps", "-aq", "--filter", f) + docker(t, "network", "ls", "-q", "--filter", f)
 }

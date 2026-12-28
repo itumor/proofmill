@@ -17,7 +17,6 @@ import (
 
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/provider"
 	"github.com/sortie-ai/sortie/factory/proxy"
 )
 
@@ -95,75 +94,20 @@ func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err er
 	cmd.WaitDelay = 5 * time.Second
 	defer remove(name)
 
-	log := &provider.Tail{Max: 64 << 10}
-	cmd.Stderr = log
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return ports.Outcome{}, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return ports.Outcome{}, err
-	}
-	if err := cmd.Start(); err != nil {
-		return ports.Outcome{}, err
-	}
-	sent := make(chan error, 1)
-	go func() {
-		defer stdin.Close()
-		sent <- feed(stdin, r)
-	}()
-	var unpackErr error
-	if r.Result != "" {
-		unpackErr = unpack(stdout, r.Result)
-	}
-	if unpackErr != nil {
-		cancel()
-	}
-	io.Copy(io.Discard, stdout)
-	err = cmd.Wait()
-	sendErr := <-sent
-
-	out.Log = log.String()
-	var exit *exec.ExitError
-	switch {
-	case cause(ctx) != nil:
-		return out, fmt.Errorf("stopped: %w", cause(ctx))
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return out, fmt.Errorf("stopped after %d seconds", r.Limits.TimeoutS)
-	case errors.As(err, &exit):
-		out.ExitCode = exit.ExitCode()
-	case err != nil && unpackErr == nil:
-		return out, err
-	}
-	if out.ExitCode == 125 {
-		return out, fmt.Errorf("sandbox did not start: %s", out.Log)
-	}
-	if unpackErr != nil {
-		return out, unpackErr
-	}
-	return out, sendErr
+	used := out.Usage
+	out, err = exchange(ctx, cancel, cmd, r)
+	out.Usage = used
+	return out, err
 }
 
 // open makes the network of one run and starts the proxy in it. The key goes to the proxy through
 // its standard input, so that no variable, argument or file of a container holds it.
 func (d Docker) open(ctx context.Context, name string, labels []string, way *proxy.Config, r ports.Run, stop func(error)) (host string, end func() contract.Usage, err error) {
 	side := name + "-proxy"
-	var stdin io.WriteCloser
-	var cmd *exec.Cmd
-	used := make(chan contract.Usage, 1)
-	end = func() (u contract.Usage) {
+	var p *session
+	end = func() contract.Usage {
 		remove(name) // the worker first, so that no new call starts
-		if cmd != nil {
-			stdin.Close() // the proxy finishes open calls, reports them and ends
-			select {
-			case u = <-used:
-			case <-time.After(20 * time.Second):
-				remove(side)
-				u = <-used
-			}
-			cmd.Wait()
-		}
+		u := p.end(func() { remove(side) })
 		remove(side)
 		clean(name)
 		return u
@@ -190,41 +134,9 @@ func (d Docker) open(ctx context.Context, name string, labels []string, way *pro
 	if _, err = docker(ctx, "network", "connect", name, side); err != nil {
 		return "", end, err
 	}
-	config, err := json.Marshal(way)
-	if err != nil {
-		return "", end, err
-	}
 	// Not bound to ctx: at a timeout the proxy still has to report what the job used.
-	c := exec.Command("docker", "start", "-a", "-i", side)
-	if stdin, err = c.StdinPipe(); err != nil {
+	if p, err = d.start(ctx, exec.Command("docker", "start", "-a", "-i", side), way, r.Ticket.Key, stop); err != nil {
 		return "", end, err
-	}
-	events, err := c.StdoutPipe()
-	if err != nil {
-		return "", end, err
-	}
-	problem := &provider.Tail{Max: 4 << 10}
-	c.Stderr = problem
-	if err = c.Start(); err != nil {
-		return "", end, err
-	}
-	cmd = c
-	ready := make(chan struct{})
-	ended := make(chan struct{})
-	go func() {
-		u := d.watch(r.Ticket.Key, events, ready, stop)
-		close(ended)
-		used <- u
-	}()
-	if _, err = stdin.Write(append(config, '\n')); err != nil {
-		return "", end, errors.New("the proxy did not start")
-	}
-	select {
-	case <-ready:
-	case <-ended:
-		return "", end, fmt.Errorf("the proxy did not start: %s", problem)
-	case <-ctx.Done():
-		return "", end, errors.New("the proxy did not start in time")
 	}
 	host, err = docker(ctx, "inspect", "-f", "{{(index .NetworkSettings.Networks \""+name+"\").IPAddress}}", side)
 	return host, end, err

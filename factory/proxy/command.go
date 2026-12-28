@@ -34,7 +34,10 @@ type Config struct {
 }
 
 func init() {
-	command.All["proxy"] = command.Command{Help: "way out of a sandbox; the router starts it", Run: func(ctx context.Context, _ command.Env, _ []string) error {
+	command.All["proxy"] = command.Command{Help: "way out of a sandbox; the router starts it", Run: func(ctx context.Context, _ command.Env, args []string) error {
+		if len(args) > 0 && args[0] == "guard" {
+			return guard(ctx, args[1:])
+		}
 		return Serve(ctx, os.Stdin, os.Stdout)
 	}}
 }
