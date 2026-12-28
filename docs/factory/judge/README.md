@@ -44,7 +44,7 @@ features:
 - `plan` cannot be off. The other three can.
 - Without a model for the review, the review is `skipped`. If `review_agent` is written in `factory.yaml`, the job fails instead.
 - `provider: conftest` runs only the repo's rules in `.proofmill/policy`.
-- The factory never pulls images. Get them once:
+- The factory never pulls images. Get them once, in the folder of your `factory.yaml`:
 
 ```bash
 proofmill packs images | grep -v ^proofmill/ | xargs -n1 docker pull
