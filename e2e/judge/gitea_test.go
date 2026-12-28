@@ -212,9 +212,9 @@ func TestNumberedTicketToRequest(t *testing.T) {
 	f.repo(t, "ci", plus(sample("base"), files{".gitea/workflows/test.yml": "on: [push]\n"}))
 	route("ci", "go")
 	add("ci", "late", "", "", 2, fixed, "if grep -q 'wants more words' ../job/feedback.txt; then "+packed(t, fixed)+"; else "+packed(t, files{"price.go": right["price.go"] + "\n// words\n"})+"; fi")
-	f.repo(t, "ci-red", plus(sample("base"), files{".gitea/workflows/test.yml": "on: [push]\n"}))
-	route("ci-red", "go")
-	add("ci-red", "never", "", "", 2, fixed, "date +%s%N | sed 's|^|// |' >> price.go")
+	f.repo(t, "cired", plus(sample("base"), files{".gitea/workflows/test.yml": "on: [push]\n"}))
+	route("cired", "go")
+	add("cired", "never", "", "", 2, fixed, "date +%s%N | sed 's|^|// |' >> price.go")
 	script += "*) exit 9 ;;\nesac\n"
 
 	cfg, err := json.MarshalIndent(obj{"version": 1,
@@ -242,14 +242,14 @@ func TestNumberedTicketToRequest(t *testing.T) {
 		t.Fatal(err, out)
 	}
 
-	// The CI of the forge: the first head of "ci" fails and the second one passes, "ci-red" never does.
+	// The CI of the forge: the first head of "ci" fails and the second one passes, "cired" never does.
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		heads := map[string]bool{}
 		for ctx.Err() == nil {
-			for _, repo := range []string{"ci", "ci-red"} {
+			for _, repo := range []string{"ci", "cired"} {
 				var open []pull
 				if f.call("GET", "/repos/factory/"+repo+"/pulls?state=all", nil, &open) != nil || len(open) == 0 || heads[open[0].Head.SHA] {
 					continue
@@ -320,7 +320,7 @@ func TestNumberedTicketToRequest(t *testing.T) {
 		})
 	}
 	if !strings.Contains(out, "no repair round is left") {
-		t.Error("the red CI of ci-red did not end its job:", out)
+		t.Error("the red CI of cired did not end its job:", out)
 	}
 	if t.Failed() {
 		t.Logf("first run:\n%s\nsecond run:\n%s", out, again)
