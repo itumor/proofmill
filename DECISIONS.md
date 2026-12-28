@@ -86,3 +86,18 @@ Checks see the patched files as a copy in a sandbox. What the router commits is 
 - **A requester whom the policy file does not name** cannot get a job approved.
 - **Lessons live in a repo of their own**, so a change to the code cannot add one.
 - **On GitHub, GitLab and Gitea a status is a label**, and polling alone is enough.
+
+## D15. What joining Run, Judge and Govern changed
+- **A waiting ticket keeps its plan.** A person approves one exact plan, so the ledger stores it, and the factory does not ask a model for a new one in the next run.
+- **A request that was open when the router stopped is followed to its end.** The next run reads the forge's CI for it. When the CI fails then, no repair round is left, and a person takes over.
+- **`limits.open_requests` counts for each route.** A job for several repos may go over it by the number of its repos minus one.
+- **`undo` takes trust away.** A revert puts the change class back to `shadow`. Only `undo --practised` counts as the practised revert that `auto` needs.
+- **Only the forge layer marks a draft**, because each forge does it in its own way. An external forge gets the field `draft`.
+
+## D16. The orchestrator's database lives for one run
+Sortie counts sessions and retries in its database. A count that survives blocks an edited ticket, and no count at all made the factory ask a tracker 85,000 times when it refused to move a ticket. So each run gets a new database in `<data>/route-N/pass`, one session for each ticket and ten seconds between tries. Our ledger and audit log hold what must survive. Nothing in the old database is read again, so there is nothing to back up before a schema change in it.
+
+A route in which no job works for five minutes ends with an error. Otherwise one ticket that the tracker lists but does not let the factory read would block the other routes.
+
+## D17. One lock for each data folder and process
+Planner, worker and reviewer each have a sandbox provider. They share the lock on the data folder, and a second process is refused. The lock uses `flock`, so the router runs on Linux and macOS and not on Windows.
