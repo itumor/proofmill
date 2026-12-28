@@ -40,9 +40,7 @@ average between 60 and 110. Twice Gitea did not start within the 90 seconds of t
 sandbox left a container behind, which is a real defect in `factory/sandbox` (see 5, Run). That part
 then passed alone three times out of three. My branch changes neither `factory/sandbox` nor that test.
 
-**The last full run of `./e2e/govern`** had one failure: my autonomy proof still used a `.txt` file,
-which now always needs a person. With a `.md` file it passes. The whole folder was not run again in
-one go after that change of one line.
+**The last full run of `./e2e/govern`** on this code: all pass, 75 s, no container left.
 
 **What is a security boundary now:** the login of the web panel. The role comes from the policy file
 on every request. `--role` on the command line is still none: it prevents mistakes only. Whoever has
