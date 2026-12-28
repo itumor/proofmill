@@ -246,19 +246,28 @@ func owned(t *testing.T, s ports.Sandbox) string {
 }
 
 // Docker goes on making a container after its client is gone, so a job that ends in that moment
-// could leave one behind.
+// could leave one behind. This Docker is slow on purpose, and killing its client does not stop it. It
+// never starts what it made, as the real one does when nobody listens any more.
 func TestAJobThatEndsAtOnceLeavesNoContainer(t *testing.T) {
-	t.Parallel()
-	s := provider(t, "docker", &config.Config{}, map[string]any{})
-	for _, after := range []time.Duration{0, 20 * time.Millisecond, 60 * time.Millisecond, 120 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond} {
-		ctx, cancel := context.WithTimeout(t.Context(), after)
-		if _, err := s.Run(ctx, ports.Run{Image: worker, Source: t.TempDir(), Command: []string{"sleep", "60"}, Limits: small}); err == nil {
-			t.Error(after, "the job did not stop")
-		}
-		cancel()
+	real, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Second) // what Docker would still make in the background
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
+case $1 in create|run) shift; (sleep 1; exec "`+real+`" create "$@") </dev/null >/dev/null 2>&1 & wait $!; exit;; esac
+exec "`+real+`" "$@"
+`), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH")) // so this test cannot be parallel
+	s := provider(t, "docker", &config.Config{}, map[string]any{})
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := s.Run(ctx, ports.Run{Image: worker, Source: t.TempDir(), Command: []string{"sleep", "60"}, Limits: small}); err == nil {
+		t.Error("the job did not stop")
+	}
+	time.Sleep(3 * time.Second) // what Docker still makes in the background
 	if left := owned(t, s); left != "" {
+		exec.Command(real, "rm", "-f", left).Run()
 		t.Error("left behind:", left)
 	}
 }
