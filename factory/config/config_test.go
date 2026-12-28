@@ -145,3 +145,29 @@ func TestMisspelledSetting(t *testing.T) {
 		}
 	}
 }
+
+// The page of settings promises it, and a timer or a service starts the factory from another folder.
+func TestCAFileIsNextToTheConfig(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "factory.yaml")
+	text := `version: 1
+connections:
+  near: { type: gitea, url: "https://git.example", token: env:PROOFMILL_X, ca_file: company.pem }
+  far: { type: gitea, url: "https://git.example", token: env:PROOFMILL_X, ca_file: /etc/ssl/company.pem }
+routes:
+  - from: { connection: near, labels: [x] }
+    to: { connection: near, repos: [a/b] }
+`
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Connections["near"].CAFile; got != filepath.Join(filepath.Dir(file), "company.pem") {
+		t.Error("near:", got)
+	}
+	if got := c.Connections["far"].CAFile; got != "/etc/ssl/company.pem" {
+		t.Error("far:", got)
+	}
+}

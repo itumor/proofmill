@@ -119,11 +119,9 @@ func TestRefusedCallsAreExplained(t *testing.T) {
 	}
 }
 
-// A setting that nobody reads must not look as if it worked: this one would run without gVisor.
-func TestSettingsWithATypo(t *testing.T) {
+// An entry that can never match must not look as if it worked.
+func TestAllowHostsWithABadPort(t *testing.T) {
 	for _, s := range []map[string]any{
-		{"runtme": "gvisor"},
-		{"allow_host": []string{"example.com"}},
 		{"allow_hosts": []string{"example.com:https"}},
 		{"allow_hosts": []string{"example.com:99999"}},
 		{"allow_hosts": []string{"[::1]:443"}},

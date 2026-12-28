@@ -123,6 +123,8 @@ name it in `images`.
 - **One machine:** `docker compose -f deploy/compose.yaml --project-directory <folder> up -d`. The folder
   holds `factory.yaml` and `.env` with the `PROOFMILL_` variables. Set `features.sandbox.network` to
   `proofmill`. The factory gets the Docker socket, which is as strong as root on that machine.
+  On Linux two things more: the factory runs as user 65532, so this user must be able to read the folder and its
+  files, and `.env` needs `PROOFMILL_DOCKER_GID=<group>`, the number that `stat -c %g /var/run/docker.sock` prints.
 - **Kubernetes:** `helm install factory deploy/helm/proofmill -f values.yaml`. Put the content of
   `factory.yaml` under `config`, and the variables in a Secret that `secretName` names. The service
   account can only start pods and network policies in its own namespace.
@@ -135,7 +137,8 @@ The factory calls only the trackers, forges, models and hosts in `factory.yaml`.
 **Undo:** `docker compose down` or `helm uninstall` stops the factory. The volume with the audit log and
 the leases stays until you remove it yourself. [Stop it first](../guides/upgrade.md#commands-on-compose-and-helm)
 and let a running job end: after `helm uninstall` the factory has no right any more to remove its pods.
-Then remove what a stopped job left:
+Then remove what a stopped job left. These commands take the sandboxes of every factory on the machine or in the
+namespace, so stop the others too:
 
 ```bash
 docker ps -aq --filter label=proofmill.sandbox=1 | xargs docker rm -f

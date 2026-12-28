@@ -59,7 +59,7 @@ echo "proofmill-release $(cat proofmill-release.pub)" > allowed && ssh-keygen -Y
 | Create an empty public repo, then `git push <address> main v0.1.0` | the code and its whole history | No. Assume that somebody has a copy after a minute |
 | Turn on private reports of vulnerabilities, protected `main`, required checks | settings only | yes |
 | Create a release from the tag and attach the files of `dist/` | the programs | The page can go, copies stay |
-| `docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile -t <registry>/proofmill:0.1.0 --push .` | the image | A tag can be deleted, pulled copies stay |
+| `docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile --build-arg VERSION=0.1.0 -t <registry>/proofmill:0.1.0 --push .` | the image | A tag can be deleted, pulled copies stay |
 
 The first push starts `.github/workflows/ci.yml`: tests only, with a token that can only read. Sortie's own workflows are in `.github/sortie-workflows`, where GitHub does not run them.
 

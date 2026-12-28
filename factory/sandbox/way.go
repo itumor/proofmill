@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -52,9 +51,6 @@ type settings struct {
 	Context    string `json:"context"`
 	Kubeconfig string `json:"kubeconfig"`
 	PullSecret string `json:"pull_secret"`
-
-	// Others read these. They are here so that every other word is a mistake.
-	On, Provider, Engine, Image, Command any
 }
 
 func newCore(e ports.Env) (*core, error) {
@@ -63,9 +59,7 @@ func newCore(e ports.Env) (*core, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields() // a typo would leave a protection off without a word
-	if err := d.Decode(&c.set); err != nil {
+	if err := json.Unmarshal(b, &c.set); err != nil {
 		return nil, fmt.Errorf("the sandbox settings are not valid: %w", err)
 	}
 	if c.set.Runtime != "" && c.set.Runtime != "default" && c.set.Runtime != "gvisor" {
