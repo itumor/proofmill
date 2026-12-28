@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
@@ -244,6 +245,10 @@ func (x Sandbox) fill(ctx context.Context, r ports.Run, diff, archive string) er
 		return errors.New("the external patch holds binary data; send plain text changes only")
 	}
 	for line := range strings.Lines(diff) {
+		// JSON turns bytes that are no text into this sign, so the file would silently change.
+		if strings.HasPrefix(line, "+") && strings.ContainsRune(line, utf8.RuneError) {
+			return errors.New("the external patch adds text that is no valid UTF-8")
+		}
 		for _, kind := range []string{"GIT binary patch", "copy from ", "rename from "} {
 			if strings.HasPrefix(line, kind) {
 				return fmt.Errorf("the external patch holds %q; send plain text changes only", strings.TrimSpace(kind))

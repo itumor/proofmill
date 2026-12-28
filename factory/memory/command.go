@@ -82,7 +82,7 @@ func open(e command.Env, repo, job string) (d desk, err error) {
 	if d.store = store(d.env); d.store == "" {
 		return d, errors.New("memory.repo names no repo for lessons")
 	}
-	if err = d.Allowed(d.env, job); err != nil {
+	if err = d.Allowed(d.env, job, "start"); err != nil {
 		return d, err
 	}
 	d.forge, err = router.Forge(d.env)

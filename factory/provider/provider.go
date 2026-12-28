@@ -73,7 +73,11 @@ func New(e ports.Env) (*Program, error) {
 			return nil, errors.New("env would reach every external provider of this feature, so only one is allowed with it")
 		}
 	}
-	return Parse(e.Config.Dir, strings.TrimPrefix(e.Name, "exec:"), e.Settings)
+	p, err := Parse(e.Config.Dir, strings.TrimPrefix(e.Name, "exec:"), e.Settings)
+	if err == nil {
+		p.Dir = e.Config.Home(e.Name)
+	}
+	return p, err
 }
 
 // Parse makes a program from its command line and settings.

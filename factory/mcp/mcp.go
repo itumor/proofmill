@@ -171,7 +171,7 @@ func Serve(ctx context.Context, e command.Env, in io.Reader, out io.Writer) erro
 		var m message
 		reply := map[string]any{"jsonrpc": "2.0"}
 		if long {
-			reply["id"], reply["error"] = nil, rpcError{-32600, fmt.Sprintf("a message may have %d bytes", maxLine)}
+			reply["id"], reply["error"] = nil, rpcError{-32600, s.refuse("", "a message may have %d bytes", maxLine).Error()}
 		} else if err := json.Unmarshal(line, &m); err != nil {
 			reply["id"], reply["error"] = nil, rpcError{-32700, "this is no JSON-RPC message"}
 		} else if m.ID == nil {
@@ -258,7 +258,7 @@ func (s server) handle(ctx context.Context, m message) (any, error) {
 			Arguments map[string]any
 		}
 		if err := json.Unmarshal(m.Params, &p); err != nil {
-			return nil, &rpcError{-32602, "bad params"}
+			return nil, s.refuse("", "bad params")
 		}
 		i := slices.IndexFunc(Tools, func(t Tool) bool { return t.Name == p.Name })
 		if i < 0 {

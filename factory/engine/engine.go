@@ -32,5 +32,8 @@ func New(e ports.Env, command string) (ports.Sandbox, error) {
 		}
 	}
 	p, err := provider.Parse(e.Config.Dir, command, settings)
+	if err == nil {
+		p.Dir = e.Config.Home("exec:" + command)
+	}
 	return provider.Sandbox{P: p}, err
 }

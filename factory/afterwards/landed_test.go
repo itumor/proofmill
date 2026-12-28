@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
+	_ "github.com/sortie-ai/sortie/factory/gates"
 	"github.com/sortie-ai/sortie/factory/ports"
+	_ "github.com/sortie-ai/sortie/factory/provider"
 )
 
 // telling is a forge that says how its requests landed, as GitHub, GitLab and Gitea do.
@@ -298,6 +301,49 @@ func TestWhatEndsTheWatch(t *testing.T) {
 		got := finished(logOf(t, "T-1", c.action, c.detail))
 		if got["T-1 a/one"] != c.one || got["T-1 b/two"] {
 			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// A policy that stops new work must not keep the trust of a class whose merge was wrong.
+func TestAFreezeDoesNotHideAWrongMerge(t *testing.T) {
+	for name, c := range map[string]struct {
+		refuse, role string
+		lost         bool
+	}{"new work is frozen": {"start", "operator", true}, "everything is frozen": {".", "operator", false}, "a viewer": {"nothing", "viewer", false}} {
+		for _, way := range []string{"undo", "broken"} {
+			dir := t.TempDir()
+			os.WriteFile(filepath.Join(dir, "gate.sh"), []byte("grep -q '\"action\":\"[a-z]*"+c.refuse+"' && a=false || a=true; echo '{\"output\":{\"allow\":'$a',\"policy_version\":\"1\",\"reason\":\"freeze\"}}'\n"), 0o600)
+			conf := &config.Config{Dir: dir, Connections: map[string]config.Connection{"forge": {Type: "gitea", URL: "http://127.0.0.1:1"}},
+				Features: map[string]config.Feature{"gates": {On: true, Settings: map[string]any{"on": true, "provider": "exec:sh ./gate.sh"}}}}
+			r := config.Route{}
+			r.To.Connection, r.To.Repos = "forge", []string{"a/one"}
+			conf.Routes = []config.Route{r}
+			s, err := Open(command.Env{Config: conf, Data: dir, Actor: "ann", Role: c.role})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, x := range []struct {
+				action string
+				detail any
+			}{{"plan", obj{"plan": obj{"changes": []obj{{"repo": "a/one", "files": []string{"x"}}}, "risk_class": "code"}}},
+				{"autonomy.opened", obj{"repo": "a/one", "id": "1"}}, {"job.opened", obj{"result": obj{"requests": []string{"http://127.0.0.1:1/a/one/pulls/1"}}}}} {
+				if err := s.Record(x.action, "T-1", x.detail); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if way == "undo" {
+				_, err = Undo(t.Context(), s.Env, "T-1", false)
+			} else {
+				_, err = s.broken(t.Context(), s.RouteEnv(0), nil, job{key: "T-1"}, "broken")
+			}
+			if err == nil || !strings.Contains(err.Error(), "refused: ") {
+				t.Errorf("%s, %s: a draft was not refused: %v", name, way, err)
+			}
+			b, _ := os.ReadFile(audit.File(dir))
+			if got := strings.Contains(string(b), `"action":"autonomy.revert"`); got != c.lost {
+				t.Errorf("%s, %s: the class lost its trust: %v", name, way, got)
+			}
 		}
 	}
 }

@@ -114,7 +114,7 @@ the client cannot change it.
 | `undo_job`, `propose_lesson` | start; both only open drafts |
 
 No role gets a tool that approves, merges or changes the config. Every call of a tool is in the audit log, also
-one that names no known tool or has wrong arguments (`mcp.refused`). When an argument holds a secret, or
+one that names no known tool, has wrong arguments or cannot be read (`mcp.refused`). When an argument holds a secret, or
 a token of the config, the log keeps only the kind of the secret. It is recognised by its form or its
 exact value; a coded one is not.
 

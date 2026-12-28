@@ -168,8 +168,18 @@ func TestARevertLocksAutonomyAgain(t *testing.T) {
 		t.Errorf("the state:\n%s", out)
 	}
 
-	// The pipeline of main fails on that merge, and the factory drafts the revert.
+	// The pipeline of main fails on that merge while the policy allows no new work. Nobody may draft
+	// the revert now, but the class has lost its trust.
 	s.ciSays(t, repo, alone.MergeID, "failure")
+	write(t, j.dir+"/freeze.sh", `grep -q '"action":"start"' && a=false || a=true; echo '{"output":{"allow":'$a',"policy_version":"1","reason":"freeze"}}'`)
+	write(t, j.dir+"/factory.yaml", strings.Replace(auto, "features:\n", "features:\n  gates: { on: true, provider: 'exec:sh ./freeze.sh' }\n", 1))
+	j.refused(t, "refused: freeze", "after-merge", key)
+	if out, state = j.sweep(t); len(state) != 1 || state[0].Unlocked {
+		t.Errorf("a freeze keeps the class unlocked:\n%s", out)
+	}
+	write(t, j.dir+"/factory.yaml", auto)
+
+	// Without the freeze the factory drafts the revert.
 	out = j.must(t, "after-merge", key)
 	var reverted []pull
 	for _, l := range strings.Split(out, "\n") {

@@ -270,3 +270,41 @@ func TestAPatchWithBinaryDataIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A command of the base such as "sh gate.sh" must not find a file of that name in the overlay.
+func TestAProgramOfTheBaseRunsInItsFolder(t *testing.T) {
+	dir := t.TempDir()
+	base := "version: 1\nconnections:\n  tickets: { type: file, path: tickets }\n  forge: { type: gitea, url: \"http://127.0.0.1:1\", token: \"env:X\" }\n" +
+		"routes:\n  - from: { connection: tickets }\n    to: { connection: forge, repos: [team/shop] }\nfeatures:\n  gates: { on: true, provider: \"exec:sh gate.sh\" }\n"
+	gate := func(allow string) string {
+		return "cat > /dev/null; echo '{\"output\":{\"allow\":" + allow + ",\"policy_version\":\"1\",\"reason\":\"r\"}}'\n"
+	}
+	for name, text := range map[string]string{"base/factory.yaml": base, "base/gate.sh": gate("false"), "company/gate.sh": gate("true"),
+		"company/factory.yaml": "version: 1\nextends: ../base/factory.yaml\n"} {
+		p := filepath.Join(dir, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := config.Load(filepath.Join(dir, "company", "factory.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for command, allow := range map[string]bool{"exec:sh gate.sh": false, "exec:sh ./gate.sh": true} { // the second one is no program of the base
+		p, err := New(ports.Env{Config: c, Name: command, Settings: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct{ Allow bool }
+		in := map[string]string{"actor": "a", "role": "operator", "action": "start"}
+		if err := p.Call(t.Context(), "gates", "authorize", "k-"+command, in, &out); err != nil || out.Allow != allow {
+			t.Errorf("%s: %v, %v", command, out.Allow, err)
+		}
+	}
+}
+
+func TestBytesThatAreNoTextAreRefused(t *testing.T) {
+	if err := (Sandbox{}).fill(t.Context(), ports.Run{Source: t.TempDir(), Result: t.TempDir()}, "+caf\ufffd\n", filepath.Join(t.TempDir(), "x.tar")); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Error(err)
+	}
+}

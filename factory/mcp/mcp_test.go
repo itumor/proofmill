@@ -81,7 +81,8 @@ func TestARefusedCallLeavesATrace(t *testing.T) {
 		Data: filepath.Join(dir, "data"), Actor: "ann", Role: "viewer"}
 	os.Mkdir(e.Data, 0o700)
 	out := call(t, e, tool("merge_job", `{"job":"acme-app-7"}`), tool("get_job", `{"job":5}`), tool("get_job", `{"job":"see plain-looking-value"}`),
-		tool("get_job", `{"plain-looking-value":"x"}`), tool("list_jobs", `{}`))
+		tool("get_job", `{"plain-looking-value":"x"}`), tool("list_jobs", `{}`),
+		tool("get_job", `"acme-app-7"`), tool("get_job", `["merge"]`), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":"x"}`, strings.Repeat("x", maxLine+1))
 	if !strings.Contains(out, `argument \"job\" of get_job must be a text`) {
 		t.Error("the type of an argument:", out)
 	}
@@ -89,8 +90,8 @@ func TestARefusedCallLeavesATrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(b), `"action":"mcp.refused"`); n != 3 || !strings.Contains(string(b), "merge_job") {
-		t.Errorf("%d refused calls are in the log, want 3: %s", n, b)
+	if n := strings.Count(string(b), `"action":"mcp.refused"`); n != 7 || !strings.Contains(string(b), "merge_job") {
+		t.Errorf("%d refused calls are in the log, want 7: %s", n, b)
 	}
 	if strings.Contains(string(b), "plain-looking-value") {
 		t.Error("the log holds the token of the forge")

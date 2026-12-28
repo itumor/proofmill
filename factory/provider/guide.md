@@ -75,7 +75,8 @@ end within `call_timeout_s` (30 seconds by default). The whole job must end with
 
 - `PATH`, an empty and temporary `HOME`, and the variables that `env` in the config names. It does
   not get the factory's own token or any other variable.
-- The working folder is the folder of `factory.yaml`. Only there or in a folder of your own can state
+- The working folder is the folder of the `factory.yaml` that names the program; with an overlay that can
+  be the one of the base. Only there or in a folder of your own can state
   survive, because `HOME` is deleted after each call.
 - `source_archive` is the path of a tar file with the source on the same machine. Read it, do not
   change it. It is deleted when the job ends. It holds the base, without the patch.
@@ -143,7 +144,7 @@ print a secret in another form, such as base64.
 | intake | the tickets | refuses keys that are no branch name, and a second job for one `source_id` |
 | plan | the plan | refuses repos outside the route and plans without checks |
 | scheduler | who may write where | gives leases back |
-| sandbox | the patch, as text: no binary data, copies or renames, 1 MiB at most | applies it to a clean copy, makes the patch again itself, then applies every check |
+| sandbox | the patch, as UTF-8 text: no binary data, copies or renames, 1 MiB at most | applies it to a clean copy, makes the patch again itself, then applies every check |
 | request | opening, reading, merging a request | pushes the branch; `connections` needs `url` and `token` |
 | tests, review_agent, deeper_checks | the evidence | no evidence counts as failed; the reviewer must name another model than the writer |
 | after_merge | healthy, pending or broken | writes the revert itself and opens it as a draft |

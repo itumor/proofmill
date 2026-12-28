@@ -101,8 +101,9 @@ func (s Session) RouteEnv(route int) ports.Env {
 		Data: filepath.Join(s.Data, s.Config.Folder(route))}
 }
 
-// Allowed asks the gates. These commands open requests, so they need the right to start work.
-func (s Session) Allowed(env ports.Env, job string) error {
+// Allowed asks the gates: "start" for a command that opens a request, "cancel" for one that only
+// stops something.
+func (s Session) Allowed(env ports.Env, job, action string) error {
 	g, ok, err := ports.One[ports.Gates](env, "gates")
 	if err != nil {
 		return err
@@ -110,8 +111,8 @@ func (s Session) Allowed(env ports.Env, job string) error {
 	if !ok {
 		return errors.New("feature gates is off")
 	}
-	d := g.Authorize(ports.AuthRequest{Actor: s.Actor, Role: s.Role, Action: "start", Job: job})
-	if err := s.Record("gate.start", job, d); err != nil {
+	d := g.Authorize(ports.AuthRequest{Actor: s.Actor, Role: s.Role, Action: action, Job: job})
+	if err := s.Record("gate."+action, job, d); err != nil {
 		return err
 	}
 	if !d.Allow {
@@ -133,6 +134,21 @@ func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, p
 		err = errors.Join(err, s.distrust(j.key, practised))
 	}
 	return done, err
+}
+
+// broken takes the trust of the class away and drafts the revert. The first also happens when a
+// person has to write the revert, or when the policy lets nobody open a request now.
+func (s Session) broken(ctx context.Context, env ports.Env, f ports.Forge, j job, why string) ([]Reverted, error) {
+	if err := s.Allowed(env, j.key, "cancel"); err != nil {
+		return nil, err
+	}
+	if err := s.distrust(j.key, false); err != nil {
+		return nil, err
+	}
+	if err := s.Allowed(env, j.key, "start"); err != nil {
+		return nil, err
+	}
+	return s.revert(ctx, f, j, why, false)
 }
 
 func (s Session) distrust(key string, practised bool) error {
@@ -228,7 +244,10 @@ func Undo(ctx context.Context, e command.Env, key string, practised bool) ([]Rev
 		return nil, err
 	}
 	env := s.RouteEnv(j.route)
-	if err := s.Allowed(env, key); err != nil {
+	if err := s.Allowed(env, key, "start"); err != nil {
+		if !practised && s.Allowed(env, key, "cancel") == nil {
+			err = errors.Join(err, s.distrust(key, false)) // the change is wrong, also while nobody may revert it
+		}
 		return nil, err
 	}
 	f, err := router.Forge(env)
@@ -306,7 +325,7 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 		j, err := findJob(s.Config, recs, key)
 		if err == nil {
 			if _, asked := allowed[j.route]; !asked {
-				allowed[j.route] = s.Allowed(s.RouteEnv(j.route), key)
+				allowed[j.route] = s.Allowed(s.RouteEnv(j.route), key, "cancel")
 			}
 			err = allowed[j.route]
 		}
@@ -415,12 +434,8 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 					why += "\n  " + sig.Kind + ": " + oneLine(sig.Detail)
 				}
 			}
-			// The trust is lost also when a person has to write the revert.
-			if err := s.distrust(j.key, false); err != nil {
-				return append(out, x), err
-			}
 			// The revert comes before the record: when it fails, the next look tries again.
-			if x.Reverts, err = s.revert(ctx, f, j, why, false); err != nil {
+			if x.Reverts, err = s.broken(ctx, env, f, j, why); err != nil {
 				return append(out, x), err
 			}
 		}
