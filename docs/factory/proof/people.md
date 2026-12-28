@@ -60,3 +60,39 @@ panel was used in a browser and with curl. "Lab" means that setup.
 | 13 | A long ticket ended with "read the rest in the ticket", without an address | `ea41deb5` | `TestApprovalsLeadToTheTicket` |
 | 14 | `reverted --practised` on an open request: "no such request was opened" | `8e65c8c4` | `TestPractisedRevertNamesWhatIsMissing` |
 | 15 | `reverted` and `autonomy` worked with `--role viewer` | `e72e319a` | `TestCommandsAskForTheRole` |
+| 16 | Two people answered one plan in the same moment: both were told that it counts, and the log held an approval and a rejection | `0498c5f1` | `TestTwoAnswersAtOnce` |
+
+Also corrected: `docs/factory/govern/README.md` and `config.md` (what waits, what ends a login, how
+costs are counted, how to check the log, that nothing runs without a sandbox), `2af0c9aa`.
+Brothers: the flag mistake (12) was also in `mcp`, `audit-mirror` and `audit-otlp`, fixed there too.
+
+## Second round: two fresh agents with the docs and the binary only
+
+| Attack | Result |
+|---|---|
+| Gates, login, panel: 46 attempts (roles, forged cookies and origins, odd paths, old hashes, spelling of classes, broken policy files, kill of run and panel) | one mistake (16), run again on the new binary: one answer of eight counted, seven got 409 |
+| Audit, cost, autonomy, commands: about 35 attempts | one mistake (12). Every change of the log was found |
+| "A ticket without its label is still built" | not confirmed. The tracker shows that the label was never taken away. Without it an approved ticket stays out; with it again it was built |
+| "The day limit can be passed by parallel jobs" | true only for a planner that names its cost at the end, once for each job. The guide says so now |
+
+## Not proven, and known limits
+
+| What | Why, and what it needs |
+|---|---|
+| Expiry after 8 real hours | tested with a moved clock only. Needs a browser that stays open for 8 hours |
+| A login provider other than Dex (Entra, Okta, Google) | `UNPROVEN`: needs an account and a client there |
+| Panel behind a real TLS proxy | `UNPROVEN`: `--url https://...` was checked with the Host and Origin headers that a proxy sends |
+| A real model behind a planner that lowers a class | the planner names the class, and the text of the ticket is its input. If the requester rewrites a `network_exposure` ticket as `code`, the new plan is `code` and needs nobody. Only paths that the factory knows (`iam/`, CI files, migrations) are caught. Whoever needs more sets `plan_approval: [all]` |
+| Sums of a run that was killed | they are in the log and on the Cost page, but that run sends no trace |
+| At `propose` the panel does not follow the merge | the job stays "for a person". Only `shadow` and `auto` watch the request |
+| A run that was stopped from outside | shows as moving until the next run |
+| The question of a closed ticket | stays on Approvals. An answer has no effect until the ticket is open again |
+| A refused policy file | every page answers with an error (500) and the reason. It is closed, but not pretty |
+
+## How to see it again
+
+```bash
+go vet ./factory/... ./e2e/govern
+go test ./factory/web ./factory/gates/... ./factory/cli ./factory/afterwards ./factory/audit ./factory/memory
+(cd e2e/govern && ../../scripts/slot.sh docker go test -count=1 -timeout 15m .)   # Gitea and Dex in containers
+```
