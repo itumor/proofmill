@@ -133,7 +133,8 @@ features:
 ```
 
 A value that is no secret, such as `level` here, belongs next to `on`. It arrives in `settings`. If a
-granted secret shows up in your output, the call is refused.
+granted secret shows up in your output, the call is refused. Only the exact text is recognised, so never
+print a secret in another form, such as base64.
 
 ## 5. What each port decides
 

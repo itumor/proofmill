@@ -240,6 +240,9 @@ func (x Sandbox) fill(ctx context.Context, r ports.Run, diff, archive string) er
 	if len(diff) > patch.MaxBytes {
 		return fmt.Errorf("the external patch has %d bytes, the limit is %d", len(diff), patch.MaxBytes)
 	}
+	if strings.ContainsRune(diff, 0) { // a forge shows such a file only as "binary", so nobody can review it
+		return errors.New("the external patch holds binary data; send plain text changes only")
+	}
 	for line := range strings.Lines(diff) {
 		for _, kind := range []string{"GIT binary patch", "copy from ", "rename from "} {
 			if strings.HasPrefix(line, kind) {

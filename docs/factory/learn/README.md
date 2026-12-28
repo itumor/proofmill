@@ -41,6 +41,8 @@ number alone it stops and says which job you may mean.
 - `terraform_state` reads a file or address with the output of `terraform show -json <plan>` or
   `tofu show -json <plan>`. Your pipeline makes the plan after the merge; an older one is not used. The factory does not run
   Terraform here and needs no cloud login.
+- `http` and `argocd` need a whole address with `http://` or `https://`, and each repo in `targets` must be
+  a repo of a route. `doctor` says so when it is not.
 - `argocd` with a release in another repo: set `settle_minutes` longer than Argo CD needs to notice it.
 
 `proofmill undo <job>` drafts the same reverts because you ask, for every repo of the job and in
@@ -111,8 +113,10 @@ the client cannot change it.
 | `list_jobs`, `get_job`, `check_config` | read |
 | `undo_job`, `propose_lesson` | start; both only open drafts |
 
-No role gets a tool that approves, merges or changes the config. Every call is in the audit log. When
-an argument holds a secret, the log keeps only the kind of the secret.
+No role gets a tool that approves, merges or changes the config. Every call of a tool is in the audit log, also
+one that names no known tool or has wrong arguments (`mcp.refused`). When an argument holds a secret, or
+a token of the config, the log keeps only the kind of the secret. It is recognised by its form or its
+exact value; a coded one is not.
 
 ## A company's own setup
 

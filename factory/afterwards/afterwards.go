@@ -278,6 +278,9 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 	if !e.Config.Feature("after_merge").On {
 		return errors.New("feature after_merge is off")
 	}
+	if len(args) > 1 {
+		return fmt.Errorf("after-merge looks at every job or at one, and does not know %q", args[1])
+	}
 	s, err := Open(e)
 	if err != nil {
 		return err

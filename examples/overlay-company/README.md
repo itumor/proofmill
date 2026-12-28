@@ -32,6 +32,9 @@ A forbidden change stops every command with an error that names it. It is never 
 - A command is cut at spaces. In the command of a provider or an engine, `./` and `../` still work when
   a folder has a space in its name, as long as the way from this folder to the program has none. In an
   `exec:` secret reference they do not work then.
+- An overlay cannot use a secret reference of the base at another place, for example its token for a
+  server of your own. Give your own connections and programs secrets of their own. A command that hides
+  the name of a secret is not found: read the programs of an overlay before you run them.
 - The rules protect against a mistake in a review and against a hidden change. A person who can choose
   the config file can also start the factory without this one, so protect the machine as well.
 - Protected classes come from the change classes that the factory knows. A name that you add takes

@@ -257,3 +257,16 @@ func TestKitTakesACommandAsTheConfigWritesIt(t *testing.T) {
 		t.Error("an unknown port should list the ports:", err)
 	}
 }
+
+func TestAPatchWithBinaryDataIsRefused(t *testing.T) {
+	for body, bad := range map[string]bool{`a\u0000b`: true, `ab`: false} {
+		p, dir := parse(t, `case "$1" in start) echo '{"output":{"handle":"h"}}';; status) cat status.json;; *) exit 2;; esac`, nil)
+		os.WriteFile(filepath.Join(dir, "status.json"), []byte(`{"output":{"state":"succeeded","patch":"diff --git a/n.txt b/n.txt\nnew file mode 100644\n--- /dev/null\n+++ b/n.txt\n@@ -0,0 +1 @@\n+`+body+`\n"}}`), 0o600)
+		source := t.TempDir()
+		os.WriteFile(filepath.Join(source, "a.txt"), []byte("x\n"), 0o600)
+		_, err := Sandbox{p}.Run(t.Context(), ports.Run{Image: "x", Repo: "a/b", Source: source, Result: t.TempDir(), Command: []string{"x"}, Plan: smallPlan, Limits: contract.Limits{CPU: 1, MemoryMB: 1, TimeoutS: 60}})
+		if got := err != nil && strings.Contains(err.Error(), "binary data"); got != bad || !bad && err != nil {
+			t.Errorf("%q: %v", body, err)
+		}
+	}
+}

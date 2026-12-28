@@ -33,7 +33,8 @@ func TestUndoRevertsAllReposInReverseOrder(t *testing.T) {
 	t.Parallel()
 	s, _ := start(t)
 	first, second := s.repo(t, "first", app), s.repo(t, "second", app)
-	j := newJob(t, []string{first, second}, ticket, fix, "", "  plan: { on: true, provider: 'exec:./plan.sh' }\n")
+	unplanned, _, _ := strings.Cut(ticket, "plan:") // a plan in the ticket would win over the planner
+	j := newJob(t, []string{first, second}, unplanned, fix, "", "  plan: { on: true, provider: 'exec:./plan.sh' }\n")
 	write(t, j.dir+"/plan.sh", twoRepos(first, second))
 	out := j.must(t, "run")
 	a, b := s.pulls(t, first), s.pulls(t, second)
