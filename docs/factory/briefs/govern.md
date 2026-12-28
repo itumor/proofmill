@@ -1,0 +1,16 @@
+# Proofmill Govern: roles, audit, cost, autonomy
+
+You are the **Govern** session of Proofmill, Phase 2. Work in your own worktree of `~/proofmill`, on your branch.
+
+Read first: `WORKSTREAMS.md` (binding rules, folders, way of working, hand-back format), `DECISIONS.md`, `STATUS.md`, `factory/ports/ports.go`, `factory/router/router.go`, `factory/cli/cli.go`, `factory/command/command.go`, `factory/gates/`, `factory/audit/`, `factory.schema.json`, `examples/factory.example.yaml`, `e2e/skeleton_test.go`, and `contracts/` for gates and audit.
+
+**You own:** features 11 and 12, the autonomy levels, the merge decision and the small web panel. Folders: `factory/gates`, `factory/audit`, `factory/web`, `e2e/govern`, `docs/factory/govern`. Features 11 and 12 must be `proven` before Phase 3.
+
+**Build and prove (each proof automated, each with a control that must fail):**
+1. Feature 11, gates and roles: viewer, operator, approver, admin; login through OIDC; the requester is never the approver; policy as a versioned file. *Proof:* a viewer cannot start a job; a requester cannot approve their own. Today `--role` on the command line is not a security boundary: say clearly what is one after your change. Test against a local OIDC provider (a small one you write for the tests, or a permissively licensed one in a container), including wrong issuer, wrong audience, expired and unsigned tokens.
+2. Feature 12, audit and cost: append-only hash chain, export, OpenTelemetry, limits that stop a running job. *Proof:* changed, removed and cut-off records are detected against a checkpoint stored outside the database; a run over its limit is stopped while it runs. The Run session builds the model proxy that reports usage; until it is merged, test with a stub that reports usage through the port.
+3. Autonomy per route and per change class: `observe` (plan only), `propose` (default, a person merges), `shadow` (records whether it would have merged), `auto` (merges when all gates are green). `auto` unlocks after 20 matching shadow decisions in a row and one practised revert. One real revert puts the class back to `shadow`. Always `propose`: deleting data or infrastructure, identity and access, network exposure, secrets, production database changes, the factory's own policy, CI configuration. An overlay can extend that list and not shorten it. *Proof:* replayed test history, labelled as test data, unlocks `auto` at 20 and not at 19; one revert locks it again; a protected class never merges. No real route starts at `auto`.
+4. Sandbox, gates and audit can change provider or strictness. Turning them off needs the start flag `--unsafe`, which then shows on every page and report. The flag does not exist yet; its parsing is in `factory/cli` (lead), so deliver what belongs in your folders and the exact change for the lead.
+5. Web panel, small and server-rendered with the standard library: queue, job page, approvals, cost. Forms protected against cross-site requests, output escaped (ticket text is hostile), usable with a keyboard. It listens on 127.0.0.1 by default.
+
+**Done when** every item is `proven`, `failed` or `UNPROVEN` with a command that shows it, `make factory-test` and `python3 contracts/check.py` are green, everything is committed on your branch, and `docs/factory/govern/HANDBACK.md` exists. End with the hand-back as your last message.
