@@ -1,0 +1,1 @@
+Follow the module type of the repo (ESM or CommonJS). Await every promise or return it. Do not put data into `innerHTML`; use `textContent`. Do not change the `test` script in `package.json`: it is not used for judging.

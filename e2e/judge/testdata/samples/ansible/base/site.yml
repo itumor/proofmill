@@ -1,0 +1,5 @@
+---
+- name: Set up the shop
+  hosts: all
+  roles:
+    - shop

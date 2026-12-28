@@ -1,0 +1,1 @@
+Use full module names such as `ansible.builtin.copy`. Give every task a name. Prefer a module to `shell`; if you need `command`, set `changed_when`. Quote file modes: `mode: "0644"`. Use `no_log: true` for tasks that handle secrets. Variables of a role go into `defaults/main.yml`.

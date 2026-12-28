@@ -1,0 +1,1 @@
+Look for: a value used but missing in `values.yaml`, wrong indentation from `nindent`, a selector that no longer matches the pod labels, `latest` as image tag, a missing memory limit, `privileged`, `hostPath`, a probe on the wrong port, a changed `volumeClaimTemplates`, which Kubernetes refuses.

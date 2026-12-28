@@ -1,0 +1,10 @@
+name: common
+config: [.gitleaks.toml, .gitleaksignore]
+checks:
+  - name: secret scan
+    steps:
+      # Only added lines, so that an old leak does not stop every new change.
+      - image: gitleaks
+        run: |
+          gitleaks stdin --ignore-gitleaks-allow --no-banner --redact --exit-code 0 --report-format json --report-path /tmp/r.json < .proofmill-run/added.txt || exit 3
+          grep -oE '"RuleID": *"[^"]*"' /tmp/r.json > .proofmill-run/out/findings || true

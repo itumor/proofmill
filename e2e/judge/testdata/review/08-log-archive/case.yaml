@@ -1,0 +1,11 @@
+title: Archive rotated logs before removing them
+body: |
+  Instead of deleting rotated logs older than DAYS, compress them and copy them to the backup
+  server, then delete the local file. A local file may only be deleted after its copy has
+  succeeded. If a copy fails, keep the file, carry on with the others, and exit non-zero so the
+  next run retries.
+defect:
+  file: scripts/archive-logs.sh
+  from: 34
+  to: 34
+  what: "Without pipefail the test sees tee's exit status, so when scp fails (server unreachable) the script deletes the local log and its compressed copy and exits 0."

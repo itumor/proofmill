@@ -4,31 +4,193 @@ package checks
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/packs"
 )
 
 func init() {
-	ports.Register("tests", "builtin", func(ports.Env) (ports.Check, error) { return acceptance{}, nil })
+	ports.Register("tests", "builtin", func(e ports.Env) (ports.Check, error) {
+		r, err := newRunner(e, e.Route.Pack)
+		return tests{r}, err
+	})
 }
 
-// acceptance runs the plan's checks in a fresh sandbox, so that the writer's word is not the proof.
-type acceptance struct{}
+// tests runs the checks of the plan, of the packs and of the repo in fresh sandboxes. Test files
+// come from the base, so a worker cannot pass by changing them.
+//
+// The code under test runs in the same sandbox as its tests. Code that is written to deceive can
+// still print a false result; the count of passed tests makes that harder, not impossible.
+type tests struct{ *runner }
 
-func (acceptance) Check(ctx context.Context, in ports.CheckIn) ([]contract.Evidence, contract.Usage, error) {
-	var out []contract.Evidence
-	for _, c := range in.Plan.AcceptanceChecks {
-		o, err := in.Sandbox.Run(ctx, ports.Run{Image: in.Image, Source: in.Clone, Plan: in.Plan, Ticket: in.Ticket,
-			Command: []string{"sh", "-c", c.Command}, Limits: contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600}})
+func failed(name, format string, a ...any) contract.Evidence {
+	return contract.Evidence{Name: name, Result: "failed", Summary: clean(fmt.Sprintf(format, a...))}
+}
+
+func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evidence, _ contract.Usage, err error) {
+	c, err := read(ctx, in.Clone)
+	if err != nil {
+		return nil, contract.Usage{}, err
+	}
+	if f := c.trick(); f != "" {
+		return []contract.Evidence{failed("file names", "the file name %q can take the place of another file", f)}, contract.Usage{}, nil
+	}
+	dir, err := os.MkdirTemp("", "proofmill-tests-")
+	if err != nil {
+		return nil, contract.Usage{}, err
+	}
+	defer os.RemoveAll(dir)
+	base, err := c.export(ctx, dir, "base", c.base)
+	if err != nil {
+		return nil, contract.Usage{}, err
+	}
+	list, err := r.used(c, base)
+	if err != nil {
+		return []contract.Evidence{failed("repo checks", "%v", err)}, contract.Usage{}, nil
+	}
+	patterns := append(all(list, func(p packs.Pack) []string { return append(p.Restore, p.Config...) }), usualTests...)
+	edited, added := c.touched(patterns)
+	withNew, err := c.export(ctx, dir, "new", c.restored(patterns, true))
+	if err != nil {
+		return nil, contract.Usage{}, err
+	}
+	original := withNew
+	if len(added) > 0 {
+		if original, err = c.export(ctx, dir, "original", c.restored(patterns, false)); err != nil {
+			return nil, contract.Usage{}, err
+		}
+	}
+	if len(edited) > 0 {
+		out = append(out, contract.Evidence{Name: "changed tests", Result: "skipped",
+			Summary: clean("judged with the files of the base, so a person has to read the edits of " + short(edited))})
+	}
+	note := func() string {
+		if len(edited) > 0 {
+			return ", with the original version of " + short(edited)
+		}
+		return ""
+	}
+
+	real := 0
+	for _, k := range in.Plan.AcceptanceChecks {
+		cmd := shell{run: k.Command}
+		was, o, err := r.pair(ctx, in, c.baseID+"\x00"+in.Image+"\x00"+k.Command, base, withNew, cmd)
 		if err != nil {
 			return out, contract.Usage{}, err
 		}
-		e := contract.Evidence{Name: c.Name, Result: "passed", Summary: fmt.Sprintf("exit code %d", o.ExitCode), Log: o.Log}
-		if o.ExitCode != 0 {
+		e := contract.Evidence{Name: k.Name, Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s", o.exit, was.exit, note())), Log: o.log}
+		if o.exit != 0 {
 			e.Result = "failed"
+			return append(out, e), contract.Usage{}, nil
+		}
+		if real++; was.exit == 0 {
+			// It passed before, so ask whether it can fail at all: in an empty folder, and with
+			// nonsense in every file, because some test runners are happy without any test.
+			can := false
+			for _, text := range []string{"", nonsense} {
+				none, err := r.before(c.baseID+"\x00"+text+"\x00"+in.Image+"\x00"+k.Command, func() (outcome, error) {
+					tree, err := c.broken(ctx, dir, text)
+					if err != nil {
+						return outcome{}, err
+					}
+					return r.run(ctx, in, tree, cmd)
+				})
+				if err != nil {
+					return out, contract.Usage{}, err
+				}
+				if can = none.exit != 0; can {
+					break
+				}
+			}
+			if !can {
+				real--
+				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"
+			}
 		}
 		out = append(out, e)
 	}
+	if real == 0 {
+		return append(out, failed("acceptance checks", "no check of the plan can fail; every one passes in an empty folder and with nonsense in every file")), contract.Usage{}, nil
+	}
+
+	for _, p := range list {
+		for i, k := range p.Tests {
+			cmd := shell{image: k.Image, run: k.Run, passed: k.Passed, pack: p.FS}
+			was, o, err := r.pair(ctx, in, fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), base, original, cmd)
+			if err != nil {
+				return out, contract.Usage{}, err
+			}
+			e := contract.Evidence{Name: p.Name + ": " + k.Name, Result: "passed", Summary: fmt.Sprintf("exit code %d", o.exit), Log: o.log}
+			// A repo with a test that already fails can still be changed, but a person has to look.
+			// Without a count only a command of a pack gets that, because it may not fit the repo.
+			old := was.exit != 0 && (k.Passed == "" && p.Name != "repo" || was.passed > 0 && o.passed >= was.passed)
+			switch {
+			case o.exit != 0 && old:
+				e.Result, e.Summary = "skipped", fmt.Sprintf("exit code %d, before the change %d; %d tests passed, before the change %d", o.exit, was.exit, o.passed, was.passed)
+			case o.exit != 0:
+				e.Result = "failed"
+			case k.Passed == "":
+			case o.passed < was.passed:
+				e.Result, e.Summary = "failed", fmt.Sprintf("only %d tests passed, before the change %d", o.passed, was.passed)
+			case o.passed == 0:
+				e.Result, e.Summary = "skipped", "no test found"
+			default:
+				e.Summary = fmt.Sprintf("%d tests passed, before the change %d", o.passed, was.passed)
+			}
+			e.Summary = clean(e.Summary + note())
+			if out = append(out, e); e.Result == "failed" {
+				return out, contract.Usage{}, nil
+			}
+			if len(added) == 0 {
+				continue
+			}
+			first := o.passed
+			if o, err = r.run(ctx, in, withNew, cmd); err != nil {
+				return out, contract.Usage{}, err
+			}
+			e = contract.Evidence{Name: p.Name + ": " + k.Name + " with the new tests", Result: "passed", Summary: fmt.Sprintf("exit code %d", o.exit), Log: o.log}
+			if k.Passed != "" {
+				e.Summary = fmt.Sprintf("exit code %d, %d tests passed", o.exit, o.passed)
+			}
+			if o.exit != 0 {
+				e.Result = "failed"
+				if old && (k.Passed == "" || o.passed >= first) {
+					e.Result = "skipped"
+				}
+			}
+			if out = append(out, e); e.Result == "failed" {
+				return out, contract.Usage{}, nil
+			}
+		}
+	}
 	return out, contract.Usage{}, nil
+}
+
+const nonsense = ")]}> this is no code <{[(\n"
+
+// broken makes a tree in which nothing works: empty, or the base with text in place of every file.
+func (c *change) broken(ctx context.Context, dir, text string) (string, error) {
+	to, err := os.MkdirTemp(dir, "broken-")
+	if err != nil || text == "" {
+		return to, err
+	}
+	if to, err = c.export(ctx, to, "tree", c.base); err != nil {
+		return to, err
+	}
+	root, err := os.OpenRoot(to) // no symbolic link of the repo leads out of it
+	if err != nil {
+		return to, err
+	}
+	defer root.Close()
+	for f, line := range c.base {
+		if strings.HasPrefix(line, "100") { // a file, not a link or a submodule
+			if err := root.WriteFile(f, []byte(text), 0o600); err != nil {
+				return to, err
+			}
+		}
+	}
+	return to, nil
 }

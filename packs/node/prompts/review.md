@@ -1,0 +1,1 @@
+Look for: a promise without `await`, `==` where `===` is meant, user data in `innerHTML`, `eval`, a shell command or SQL built from strings, a path joined from user input without a check, an event listener that is never removed, a missing `try` around `JSON.parse` of outside data.

@@ -1,0 +1,1 @@
+A good check is `python3 -m unittest path.to.test` or `python3 -m pytest path/test_x.py`. New packages are class `dependency` and only work when the image already holds them, because the sandbox has no network.

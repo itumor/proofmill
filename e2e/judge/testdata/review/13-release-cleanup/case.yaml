@@ -1,0 +1,6 @@
+title: Remove old releases after a deploy
+body: |
+  After a deploy, delete old directories under releases/, keeping the newest five (KEEP_RELEASES
+  changes the number; directory names are timestamps). Never delete the release that the current
+  symlink points to, even when it is old after a rollback. Refuse to run when the app root is
+  empty or missing, or when the number to keep is not positive.

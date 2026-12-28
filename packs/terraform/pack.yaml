@@ -1,0 +1,14 @@
+name: terraform
+when: ["*.tf", "*.tofu", "*.tf.json", "*.tofu.json"]
+restore: ["*.tftest.hcl", "*.tofutest.hcl"]
+tests:
+  - name: tofu validate
+    image: opentofu
+    run: sh .proofmill-run/pack/each.sh validate
+checks:
+  - name: infrastructure plan
+    steps:
+      - image: opentofu
+        run: sh .proofmill-run/pack/each.sh plan
+      - image: conftest
+        run: sh .proofmill-run/pack/policy.sh

@@ -1,0 +1,54 @@
+diff --git a/playbooks/upgrade-web.yml b/playbooks/upgrade-web.yml
+index 396f8e3..30fa8ca 100644
+--- a/playbooks/upgrade-web.yml
++++ b/playbooks/upgrade-web.yml
+@@ -2,8 +2,20 @@
+ - name: upgrade the web application
+   hosts: web
+   become: true
++  serial:
++    - 1
++    - "25%"
++  max_fail_percentage: 25
+   vars:
+-    app_version: "3.6.0"
++    app_version: "3.7.0"
++    health_url: "http://{{ ansible_host | default(inventory_hostname) }}:8080/health"
++
++  pre_tasks:
++    - name: take the host out of the load balancer
++      ansible.builtin.command:
++        argv: [/usr/local/bin/lbctl, drain, "{{ inventory_hostname }}", --wait]
++      delegate_to: "{{ groups['loadbalancer'] | first }}"
++      changed_when: true
+ 
+   tasks:
+     - name: install the new release
+@@ -12,6 +24,27 @@
+         update_cache: true
+       notify: restart webapp
+ 
++    - name: restart before checking health
++      ansible.builtin.meta: flush_handlers
++
++    - name: wait until the application is healthy
++      ansible.builtin.uri:
++        url: "{{ health_url }}"
++        status_code: 200
++      delegate_to: localhost
++      become: false
++      register: health
++      until: health.status == 200
++      retries: 12
++      delay: 5
++
++  post_tasks:
++    - name: put the host back into the load balancer
++      ansible.builtin.command:
++        argv: [/usr/local/bin/lbctl, enable, "{{ inventory_hostname }}"]
++      delegate_to: "{{ groups['loadbalancer'] | first }}"
++      changed_when: true
++
+   handlers:
+     - name: restart webapp
+       ansible.builtin.systemd_service:

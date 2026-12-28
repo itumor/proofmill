@@ -1,0 +1,66 @@
+diff --git a/main.tf b/main.tf
+index c60fabe..3cc6156 100644
+--- a/main.tf
++++ b/main.tf
+@@ -23,15 +23,60 @@ variable "security_group_id" {
+   type = string
+ }
+ 
++variable "min_tasks" {
++  type    = number
++  default = 2
++}
++
++variable "max_tasks" {
++  type    = number
++  default = 10
++
++  validation {
++    condition     = var.max_tasks >= var.min_tasks
++    error_message = "max_tasks must not be below min_tasks."
++  }
++}
++
+ resource "aws_ecs_service" "api" {
+   name            = "api"
+   cluster         = var.cluster_name
+   task_definition = var.task_definition_arn
+-  desired_count   = 2
++  desired_count   = var.min_tasks
+   launch_type     = "FARGATE"
+ 
+   network_configuration {
+     subnets         = var.subnet_ids
+     security_groups = [var.security_group_id]
+   }
++
++  lifecycle {
++    ignore_changes = [desired_count]
++  }
++}
++
++resource "aws_appautoscaling_target" "api" {
++  service_namespace  = "ecs"
++  scalable_dimension = "ecs:service:DesiredCount"
++  resource_id        = "service/${var.cluster_name}/${aws_ecs_service.api.name}"
++  min_capacity       = var.min_tasks
++  max_capacity       = var.max_tasks
++}
++
++resource "aws_appautoscaling_policy" "api_cpu" {
++  name               = "api-cpu"
++  policy_type        = "TargetTrackingScaling"
++  service_namespace  = aws_appautoscaling_target.api.service_namespace
++  scalable_dimension = aws_appautoscaling_target.api.scalable_dimension
++  resource_id        = aws_appautoscaling_target.api.resource_id
++
++  target_tracking_scaling_policy_configuration {
++    target_value       = 60
++    scale_in_cooldown  = 300
++    scale_out_cooldown = 60
++
++    predefined_metric_specification {
++      predefined_metric_type = "ECSServiceAverageCPUUtilization"
++    }
++  }
+ }

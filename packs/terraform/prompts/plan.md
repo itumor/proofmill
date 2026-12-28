@@ -1,0 +1,1 @@
+Name the root module folder and its files. Checks may only validate and plan; no job of the factory changes infrastructure. A resource that goes away or is replaced is class `data_deletion`. Roles and policies are `identity_access`, firewalls and public addresses `network_exposure`, databases `production_database`.

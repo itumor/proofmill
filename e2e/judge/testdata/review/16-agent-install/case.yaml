@@ -1,0 +1,6 @@
+title: Install the agent only when needed
+body: |
+  Install or upgrade the monitoring agent only on hosts that do not already run agent_version;
+  `agent --version` prints the bare version number, and the archive holds the single `agent`
+  binary. A host without the binary is a normal first install, not an error. A run on an
+  up-to-date host must report no change, and check mode must work.

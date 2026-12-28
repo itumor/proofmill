@@ -1,0 +1,1 @@
+Look for: a mutable default argument, a bare `except` that hides an error, SQL or shell text built with an f-string, `shell=True`, `yaml.load` or `pickle` on outside data, a file that is not closed, a comparison with `is` where `==` is meant, an off-by-one in a slice.

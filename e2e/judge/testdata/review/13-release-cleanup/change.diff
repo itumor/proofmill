@@ -1,0 +1,54 @@
+diff --git a/scripts/deploy.sh b/scripts/deploy.sh
+index 73e0aa4..cb1e8e9 100644
+--- a/scripts/deploy.sh
++++ b/scripts/deploy.sh
+@@ -1,9 +1,20 @@
+ #!/usr/bin/env bash
+-# Unpack a build into a new release directory and switch "current" to it.
++# Unpack a build into a new release directory and switch "current" to it,
++# then remove old releases.
+ set -euo pipefail
+ 
+ root=${1:?usage: deploy.sh APP_ROOT ARCHIVE}
+ archive=${2:?usage: deploy.sh APP_ROOT ARCHIVE}
++keep=${KEEP_RELEASES:-5}
++
++if ! [[ $keep =~ ^[1-9][0-9]*$ ]]; then
++    echo "KEEP_RELEASES must be a positive number: $keep" >&2
++    exit 2
++fi
++if [ ! -d "$root" ]; then
++    echo "no such app root: $root" >&2
++    exit 2
++fi
+ 
+ release="$root/releases/$(date -u +%Y%m%d%H%M%S)"
+ mkdir -p "$release"
+@@ -11,3 +22,27 @@ tar -xzf "$archive" -C "$release"
+ 
+ ln -sfn "$release" "$root/current"
+ echo "deployed $release"
++
++prune_releases() {
++    local live dir name i total
++    live=$(readlink "$root/current")
++    live=${live%/}
++    live=${live##*/}
++
++    shopt -s nullglob
++    local releases=("${root:?}"/releases/*/)
++    shopt -u nullglob
++    total=${#releases[@]}
++
++    for ((i = 0; i < total - keep; i++)); do
++        dir=${releases[i]%/}
++        name=${dir##*/}
++        if [ "$name" = "$live" ]; then
++            continue
++        fi
++        rm -rf -- "${root:?}/releases/${name:?}"
++        echo "removed old release $name"
++    done
++}
++
++prune_releases

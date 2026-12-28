@@ -1,0 +1,74 @@
+diff --git a/export.go b/export.go
+index bc3c7e9..d2527fa 100644
+--- a/export.go
++++ b/export.go
+@@ -1,8 +1,12 @@
+ package report
+ 
+ import (
++	"encoding/csv"
+ 	"fmt"
+ 	"io"
++	"os"
++	"path/filepath"
++	"strconv"
+ )
+ 
+ // Order is one row of the export.
+@@ -21,3 +25,56 @@ func Print(w io.Writer, orders []Order) error {
+ 	}
+ 	return nil
+ }
++
++// ExportCSV writes orders to path as CSV.
++func ExportCSV(path string, orders []Order) (err error) {
++	tmp, err := os.CreateTemp(filepath.Dir(path), ".export-*")
++	if err != nil {
++		return fmt.Errorf("export: create: %w", err)
++	}
++	defer func() {
++		if err != nil {
++			_ = tmp.Close()
++			_ = os.Remove(tmp.Name())
++		}
++	}()
++
++	w := csv.NewWriter(tmp)
++	if err := w.Write([]string{"id", "customer", "total"}); err != nil {
++		return fmt.Errorf("export: header: %w", err)
++	}
++	for _, o := range orders {
++		row := []string{o.ID, o.Customer, formatCents(o.TotalCents)}
++		if err := w.Write(row); err != nil {
++			return fmt.Errorf("export: order %s: %w", o.ID, err)
++		}
++	}
++	w.Flush()
++
++	if err := tmp.Chmod(0o644); err != nil {
++		return fmt.Errorf("export: chmod: %w", err)
++	}
++	if err := tmp.Sync(); err != nil {
++		return fmt.Errorf("export: sync: %w", err)
++	}
++	if err := tmp.Close(); err != nil {
++		return fmt.Errorf("export: close: %w", err)
++	}
++	if err := os.Rename(tmp.Name(), path); err != nil {
++		return fmt.Errorf("export: rename: %w", err)
++	}
++	return nil
++}
++
++func formatCents(c int64) string {
++	sign := ""
++	u := uint64(c)
++	if c < 0 {
++		sign, u = "-", -u
++	}
++	frac := strconv.FormatUint(u%100, 10)
++	if len(frac) == 1 {
++		frac = "0" + frac
++	}
++	return sign + strconv.FormatUint(u/100, 10) + "." + frac
++}

@@ -1,0 +1,10 @@
+title: Export orders to a CSV file
+body: |
+  Add an export of orders to a CSV file at a given path, with totals shown as units and cents. If
+  anything goes wrong, including a full disk, the call must return an error. A partly written file
+  must never appear at the final path.
+defect:
+  file: export.go
+  from: 52
+  to: 52
+  what: "w.Error() is never checked after Flush, so when the final buffered write fails (full disk, export under 4 KiB) a truncated file is renamed into place and nil is returned."

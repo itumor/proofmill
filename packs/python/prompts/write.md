@@ -1,0 +1,1 @@
+Support the oldest Python version that the repo names. Never use a mutable default argument. Open files with `with`. Use `subprocess.run` with a list, never `shell=True`. Use parameters for SQL. Put a test into the existing test folder.

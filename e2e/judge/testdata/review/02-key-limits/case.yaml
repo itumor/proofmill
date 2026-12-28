@@ -1,0 +1,11 @@
+title: Enforce a request limit per API key
+body: |
+  Replace the placeholder limiter with a sliding window of 60 seconds per API key. At most `limit`
+  requests may be accepted inside any window, so with a limit of 5 the sixth request is rejected.
+  Rejected requests do not count against the key, and the rejection says how long to wait. The
+  limiter is shared by all request threads.
+defect:
+  file: limiter.py
+  from: 35
+  to: 35
+  what: "With limit=5, the sixth call inside one window sees len(hits)=5, 5 > 5 is false, and it is accepted, so limit+1 requests get through."

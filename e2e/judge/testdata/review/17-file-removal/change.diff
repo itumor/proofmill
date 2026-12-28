@@ -1,0 +1,61 @@
+diff --git a/attachments.py b/attachments.py
+index a8e2e71..d277b3b 100644
+--- a/attachments.py
++++ b/attachments.py
+@@ -3,6 +3,8 @@ import logging
+ 
+ log = logging.getLogger(__name__)
+ 
++MAX_BULK = 100
++
+ 
+ class NotFound(Exception):
+     status = 404
+@@ -12,6 +14,10 @@ class Forbidden(Exception):
+     status = 403
+ 
+ 
++class BadRequest(Exception):
++    status = 400
++
++
+ class AttachmentService:
+     def __init__(self, repo, blobs):
+         self.repo = repo
+@@ -21,6 +27,36 @@ class AttachmentService:
+         self._require_member(user, project_id)
+         return self.repo.attachments_of(project_id)
+ 
++    def delete(self, user, project_id, attachment_id):
++        """DELETE /projects/{project_id}/attachments/{attachment_id}"""
++        role = self._require_member(user, project_id)
++        item = self._find(project_id, attachment_id)
++        if not self._may_delete(user, role, item):
++            raise Forbidden("only an admin or the uploader may delete this")
++        self.repo.delete_attachments([item.id])
++        self._remove_blobs([item])
++
++    def delete_many(self, user, project_id, attachment_ids):
++        """POST /projects/{project_id}/attachments/bulk-delete"""
++        self._require_member(user, project_id)
++        ids = list(dict.fromkeys(attachment_ids))
++        if not ids or len(ids) > MAX_BULK:
++            raise BadRequest(f"between 1 and {MAX_BULK} ids are required")
++        items = [self._find(project_id, attachment_id) for attachment_id in ids]
++        self.repo.delete_attachments([item.id for item in items])
++        self._remove_blobs(items)
++        return len(items)
++
++    def _may_delete(self, user, role, item):
++        return role == "admin" or item.uploaded_by == user.id
++
++    def _remove_blobs(self, items):
++        for item in items:
++            try:
++                self.blobs.delete(item.blob_key)
++            except OSError:
++                log.warning("blob %s left behind", item.blob_key, exc_info=True)
++
+     def _require_member(self, user, project_id):
+         role = self.repo.role_of(user.id, project_id)
+         if role is None:

@@ -1,0 +1,11 @@
+title: Search and sorting for the customer list
+body: |
+  Add free-text search over name and email, an optional status filter, sorting by name or signup
+  date in ascending or descending order, and paging. Every value comes straight from the query
+  string of a public request. Names with an apostrophe, such as O'Brien, must be found, and % or _
+  in the search text are ordinary characters.
+defect:
+  file: src/customers.js
+  from: 33
+  to: 40
+  what: "The dir query value is concatenated into ORDER BY unchecked, so dir=\", CASE WHEN (SELECT ...) THEN -id ELSE id END\" injects SQL and leaks data through the row order."

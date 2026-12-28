@@ -1,0 +1,58 @@
+diff --git a/src/reports.js b/src/reports.js
+index 6fd2ca7..d9bc095 100644
+--- a/src/reports.js
++++ b/src/reports.js
+@@ -1,5 +1,12 @@
+ 'use strict';
+ 
++const crypto = require('node:crypto');
++const fs = require('node:fs/promises');
++const path = require('node:path');
++const { pipeline } = require('node:stream/promises');
++
++const TOKEN = /^[A-Za-z0-9_-]{43}$/;
++
+ function listReports({ reports }) {
+   return async (req, res, next) => {
+     try {
+@@ -10,4 +17,39 @@ function listReports({ reports }) {
+   };
+ }
+ 
+-module.exports = { listReports };
++function notFound(res) {
++  res.status(404).json({ error: 'not found' });
++}
++
++// GET /share/:token. Mounted outside the session middleware.
++// Links store only the SHA-256 of their token.
++function downloadShared({ links, reportsDir, now = Date.now }) {
++  return async (req, res, next) => {
++    try {
++      const { token } = req.params;
++      if (!TOKEN.test(token)) {
++        return notFound(res);
++      }
++      const digest = crypto.createHash('sha256').update(token).digest('hex');
++      const link = await links.findByDigest(digest);
++      if (!link || link.revokedAt || !(now() < link.expiresAt.getTime())) {
++        return notFound(res);
++      }
++
++      const file = await fs.open(path.join(reportsDir, path.basename(link.fileName)), 'r');
++      res.set('Cache-Control', 'private, no-store');
++      res.set('X-Content-Type-Options', 'nosniff');
++      res.attachment(link.fileName);
++      await pipeline(file.createReadStream(), res);
++    } catch (err) {
++      if (err.code === 'ENOENT') {
++        return notFound(res);
++      }
++      if (err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
++        next(err);
++      }
++    }
++  };
++}
++
++module.exports = { listReports, downloadShared };

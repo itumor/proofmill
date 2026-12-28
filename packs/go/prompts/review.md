@@ -1,0 +1,1 @@
+Look for: an error that is dropped or shadowed, a loop bound that is off by one, a write to a map or slice shared between goroutines without a lock, a body or file that is never closed, a nil pointer after a failed type assertion, a context that is not passed on, SQL or shell text built with `fmt.Sprintf`.

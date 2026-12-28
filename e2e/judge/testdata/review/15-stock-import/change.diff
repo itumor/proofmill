@@ -1,0 +1,56 @@
+diff --git a/src/stock.js b/src/stock.js
+index ee81540..2ce9ae9 100644
+--- a/src/stock.js
++++ b/src/stock.js
+@@ -1,8 +1,50 @@
+ 'use strict';
+ 
++const MAX_ITEMS = 1000;
++
+ async function getStock(pool, sku) {
+   const { rows } = await pool.query('SELECT quantity FROM stock WHERE sku = $1', [sku]);
+   return rows.length ? rows[0].quantity : null;
+ }
+ 
+-module.exports = { getStock };
++function validate(items) {
++  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS) {
++    throw new RangeError(`expected 1 to ${MAX_ITEMS} items`);
++  }
++  for (const item of items) {
++    if (typeof item.sku !== 'string' || !Number.isInteger(item.quantity) || item.quantity < 0) {
++      throw new TypeError(`bad item: ${JSON.stringify(item)}`);
++    }
++  }
++}
++
++// Sets the stock level of every item, or of none.
++async function importStock(pool, items) {
++  validate(items);
++  // A fixed lock order keeps two overlapping imports from deadlocking.
++  const ordered = [...items].sort((a, b) => (a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0));
++
++  const client = await pool.connect();
++  try {
++    await client.query('BEGIN');
++    for (const item of ordered) {
++      const result = await client.query('UPDATE stock SET quantity = $1 WHERE sku = $2', [
++        item.quantity,
++        item.sku,
++      ]);
++      if (result.rowCount === 0) {
++        await client.query('ROLLBACK');
++        return { ok: false, unknownSku: item.sku };
++      }
++    }
++    await client.query('COMMIT');
++    client.release();
++    return { ok: true, updated: ordered.length };
++  } catch (err) {
++    // Destroy the connection: its transaction state is unknown.
++    client.release(err);
++    throw err;
++  }
++}
++
++module.exports = { getStock, importStock };

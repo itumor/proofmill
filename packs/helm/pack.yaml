@@ -1,0 +1,13 @@
+name: helm
+when: [Chart.yaml]
+tests:
+  - name: helm lint
+    image: helm
+    run: sh .proofmill-run/pack/each.sh lint
+checks:
+  - name: rendered manifests
+    steps:
+      - image: helm
+        run: sh .proofmill-run/pack/each.sh template
+      - image: conftest
+        run: sh .proofmill-run/pack/policy.sh

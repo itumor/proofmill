@@ -1,0 +1,1 @@
+Look for: a resource renamed without a `moved` block, `count` on a list whose order can change, `0.0.0.0/0` on an inbound rule, a policy with `*` for action and resource, `force_destroy`, a removed `prevent_destroy`, encryption that is switched off, a secret in a default or an output without `sensitive`.

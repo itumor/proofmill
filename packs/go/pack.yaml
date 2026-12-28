@@ -1,0 +1,17 @@
+name: go
+when: [go.mod]
+restore: ["*_test.go", testdata/, testutil/, testutils/, testhelper/, testhelpers/, internal/test/, internal/testing/]
+tests:
+  - name: go test
+    image: go
+    run: GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false CGO_ENABLED=0 go test -count=1 -v ./...
+    passed: '--- PASS: ' # the code can print in front of it
+checks:
+  - name: go vet
+    steps:
+      - image: go
+        run: GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false CGO_ENABLED=0 go vet ./...
+  - name: gosec
+    steps:
+      - image: gosec
+        run: sh .proofmill-run/pack/gosec.sh

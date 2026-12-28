@@ -1,0 +1,1 @@
+Name the chart folder. Good checks are `helm lint --strict <chart>` and `helm template <chart> | grep -q ...`. RBAC is class `identity_access`; Ingress, LoadBalancer and NodePort are `network_exposure`; Secrets are `secrets`; a removed StatefulSet or volume claim is `data_deletion`.

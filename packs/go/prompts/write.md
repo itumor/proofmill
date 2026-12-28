@@ -1,0 +1,1 @@
+Keep the standard library first. Return errors with context and `%w`; do not panic in a library. Every goroutine you start needs an end. Add a test next to the code in the same package. Run `gofmt`, `go vet ./...` and `go test ./...` before you finish.

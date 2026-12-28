@@ -1,0 +1,1 @@
+Name packages and files, not the whole module. A good check is `go test ./path/...` with a test name. A new module in `go.mod` is class `dependency`, and it only works when the image or a `vendor` folder already holds it, because the sandbox has no network.

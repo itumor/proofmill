@@ -1,0 +1,49 @@
+diff --git a/src/pricing.js b/src/pricing.js
+index 09e09ce..e3c7cb8 100644
+--- a/src/pricing.js
++++ b/src/pricing.js
+@@ -1,5 +1,11 @@
+ 'use strict';
+ 
++const CENTS_PER_POINT = 1000;
++const MULTIPLIERS = new Map([
++  ['standard', 1],
++  ['gold', 2],
++]);
++
+ // All amounts are integer cents.
+ function subtotal(order) {
+   return order.lines.reduce((sum, line) => sum + line.unitCents * line.quantity, 0);
+@@ -9,4 +15,31 @@ function formatCents(cents) {
+   return (cents / 100).toFixed(2);
+ }
+ 
+-module.exports = { subtotal, formatCents };
++// What the customer pays: percentage discount first, then the voucher.
++function amountPaid(order) {
++  const gross = subtotal(order);
++  const percent = order.discountPercent ?? 0;
++  if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
++    throw new RangeError(`bad discount: ${percent}`);
++  }
++  const discount = Math.floor((gross * percent) / 100);
++  const voucher = order.voucherCents ?? 0;
++  if (!Number.isInteger(voucher) || voucher < 0) {
++    throw new RangeError(`bad voucher: ${voucher}`);
++  }
++  return Math.max(gross - discount - voucher, 0);
++}
++
++function pointsForOrder(order, tier = 'standard') {
++  const multiplier = MULTIPLIERS.get(tier);
++  if (multiplier === undefined) {
++    throw new RangeError(`unknown tier: ${tier}`);
++  }
++  return Math.floor(amountPaid(order) / CENTS_PER_POINT) * multiplier;
++}
++
++function pointsForStatement(orders, tier = 'standard') {
++  return orders.reduce((points, order) => points + pointsForOrder(order, tier), 0);
++}
++
++module.exports = { subtotal, formatCents, amountPaid, pointsForOrder, pointsForStatement };

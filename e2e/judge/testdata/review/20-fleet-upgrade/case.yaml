@@ -1,0 +1,10 @@
+title: Upgrade the web fleet in batches
+body: |
+  Upgrade the web hosts to 3.7.0: first one host alone, then a quarter of the fleet at a time,
+  each drained from the load balancer while it is upgraded. If any single host fails, including
+  its health check, no further batch may start. The fleet has between 16 and 40 hosts.
+defect:
+  file: playbooks/upgrade-web.yml
+  from: 8
+  to: 8
+  what: "The play aborts only when more than 25% of a batch fails, so with 16 hosts one unhealthy host in a batch of four (exactly 25%) lets all later batches run."

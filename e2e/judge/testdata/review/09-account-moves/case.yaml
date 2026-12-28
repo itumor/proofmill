@@ -1,0 +1,6 @@
+title: Transfers between accounts
+body: |
+  Add Transfer between two accounts. Transfers in opposite directions between the same pair run
+  concurrently in production and must not deadlock. Reject a non-positive amount and a transfer
+  from an account to itself. A transfer must never take a balance below zero; moving the whole
+  balance is allowed.

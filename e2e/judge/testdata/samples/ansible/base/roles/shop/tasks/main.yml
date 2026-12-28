@@ -1,0 +1,6 @@
+---
+- name: Write the settings
+  ansible.builtin.copy:
+    dest: /etc/shop.conf
+    content: "port=8080\n"
+    mode: "0644"

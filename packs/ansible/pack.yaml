@@ -1,0 +1,13 @@
+name: ansible
+when: [ansible.cfg, galaxy.yml, "playbooks/*.yml", "roles/", site.yml, playbook.yml]
+restore: [molecule/]
+config: [.gitignore, .ansible-lint, .ansible-lint.yml, .ansible-lint.yaml, .ansible-lint-ignore, ".config/ansible-lint*", ".yamllint*"]
+tests:
+  - name: ansible syntax
+    image: ansible
+    run: sh .proofmill-run/pack/syntax.sh
+checks:
+  - name: ansible-lint
+    steps:
+      - image: ansible
+        run: sh .proofmill-run/pack/lint.sh
