@@ -50,7 +50,8 @@ Write exactly one JSON document to standard output and end with exit code 0:
   five times. Any other exit code is a failure, and what you wrote to standard error is shown.
 - An unknown verb or an unknown handle must end with an exit code that is neither 0 nor 10.
 - **Nothing else may be on standard output.** Send the output of programs that you start to
-  standard error.
+  standard error. Work that goes on after your program ended needs its own files instead, because
+  the factory waits for whoever holds an output open: `./work > log 2>&1 < /dev/null &`.
 
 ## 2. Long work: start, status, cancel
 
@@ -80,6 +81,9 @@ end within `call_timeout_s` (30 seconds by default). The whole job must end with
 - `patch` is a unified diff, as `git diff` prints it. An added line starts with `+`, and the line
   `+++ b/<file>` is a header.
 - `checks_ref` is the full commit id of the base, where the checks and test files are taken from.
+- `restore_paths` (port `tests`) are patterns of test files. A patch can rewrite its own tests, so
+  take the files that match from the base before you run anything. A pattern without `/` matches a
+  file name in every folder, and one that ends with `/` a whole folder.
 
 An external program is trusted code: it runs as the user of the factory, not in the sandbox, so it
 can read the files of that user. Run code from a patch only in a sandbox of your own.
@@ -97,8 +101,8 @@ field() { printf %s "$in" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
 case "$1" in
 start)
   h=$(field idempotency_key)
-  # In JSON a new line inside the patch is \n, so an added line starts with \n+
-  if printf %s "$in" | grep -q '\\n+[^"]*FIXME'; then r=failed s='the patch adds FIXME'; else r=passed s='no FIXME added'; fi
+  # In JSON a new line inside the patch is \n, so an added line starts with \n+ and ends before the next \n
+  if printf %s "$in" | grep -q '\\n+\([^\\]\|\\[^n]\)*FIXME'; then r=failed s='the patch adds FIXME'; else r=passed s='no FIXME added'; fi
   echo "{\"output\":{\"state\":\"succeeded\",\"evidence\":[{\"name\":\"fixme\",\"result\":\"$r\",\"summary\":\"$s\"}]}}" > "$state/$h"
   echo "{\"output\":{\"handle\":\"$h\"}}" ;;
 status) cat "$state/$(field handle)" ;;   # an unknown handle fails here
@@ -145,6 +149,32 @@ granted secret shows up in your output, the call is refused.
 | gates | a stricter answer | asks the built-in rules too, and both must allow |
 | audit | a copy, sent by `proofmill audit-mirror` | keeps its own log |
 | model_choice | harness and model | takes image and command from `harness` in the config |
+
+What the contract alone does not say:
+
+- **intake**: the `key` of a ticket names a branch, so it is made of letters, digits, `-` and `_`, 64
+  characters at most, and starts with a letter or digit: `PROJ-1`, not `PROJ.1` or `team/app#1`. A
+  ticket with another key only leaves a `ticket.refused` record in the audit log. A route that names
+  `labels` takes only tickets that carry all of them, so send the labels too. Send a `source_id`
+  again, with the same key, when somebody edited the ticket.
+- **plan**: a plan that a person wrote in the ticket is used as it is, and your program is not asked.
+- **scheduler**: an area is `<repo>:<file of the plan>`. Whether two areas overlap is your decision.
+- **sandbox**: `repo` says which repo the archive holds. A plan can name several, with one call for each.
+- **request**: the address that `open` returns has to be on the host of the connection's `url`, and
+  its last part has to be the number of the request. `undo` and `after-merge` read it from there.
+- **review_agent**: `writer_model` is written as `provider/model`. `anthropic/x` and `x` are the same.
+- **after_merge**: `healthy` ends the watch for good. Answer `pending` until you are sure.
+- **memory**: `path` is `lessons/<owner>/<repo>/<name>.md`, and the name has only `a-z`, `0-9` and `-`.
+- **gates**: `action` is `read`, `start`, `plan`, `approve` or `merge`. The factory asks for `merge`
+  again right before it merges alone, which can be days after the start. Allow what you do not know:
+  the built-in rules are asked as well.
+- **model_choice**: `harness` in the config says what a name stands for, for example
+  `harness: { small: { image: my-worker, command: [work] } }`. The names of provider and model go into the
+  records. The calls themselves still go to the model in `models` of the config.
+
+`kit check` asks for every verb of a port, but the factory does not call all of them today: `report` of
+`intake`, `pick` of `scheduler`, `price` of `model_choice`, `draft_revert` of `after_merge`, and
+`checkpoint`, `verify` and `export` of `audit` are reserved.
 
 ## 6. Prove it
 

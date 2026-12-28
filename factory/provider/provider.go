@@ -241,7 +241,7 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdin = bytes.NewReader(body)
-	stdout, stderr := &Tail{Max: maxOutput}, &Tail{Max: 4 << 10}
+	stdout, stderr := &Tail{Max: maxOutput}, &Tail{Max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err = cmd.Run()
 	var exit *exec.ExitError
@@ -249,10 +249,10 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	case ctx.Err() != nil:
 		return fmt.Errorf("provider %s %s: %w", argv[0], verb, ctx.Err())
 	case errors.As(err, &exit) && exit.ExitCode() == 10:
-		return fmt.Errorf("%s %s: %w: %s", argv[0], verb, ErrRetry, p.clean(stderr.String()))
+		return fmt.Errorf("%s %s: %w: %s", argv[0], verb, ErrRetry, p.reason(stderr))
 	case errors.Is(err, exec.ErrWaitDelay): // it ended well, and work that it left behind holds an output open
 	case err != nil:
-		return fmt.Errorf("provider %s %s failed: %w: %s", argv[0], verb, err, p.clean(stderr.String()))
+		return fmt.Errorf("provider %s %s failed: %w: %s", argv[0], verb, err, p.reason(stderr))
 	case stdout.Cut:
 		return fmt.Errorf("provider %s %s wrote more than %d bytes", argv[0], verb, maxOutput)
 	}
@@ -304,6 +304,13 @@ func (p *Program) leaks(v any) bool {
 		}
 	}
 	return false
+}
+
+// reason is the end of what a program wrote to standard error. The secrets go first, because a cut
+// could leave half of one, which nobody recognizes.
+func (p *Program) reason(stderr *Tail) string {
+	s := p.clean(stderr.String())
+	return strings.ToValidUTF8(s[max(0, len(s)-4<<10):], "")
 }
 
 // clean removes the granted secrets from text that ends up in a log.

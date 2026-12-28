@@ -123,6 +123,16 @@ func TestTheReviewerIsAnotherModel(t *testing.T) {
 	}
 }
 
+// A long error is cut. The cut must not go through a secret, because half of one is not recognized.
+func TestACutErrorShowsNoPartOfASecret(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_LONG", "fake-"+strings.Repeat("s3cr3t", 700))
+	p, _ := parse(t, `echo "$LONG" >&2; echo the reason >&2; exit 1`, map[string]any{"env": map[string]any{"LONG": "env:PROOFMILL_TEST_LONG"}})
+	err := p.Call(t.Context(), "gates", "authorize", "", map[string]any{"actor": "a", "role": "operator", "action": "start"}, nil)
+	if err == nil || strings.Contains(err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "the reason") {
+		t.Errorf("%.200v", err)
+	}
+}
+
 func TestAPlanInTheTicketIsUsedAsItIs(t *testing.T) {
 	p, dir := parse(t, answers(`{"state":"failed","error":"nobody should ask"}`), nil)
 	got, _, err := planner{p, "planner"}.Plan(t.Context(), ports.PlanIn{Given: &smallPlan, Repos: []string{"a/b"}})
