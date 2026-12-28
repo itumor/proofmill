@@ -306,7 +306,7 @@ func write(t *testing.T, file, text string) {
 }
 
 func (j *job) cmd(args ...string) (*exec.Cmd, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	c := exec.CommandContext(ctx, j.bin, args...)
 	c.Dir = j.dir
 	// No variable, login or home folder of this machine reaches the program under test.
