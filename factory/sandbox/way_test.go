@@ -118,3 +118,22 @@ func TestRefusedCallsAreExplained(t *testing.T) {
 		}
 	}
 }
+
+// A setting that nobody reads must not look as if it worked: this one would run without gVisor.
+func TestSettingsWithATypo(t *testing.T) {
+	for _, s := range []map[string]any{
+		{"runtme": "gvisor"},
+		{"allow_host": []string{"example.com"}},
+		{"allow_hosts": []string{"example.com:https"}},
+		{"allow_hosts": []string{"example.com:99999"}},
+		{"allow_hosts": []string{"[::1]:443"}},
+	} {
+		if _, err := newCore(ports.Env{Settings: s}); err == nil {
+			t.Error("accepted:", s)
+		}
+	}
+	good := map[string]any{"allow_hosts": []string{"example.com", "*.example.com", "example.com:8443"}, "runtime": "gvisor"}
+	if _, err := newCore(ports.Env{Settings: good}); err != nil {
+		t.Error(err)
+	}
+}

@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,6 +52,9 @@ type settings struct {
 	Context    string `json:"context"`
 	Kubeconfig string `json:"kubeconfig"`
 	PullSecret string `json:"pull_secret"`
+
+	// Others read these. They are here so that every other word is a mistake.
+	On, Provider, Engine, Image, Command any
 }
 
 func newCore(e ports.Env) (*core, error) {
@@ -58,14 +63,16 @@ func newCore(e ports.Env) (*core, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &c.set); err != nil {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields() // a typo would leave a protection off without a word
+	if err := d.Decode(&c.set); err != nil {
 		return nil, fmt.Errorf("the sandbox settings are not valid: %w", err)
 	}
 	if c.set.Runtime != "" && c.set.Runtime != "default" && c.set.Runtime != "gvisor" {
 		return nil, fmt.Errorf("no sandbox runtime %q", c.set.Runtime)
 	}
 	for _, h := range c.set.AllowHosts {
-		if h == "" || h == "*" || strings.HasPrefix(h, "*") && !strings.HasPrefix(h, "*.") || strings.ContainsAny(h, "/@ ") || strings.LastIndexByte(h, '*') > 0 {
+		if h == "" || h == "*" || strings.HasPrefix(h, "*") && !strings.HasPrefix(h, "*.") || strings.ContainsAny(h, "/@ ") || strings.LastIndexByte(h, '*') > 0 || !port(h) {
 			return nil, fmt.Errorf("allow_hosts takes host, *.host or host:port, not %q", h)
 		}
 	}
@@ -79,6 +86,13 @@ func newCore(e ports.Env) (*core, error) {
 		c.set.Namespace = "default"
 	}
 	return c, nil
+}
+
+// port says whether what follows the name is a port, or nothing.
+func port(host string) bool {
+	_, p, found := strings.Cut(host, ":")
+	n, err := strconv.ParseUint(p, 10, 16)
+	return !found || err == nil && n > 0
 }
 
 func (c *core) needsProxy() bool {
