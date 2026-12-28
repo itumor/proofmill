@@ -143,7 +143,8 @@ summary .who { display: inline-block; min-width: 12rem; }
 .ask pre { background: var(--floor); }
 .ask form { display: flex; flex-wrap: wrap; gap: .75rem; }
 
-.scroll { overflow-x: auto; margin-bottom: 1.5rem; }
+.scroll { direction: rtl; overflow-x: auto; margin-bottom: 1.5rem; } /* a narrow screen starts at today */
+.scroll > * { direction: ltr; }
 .chart { display: block; fill: var(--soft); font-size: 12px; }
 .chart .grid { stroke: var(--rule); }
 .chart .limit { stroke: var(--soft); stroke-dasharray: 6 4; stroke-width: 1.5; }
@@ -182,7 +183,7 @@ summary .who { display: inline-block; min-width: 12rem; }
 @media (max-width: 48rem) {
   header, main { padding-inline: 1rem; }
   .brand { flex: 1; }
-  nav { flex: 1 0 100%; flex-wrap: nowrap; order: 3; overflow-x: auto; }
+  nav { flex: 1 0 100%; order: 3; }
   nav a { white-space: nowrap; }
   header form span { display: none; }
   h1 { font-size: 1.8rem; }

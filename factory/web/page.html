@@ -131,7 +131,7 @@
 <button name="answer" value="approve">Approve {{t .Job}}</button> <button name="answer" value="reject" class="quiet">Reject {{t .Job}}</button></form>
 {{else}}<p>You cannot approve this plan: {{t .Can.Reason}}.</p>{{end}}
 </section>
-{{else}}<p>Plans of protected classes, such as network access or production data, appear here before anything is built.</p>{{end}}
+{{else}}<p>{{if .Every}}Every plan appears here before anything is built.{{else if .Classes}}Plans of these classes appear here before anything is built: {{t .Classes}}. All others are built without a question.{{else}}The policy file names no class in plan_approval, so no plan waits for a person.{{end}}</p>{{end}}
 {{template "bottom"}}{{end}}
 
 {{define "money"}}<td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td>{{end}}
@@ -145,6 +145,7 @@
 {{if .Label}}<text class="top" x="{{.X}}" y="{{.Y}}" dx="8" dy="-6">{{usd .USD}}</text>{{end}}{{if .Name}}<text class="day" x="{{.X}}" y="210" dx="8">{{.Day}}</text>{{end}}</g>
 {{end}}{{if .LimitY}}<line class="limit" x1="48" x2="750" y1="{{.LimitY}}" y2="{{.LimitY}}"/><text class="tick" x="750" y="{{.LimitY}}" dy="-5">limit of the day, {{usd $.PerDay}}</text>{{end}}
 </svg></div>{{end}}
+<p>The tables count everything since {{.Since}}, and the chart shows the last 30 days.</p>
 <div class="two">
 <div><table><caption>By model</caption>
 <thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
