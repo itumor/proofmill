@@ -27,7 +27,11 @@ extra_protected_classes: [billing]
 
 func loadOverlay(t *testing.T, base, text string) (*Config, string, error) {
 	t.Helper()
-	dir := t.TempDir()
+	return loadOverlayIn(t, t.TempDir(), base, text)
+}
+
+func loadOverlayIn(t *testing.T, dir, base, text string) (*Config, string, error) {
+	t.Helper()
 	for name, body := range map[string]string{"base/factory.yaml": base, "company/factory.yaml": "version: 1\nextends: ../base/factory.yaml\n" + text} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -161,11 +165,88 @@ func TestTheProjectOfATrackerIsNoFolder(t *testing.T) {
 	got := absolute(map[string]any{
 		"code":    map[string]any{"type": "github", "path": "team/app"},
 		"tickets": map[string]any{"type": "file", "path": "tickets"},
-	}, dir, "connections").(map[string]any)
+	}, dir, dir, "connections").(map[string]any)
 	if p := got["code"].(map[string]any)["path"]; p != "team/app" {
 		t.Error(p)
 	}
 	if p := got["tickets"].(map[string]any)["path"]; p != filepath.Join(dir, "tickets") {
 		t.Error(p)
+	}
+}
+
+func TestAnOverlayEngineGetsNoSecretOfTheBase(t *testing.T) {
+	was := Built
+	Built = map[string][]string{"sandbox": {"docker"}, "deeper_checks": {"builtin", "exec"}, "request": {"builtin"}, "memory": {"builtin"}}
+	engines := Engines
+	Engines = []string{"builtin", "exec"}
+	t.Cleanup(func() { Built, Engines = was, engines })
+	over := `
+connections:
+  board: { type: file, path: ./board }
+routes:
+  - from: { connection: board }
+    to: { connection: forge, repos: [a/own] }
+    engine: "exec:./own"
+`
+	withEnv := strings.Replace(baseText, "command: [sh, work.sh]", `command: [sh, work.sh], engine: { env: { OTHER_TOKEN: "env:PROOFMILL_X" } }`, 1)
+	_, _, err := loadOverlay(t, withEnv, over)
+	if err == nil || !strings.Contains(err.Error(), "the engine exec:./own of a route would get sandbox.engine.env of the base") {
+		t.Errorf("got %v", err)
+	}
+	if _, _, err := loadOverlay(t, baseText, over); err != nil {
+		t.Error(err)
+	}
+
+	// Already refused: an env for the overlay's own engine, and another one for engines of the base.
+	own := over + `features: { sandbox: { engine: { env: { OWN: "env:PROOFMILL_Y" } } } }`
+	if _, _, err := loadOverlay(t, baseText, own); err == nil || !strings.Contains(err.Error(), "cannot tune") {
+		t.Errorf("own env: got %v", err)
+	}
+	baseEngine := strings.Replace(baseText, "    pack: [python, ./packs/base]", "    pack: [python]\n    engine: \"exec:./theirs\"", 1)
+	if _, _, err := loadOverlay(t, baseEngine, own); err == nil || !strings.Contains(err.Error(), "cannot tune") {
+		t.Errorf("env of a base engine added: got %v", err)
+	}
+	baseEngine = strings.Replace(baseEngine, "command: [sh, work.sh]", `command: [sh, work.sh], engine: { env: { OTHER_TOKEN: "env:PROOFMILL_X" } }`, 1)
+	if _, _, err := loadOverlay(t, baseEngine, own); err == nil || !strings.Contains(err.Error(), "sandbox.engine is set in the base") {
+		t.Errorf("env of a base engine changed: got %v", err)
+	}
+}
+
+func TestAProgramOfTheOverlayGetsNoSecretOfTheBase(t *testing.T) {
+	was := Built
+	Built = map[string][]string{"sandbox": {"docker"}, "deeper_checks": {"builtin", "exec"}, "request": {"builtin"}, "memory": {"builtin", "exec"}}
+	t.Cleanup(func() { Built = was })
+	for _, on := range []string{"true", "false"} {
+		env := strings.Replace(baseText, "memory: { on: false }", "memory: { on: "+on+`, provider: builtin, repo: a/lessons, env: { KEY: "env:PROOFMILL_X" } }`, 1)
+		over := `features: { deeper_checks: { on: true, provider: [builtin, "exec:sh ../base/check.sh", "exec:./own"] }, memory: { on: true, provider: "exec:./mine" } }`
+		if _, _, err := loadOverlay(t, env, over); err == nil || !strings.Contains(err.Error(), "features.memory.env of the base would reach exec:") {
+			t.Errorf("on: %s: got %v", on, err)
+		}
+	}
+	// Control: without a secret in the base the same program is fine.
+	if _, _, err := loadOverlay(t, baseText, `features: { memory: { on: true, provider: "exec:./mine" } }`); err != nil {
+		t.Error(err)
+	}
+}
+
+// A command is cut at spaces, so a folder with a space in its name must not get into it.
+func TestAnOverlayInAFolderWithASpace(t *testing.T) {
+	was := Built
+	Built = map[string][]string{"sandbox": {"docker"}, "gates": {"builtin", "exec"}, "deeper_checks": {"builtin", "exec"},
+		"request": {"builtin"}, "memory": {"builtin"}}
+	t.Cleanup(func() { Built = was })
+	c, _, err := loadOverlayIn(t, filepath.Join(t.TempDir(), "my repos"), baseText, `
+features:
+  deeper_checks: { on: true, provider: [builtin, "exec:sh ../base/check.sh", "exec:./own"] }
+  gates: { on: true, provider: "exec:python3 ./policy/x.py" }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Feature("gates").Names(); !slices.Equal(got, []string{"exec:python3 ./policy/x.py"}) {
+		t.Errorf("own command: %q", got)
+	}
+	if got := c.Feature("deeper_checks").Names(); !slices.Equal(got, []string{"builtin", "exec:sh ../base/check.sh", "exec:./own"}) {
+		t.Errorf("command of the base: %q", got)
 	}
 }
