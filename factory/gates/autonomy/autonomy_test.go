@@ -472,3 +472,15 @@ func TestOpenedTwiceIsOneRequest(t *testing.T) {
 		t.Errorf("%d requests, %+v", len(s.Units), s.Units[0])
 	}
 }
+
+// A person merged, but no sweep has seen it yet. The exercise must say what is missing.
+func TestAnExerciseBeforeTheSweepSaysSo(t *testing.T) {
+	recs := []audit.Record{{Seq: 1, Job: "shop-1", Action: "autonomy.opened", Detail: []byte(`{"repo":"a/b","id":"1"}`)}}
+	none := func(string, string, any) error { t.Error("it was recorded"); return nil }
+	if err := Revert(recs, none, "shop-1", true); err == nil || !strings.Contains(err.Error(), "run `proofmill autonomy`") {
+		t.Error(err)
+	}
+	if err := Revert(recs, none, "shop-2", true); !errors.Is(err, ErrNoUnit) {
+		t.Error("control:", err)
+	}
+}

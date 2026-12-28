@@ -86,6 +86,11 @@ propose, because the factory does not follow a request there.
 revert (`reverted --practised JOB`). `reverted JOB`, or the button in the panel, puts the class back.
 `undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
 
+A prediction counts when `autonomy` ran twice: once after the CI of the request passed, and once after
+a person merged it. A merge by the factory does not count. After a real revert the 20 start again, and
+the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked":false` in the output of
+`autonomy` says that a person has to merge.
+
 The factory never merges: a protected class, a file that is not a document or program text, a job
 with several requests, a branch that somebody changed, a repo without CI, or a request without any
 passed check besides the patch check. It finds protected changes by patterns. That is a help and
