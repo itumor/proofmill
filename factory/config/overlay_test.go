@@ -286,3 +286,30 @@ func TestAnOverlayCannotSendTheSecretsOfTheBase(t *testing.T) {
 		}
 	}
 }
+
+// One file has many names. A link, other letters or a program that prints it are still the same secret.
+func TestAnOverlayCannotNameASecretFileInAnotherWay(t *testing.T) {
+	was := Built
+	Built = map[string][]string{"sandbox": {"docker"}, "deeper_checks": {"builtin", "exec"}, "request": {"builtin"}, "memory": {"builtin"}}
+	t.Cleanup(func() { Built = was })
+	i := strings.Index(baseText, `token: "`) + len(`token: "`)
+	base := baseText[:i] + "file:./secret.txt" + baseText[i+strings.Index(baseText[i:], `"`):]
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "base"), 0o700)
+	os.MkdirAll(filepath.Join(dir, "company"), 0o700)
+	os.WriteFile(filepath.Join(dir, "base", "secret.txt"), []byte("x"), 0o600)
+	os.WriteFile(filepath.Join(dir, "company", "own.txt"), []byte("y"), 0o600)
+	if err := os.Symlink("../base/secret.txt", filepath.Join(dir, "company", "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "base", "secret.txt"), filepath.Join(dir, "company", "hard.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for ref, bad := range map[string]bool{"file:../base/secret.txt": true, "file:./link.txt": true, "file:hard.txt": true, "exec:cat ../base/secret.txt": true,
+		"exec:cat link.txt": true, "file:./own.txt": false, "exec:cat own.txt": false} {
+		_, _, err := loadOverlayIn(t, dir, base, `connections: { other: { type: gitea, url: "http://127.0.0.1:2", token: "`+ref+`" } }`)
+		if got := err != nil && strings.Contains(err.Error(), "uses a secret of the base"); got != bad || !bad && err != nil {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+}

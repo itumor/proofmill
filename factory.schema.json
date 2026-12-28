@@ -709,7 +709,7 @@
                   "then": {
                     "properties": {
                       "ref": {
-                        "pattern": "^https?://[^/]"
+                        "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/]"
                       }
                     }
                   }

@@ -372,6 +372,12 @@ func live(ctx context.Context, c *config.Config) []string {
 			out = append(out, fmt.Sprintf("Connection %s cannot be used: %v.", r.To.Connection, err))
 			continue
 		}
+		memory := c.Feature("memory")
+		if repo, _ := memory.Settings["repo"].(string); memory.On && repo != "" {
+			if _, err := f.Base(ctx, repo); err != nil {
+				out = append(out, fmt.Sprintf("Feature memory cannot use the repo %s on %s: %v.", repo, r.To.Connection, err))
+			}
+		}
 		for _, repo := range r.To.Repos {
 			if _, err := f.Base(ctx, repo); err != nil {
 				out = append(out, fmt.Sprintf("Route %d cannot write to %s: %v.", i+1, repo, err))

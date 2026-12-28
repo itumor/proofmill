@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,6 +145,28 @@ func TestDoctorAsksTheGate(t *testing.T) {
 		c := &config.Config{Dir: dir, Features: map[string]config.Feature{"gates": {On: true, Settings: map[string]any{"on": true, "provider": gate}}}}
 		if got := live(t.Context(), c); (len(got) > 0) != bad {
 			t.Errorf("%s: %q", gate, got)
+		}
+	}
+}
+
+// A memory without its repo stops every job, so doctor looks for the repo.
+func TestDoctorLooksForTheLessons(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/v1/repos/team/lessons") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprint(w, `{"default_branch":"main","permissions":{"push":true}}`)
+	}))
+	defer s.Close()
+	t.Setenv("PROOFMILL_TEST_X", "x")
+	for repo, bad := range map[string]bool{"team/nope": true, "team/lessons": false} {
+		r := config.Route{}
+		r.To.Connection = "forge"
+		c := &config.Config{Dir: t.TempDir(), Routes: []config.Route{r}, Connections: map[string]config.Connection{"forge": {Type: "gitea", URL: s.URL, Token: "env:PROOFMILL_TEST_X"}},
+			Features: map[string]config.Feature{"memory": {On: true, Settings: map[string]any{"on": true, "repo": repo}}}}
+		if got := strings.Join(live(t.Context(), c), "\n"); strings.Contains(got, "Feature memory cannot use the repo "+repo) != bad {
+			t.Errorf("%s: %s", repo, got)
 		}
 	}
 }

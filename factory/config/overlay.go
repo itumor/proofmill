@@ -22,7 +22,7 @@ var className = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // overlay merges the file that `extends` names under doc. A company keeps doc in a repo of its own.
 // It may add connections, routes, models, checks and protected classes, and it may lower limits.
 // Everything that would weaken the base is an error, never a silent repair.
-func overlay(path string, doc any) (any, error) {
+func overlay(path string, doc any, homes map[string]string) (any, error) {
 	top, ok := doc.(map[string]any)
 	if !ok || top["extends"] == nil {
 		return doc, nil // the schema has the last word
@@ -61,6 +61,7 @@ func overlay(path string, doc any) (any, error) {
 	if base == nil {
 		base = map[string]any{}
 	}
+	programs(base, "", func(command string) { homes[command] = filepath.Dir(ref) })
 	// Both files now name one program with one text.
 	top = maps.Clone(top)
 	top["features"] = absolute(top["features"], here, here, "")
@@ -164,13 +165,46 @@ func borrowed(base, top map[string]any, here string, refuse func(string, ...any)
 			return
 		}
 		for _, x := range theirs {
-			_, value, _ := strings.Cut(x, ":")
-			if x == ref || strings.HasPrefix(ref, "exec:") && slices.Contains(words.Split(ref, -1), value) {
+			kind, value, _ := strings.Cut(x, ":")
+			names := []string{strings.TrimPrefix(ref, "file:")}
+			if command, ok := strings.CutPrefix(ref, "exec:"); ok {
+				names = words.Split(command, -1)
+			}
+			if x == ref || strings.HasPrefix(ref, "exec:") && slices.Contains(names, value) ||
+				kind == "file" && !strings.HasPrefix(ref, "env:") && slices.ContainsFunc(names, func(n string) bool { return sameFile(here, n, value) }) {
 				refuse("%s uses a secret of the base", at)
 				return
 			}
 		}
 	})
+}
+
+// sameFile sees through links and through capital letters where the disk ignores them.
+func sameFile(here, name, secret string) bool {
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(here, name)
+	}
+	a, errA := os.Stat(name)
+	b, errB := os.Stat(secret)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// programs calls found for every command of a provider or an engine.
+func programs(v any, key string, found func(command string)) {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, x := range v {
+			programs(x, k, found)
+		}
+	case []any:
+		for _, x := range v {
+			programs(x, key, found)
+		}
+	case string:
+		if (key == "provider" || key == "engine") && strings.HasPrefix(v, "exec:") {
+			found(v)
+		}
+	}
 }
 
 // words cuts a command at everything that is not part of a name or a path.
