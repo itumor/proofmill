@@ -165,7 +165,8 @@ func (m *meter) add(u *usageJSON) bool {
 		d := u.InputDetails
 		t = Tokens{Input: val(u.Input) - d.Cached - d.Written, CacheRead: d.Cached, CacheWrite: d.Written, Output: val(u.Output)}
 	default: // Anthropic
-		long := min(u.CacheCreation.Long, u.CacheWrite)
+		// Only the first event says how much of it is for one hour, the later ones repeat the sum.
+		long := min(max(u.CacheCreation.Long, m.tokens.CacheWriteLong), u.CacheWrite)
 		t = Tokens{Input: val(u.Input), CacheRead: u.CacheRead, CacheWrite: u.CacheWrite - long, CacheWriteLong: long, Output: val(u.Output)}
 	}
 	if min(t.Input, t.CacheRead, t.CacheWrite, t.CacheWriteLong, t.Output) < 0 {

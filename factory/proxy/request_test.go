@@ -103,6 +103,17 @@ func TestServerSideWorkIsRefused(t *testing.T) {
 		"tool":                 {converse, `{"toolConfig":{"tools":[{"toolSpec":{"name":"x"}},{"cachePoint":{"type":"default"}}]}}`, true},
 		"bucket":               {converse, `{"messages":[{"content":[{"video":{"source":{"s3Location":{"uri":"s3://x"}}}}]}]}`, false},
 		"pdf":                  {converse, `{"messages":[{"content":[{"document":{"format":"pdf","source":{"bytes":"eA=="}}}]}]}`, false},
+		"docx":                 {converse, `{"messages":[{"content":[{"document":{"format":"docx","source":{"bytes":"eA=="}}}]}]}`, false},
+		"text as bytes":        {converse, `{"messages":[{"content":[{"document":{"format":"txt","source":{"bytes":"eA=="}}}]}]}`, false},
+		"document as text":     {converse, `{"messages":[{"content":[{"document":{"format":"txt","source":{"text":"x"}}}]}]}`, true},
+		"picture":              {converse, `{"messages":[{"content":[{"image":{"format":"png","source":{"bytes":"eA=="}}}]}]}`, true},
+		"video":                {converse, `{"messages":[{"content":[{"video":{"format":"mp4","source":{"bytes":"eA=="}}}]}]}`, false},
+		"audio":                {converse, `{"messages":[{"content":[{"audio":{"format":"mp3","source":{"bytes":"eA=="}}}]}]}`, false},
+		"sound":                {chat, `{"messages":[{"content":[{"type":"input_audio","input_audio":{"data":"eA==","format":"wav"}}]}]}`, false},
+		"beta as text":         {"/v1/messages", `{"anthropic_beta":"context-1m-2025-08-07"}`, false},
+		"beta as object":       {"/v1/messages", `{"anthropic_beta":{"a":"b"}}`, false},
+		"more fields as list":  {converse, `{"additionalModelRequestFields":[{"a":1}]}`, false},
+		"tools as text":        {converse, `{"toolConfig":"x"}`, false},
 		"address as tool text": {converse, `{"messages":[{"content":[{"toolUse":{"toolUseId":"1","name":"x","input":{"file_url":"https://x.test"}}}]}]}`, true},
 		"address in text":      {chat, `{"messages":[{"role":"user","content":"see https://x.test"}]}`, true},
 	} {
@@ -148,12 +159,14 @@ func TestCostOfBrokenAnswers(t *testing.T) {
 		measured bool
 		usd      float64
 	}{
-		"cut after the start":    {cut(start), false, 0.01},
-		"cut after a figure":     {cut(start + "data: {\"usage\":{\"output_tokens\":2}}\n\n"), false, 0.01},
-		"ends after the start":   {answer("text/event-stream", start), false, 0.01},
-		"no answer":              {func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, false, 0.01},
-		"negative":               {answer("application/json", `{"usage":{"input_tokens":-5,"output_tokens":-5}}`), false, 0.01},
-		"control: whole answer":  {answer("text/event-stream", start+"data: {\"usage\":{\"output_tokens\":2}}\n\n"), true, 30 / 1e6},
+		"cut after the start":   {cut(start), false, 0.01},
+		"cut after a figure":    {cut(start + "data: {\"usage\":{\"output_tokens\":2}}\n\n"), false, 0.01},
+		"ends after the start":  {answer("text/event-stream", start), false, 0.01},
+		"no answer":             {func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, false, 0.01},
+		"negative":              {answer("application/json", `{"usage":{"input_tokens":-5,"output_tokens":-5}}`), false, 0.01},
+		"control: whole answer": {answer("text/event-stream", start+"data: {\"usage\":{\"output_tokens\":2}}\n\n"), true, 30 / 1e6},
+		"control: cache for one hour": {answer("text/event-stream", "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"cache_creation_input_tokens\":100,\"cache_creation\":{\"ephemeral_1h_input_tokens\":100}}}}\n\n"+
+			"data: {\"usage\":{\"output_tokens\":2,\"cache_creation_input_tokens\":100}}\n\n"), true, 220 / 1e6},
 		"control: cache writing": {answer("application/json", `{"usage":{"prompt_tokens":100,"completion_tokens":0,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":80}}}`), true, 120 / 1e6},
 	} {
 		server := httptest.NewServer(c.h)

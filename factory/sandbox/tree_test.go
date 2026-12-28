@@ -3,8 +3,10 @@ package sandbox
 import (
 	"archive/tar"
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -40,6 +42,7 @@ func TestUnpackStaysInside(t *testing.T) {
 		"link to a folder":   {{Typeflag: tar.TypeDir, Name: "d"}, {Typeflag: tar.TypeSymlink, Name: "l", Linkname: "d"}, reg("l/x")},
 		"deep":               {reg(strings.Repeat("d/", 5000) + "x")},
 		"long":               {reg(strings.Repeat("d", 2000) + "/x")},
+		"twice":              {reg("x"), reg("x")},
 		"hard link outside":  {{Typeflag: tar.TypeLink, Name: "h", Linkname: "../../etc/hosts"}},
 	} {
 		dir := filepath.Join(t.TempDir(), "in")
@@ -66,5 +69,25 @@ func TestUnpackStaysInside(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		t.Error("git data came back")
+	}
+}
+
+// The size in a header is what the reader hands out, also for a file with holes that needs no room in
+// the archive. So the header has to be refused, before anything is written.
+func TestUnpackLimitsTheSize(t *testing.T) {
+	for name, sizes := range map[string][]int64{"one": {maxBytes + 1}, "together": {1, maxBytes}, "so large that the sum is negative": {1, math.MaxInt64}} {
+		var b bytes.Buffer
+		w := tar.NewWriter(&b)
+		for i, n := range sizes {
+			if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: strconv.Itoa(i), Size: n}); err != nil {
+				t.Fatal(err)
+			}
+			if n == 1 {
+				w.Write([]byte("x"))
+			}
+		}
+		if err := unpack(&b, t.TempDir()); err == nil || !strings.Contains(err.Error(), "too much data") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

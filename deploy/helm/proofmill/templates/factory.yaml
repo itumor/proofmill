@@ -1,3 +1,19 @@
+{{- /* A ConfigMap is no place for a secret, wherever in the config it is. */}}
+{{- define "factory.secrets" }}
+{{- $at := .at }}
+{{- if kindIs "map" .v }}
+{{- range $key, $x := .v }}
+{{- if and (regexMatch "(?i)(token|key|secret|password)$" $key) (kindIs "string" $x) $x (not (regexMatch "^(env|file|exec):" $x)) }}
+{{- fail (printf "%s.%s must name a variable, as in env:PROOFMILL_..." $at $key) }}
+{{- end }}
+{{- include "factory.secrets" (dict "at" (printf "%s.%s" $at $key) "v" $x) }}
+{{- end }}
+{{- else if kindIs "slice" .v }}
+{{- range $i, $x := .v }}{{ include "factory.secrets" (dict "at" (printf "%s[%d]" $at $i) "v" $x) }}{{ end }}
+{{- else if and (kindIs "string" .v) (regexMatch "://[^/@]*@" .v) }}
+{{- fail (printf "%s may not hold a name or a password" $at) }}
+{{- end }}
+{{- end }}
 {{- $sandbox := dict "on" true "provider" "kubernetes" "namespace" .Release.Namespace "proxy_image" .Values.image }}
 {{- if .Values.pullSecret }}{{ $_ := set $sandbox "pull_secret" .Values.pullSecret }}{{ end }}
 {{- $_ := required "set config to the content of factory.yaml" .Values.config.version }}
@@ -8,15 +24,7 @@
 {{- $_ := set $feature "on" (index $feature "true") }}{{ $_ := unset $feature "true" }}
 {{- end }}
 {{- end }}
-{{- /* A ConfigMap is no place for a secret. */}}
-{{- range $name, $c := $config.connections }}
-{{- range $key := list "token" "key" "secret" "password" }}
-{{- with index $c $key }}{{ if not (regexMatch "^(env|file|exec):" (toString .)) }}{{ fail (printf "config.connections.%s.%s must name a variable, as in env:PROOFMILL_..." $name $key) }}{{ end }}{{ end }}
-{{- end }}
-{{- end }}
-{{- range $name, $m := $config.models }}
-{{- with $m.key }}{{ if not (regexMatch "^(env|file|exec):" (toString .)) }}{{ fail (printf "config.models.%s.key must name a variable, as in env:PROOFMILL_..." $name) }}{{ end }}{{ end }}
-{{- end }}
+{{- include "factory.secrets" (dict "at" "config" "v" $config) }}
 {{- $name := .Release.Name }}
 {{- $labels := dict "app.kubernetes.io/name" "proofmill" "app.kubernetes.io/instance" $name }}
 apiVersion: v1

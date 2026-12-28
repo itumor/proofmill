@@ -90,6 +90,14 @@ func (m *Model) prepare(raw []byte, path string) (body []byte, usd float64, err 
 	if err := tools(v["tools"], kind); err != nil {
 		return nil, 0, err
 	}
+	for _, k := range []string{"toolConfig", "additionalModelRequestFields"} {
+		if _, ok := v[k].(map[string]any); !ok && v[k] != nil {
+			return nil, 0, fmt.Errorf("%s must be an object", k)
+		}
+	}
+	if _, ok := v["anthropic_beta"].([]any); !ok && v["anthropic_beta"] != nil {
+		return nil, 0, errors.New("anthropic_beta must be a list")
+	}
 	if x, ok := v["toolConfig"].(map[string]any); ok {
 		v["toolConfig"] = pick(x, "tools", "toolChoice")
 		if err := tools(x["tools"], kind); err != nil {
@@ -259,8 +267,15 @@ func embedded(v any, pictures *int) error {
 		if kind == "item_reference" {
 			return errors.New("the model server may not use a stored answer for a worker")
 		}
-		if source, _ := v["source"].(map[string]any); source != nil && (kind == "document" || v["format"] == "pdf") && source["type"] != "text" && source["type"] != "content" {
-			return errors.New("a document has no known price, so a worker may only send its text")
+		if source, _ := v["source"].(map[string]any); source != nil {
+			format, _ := v["format"].(string)
+			packed := format != "" && source["bytes"] != nil && !slices.Contains([]string{"png", "jpeg", "gif", "webp"}, format)
+			if packed || kind == "document" && source["type"] != "text" && source["type"] != "content" {
+				return errors.New("a document has no known price, so a worker may only send its text")
+			}
+		}
+		if strings.Contains(kind, "audio") || strings.Contains(kind, "video") || v["audio"] != nil || v["video"] != nil {
+			return errors.New("sound and video have no known price, so a worker may not send them")
 		}
 		for k, x := range v {
 			k = strings.ToLower(k)
