@@ -147,6 +147,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	if extra, ok := command.All[name]; ok {
 		c, err := load()
+		if name == "kit" && slices.Equal(rest, []string{"guide"}) {
+			c, err = &config.Config{}, nil // it says how to write the first config
+		}
 		if err != nil {
 			return err
 		}

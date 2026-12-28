@@ -64,6 +64,17 @@ func TestARouteWithoutWorkEnds(t *testing.T) {
 }
 
 // People write the flag behind the command, as in every other program, and the docs do too.
+// The guide says how to write the config, so it cannot need one.
+func TestTheGuideNeedsNoConfig(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := run(t.Context(), []string{"kit", "guide"}, nil); err != nil {
+		t.Error(err)
+	}
+	if err := run(t.Context(), []string{"kit", "contract", "plan"}, nil); err == nil {
+		t.Error("control: the other commands need one")
+	}
+}
+
 func TestRevertedNamesTheJob(t *testing.T) {
 	data := t.TempDir()
 	log, err := audit.Open(audit.File(data))
