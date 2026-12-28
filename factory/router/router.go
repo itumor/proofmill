@@ -62,6 +62,10 @@ type Router struct {
 
 	mu      sync.Mutex
 	results []Result
+
+	places  sync.Mutex
+	counted bool
+	taken   int // open requests, and jobs that may still open one
 }
 
 // New makes the providers of one route. data is a private folder of the route.
@@ -309,6 +313,14 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
 		}
 		return j.deliver(ctx, ready)
 	}
+	if free, err := j.room(ctx); err != nil {
+		return "failed", err
+	} else if free == nil {
+		j.settled = true // nothing happened to the ticket, and a later run looks again
+		return "waiting", fmt.Errorf("%d requests wait for a merge, which is the limit open_requests", int(j.cfg.Limit("open_requests")))
+	} else {
+		defer free()
+	}
 	if state, err := j.makePlan(ctx, given); state != "" {
 		return state, err
 	}
@@ -355,6 +367,40 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
 		return "checked", errors.New("feature request is off, so nothing was pushed")
 	}
 	return j.publish(ctx, level)
+}
+
+// room takes one of the places that open_requests allows, or returns nil when none is left. Reviewers
+// are the scarce part, so a job must not even plan when nobody can read its result.
+// ponytail: counted for each route, and a job in several repos takes one place until its requests are
+// open. Count over all routes when a real setup needs it.
+func (j *job) room(ctx context.Context) (free func(), err error) {
+	if !j.cfg.Feature("request").On {
+		return func() {}, nil
+	}
+	r := j.Router
+	r.places.Lock()
+	defer r.places.Unlock()
+	if !r.counted { // once for each router; a merge during its run counts at the next one
+		if r.taken, err = r.ledger.Open(func(q ledger.Request) (bool, error) {
+			s, err := r.forge.State(ctx, q.Repo, q.ID)
+			if errors.Is(err, ports.ErrNotFound) {
+				return true, nil
+			}
+			return s.State == "merged" || s.State == "closed", err
+		}); err != nil {
+			return nil, err
+		}
+		r.counted = true
+	}
+	if r.taken >= int(j.cfg.Limit("open_requests")) {
+		return nil, nil
+	}
+	r.taken++
+	return func() {
+		r.places.Lock()
+		r.taken += len(j.res.Requests) - 1
+		r.places.Unlock()
+	}, nil
 }
 
 // spent books what a stage used, also when the stage failed.
@@ -706,6 +752,9 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			}
 		}
 		j.res.Requests = append(j.res.Requests, opened[i].URL)
+		if err := j.ledger.Opened(ledger.Request{Repo: u.Repo, ID: opened[i].ID}); err != nil {
+			return "failed", err
+		}
 	}
 	for i := range b.Units {
 		u := &b.Units[i]

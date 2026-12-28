@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 )
@@ -134,6 +135,60 @@ func (l *Ledger) Planned(key, print string, plan any) (bool, error) {
 		return false, err
 	}
 	return true, json.Unmarshal(e.Plan, plan)
+}
+
+// Request is a request that a job opened.
+type Request struct{ Repo, ID string }
+
+func (l *Ledger) requests() string { return filepath.Join(l.dir, "requests.json") }
+
+func (l *Ledger) opened() (list []Request, err error) {
+	b, err := os.ReadFile(l.requests())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return list, json.Unmarshal(b, &list)
+}
+
+// Opened remembers requests for Open.
+func (l *Ledger) Opened(more ...Request) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	list, err := l.opened()
+	if err != nil {
+		return err
+	}
+	for _, r := range more {
+		if !slices.Contains(list, r) {
+			list = append(list, r)
+		}
+	}
+	return Replace(l.requests(), list)
+}
+
+// Open counts the requests that still wait for a merge. ended asks the forge about one of them; an
+// ended one is forgotten, so the list stays short.
+func (l *Ledger) Open(ended func(Request) (bool, error)) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	list, err := l.opened()
+	if err != nil || len(list) == 0 {
+		return 0, err
+	}
+	var left []Request
+	for _, r := range list {
+		gone, err := ended(r)
+		if err != nil {
+			return 0, err
+		}
+		if !gone {
+			left = append(left, r)
+		}
+	}
+	return len(left), Replace(l.requests(), left)
 }
 
 // Outbox returns the folder that keeps the finished commits of a job until its requests are open.

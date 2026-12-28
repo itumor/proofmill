@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's own commands work as before.
+
+### Added
+
+- Intake from Jira Cloud and Data Center, GitHub, GitLab, Gitea, Linear, files, a schedule and a signed webhook. The same event three times is one job.
+- A plan step with a risk class. A plan without checks that can fail is refused, and a protected class waits for a person.
+- A scheduler with leases, one writer for each area of a repo, and a store that delivers finished work after a crash.
+- Sandboxes in Docker and Kubernetes. The only way out is a proxy that holds the model key, an allow list and the spending limit.
+- Requests on GitHub, GitLab and Gitea with evidence. The router refuses secrets, files outside the plan and patches that are too large.
+- Tests, a review by a second model, policy, infrastructure, manifest, browser and security checks, as packs for go, node, python, terraform, helm and ansible. `review-score` measures a reviewer.
+- `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
+- Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
+- Roles, OIDC login, a versioned policy file, approvals in a small panel, and `autonomy` with the levels observe, propose, shadow and auto.
+- An audit log with a hash chain, a checkpoint outside, export, OpenTelemetry, and limits for each run and each day that stop a running job.
+- External providers for all 13 ports, `kit` to check them, an MCP server and private overlays.
+- One binary, one image, a Compose file and a Helm chart.
+
 ## [1.33.0] - 2026-12-17
 
 ### Added

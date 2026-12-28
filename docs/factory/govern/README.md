@@ -66,6 +66,7 @@ at the provider. The panel does not start without a login in the policy file.
 
 `auto` unlocks for one route and one class after 20 right predictions in a row and one practised
 revert (`reverted --practised JOB`). `reverted JOB`, or the button in the panel, puts the class back.
+`undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
 
 The factory never merges: a protected class, a file that is not a document or program text, a job
 with several requests, a branch that somebody changed, a repo without CI, or a request without any

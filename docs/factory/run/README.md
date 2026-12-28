@@ -18,6 +18,9 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
   the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
   commit follows the old one on the same branch.
 
+When `limits.open_requests` requests of a route wait for a merge (default 10), further tickets of the route
+wait too, before they cost anything. The next run after a merge takes them.
+
 One run at a time works with a data folder. A second one ends at once with an error. The lock and the
 leases work on one machine, so do not share the data folder between machines.
 

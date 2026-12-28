@@ -34,6 +34,8 @@ features:
 `proofmill undo <job>` drafts the same reverts because you ask, for every repo of the job and in
 reverse merge order. If one of them cannot be reverted, for example because a later change touched the
 same lines, nothing is pushed for any. It never forces a push and never moves a branch that exists.
+The class of the job loses its right to merge alone at once. For a planned exercise, use
+`proofmill undo --practised <job>`, which counts as the practised revert instead.
 
 ## Memory
 
@@ -98,8 +100,7 @@ No role gets a tool that approves, merges or changes the config. Every call is i
 ## A company's own setup
 
 [examples/overlay-company](../../../examples/overlay-company/README.md) keeps config, packs and policy in
-a private folder that can make the shared config stricter and never weaker. It needs the loader in
-[overlay-loader.patch](overlay-loader.patch).
+a private folder that can make the shared config stricter and never weaker.
 
 ## Tests
 
