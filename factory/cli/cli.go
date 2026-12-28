@@ -29,6 +29,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/web"
 	"github.com/sortie-ai/sortie/internal/agent/factoryjob"
 	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/sortie-ai/sortie/packs"
 )
 
 const usage = `usage: proofmill [flags] <command>
@@ -67,6 +68,17 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
+	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
+	cmd, what := fs.Arg(0), ""
+	if cmd == "doctor" || cmd == "run" || cmd == "audit" {
+		rest := fs.Args()[1:]
+		if cmd == "audit" && len(rest) > 0 {
+			what, rest = rest[0], rest[1:]
+		}
+		if fs.Parse(rest); fs.NArg() > 0 {
+			return fmt.Errorf("%s does not know %q", cmd, fs.Arg(0))
+		}
+	}
 
 	logFile := audit.File(*data)
 	policy.Unsafe = *unsafe
@@ -88,7 +100,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return jobs(ctx, c, *data, logFile, actor, role, engine)
 	}
 
-	switch fs.Arg(0) {
+	switch cmd {
 	case "doctor":
 		c, err := load()
 		if err != nil {
@@ -102,7 +114,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 		return start(ctx, c, actor(), *role)
 	case "audit":
-		switch fs.Arg(1) {
+		switch what {
 		case "checkpoint":
 			log, err := audit.Open(logFile)
 			if err != nil {
@@ -126,7 +138,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return nil
 		}
 	}
-	if extra, ok := command.All[fs.Arg(0)]; ok {
+	if extra, ok := command.All[cmd]; ok {
 		c, err := load()
 		if err != nil {
 			return err
@@ -300,10 +312,7 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 		}
 		fmt.Printf("%-14s %s\n", port, state)
 	}
-	problems := c.Problems()
-	if !offline {
-		problems = append(problems, live(ctx, c)...)
-	}
+	problems := problems(ctx, c, offline)
 	for i, r := range c.Routes {
 		if len(r.To.Repos) > 1 {
 			fmt.Printf("note: route %d has %d repos. The planner reads all of them, and its text stands in the request of each, so everybody who can read one of them must be allowed to read all.\n", i+1, len(r.To.Repos))
@@ -316,6 +325,52 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 		return fmt.Errorf("%d problems found", len(problems))
 	}
 	fmt.Println("no problems found")
+	return nil
+}
+
+func problems(ctx context.Context, c *config.Config, offline bool) []string {
+	out := c.Problems()
+	for i, r := range c.Routes {
+		if _, err := packs.Load(c.Dir, r.Pack); err != nil {
+			out = append(out, fmt.Sprintf("Route %d has a pack that cannot be used: %v.", i+1, err))
+		}
+	}
+	for _, port := range []string{"intake", "plan", "model_choice"} { // Problems names sandbox and gates
+		if !c.Feature(port).On {
+			out = append(out, fmt.Sprintf("feature %s is off, and no job runs without it.", port))
+		}
+	}
+	if len(out) > 0 {
+		return out // the rest needs a config that is sound
+	}
+	out = append(out, reviewer(c)...)
+	if !offline {
+		out = append(out, live(ctx, c)...)
+	}
+	return out
+}
+
+// reviewer says why the review of every job would fail. The review itself refuses the same.
+func reviewer(c *config.Config) []string {
+	f := c.Feature("review_agent")
+	if !f.On || !slices.Equal(f.Names(), []string{"builtin"}) || len(c.Routes) == 0 {
+		return nil
+	}
+	role, _ := f.Settings["model"].(string)
+	if role == "" {
+		role = "reviewer"
+	}
+	m, ok, err := ports.One[ports.Models](ports.Env{Config: c, Route: c.Routes[0]}, "model_choice")
+	if err != nil || !ok {
+		return []string{fmt.Sprintf("There is no model choice: %v.", err)}
+	}
+	w, err := m.Worker(role)
+	if _, asked := c.Features["review_agent"]; err != nil && asked {
+		return []string{fmt.Sprintf("The review has no model: %v.", err)}
+	}
+	if writer, werr := m.Worker("writer"); err == nil && werr == nil && writer.Model == w.Model {
+		return []string{fmt.Sprintf("The reviewer %q uses the same model as the writer: %s.", role, w.Model)}
+	}
 	return nil
 }
 
