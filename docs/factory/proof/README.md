@@ -31,6 +31,9 @@ mistakes of this kind: **where does a test make life easier than the real world?
 9. Use subagents: cheap ones for reading, running and listing, a fresh one as the attacker. Check
    what they report yourself.
 
+10. The kind cluster `onprem-lab`, its context, and containers that you did not start belong to other
+    work. Do not touch them.
+
 ## Hand-back
 
 `docs/factory/proof/<session>.md`, at most 150 lines, committed on your branch, with your last
@@ -44,6 +47,8 @@ message as its summary:
 Merge local `main` into your branch before the end, and run the tests of what you changed again after it.
 
 ## Who proves what
+
+The full briefs are in `docs/factory/proof/briefs`.
 
 | Session | Features | Also |
 |---|---|---|
