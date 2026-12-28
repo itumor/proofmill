@@ -875,7 +875,7 @@ func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
 
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Title: j.ticket.Key + ": " + inert(oneLine(visible(j.ticket.Title)))}
+	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Title: j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
@@ -1145,8 +1145,8 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 // closing is a word that makes a forge close the ticket behind it, such as "fixes ABC-1".
 var closing = regexp.MustCompile(`(?i)\b(clos\w*|fix\w*|resolv\w*|implement\w*)(:?\s+)([a-z]\w*-\d)`)
 
-// visible removes characters that hide or reorder text, so that a request shows what it holds.
-func visible(s string) string {
+// Visible removes characters that hide or reorder text, so that a request shows what it holds.
+func Visible(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r >= 0xfe00 && r <= 0xfe0f || r >= 0xe0100 && r <= 0xe01ef {
 			return -1
@@ -1157,16 +1157,16 @@ func visible(s string) string {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// inert keeps the title of a ticket from closing issues, naming people or skipping the CI: an
+// Inert keeps the title of a ticket from closing issues, naming people or skipping the CI: an
 // invisible space breaks "#1", "!1", "@team", "[skip ci]" and addresses.
-func inert(s string) string {
+func Inert(s string) string {
 	s = closing.ReplaceAllString(s, "$1$2\u200b$3")
 	return strings.NewReplacer("#", "#\u200b", "!", "!\u200b", "@", "@\u200b", "[", "[\u200b", "://", ":\u200b//").Replace(s)
 }
 
-// fence shows untrusted text literally: no mention, link or image in it becomes active.
-func fence(s string) string {
-	s = visible(s)
+// Fence shows untrusted text literally: no mention, link or image in it becomes active.
+func Fence(s string) string {
+	s = Visible(s)
 	f := "```"
 	for strings.Contains(s, f) {
 		f += "`"
@@ -1183,7 +1183,7 @@ func body(t contract.Ticket, p contract.Plan, u *unit, seq int, hash string) str
 			checks += fmt.Sprintf("\nCheck:    %s = %s", oneLine(k.Name), oneLine(k.Command))
 		}
 	}
-	b.WriteString(fence(fmt.Sprintf("Ticket:   %s (%s)\nScope:    %s\nFiles:    %s\nRisk:     %s\nExpected: %s\nRepairs:  %d%s",
+	b.WriteString(Fence(fmt.Sprintf("Ticket:   %s (%s)\nScope:    %s\nFiles:    %s\nRisk:     %s\nExpected: %s\nRepairs:  %d%s",
 		t.Key, t.URL, oneLine(p.Scope), strings.Join(u.scope, ", "), p.RiskClass, oneLine(p.ExpectedResult), u.round, checks)))
 	b.WriteString("\n**Evidence**\n\n")
 	for _, e := range u.evidence {
@@ -1191,7 +1191,7 @@ func body(t contract.Ticket, p contract.Plan, u *unit, seq int, hash string) str
 		if e.Log != "" {
 			s += "\n" + e.Log
 		}
-		b.WriteString(fence(s) + "\n")
+		b.WriteString(Fence(s) + "\n")
 	}
 	fmt.Fprintf(&b, "Patch SHA-256: `%s`\nAudit record: %d, `%s`\n", patch.Sum(u.patch), seq, hash)
 	return b.String()

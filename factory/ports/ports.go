@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
@@ -112,6 +113,17 @@ type RequestState struct {
 	CI        string // none, pending, passed, failed
 	Approvals []string
 	CILog     string
+}
+
+// Landing says whether and how a request came to its base branch. A forge can offer it with the
+// method Landed(ctx, repo, id). Commits and dates in git alone do not tell: a squash next to a later
+// change looks like another change, and a fast-forward keeps the dates of the day it was written.
+type Landing struct {
+	State  string    // open, merged, closed
+	Commit string    // the newest commit that the merge put on the base branch
+	Base   string    // the commit that the request starts from, empty when the forge does not say it
+	Head   string    // the last commit of the request
+	At     time.Time // when it was merged
 }
 
 // Check judges a patch. Features 6 (tests), 7 (review_agent) and 8 (deeper_checks) have this form.

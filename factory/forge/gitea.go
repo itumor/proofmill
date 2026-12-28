@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/sortie-ai/sortie/factory/ports"
 )
@@ -20,13 +21,18 @@ type giteaPull struct {
 	State  string `json:"state"`
 	Draft  bool   `json:"draft"`
 	Merged bool   `json:"merged"`
-	Head   struct {
+
+	MergedAt  time.Time `json:"merged_at"`
+	MergeSHA  string    `json:"merge_commit_sha"`
+	MergeBase string    `json:"merge_base"`
+	Head      struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
 }
 
 func (p giteaPull) request() request {
 	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: true}
+	r.landing = ports.Landing{Commit: p.MergeSHA, Base: p.MergeBase, At: p.MergedAt}
 	if p.Merged {
 		r.state = "merged"
 	}

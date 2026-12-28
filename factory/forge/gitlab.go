@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,12 @@ type mergeRequest struct {
 	Source       int       `json:"source_project_id"`
 	Target       int       `json:"target_project_id"`
 	HeadPipeline *pipeline `json:"head_pipeline"`
+	MergedAt     time.Time `json:"merged_at"`
+	MergeSHA     string    `json:"merge_commit_sha"`
+	SquashSHA    string    `json:"squash_commit_sha"`
+	Refs         struct {
+		Base string `json:"base_sha"`
+	} `json:"diff_refs"`
 }
 
 type pipeline struct {
@@ -37,6 +44,8 @@ type pipeline struct {
 func (m mergeRequest) request() request {
 	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, draft: m.Draft, raw: m,
 		settled: !slices.Contains([]string{"preparing", "unchecked", "checking", "approvals_syncing"}, m.MergeStatus)}
+	// Without a merge commit it is the squashed one, and after a fast-forward the head itself.
+	r.landing = ports.Landing{Commit: cmp.Or(m.MergeSHA, m.SquashSHA, m.SHA), Base: m.Refs.Base, At: m.MergedAt}
 	if m.State == "opened" || m.State == "locked" { // locked: a merge is running
 		r.state = "open"
 	}

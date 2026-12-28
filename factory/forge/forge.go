@@ -92,6 +92,7 @@ type request struct {
 	body    string
 	draft   bool
 	settled bool // the forge has finished its own calculation for this head
+	landing ports.Landing
 	raw     any
 }
 
@@ -245,6 +246,17 @@ func (f *Forge) CommitCI(ctx context.Context, repo, commit string) (state, link 
 		state = "none"
 	}
 	return state, link, err
+}
+
+// Landed says how a request came to its base branch.
+func (f *Forge) Landed(ctx context.Context, repo, id string) (ports.Landing, error) {
+	r, err := f.get(ctx, repo, id)
+	l := r.landing
+	l.State, l.Head = r.state, r.Head
+	if l.State != "merged" { // GitHub names the commit of a trial merge while a request is open
+		l.Commit, l.At = "", time.Time{}
+	}
+	return l, err
 }
 
 func (f *Forge) get(ctx context.Context, repo, id string) (request, error) {

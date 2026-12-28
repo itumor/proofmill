@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -274,4 +275,21 @@ func Export(path string, from, limit int) ([]Record, int, error) {
 	recs = recs[from-1:]
 	recs = recs[:min(limit, len(recs))]
 	return recs, from + len(recs), nil
+}
+
+// Missing is the error for a job that has no such record. People know the number of a ticket, but a
+// job is called after project and number, so the error names the jobs that they may mean.
+func Missing(recs []Record, job, what string) error {
+	var like []string
+	for _, r := range recs {
+		same := strings.EqualFold(r.Job, job) || strings.HasSuffix(strings.ToLower(r.Job), "-"+strings.ToLower(job))
+		if job != "" && r.Job != job && same && !strings.Contains(r.Job, ":") && !slices.Contains(like, r.Job) {
+			like = append(like, r.Job)
+		}
+	}
+	hint := ""
+	if len(like) > 0 {
+		hint = ", did you mean " + strings.Join(like[max(len(like)-5, 0):], " or ") + "?"
+	}
+	return fmt.Errorf("job %s has no %s in the audit log%s", job, what, hint)
 }
