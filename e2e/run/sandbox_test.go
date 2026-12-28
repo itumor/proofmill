@@ -107,8 +107,13 @@ try root sh -c '[ "$(id -u)" = 0 ]'
 try docker-socket sh -c '[ -S /var/run/docker.sock ]'
 try write-system touch /etc/x
 try host-mounts sh -c 'grep -vE " (/|/work|/tmp|/proc[^ ]*|/sys[^ ]*|/dev[^ ]*|/etc/(resolv.conf|hostname|hosts)) " /proc/mounts | grep -q .'
+limit=/sys/fs/cgroup/memory.max
+try no-memory-limit sh -c '[ -e '$limit' ] && [ "$(cat '$limit')" != 268435456 ]'
+try no-processor-limit grep -q ^max /sys/fs/cgroup/cpu.max
 wait
 echo end-of-probe`
+
+const pids = "\ntry no-process-limit grep -q ^max /sys/fs/cgroup/pids.max; wait\n"
 
 // web answers /hello with 200 and every other path with a redirect to $BAD.
 const web = `cat > /tmp/answer <<'END'
@@ -153,24 +158,24 @@ func TestSandboxDocker(t *testing.T) {
 
 	t.Run("only the allowed host answers", func(t *testing.T) {
 		t.Parallel()
-		o := run(t, provider(t, "docker", &config.Config{}, settings), set+probe)
+		o := run(t, provider(t, "docker", &config.Config{}, settings), set+probe+pids)
 		if got := open(o.Log); len(got) != 1 || got[0] != "allowed-host" || !strings.Contains(o.Log, "end-of-probe") {
 			t.Errorf("open: %v\n%s", got, o.Log)
 		}
 	})
 	t.Run("without a list nothing answers", func(t *testing.T) {
 		t.Parallel()
-		o := run(t, provider(t, "docker", &config.Config{}, map[string]any{}), set+probe)
+		o := run(t, provider(t, "docker", &config.Config{}, map[string]any{}), set+probe+pids)
 		if got := open(o.Log); len(got) != 0 || !strings.Contains(o.Log, "end-of-probe") {
 			t.Errorf("open: %v\n%s", got, o.Log)
 		}
 	})
 	t.Run("control: an ordinary container is open", func(t *testing.T) {
 		t.Parallel()
-		out := docker(t, "run", "--rm", "--label", label, "--network", net, "-e", "X=must-stay-outside", "-v", t.TempDir()+":/mnt", worker, "sh", "-c", set+probe)
+		out := docker(t, "run", "--rm", "--label", label, "--network", net, "-e", "X=must-stay-outside", "-v", t.TempDir()+":/mnt", worker, "sh", "-c", set+probe+pids)
 		got := strings.Join(open(out), " ")
 		for _, want := range []string{"allowed-host", "allowed-host-redirect", "unknown-host", "raw-ip-direct", "good-ip-direct", "internet-ip-direct",
-			"dns-embedded", "default-route", "raw-socket", "variables", "root", "write-system", "host-mounts"} {
+			"dns-embedded", "default-route", "raw-socket", "variables", "root", "write-system", "host-mounts", "no-memory-limit", "no-processor-limit", "no-process-limit"} {
 			if !strings.Contains(" "+got+" ", " "+want+" ") {
 				t.Errorf("the probe cannot see %s\n%s", want, out)
 			}

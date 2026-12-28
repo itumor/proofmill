@@ -110,7 +110,7 @@ echo end-of-probe`
 			"--env=X=must-stay-outside", "--command", "--", "sh", "-c", set+probe+more)
 		got := " " + strings.Join(open(out), " ") + " "
 		for _, want := range []string{"allowed-host", "unknown-host", "raw-ip-direct", "good-ip-direct", "cluster-api", "cluster-dns", "service-account",
-			"dns-embedded-unknown", "default-route", "variables", "root", "write-system"} {
+			"dns-embedded-unknown", "default-route", "variables", "root", "write-system", "no-memory-limit", "no-processor-limit"} {
 			if !strings.Contains(got, " "+want+" ") {
 				t.Errorf("the probe cannot see %s\n%s", want, out)
 			}
