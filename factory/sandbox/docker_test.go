@@ -102,3 +102,41 @@ func TestACopiedFolderHasItsOwnOwner(t *testing.T) {
 		t.Error("two folders have one owner")
 	}
 }
+
+// doctor asks Ready. What stops the first job must be a problem there, in words that help.
+func TestReady(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
+case "$1 $2" in
+"version "*) echo "$FAKE_VERSION" ;;
+"info "*) echo "{\"runc\":{}$FAKE_RUNTIME}" ;;
+"network inspect") case "$*" in *bridge*) ;; *) echo "network $3 not found" >&2; exit 1;; esac ;;
+esac
+`), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	for name, c := range map[string]struct{ version, runtime, network, set, want string }{
+		"good":            {"28.0.1", "", "bridge", "default", ""},
+		"good with runsc": {"29.1.0", `,"runsc":{}`, "bridge", "gvisor", ""},
+		"old Docker":      {"27.5.1", "", "bridge", "default", "28"},
+		"no network":      {"28.0.1", "", "nosuch", "default", "nosuch"},
+		"no runsc":        {"28.0.1", "", "bridge", "gvisor", "runsc"},
+	} {
+		t.Setenv("FAKE_VERSION", c.version)
+		t.Setenv("FAKE_RUNTIME", c.runtime)
+		err := Docker{&core{set: settings{AllowHosts: []string{"a.example"}, Network: c.network, Runtime: c.set}}}.Ready(t.Context(), "worker")
+		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// With Compose the image of the router comes from a variable, and its proxies have to be the same release.
+func TestProxyImageOfTheRelease(t *testing.T) {
+	for _, c := range []struct{ variable, setting, want string }{{"", "", "proofmill:latest"}, {"reg/proofmill:2", "", "reg/proofmill:2"}, {"reg/proofmill:2", "own:1", "own:1"}} {
+		t.Setenv("PROOFMILL_IMAGE", c.variable)
+		k, err := newCore(ports.Env{Settings: map[string]any{"proxy_image": c.setting}})
+		if err != nil || k.set.ProxyImage != c.want {
+			t.Errorf("%+v: %v %v", c, k.set.ProxyImage, err)
+		}
+	}
+}

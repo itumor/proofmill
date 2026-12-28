@@ -344,6 +344,32 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 	return nil
 }
 
+// others looks at the models besides the writer. A job would find the same problems only after the
+// writer was paid.
+func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandbox, writer ports.Worker) []string {
+	var out []string
+	for port, role := range map[string]string{"plan": "planner", "review_agent": "reviewer"} {
+		f := c.Feature(port)
+		if name, ok := f.Settings["model"].(string); ok {
+			role = name
+		}
+		if _, set := c.Models[role]; !set || !f.On {
+			continue
+		}
+		w, err := m.Worker(role)
+		if err == nil && w.Image != writer.Image {
+			err = s.Ready(ctx, w.Image)
+		}
+		if err != nil {
+			out = append(out, fmt.Sprintf("The %s cannot work: %v", role, err))
+		} else if port == "review_agent" && w.Model == writer.Model {
+			out = append(out, fmt.Sprintf("The %s uses the same model as the writer, %s, so every review would be refused.", role, w.Model))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func live(ctx context.Context, c *config.Config) []string {
 	var out []string
 	for i, r := range c.Routes {
@@ -359,6 +385,8 @@ func live(ctx context.Context, c *config.Config) []string {
 			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, err))
 		} else if err := s.Ready(ctx, w.Image); err != nil {
 			out = append(out, err.Error())
+		} else {
+			out = append(out, others(ctx, c, m, s, w)...)
 		}
 		if err := reachTracker(ctx, env); err != nil {
 			out = append(out, fmt.Sprintf("Route %d cannot read tickets from %s: %v.", i+1, r.From.Connection, err))

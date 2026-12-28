@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -69,7 +70,7 @@ func newCore(e ports.Env) (*core, error) {
 		}
 	}
 	if c.set.ProxyImage == "" {
-		c.set.ProxyImage = "proofmill:latest"
+		c.set.ProxyImage = cmp.Or(os.Getenv("PROOFMILL_IMAGE"), "proofmill:latest") // Compose sets it
 	}
 	if c.set.Network == "" {
 		c.set.Network = "bridge"

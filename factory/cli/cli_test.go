@@ -10,6 +10,7 @@ import (
 	"time"
 
 	_ "github.com/sortie-ai/sortie/factory/all"
+	"github.com/sortie-ai/sortie/factory/config"
 )
 
 const text = `version: 1
@@ -91,5 +92,30 @@ func TestLeftoversOfAnotherRoute(t *testing.T) {
 	run(t.Context(), []string{"--config", file, "--data", filepath.Join(dir, "data"), "run"}, func(context.Context, []string, io.Writer, io.Writer) int { return 0 })
 	if b, _ := os.ReadFile(calls); !strings.Contains(string(b), "label=proofmill.owner=0123456789abcdef") || !strings.Contains(string(b), "rm -f left") {
 		t.Errorf("the old container stays: %s", b)
+	}
+}
+
+// The review refuses the writer's own model. Without this check a job finds out when all work is paid.
+func TestDoctorComparesTheModels(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_FORGE", "not-a-real-value")
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\necho 29.0.0\n"), 0o755)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	os.Mkdir(filepath.Join(dir, "tickets"), 0o700)
+	file := filepath.Join(dir, "factory.yaml")
+	for reviewer, bad := range map[string]bool{"small": true, "other": false} {
+		models := "models:\n"
+		for role, name := range map[string]string{"writer": "small", "reviewer": reviewer} {
+			models += "  " + role + ": { harness: opencode, provider: openai-compatible, url: \"http://127.0.0.1:1/v1\", model: " + name + " }\n"
+		}
+		os.WriteFile(file, []byte(strings.Replace(text, "image: alpine, command: [sh, work.sh]", "network: bridge", 1)+models), 0o600)
+		c, err := config.Load(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(live(t.Context(), c), "\n")
+		if strings.Contains(got, "same model as the writer") != bad {
+			t.Errorf("reviewer %s: %s", reviewer, got)
+		}
 	}
 }

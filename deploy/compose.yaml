@@ -22,6 +22,7 @@ services:
         done
     environment:
       POLL_SECONDS: "${PROOFMILL_POLL_SECONDS:-60}"
+      PROOFMILL_IMAGE: "${PROOFMILL_IMAGE:-proofmill:latest}" # the proxies of the sandboxes are the same release
     env_file: [{ path: .env, required: false }]
     group_add: ["${PROOFMILL_DOCKER_GID:-0}"] # the group of the socket: stat -c %g /var/run/docker.sock
     cap_drop: [ALL]

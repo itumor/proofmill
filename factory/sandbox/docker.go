@@ -237,13 +237,25 @@ func remove(name string) {
 
 // Ready reports in one sentence why the sandbox cannot start, or nil.
 func (d Docker) Ready(ctx context.Context, image string) error {
-	if err := exec.CommandContext(ctx, "docker", "version").Run(); err != nil {
-		return errors.New("Docker does not answer, so no sandbox can start.")
+	version, err := docker(ctx, "version", "-f", "{{.Server.Version}}")
+	if err != nil {
+		return errors.New("Docker does not answer, so no sandbox can start. In a container, look at PROOFMILL_DOCKER_GID.")
 	}
 	if err := exec.CommandContext(ctx, "docker", "image", "inspect", image).Run(); err != nil {
 		return fmt.Errorf("Image %s is not on this machine; pull it first, because the router never pulls.", image)
 	}
+	if d.core != nil && d.set.Runtime == "gvisor" {
+		if list, err := docker(ctx, "info", "-f", "{{json .Runtimes}}"); err != nil || !strings.Contains(list, `"runsc"`) {
+			return errors.New("Docker has no runtime runsc, so no sandbox with gVisor can start.")
+		}
+	}
 	if d.needsProxy() {
+		if n, err := strconv.Atoi(strings.Split(version, ".")[0]); err == nil && n < 28 {
+			return fmt.Errorf("Docker is version %s, and a sandbox with a network needs 28 or later.", version)
+		}
+		if _, err := docker(ctx, "network", "inspect", d.set.Network); err != nil {
+			return fmt.Errorf("Docker has no network %s, so the proxy of a sandbox has no way out: look at sandbox.network.", d.set.Network)
+		}
 		if _, err := docker(ctx, "image", "inspect", d.set.ProxyImage); err != nil {
 			return fmt.Errorf("Image %s with the proxy is not on this machine; build it with make -C deploy image, or set sandbox.proxy_image.", d.set.ProxyImage)
 		}
