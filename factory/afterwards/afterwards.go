@@ -17,6 +17,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/contract"
 	_ "github.com/sortie-ai/sortie/factory/engine" // linked in here, because factory/all imports this package
 	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/ports"
@@ -70,29 +71,31 @@ func (x external) Watch(ctx context.Context, in WatchIn) (out WatchOut, err erro
 	return out, x.p.Call(ctx, "after_merge", "watch", provider.Key(in, strconv.FormatInt(time.Now().UnixNano(), 36)), in, &out)
 }
 
-// session is what both commands need for one route.
-type session struct {
+// Session is what a command needs to open requests: the config, the caller and the audit log.
+type Session struct {
 	command.Env
 	log *audit.Log
 }
 
-func open(e command.Env) (session, error) {
+func Open(e command.Env) (Session, error) {
 	log, err := audit.Open(filepath.Join(e.Data, "audit.jsonl"))
-	return session{e, log}, err
+	return Session{e, log}, err
 }
 
-func (s session) record(action, job string, detail any) error {
+// Record writes to the audit log as the caller.
+func (s Session) Record(action, job string, detail any) error {
 	_, err := s.log.Append(s.Actor, action, job, detail)
 	return err
 }
 
-func (s session) env(route int) ports.Env {
-	return ports.Env{Config: s.Config, Route: s.Config.Routes[route], Record: s.record,
+// RouteEnv is what the providers of a route get.
+func (s Session) RouteEnv(route int) ports.Env {
+	return ports.Env{Config: s.Config, Route: s.Config.Routes[route], Record: s.Record,
 		Data: filepath.Join(s.Data, fmt.Sprintf("route-%d", route+1))}
 }
 
-// allowed asks the gates. Both commands open requests, so they need the right to start work.
-func (s session) allowed(env ports.Env, job string) error {
+// Allowed asks the gates. These commands open requests, so they need the right to start work.
+func (s Session) Allowed(env ports.Env, job string) error {
 	g, ok, err := ports.One[ports.Gates](env, "gates")
 	if err != nil {
 		return err
@@ -101,7 +104,7 @@ func (s session) allowed(env ports.Env, job string) error {
 		return errors.New("feature gates is off")
 	}
 	d := g.Authorize(ports.AuthRequest{Actor: s.Actor, Role: s.Role, Action: "start", Job: job})
-	if err := s.record("gate.start", job, d); err != nil {
+	if err := s.Record("gate.start", job, d); err != nil {
 		return err
 	}
 	if !d.Allow {
@@ -110,7 +113,8 @@ func (s session) allowed(env ports.Env, job string) error {
 	return nil
 }
 
-func (s session) draftMark(route int) string {
+// DraftMark goes in front of the title of a draft request.
+func (s Session) DraftMark(route int) string {
 	if s.Config.Connections[s.Config.Routes[route].To.Connection].Type == "gitlab" {
 		return "Draft: "
 	}
@@ -118,18 +122,62 @@ func (s session) draftMark(route int) string {
 }
 
 // revert drafts the reverts and records the result, also when it stops half way.
-func (s session) revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, error) {
-	done, err := revert(ctx, f, s.draftMark(j.route), j, why)
+func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, error) {
+	done, err := revert(ctx, f, s.DraftMark(j.route), j, why)
 	detail := map[string]any{"reverts": done, "reason": why}
 	if err != nil {
 		detail["error"] = err.Error()
 	}
-	return done, errors.Join(err, s.record("revert", j.key, detail))
+	return done, errors.Join(err, s.Record("revert", j.key, detail))
+}
+
+// Before returns the commit that repo was at before the job changed it, and the job's plan. The
+// commit is empty when the job is not merged.
+func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (string, contract.Plan, error) {
+	recs, err := s.log.Records()
+	if err != nil {
+		return "", contract.Plan{}, err
+	}
+	var plan struct{ Plan contract.Plan }
+	for _, r := range recs {
+		if r.Job == key && r.Action == "plan" {
+			if err := json.Unmarshal(r.Detail, &plan); err != nil {
+				return "", contract.Plan{}, err
+			}
+		}
+	}
+	if len(plan.Plan.Changes) == 0 {
+		return "", plan.Plan, fmt.Errorf("job %s has no plan in the audit log", key)
+	}
+	j, err := findJob(s.Config, recs, key)
+	if err != nil { // it never reached a request
+		return "", plan.Plan, nil
+	}
+	tmp, err := os.MkdirTemp("", "proofmill-before-")
+	if err != nil {
+		return "", plan.Plan, err
+	}
+	defer os.RemoveAll(tmp)
+	for _, q := range j.requests {
+		if q.repo != repo {
+			continue
+		}
+		m, err := locate(ctx, f, key, q, tmp)
+		if errors.Is(err, ErrNotMerged) {
+			return "", plan.Plan, nil
+		}
+		if err != nil {
+			return "", plan.Plan, err
+		}
+		sha, err := git(ctx, m.dir, nil, nil, "rev-parse", m.commits[len(m.commits)-1]+"^1")
+		return sha, plan.Plan, err
+	}
+	return "", plan.Plan, fmt.Errorf("job %s did not change %s", key, repo)
 }
 
 // Undo drafts a revert for every merged request of a job, last merged first.
 func Undo(ctx context.Context, e command.Env, key string) ([]Reverted, error) {
-	s, err := open(e)
+	s, err := Open(e)
 	if err != nil {
 		return nil, err
 	}
@@ -141,8 +189,8 @@ func Undo(ctx context.Context, e command.Env, key string) ([]Reverted, error) {
 	if err != nil {
 		return nil, err
 	}
-	env := s.env(j.route)
-	if err := s.allowed(env, key); err != nil {
+	env := s.RouteEnv(j.route)
+	if err := s.Allowed(env, key); err != nil {
 		return nil, err
 	}
 	f, err := router.Forge(env)
@@ -187,7 +235,7 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 	if !e.Config.Feature("after_merge").On {
 		return errors.New("feature after_merge is off")
 	}
-	s, err := open(e)
+	s, err := Open(e)
 	if err != nil {
 		return err
 	}
@@ -228,7 +276,7 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 		j, err := findJob(s.Config, recs, key)
 		if err == nil {
 			if _, asked := allowed[j.route]; !asked {
-				allowed[j.route] = s.allowed(s.env(j.route), key)
+				allowed[j.route] = s.Allowed(s.RouteEnv(j.route), key)
 			}
 			err = allowed[j.route]
 		}
@@ -250,8 +298,8 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 	return ctx.Err()
 }
 
-func (s session) watch(ctx context.Context, j job, final map[string]bool) ([]Seen, error) {
-	env := s.env(j.route)
+func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]Seen, error) {
+	env := s.RouteEnv(j.route)
 	w, ok, err := ports.One[Watcher](env, "after_merge")
 	if err != nil || !ok {
 		return nil, err
@@ -325,7 +373,7 @@ func (s session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 			}
 		}
 		if x.State != "pending" {
-			if err := s.record("after."+x.State, j.key, x); err != nil {
+			if err := s.Record("after."+x.State, j.key, x); err != nil {
 				return out, err
 			}
 		}

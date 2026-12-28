@@ -258,7 +258,7 @@ func prepare(ctx context.Context, m merged, key string) (draft, error) {
 	if m.mainline {
 		args = append(args, "-m", "1")
 	}
-	id := identity()
+	id := Identity()
 	if _, err := git(ctx, m.dir, id, nil, append(args, m.commits...)...); err != nil {
 		return d, fmt.Errorf("%s: later changes touch the same lines, so a person has to write this revert: %w", m.repo, err)
 	}
@@ -312,7 +312,8 @@ func prepare(ctx context.Context, m merged, key string) (draft, error) {
 	return d, nil
 }
 
-func identity() []string {
+// Identity is the author of the factory's commits.
+func Identity() []string {
 	return []string{"GIT_AUTHOR_NAME=" + proofmill.Name, "GIT_AUTHOR_EMAIL=proofmill@localhost",
 		"GIT_COMMITTER_NAME=" + proofmill.Name, "GIT_COMMITTER_EMAIL=proofmill@localhost"}
 }
@@ -398,7 +399,7 @@ func infrastructure(files []string) bool {
 func revertBody(j job, d draft, why string, first []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Drafted by %s. A person decides whether to merge it.\n\n", proofmill.Name)
-	b.WriteString(fence(fmt.Sprintf("Job:      %s\nReverts:  %s\nCommits:  %s\nFiles:    %s\nReason:   %s",
+	b.WriteString(Fence(fmt.Sprintf("Job:      %s\nReverts:  %s\nCommits:  %s\nFiles:    %s\nReason:   %s",
 		j.key, d.url, strings.Join(d.commits, ", "), strings.Join(d.files, ", "), why)))
 	if infrastructure(d.files) {
 		b.WriteString("\n**Infrastructure: this revert is not enough.** A revert of the code does not undo what was applied. " +
@@ -413,8 +414,8 @@ func revertBody(j job, d draft, why string, first []string) string {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// fence shows untrusted text literally: no mention, link or image in it becomes active.
-func fence(s string) string {
+// Fence shows untrusted text literally: no mention, link or image in it becomes active.
+func Fence(s string) string {
 	f := "```"
 	for strings.Contains(s, f) {
 		f += "`"

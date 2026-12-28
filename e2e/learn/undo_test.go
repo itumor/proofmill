@@ -30,6 +30,7 @@ esac
 }
 
 func TestUndoRevertsAllReposInReverseOrder(t *testing.T) {
+	t.Parallel()
 	s, _ := start(t)
 	first, second := s.repo(t, "first", app), s.repo(t, "second", app)
 	j := newJob(t, []string{first, second}, ticket, fix, "", "  plan: { on: true, provider: 'exec:./plan.sh' }\n")
@@ -82,6 +83,7 @@ func TestUndoRevertsAllReposInReverseOrder(t *testing.T) {
 }
 
 func TestUndoStopsWhenAPersonIsNeeded(t *testing.T) {
+	t.Parallel()
 	s, _ := start(t)
 	t.Run("later change on the same line", func(t *testing.T) {
 		repo := s.repo(t, "later", app)

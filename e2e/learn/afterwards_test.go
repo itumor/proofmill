@@ -37,6 +37,7 @@ func opened(t *testing.T, j *job, repo string) pull {
 }
 
 func TestBrokenReleaseLeadsToARevert(t *testing.T) {
+	t.Parallel()
 	s, _ := start(t)
 	for _, style := range []string{"merge", "squash", "rebase", "fast-forward-only"} {
 		t.Run(style, func(t *testing.T) {
@@ -80,6 +81,7 @@ func TestBrokenReleaseLeadsToARevert(t *testing.T) {
 }
 
 func TestHealthyReleaseIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	s, _ := start(t)
 	repo := s.repo(t, "healthy", app)
 	j := newJob(t, []string{repo}, ticket, fix, "", after(repo, "{ kind: http, ref: '"+release(t, s, repo, "times.sh")+"' }"))
@@ -93,6 +95,7 @@ func TestHealthyReleaseIsLeftAlone(t *testing.T) {
 }
 
 func TestMainPipeline(t *testing.T) {
+	t.Parallel()
 	s, _ := start(t)
 	repo := s.repo(t, "pipeline", app)
 	j := newJob(t, []string{repo}, ticket, fix, "", after(repo, "{ kind: pipeline, ref: main }"))
@@ -117,6 +120,7 @@ func TestMainPipeline(t *testing.T) {
 }
 
 func TestInfrastructureNeedsANewPlan(t *testing.T) {
+	t.Parallel()
 	s, _ := start(t)
 	repo := s.repo(t, "infra", map[string]string{"main.tf": "# size = 1\n", "test.sh": "grep -q 'size = 2' main.tf\n"})
 	j := newJob(t, []string{repo}, strings.ReplaceAll(ticket, "times.sh]", "main.tf]"), "echo '# size = 2, with a defect' > main.tf", "",
@@ -130,6 +134,7 @@ func TestInfrastructureNeedsANewPlan(t *testing.T) {
 }
 
 func TestAfterMergeSwitches(t *testing.T) {
+	t.Parallel()
 	s, _ := start(t)
 	repo := s.repo(t, "switch", app)
 	target := "{ kind: http, ref: '" + release(t, s, repo, "times.sh") + "' }"
