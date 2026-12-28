@@ -163,18 +163,23 @@ func Current(c *config.Config, log string, record func(action, job string, detai
 		Version int    `json:"version"`
 		Content *File  `json:"content"`
 	}
-	highest, last := 0, ""
+	highest, id := 0, ""
 	for _, r := range recs {
 		var e entry
 		if r.Action != "policy" || json.Unmarshal(r.Detail, &e) != nil {
 			continue
 		}
-		highest, last = max(highest, e.Version), e.Policy
+		if id == "" || e.Version > highest {
+			highest, id = e.Version, e.Policy
+		}
 	}
-	if f.ID == last {
+	if f.ID == id {
 		return f, nil
 	}
-	if f.Version > 0 && f.Version <= highest {
+	if highest > 0 && f.Version == 0 {
+		return nil, fmt.Errorf("features.gates.policy is gone, but version %d of a policy file was in use", highest)
+	}
+	if highest > 0 && f.Version <= highest {
 		return nil, fmt.Errorf("the policy file changed, but its version %d is not higher than %d", f.Version, highest)
 	}
 	return f, record("policy", "", entry{f.ID, f.Version, f})

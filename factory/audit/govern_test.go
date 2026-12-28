@@ -139,6 +139,8 @@ func TestLimits(t *testing.T) {
 		"run":              {1, 5, []contract.Usage{usd(.5), usd(.6)}, "usd_per_run"},
 		"day":              {9, 1, []contract.Usage{usd(.5), usd(.6)}, "usd_per_day"},
 		"nothing allowed":  {0, 5, []contract.Usage{usd(.01)}, "usd_per_run"},
+		"exactly the day":  {9, 1, []contract.Usage{usd(.5), usd(.5)}, ""},
+		"nothing known":    {1, 5, []contract.Usage{{}}, "no price"},
 		"no price":         {1, 5, []contract.Usage{{InputTokens: 5}}, "no price"},
 		"not a number":     {1, 5, []contract.Usage{usd(math.NaN())}, "impossible"},
 		"infinite":         {1, 5, []contract.Usage{usd(math.Inf(1))}, "impossible"},
@@ -182,6 +184,18 @@ func TestDayLimitAcrossRunsAndRestarts(t *testing.T) {
 	if ctx, _ = Watch(t.Context(), l, "me", "J-3", 9, 1); Limit(ctx) == nil {
 		t.Error("a new run started after the limit of the day")
 	}
+	// Another process that opened the log earlier.
+	path = filepath.Join(t.TempDir(), "b.jsonl")
+	early, _ := Open(path)
+	other, _ := Open(path)
+	if ctx, _ = Watch(t.Context(), early, "me", "J-4", 9, 1); Limit(ctx) != nil {
+		t.Error("control:", Limit(ctx))
+	}
+	ctx, _ = Watch(t.Context(), other, "me", "J-5", 9, 1)
+	Report(ctx, "writer", "m", usd(1))
+	if ctx, _ = Watch(t.Context(), early, "me", "J-6", 9, 1); Limit(ctx) == nil {
+		t.Error("the use of another process does not count")
+	}
 }
 
 func TestSettle(t *testing.T) {
@@ -194,10 +208,11 @@ func TestSettle(t *testing.T) {
 	if n, _ := l.Checkpoint(); n != 1 {
 		t.Error("the same call was booked twice")
 	}
-	if err := Settle(ctx, usd(1.2)); !errors.Is(err, ErrLimit) {
+	// The next stage returns only its own use. What Report booked before does not hide it.
+	if err := Settle(ctx, usd(.7)); !errors.Is(err, ErrLimit) {
 		t.Error("late usage does not count:", err)
 	}
-	if got := l.today(); math.Abs(got-1.2) > 1e-9 {
+	if got := l.today(); math.Abs(got-1.1) > 1e-9 {
 		t.Error(got)
 	}
 }

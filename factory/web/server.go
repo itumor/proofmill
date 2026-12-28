@@ -48,7 +48,6 @@ var files embed.FS
 const (
 	sessionAge = 8 * time.Hour
 	loginAge   = 10 * time.Minute
-	maxLogins  = 1000 // unfinished ones
 )
 
 type server struct {
@@ -63,7 +62,7 @@ type server struct {
 	// ponytail: sessions live in memory, so a restart logs everybody out.
 	mu       sync.Mutex
 	sessions map[string]session
-	logins   map[string]login
+	key      []byte // signs unfinished logins
 	running  bool
 	lastRun  string
 }
@@ -91,7 +90,7 @@ func newServer(ctx context.Context, e command.Env, public string) (*server, erro
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, life: ctx, sessions: map[string]session{}, logins: map[string]login{}}
+	s := &server{env: e, log: log, public: u, start: Start, life: ctx, sessions: map[string]session{}, key: []byte(random())}
 	p, err := s.policy()
 	if err != nil {
 		return nil, err

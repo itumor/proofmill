@@ -44,6 +44,7 @@ type (
 		Test  bool   `json:"test,omitempty"` // replayed test data, which never counts for a real merge
 	}
 	event struct {
+		Route  string `json:"route"`
 		Repo   string `json:"repo"`
 		ID     string `json:"id"`
 		Would  bool   `json:"would_merge,omitempty"`
@@ -53,6 +54,7 @@ type (
 	}
 	revert struct {
 		Practised bool `json:"practised"`
+		Test      bool `json:"test,omitempty"`
 	}
 )
 
@@ -122,7 +124,7 @@ func Replay(recs []audit.Record, test bool) State {
 		}
 		if kind == "revert" {
 			var d revert
-			if json.Unmarshal(r.Detail, &d) == nil {
+			if json.Unmarshal(r.Detail, &d) == nil && (test || !d.Test) {
 				s.revert(r, d.Practised)
 			}
 			continue
@@ -131,7 +133,7 @@ func Replay(recs []audit.Record, test bool) State {
 		if json.Unmarshal(r.Detail, &e) != nil {
 			continue
 		}
-		i := slices.IndexFunc(s.Units, func(u *Unit) bool { return u.Job == r.Job && u.Repo == e.Repo && u.ID == e.ID })
+		i := slices.IndexFunc(s.Units, func(u *Unit) bool { return u.Job == r.Job && u.Route == e.Route && u.Repo == e.Repo && u.ID == e.ID })
 		if i < 0 {
 			continue
 		}
@@ -175,7 +177,8 @@ func (s State) count(u *Unit, same bool) {
 
 func (s State) revert(r audit.Record, practised bool) {
 	for _, u := range s.Units {
-		if u.Job != r.Job || !u.Merged {
+		// A real revert can be reported before a sweep has seen the merge. It counts all the same.
+		if u.Job != r.Job || (practised && !u.Merged) {
 			continue
 		}
 		t := s.Trust[u.Key]
@@ -203,7 +206,7 @@ func Open(record Record, route, declared, level string, protected []string, o po
 	}
 	why := green(o.Evidence)
 	reason := "level " + level + ": the merge decision follows when the CI of the forge ends"
-	if class == "" || class == "unreadable" || slices.Contains(protected, class) {
+	if class == "" || class == "unclassified" || slices.Contains(protected, class) {
 		// It is recorded all the same, so that the other requests of the job wait for a person too.
 		level, reason = "propose", fmt.Sprintf("class %q always needs a person", class)
 	}
@@ -268,7 +271,7 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e := event{Repo: u.Repo, ID: u.ID, Head: st.Head}
+	e := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: st.Head}
 	switch st.State {
 	case "merged", "closed":
 		e.Merged = st.State == "merged"
@@ -309,7 +312,7 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() {
 		return line, nil
 	}
-	ev := event{Repo: u.Repo, ID: u.ID, Head: u.Head}
+	ev := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: u.Head}
 	if err := s.Record("autonomy.merging", u.Job, ev); err != nil {
 		return line, err
 	}
@@ -324,8 +327,8 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 // Revert records that the merged change of a job was taken back. practised says that it was a
 // planned exercise; anything else puts the class of the job back to shadow.
 func Revert(recs []audit.Record, record Record, job string, practised bool) error {
-	if !slices.ContainsFunc(Replay(recs, false).Units, func(u *Unit) bool { return u.Job == job && u.Merged }) {
-		return fmt.Errorf("job %s has no merged request that was opened at level shadow or auto", job)
+	if !slices.ContainsFunc(Replay(recs, false).Units, func(u *Unit) bool { return u.Job == job && (u.Merged || !practised) }) {
+		return fmt.Errorf("job %s has no such request that was opened at level shadow or auto", job)
 	}
-	return record("autonomy.revert", job, revert{practised})
+	return record("autonomy.revert", job, revert{Practised: practised})
 }

@@ -1,10 +1,12 @@
 package policy
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
@@ -59,5 +61,63 @@ func TestMisspeltSetting(t *testing.T) {
 	}
 	if f, err := load("policy"); err != nil || f.Version != 7 {
 		t.Error("control:", f, err)
+	}
+}
+
+func TestRemovedPolicy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p.yaml")
+	write := func(version string) {
+		if err := os.WriteFile(path, []byte("version: "+version+"\npeople:\n  - { id: a@x, role: approver }\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, _ := audit.Open(audit.File(dir))
+	record := func(action, job string, d any) error { _, err := log.Append("me", action, job, d); return err }
+	on := &config.Config{Dir: dir, Features: map[string]config.Feature{"gates": {On: true, Settings: map[string]any{"policy": "p.yaml"}}}}
+	off := &config.Config{Dir: dir, Features: map[string]config.Feature{"gates": {On: true}}}
+	for i, c := range []struct {
+		c       *config.Config
+		version string
+		ok      bool
+	}{{off, "3", true}, {on, "3", true}, {on, "3", true}, {off, "3", false}, {on, "2", false}, {on, "4", true}, {on, "3", false}} {
+		write(c.version)
+		if _, err := Current(c.c, audit.File(dir), record); (err == nil) != c.ok {
+			t.Errorf("step %d: %v", i, err)
+		}
+	}
+}
+
+func TestFirstAnswerIsFinal(t *testing.T) {
+	log, _ := audit.Open(audit.File(t.TempDir()))
+	w := Wanted{Job: "J", Requester: "a"}
+	early, _ := json.Marshal(Answered{w.Hash(), true, "x"})
+	log.Append("x", "approval.answer", "J", json.RawMessage(early)) // before the question
+	log.Append("p", "approval.wanted", "J", w.Detail())
+	log.Append("b", "approval.answer", "J", Answered{w.Hash(), false, "b"})
+	log.Append("c", "approval.answer", "J", Answered{w.Hash(), true, "c"})
+	recs, err := log.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked, a := Answer(recs, w.Hash()); !asked || a == nil || a.Approve || a.By != "b" {
+		t.Errorf("%t %+v", asked, a)
+	}
+}
+
+func TestLoginOf(t *testing.T) {
+	f, err := parse([]byte("version: 1\npeople:\n  - { id: kim@x, role: approver }\n  - { id: jos\u00e9@x, role: viewer }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		claim, id string
+		want      bool
+	}{{"email", "kim@x", true}, {"email", "KIM@x", true}, {"sub", "KIM@x", false}, {"sub", "kim@x", true},
+		{"email", "\u212aim@x", false}, {"email", "jos\u00e9@x", true}, {"email", "JOS\u00c9@x", false}} {
+		f.Login.Claim = c.claim
+		if _, ok := f.LoginOf(c.id); ok != c.want {
+			t.Errorf("%+v: %t", c, ok)
+		}
 	}
 }

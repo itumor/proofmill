@@ -395,10 +395,10 @@ func TestAutonomyOnGitea(t *testing.T) {
 			record("autonomy.opened", job, map[string]any{"route": autonomy.RouteID(route), "class": "code", "level": "shadow",
 				"repo": full, "id": id, "head": "h", "green": true, "test": true})
 			record("job.opened", job, nil)
-			record("autonomy.decision", job, map[string]any{"repo": full, "id": id, "would_merge": true})
-			record("autonomy.outcome", job, map[string]any{"repo": full, "id": id, "merged": true, "head": "h"})
+			record("autonomy.decision", job, map[string]any{"route": autonomy.RouteID(route), "repo": full, "id": id, "would_merge": true, "test": true})
+			record("autonomy.outcome", job, map[string]any{"route": autonomy.RouteID(route), "repo": full, "id": id, "merged": true, "head": "h", "test": true})
 		}
-		record("autonomy.revert", "TEST-0", map[string]bool{"practised": true})
+		record("autonomy.revert", "TEST-0", map[string]bool{"practised": true, "test": true})
 	}
 	history(autonomy.Needed - 1)
 	_, id := open("hello")

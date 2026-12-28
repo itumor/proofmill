@@ -54,7 +54,8 @@ type meter struct {
 	run, day   float64
 	cancel     context.CancelCauseFunc
 	mu         sync.Mutex
-	total      contract.Usage
+	usd        float64        // of the whole run
+	stage      contract.Usage // reported since the last Settle
 	stop       error
 }
 
@@ -64,9 +65,10 @@ type meter struct {
 func Watch(ctx context.Context, log *Log, actor, job string, run, day float64) (watched context.Context, done func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	m := &meter{log: log, actor: actor, job: job, run: run, day: day, cancel: cancel}
-	log.mu.Lock()
-	today := log.today()
-	log.mu.Unlock()
+	today, err := log.refresh()
+	if err != nil {
+		m.halt(fmt.Errorf("%w: the use of this day cannot be read: %w", ErrLimit, err))
+	}
 	if today > 0 && today >= day {
 		m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)", ErrLimit, today, day))
 	}
@@ -82,26 +84,28 @@ func Report(ctx context.Context, role, model string, u contract.Usage) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.stage = contract.Usage{InputTokens: m.stage.InputTokens + u.InputTokens, OutputTokens: m.stage.OutputTokens + u.OutputTokens, USD: m.stage.USD + u.USD}
 	return m.book(role, model, u)
 }
 
-// Settle books what the run used in total so far, minus what Report booked already. It covers
-// providers that only know their usage at the end.
-func Settle(ctx context.Context, total contract.Usage) error {
+// Settle books what a finished stage of the run used, minus what Report booked since the last
+// Settle. It covers providers that only know their usage at the end. Call it after every stage,
+// also after one that failed or used nothing.
+func Settle(ctx context.Context, stage contract.Usage) error {
 	m, ok := ctx.Value(meterKey{}).(*meter)
 	if !ok {
 		return errors.New("this context has no meter, see audit.Watch")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rest := contract.Usage{InputTokens: max(0, total.InputTokens-m.total.InputTokens), OutputTokens: max(0, total.OutputTokens-m.total.OutputTokens),
-		USD: total.USD, Measured: total.Measured}
-	if total.USD-m.total.USD > 1e-9 {
-		rest.USD = total.USD - m.total.USD
-	} else if total.USD >= 0 {
-		rest.USD = 0
+	live := m.stage
+	m.stage = contract.Usage{}
+	rest := contract.Usage{InputTokens: max(0, stage.InputTokens-live.InputTokens), OutputTokens: max(0, stage.OutputTokens-live.OutputTokens),
+		USD: stage.USD, Measured: stage.Measured}
+	if stage.USD >= 0 {
+		rest.USD = max(0, stage.USD-live.USD)
 	}
-	if rest.InputTokens == 0 && rest.OutputTokens == 0 && rest.USD == 0 {
+	if rest.InputTokens == 0 && rest.OutputTokens == 0 && rest.USD >= 0 && rest.USD < 1e-9 {
 		return m.stop
 	}
 	return m.book("rest", "", rest)
@@ -112,7 +116,7 @@ func (m *meter) book(role, model string, u contract.Usage) error {
 	if !(u.USD >= 0) || math.IsInf(u.USD, 0) || u.InputTokens < 0 || u.OutputTokens < 0 {
 		return m.halt(fmt.Errorf("%w: a model call reported an impossible usage", ErrLimit))
 	}
-	m.total = contract.Usage{InputTokens: m.total.InputTokens + u.InputTokens, OutputTokens: m.total.OutputTokens + u.OutputTokens, USD: m.total.USD + u.USD}
+	m.usd += u.USD
 	m.log.mu.Lock()
 	_, err := m.log.append(m.actor, "usage", m.job, Spend{role, model, u})
 	today := m.log.today()
@@ -120,10 +124,10 @@ func (m *meter) book(role, model string, u contract.Usage) error {
 	switch {
 	case err != nil:
 		return m.halt(fmt.Errorf("%w: usage cannot be recorded: %w", ErrLimit, err))
-	case !u.Measured && u.InputTokens+u.OutputTokens > 0:
+	case !u.Measured:
 		return m.halt(fmt.Errorf("%w: a model call has no price, so the limits cannot be checked", ErrLimit))
-	case m.total.USD > m.run:
-		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)", ErrLimit, m.total.USD, m.run))
+	case m.usd > m.run:
+		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)", ErrLimit, m.usd, m.run))
 	case today > m.day:
 		return m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)", ErrLimit, today, m.day))
 	}

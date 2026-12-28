@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sortie-ai/sortie/e2e/govern/op"
 	"github.com/sortie-ai/sortie/factory/audit"
@@ -159,6 +160,24 @@ func TestLogin(t *testing.T) {
 		noFollow := &http.Client{Jar: b.Jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		if code, _ := p.get(noFollow, "/cost"); (code == 200) != (c.want == 200) {
 			t.Errorf("%s: a page answers %d afterwards", name, code)
+		}
+	}
+	// Visitors who start logins and never finish them lock nobody out, and nobody can write a login.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for range 1001 {
+		if code, _ := p.get(noFollow, "/login"); code != 303 {
+			t.Fatal("login refused:", code)
+		}
+	}
+	l := login{State: "y", Expires: time.Now().Add(time.Hour).Unix()}
+	sealed := p.s.seal(l)
+	if _, ok := p.s.unseal(sealed); !ok {
+		t.Error("control: own login refused")
+	}
+	l.Expires = 1
+	for _, bad := range []string{"", "x", (&server{key: []byte("other")}).seal(login{State: "y", Expires: 1 << 40}), sealed[:len(sealed)-4], p.s.seal(l)} {
+		if _, ok := p.s.unseal(bad); ok {
+			t.Error("accepted", bad)
 		}
 	}
 	// A callback that was not started in this browser is a forged login.

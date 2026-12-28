@@ -8,9 +8,17 @@ import (
 	"github.com/sortie-ai/sortie/factory/patch"
 )
 
-// rules find protected changes in a patch, so that a plan cannot call them "docs".
-// ponytail: patterns, not a parser. They only decide whether a machine may merge, so a false
-// alarm costs one click of a person. Changes hidden on purpose need the review and the checks.
+// plain matches the only files that a machine may merge: documents and program text. Everything
+// else, such as YAML, JSON, Terraform, scripts, lock files and names without an ending, can hold
+// infrastructure, access rules or secrets in forms that no list of patterns covers.
+var plain = regexp.MustCompile(`(?i)\.(md|rst|adoc|go|py|js|jsx|mjs|ts|tsx|css|scss|html|vue|svelte|java|kt|rb|rs|c|h|cc|cpp|hpp|cs|php|swift|scala|ex|exs)$`)
+
+// configText matches program text that steers a build or a deployment.
+var configText = regexp.MustCompile(`(?i)(^|/)(setup|conftest|noxfile|fabfile|gulpfile|gruntfile|build|settings|config)\.\w+$|\.config\.\w+$|(^|/)\.`)
+
+// rules find protected changes inside plain files too, so that a plan cannot call them "docs".
+// ponytail: patterns, not a parser. A false alarm costs one click of a person. A deletion that is
+// hidden in ordinary code on purpose has to be found by the review and the checks.
 var rules = []struct {
 	class      string
 	path, line *regexp.Regexp
@@ -18,15 +26,15 @@ var rules = []struct {
 	{"ci_config", regexp.MustCompile(`(?i)(^|/)(\.github|\.gitea|\.forgejo|\.circleci|\.gitlab|\.buildkite|\.woodpecker|\.drone|\.travis|\.tekton)|(^|/)(jenkinsfile|azure-pipelines|bitbucket-pipelines|atlantis\.ya?ml|renovate|\.pre-commit)`), nil},
 	{"factory_policy", regexp.MustCompile(`(?i)(^|/)(factory\.ya?ml|policy\.ya?ml|\.proofmill/|codeowners$|agents\.md$|claude\.md$)`), nil},
 	{"secrets", regexp.MustCompile(`(?i)(^|/)\.env|secret|credential|vault|\.(pem|key|p12|pfx|jks|kdbx)$`),
-		regexp.MustCompile(`(?i)kind:\s*["']?(sealed|external)?secret|secretsmanager|secret_key|private_key|aws_kms|key_?vault`)},
+		regexp.MustCompile(`(?i)kind:\s*["']?(sealed|external)?secret|_authtoken|secretsmanager|secret_key|private_key|aws_kms|key_?vault`)},
 	{"identity_access", regexp.MustCompile(`(?i)(^|[/_.-])(iam|rbac|sudoers|permissions?|authorized_keys)([/_.-]|$)`),
-		regexp.MustCompile(`(?i)aws_iam|azurerm_role|google_\w*iam|kind:\s*["']?(cluster)?role(binding)?\b|serviceaccount|assume_?role|sts:|"?principal"?\s*[:=]|setuid|sudo\s`)},
+		regexp.MustCompile(`(?i)aws_iam|azurerm_role|google_\w*iam|kind:\s*["']?(cluster)?role(binding)?\b|serviceaccount|assume_?role|sts:|"?principal"?\s*[:=]|setuid|sudo\s|aws::iam|aws-cdk|cdktf|pulumi`)},
 	{"network_exposure", regexp.MustCompile(`(?i)(^|[/_.-])(ingress|firewall|security[_-]?groups?|network[_-]?polic(y|ies)|nginx)([/_.-]|$)`),
-		regexp.MustCompile(`(?i)0\.0\.0\.0|::/0|security_group|publicly_accessible|loadbalancer|nodeport|hostnetwork|kind:\s*["']?(ingress|gateway|networkpolicy|httproute|virtualservice)|aws_(lb|alb|elb)\b|public-read`)},
-	{"production_database", regexp.MustCompile(`(?i)(^|/)(migrations?|flyway|liquibase|alembic)(/|$)|\.sql$`),
-		regexp.MustCompile(`(?i)aws_(db|rds|dynamodb|docdb|elasticache)|\balter\s+table|\bcreate\s+(unique\s+)?index|google_sql|azurerm_\w*sql`)},
+		regexp.MustCompile(`(?i)0\.0\.0\.0|::/0|security_group|publicly_accessible|loadbalancer|nodeport|hostnetwork|kind:\s*["']?(ingress|gateway|networkpolicy|httproute|virtualservice)|aws_(lb|alb|elb)\b|public-read|aws::(ec2|elasticloadbalancing)`)},
+	{"production_database", regexp.MustCompile(`(?i)(^|/)(migrations?|migrate|flyway|liquibase|alembic)(/|$)|\.sql$`),
+		regexp.MustCompile(`(?i)aws_(db|rds|dynamodb|docdb|elasticache)|\balter\s+table|\bcreate\s+(unique\s+)?index|google_sql|azurerm_\w*sql|aws::(rds|dynamodb)|\b(add|change|rename)_column\b`)},
 	{"data_deletion", nil,
-		regexp.MustCompile(`(?i)\bdrop\s+(table|database|schema|column|index|collection)|\btruncate\b|\bdelete\s+from|\brm\s+-\w*[rf]|force_destroy|terraform\s+destroy|kubectl\s+delete|deletion_protection|skip_final_snapshot|prevent_destroy|\bdropdb\b|deletemany|rmtree|removeall`)},
+		regexp.MustCompile(`(?i)\bdrop\s+(table|database|schema|column|index|collection)|\btruncate\b|\bdelete\s+from|\brm\s+-|\b(drop|remove)_(table|column|index|database)\b|\.drop\(|\bos\.remove|\bunlink|\brmdir|force_destroy|terraform\s+destroy|kubectl\s+delete|deletion_protection|skip_final_snapshot|prevent_destroy|\bdropdb\b|deletemany|rmtree|removeall`)},
 }
 
 var block = regexp.MustCompile(`^-\s*(resource|module|data)\s+"|^-\s*kind:`)
@@ -35,7 +43,7 @@ var block = regexp.MustCompile(`^-\s*(resource|module|data)\s+"|^-\s*kind:`)
 // it cannot read counts as protected.
 func Detect(diff []byte) string {
 	if len(diff) == 0 {
-		return "unreadable"
+		return "unclassified"
 	}
 	found, inHunk := "", false
 	for _, raw := range bytes.Split(diff, []byte("\n")) {
@@ -47,6 +55,9 @@ func Detect(diff []byte) string {
 			inHunk = false
 			if c := patch.Class([]string{name}); c != "" {
 				return c
+			}
+			if !plain.MatchString(name) || configText.MatchString(name) {
+				found = "unclassified"
 			}
 			for _, r := range rules {
 				if r.path != nil && r.path.MatchString(name) {
@@ -60,7 +71,10 @@ func Detect(diff []byte) string {
 		}
 		if !inHunk {
 			if strings.HasPrefix(l, "GIT binary patch") || strings.HasPrefix(l, "Binary files") {
-				found = "unreadable"
+				found = "unclassified"
+			}
+			if strings.HasPrefix(l, "new mode") || strings.HasPrefix(l, "new file mode 100755") {
+				found = "unclassified" // a file becomes a program
 			}
 			if strings.HasPrefix(l, "deleted file") {
 				found = "data_deletion"

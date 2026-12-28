@@ -114,9 +114,9 @@ func (s *server) job(v *visit) {
 			lines = append(lines, line{r.Seq, when(r.At), r.Actor, r.Action, b.String()})
 		}
 	}
-	merged := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && u.Merged })
+	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done) })
 	s.show(v, "job", "Job "+key, map[string]any{"Job": list[i], "Lines": lines,
-		"MayRevert": merged && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
+		"MayRevert": known && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
 }
 
 func (s *server) approvals(v *visit) {

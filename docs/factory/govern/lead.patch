@@ -253,7 +253,7 @@ index 488d24e..8115197 100644
  }
  
 diff --git a/factory/router/router.go b/factory/router/router.go
-index 553dccb..79d4af0 100644
+index 553dccb..648c57e 100644
 --- a/factory/router/router.go
 +++ b/factory/router/router.go
 @@ -16,6 +16,7 @@
@@ -306,7 +306,7 @@ index 553dccb..79d4af0 100644
  // Forge makes the forge of a route, also when feature request is off.
  func Forge(env ports.Env) (ports.Forge, error) {
  	if f, ok, err := ports.One[ports.Forge](env, "request"); ok || err != nil {
-@@ -130,13 +150,22 @@ func (r *Router) Verify(ctx context.Context) error {
+@@ -130,13 +150,21 @@ func (r *Router) Verify(ctx context.Context) error {
  
  // Do runs one job. An error means that there is no request.
  func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
@@ -324,14 +324,13 @@ index 553dccb..79d4af0 100644
 +	if err == nil {
 +		state, err = j.run(ctx, issue)
 +	}
-+	audit.Settle(ctx, j.usage) // when this goes over a limit, the next line sees it
 +	if limit := audit.Limit(ctx); limit != nil && err != nil {
 +		err = limit // it says more than "context canceled"
 +	}
  	j.res.State = state
  	if err != nil {
  		j.res.Reason = err.Error()
-@@ -148,7 +177,7 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
+@@ -148,7 +176,7 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
  	if err := r.record("job."+state, j.res.Ticket, map[string]any{"result": j.res, "usage": j.usage}); err != nil {
  		return used, err // without a record, no success
  	}
@@ -340,37 +339,52 @@ index 553dccb..79d4af0 100644
  		return used, errors.New(j.res.Reason)
  	}
  	return used, nil
-@@ -256,6 +285,9 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
+@@ -243,6 +271,15 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
+ 	return j.publish(ctx, level)
+ }
+ 
++// spent books what a stage used, also when the stage failed.
++func (j *job) spent(ctx context.Context, used contract.Usage, err error) error {
++	j.usage = j.usage.Add(used)
++	if limit := audit.Settle(ctx, used); err == nil {
++		err = limit
++	}
++	return err
++}
++
+ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error) {
+ 	in := ports.PlanIn{Ticket: j.ticket, Given: given, Repos: j.route.To.Repos}
+ 	if j.memory != nil {
+@@ -255,8 +292,7 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
+ 		}
  	}
  	p, used, err := j.planner.Plan(ctx, in)
- 	j.usage = j.usage.Add(used)
-+	if err == nil {
-+		err = audit.Settle(ctx, j.usage)
-+	}
- 	if err != nil {
+-	j.usage = j.usage.Add(used)
+-	if err != nil {
++	if err = j.spent(ctx, used, err); err != nil {
  		return "failed", err
  	}
-@@ -347,6 +379,9 @@ func (j *job) write(ctx context.Context, u *unit) (string, error) {
+ 	if err := contract.ValidatePlan(p); err != nil {
+@@ -346,7 +382,7 @@ func (j *job) write(ctx context.Context, u *unit) (string, error) {
+ 		}
  		o, err := j.sandbox.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback,
  			Command: w.Command, Limits: limits, Role: "writer", Result: result})
- 		j.usage = j.usage.Add(o.Usage)
-+		if err == nil {
-+			err = audit.Settle(ctx, j.usage)
-+		}
+-		j.usage = j.usage.Add(o.Usage)
++		err = j.spent(ctx, o.Usage, err)
  		if err == nil && o.ExitCode != 0 {
  			err = fmt.Errorf("the worker ended with exit code %d", o.ExitCode)
  		}
-@@ -401,6 +436,9 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
+@@ -400,8 +436,7 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
+ 	for _, c := range j.checks {
  		ev, used, err := c.Check(ctx, ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: j.plan, Repo: u.repo, Clone: u.clone, Patch: u.patch,
  			Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models})
- 		j.usage = j.usage.Add(used)
-+		if err == nil {
-+			err = audit.Settle(ctx, j.usage)
-+		}
- 		if err != nil {
+-		j.usage = j.usage.Add(used)
+-		if err != nil {
++		if err = j.spent(ctx, used, err); err != nil {
  			return "", err
  		}
-@@ -426,6 +464,9 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+ 		for _, e := range ev {
+@@ -426,6 +461,9 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
  	texts := make([]string, len(j.units))
  	for i, u := range j.units {
  		texts[i] = body(j.ticket, j.plan, u, seq, hash)
@@ -380,7 +394,7 @@ index 553dccb..79d4af0 100644
  		if kind := patch.FindSecret([]byte(title+"\n"+texts[i]), u.secrets); kind != "" {
  			return "refused", fmt.Errorf("refused: the ticket or plan contains a %s", kind)
  		}
-@@ -455,7 +496,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+@@ -455,7 +493,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
  		j.res.Requests = append(j.res.Requests, req.URL)
  	}
  	for i, u := range j.units {

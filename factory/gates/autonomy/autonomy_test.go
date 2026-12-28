@@ -288,10 +288,10 @@ func TestReplayedTestData(t *testing.T) {
 			job, id := fmt.Sprint("TEST-", i), fmt.Sprint("t", i)
 			w.record("autonomy.opened", job, Opened{Key: key, Level: "shadow", Repo: "r", ID: id, Head: "h", Green: true, Test: true})
 			w.record("job.opened", job, nil)
-			w.record("autonomy.decision", job, event{Repo: "r", ID: id, Would: true})
-			w.record("autonomy.outcome", job, event{Repo: "r", ID: id, Merged: true, Head: "h"})
+			w.record("autonomy.decision", job, event{Route: key.Route, Repo: "r", ID: id, Would: true})
+			w.record("autonomy.outcome", job, event{Route: key.Route, Repo: "r", ID: id, Merged: true, Head: "h"})
 		}
-		w.record("autonomy.revert", "TEST-0", revert{true})
+		w.record("autonomy.revert", "TEST-0", revert{Practised: true, Test: c.test})
 		if got := w.merges(w.open("code", good, safe)); got != c.want {
 			t.Errorf("%+v: merged %t", c, got)
 		}
@@ -306,6 +306,21 @@ func TestDetect(t *testing.T) {
 	for _, c := range []struct{ diff, want string }{
 		{safe, ""},
 		{file("web/app.js", "+const total = price * count"), ""},
+		{file("db/migrate/1_x.rb", "+    drop_table :users"), "production_database"},
+		{file("app/x.rb", "+    remove_column :users, :email"), "data_deletion"},
+		{file("app/clean.js", "+await db.users.drop()"), "data_deletion"},
+		{file("cmd/clean.go", "+os.Remove(dbPath)"), "data_deletion"},
+		{file("docs/clean.md", "+rm --recursive --force /srv"), "data_deletion"},
+		{file("infra/stack.py", "+t = 'AWS::IAM::Role'"), "identity_access"},
+		{file("infra/stack.yaml", "+a: b"), "unclassified"},
+		{file("infra/policy.json", "+\"Action\": \"*\""), "unclassified"},
+		{file("buildspec.yml", "+- x"), "unclassified"},
+		{file("deploy/id_rsa", "+abc"), "unclassified"},
+		{file(".npmrc", "+a"), "unclassified"},
+		{file("Makefile", "+a"), "unclassified"},
+		{file("setup.py", "+a"), "unclassified"},
+		{file("web/vite.config.ts", "+a"), "unclassified"},
+		{"diff --git a/run.py b/run.py\nold mode 100644\nnew mode 100755\n", "unclassified"},
 		{file("db.sql", "+DROP TABLE users;"), "production_database"},
 		{file("clean.sh", "+rm -rf /srv/data"), "data_deletion"},
 		{file("main.tf", "-resource \"aws_s3_bucket\" \"logs\" {"), "data_deletion"},
@@ -317,11 +332,101 @@ func TestDetect(t *testing.T) {
 		{file("Jenkinsfile", "+x"), "ci_config"},
 		{file("factory.yaml", "+x"), "factory_policy"},
 		{"diff --git \"a/.github/\\303\\244.yml\" \"b/.github/\\303\\244.yml\"\nnew file mode 100644\n", "ci_config"},
-		{"diff --git a/x.bin b/x.bin\nindex 1..2\nGIT binary patch\nliteral 1\n", "unreadable"},
-		{"", "unreadable"},
+		{"diff --git a/x.bin b/x.bin\nindex 1..2\nGIT binary patch\nliteral 1\n", "unclassified"},
+		{"", "unclassified"},
 	} {
 		if got := Detect([]byte(c.diff)); got != c.want {
 			t.Errorf("want %q, got %q for %s", c.want, got, c.diff)
 		}
+	}
+}
+
+func (w *world) trust() Trust {
+	recs, _ := w.log.Records()
+	return Replay(recs, false).Trust[Key{RouteID(w.route), "code"}]
+}
+
+func (w *world) revert(job string, d any) {
+	w.t.Helper()
+	if err := w.record("autonomy.revert", job, d); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// A person merges, takes the change back and reports that before a sweep saw the merge.
+func TestRevertBeforeSweep(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "shadow")
+	w.agree(2)
+	w.practise()
+	id := w.open("code", good, safe)
+	w.sweep()
+	w.forge.state[id].State = "merged"
+	recs, _ := w.log.Records()
+	if Revert(recs, w.record, "J-"+id, true) == nil {
+		t.Error("practised a revert of a request that is not merged")
+	}
+	if err := Revert(recs, w.record, "J-"+id, false); err != nil {
+		t.Fatal(err)
+	}
+	w.sweep()
+	if got := w.trust().Streak; got != 0 {
+		t.Error("the reverted change counts as a right decision:", got)
+	}
+	w.agree(1)
+	if got := w.trust().Streak; got != 1 {
+		t.Error("control: a later decision counts, got", got)
+	}
+}
+
+func TestOwnMergesDoNotCount(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "auto")
+	w.agree(Needed)
+	w.practise()
+	if !w.merges(w.open("code", good, safe)) {
+		t.Fatal("control: not merged")
+	}
+	if got := w.trust().Streak; got != Needed {
+		t.Error("the factory confirmed itself:", got)
+	}
+}
+
+// The revert arrives while a sweep is already running.
+func TestRevertDuringSweep(t *testing.T) {
+	t.Parallel()
+	for _, late := range []bool{false, true} {
+		w := newWorld(t, "auto")
+		w.agree(Needed)
+		w.practise()
+		id := w.open("code", good, safe)
+		reads := 0
+		s := Sweeper{Record: w.record, Forge: w.forge, Route: w.route, Protected: w.prot, Read: func() ([]audit.Record, error) {
+			if reads++; reads == 2 && late {
+				w.revert("J-2", revert{})
+			}
+			return w.log.Records()
+		}}
+		if _, err := s.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if merged := len(w.forge.merged) == 1; merged == late {
+			t.Errorf("revert during the sweep %t: request %s merged %t", late, id, merged)
+		}
+	}
+}
+
+func TestTestRevertsDoNotCount(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "shadow")
+	w.agree(1)
+	w.revert("J-1", revert{Practised: true, Test: true})
+	w.revert("J-1", revert{Test: true})
+	if got := w.trust(); got.Practised || got.Streak != 1 {
+		t.Errorf("test data changed real trust: %+v", got)
+	}
+	w.revert("J-1", revert{Practised: true})
+	if !w.trust().Practised {
+		t.Error("control: a real exercise does not count")
 	}
 }

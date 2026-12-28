@@ -2,7 +2,11 @@ package web
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -13,9 +17,30 @@ import (
 	"github.com/sortie-ai/sortie/factory/gates/policy"
 )
 
+// login is an unfinished login. It lives in a signed cookie of the browser and not here, so that
+// visitors who never finish one cannot fill the memory or lock others out.
 type login struct {
-	state, nonce, verifier string
-	expires                time.Time
+	State, Nonce, Verifier string
+	Expires                int64
+}
+
+func (s *server) mac(b []byte) []byte {
+	m := hmac.New(sha256.New, s.key)
+	m.Write(b)
+	return m.Sum(nil)
+}
+
+func (s *server) seal(l login) string {
+	b, _ := json.Marshal(l)
+	return base64.RawURLEncoding.EncodeToString(append(s.mac(b), b...))
+}
+
+func (s *server) unseal(v string) (l login, ok bool) {
+	b, err := base64.RawURLEncoding.DecodeString(v)
+	if err != nil || len(b) < sha256.Size || !hmac.Equal(b[:sha256.Size], s.mac(b[sha256.Size:])) {
+		return l, false
+	}
+	return l, json.Unmarshal(b[sha256.Size:], &l) == nil && time.Now().Unix() < l.Expires
 }
 
 func (s *server) cookie(name, value string, age time.Duration) *http.Cookie {
@@ -62,43 +87,20 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	key, l := random(), login{random(), random(), oauth2.GenerateVerifier(), time.Now().Add(loginAge)}
-	s.mu.Lock()
-	for k, old := range s.logins {
-		if time.Now().After(old.expires) {
-			delete(s.logins, k)
-		}
-	}
-	for k, old := range s.sessions {
-		if time.Now().After(old.expires) {
-			delete(s.sessions, k)
-		}
-	}
-	full := len(s.logins) >= maxLogins
-	if !full {
-		s.logins[key] = l
-	}
-	s.mu.Unlock()
-	if full {
-		http.Error(w, "Too many logins are open. Try again in ten minutes.", http.StatusServiceUnavailable)
-		return
-	}
-	http.SetCookie(w, s.cookie("login", key, loginAge))
-	http.Redirect(w, r, c.AuthCodeURL(l.state, oidc.Nonce(l.nonce), oauth2.S256ChallengeOption(l.verifier)), http.StatusSeeOther)
+	l := login{random(), random(), oauth2.GenerateVerifier(), time.Now().Add(loginAge).Unix()}
+	http.SetCookie(w, s.cookie("login", s.seal(l), loginAge))
+	http.Redirect(w, r, c.AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)), http.StatusSeeOther)
 }
 
 func (s *server) callback(w http.ResponseWriter, r *http.Request) {
-	key := s.read(r, "login")
-	s.mu.Lock()
-	l, ok := s.logins[key]
-	delete(s.logins, key) // one try
-	s.mu.Unlock()
+	l, ok := s.unseal(s.read(r, "login"))
+	http.SetCookie(w, s.cookie("login", "", -time.Second)) // one try
 	refuse := func(why string) {
 		// The reason goes to the log only: it may contain text of the caller.
 		s.log.Append("panel", "login.refused", "", map[string]string{"reason": why})
 		http.Error(w, "The login failed. Go back to the panel and try again.", http.StatusForbidden)
 	}
-	if !ok || time.Now().After(l.expires) || subtle.ConstantTimeCompare([]byte(l.state), []byte(r.FormValue("state"))) != 1 {
+	if !ok || subtle.ConstantTimeCompare([]byte(l.State), []byte(r.FormValue("state"))) != 1 {
 		http.Error(w, "This login was not started here, or it is too old.", http.StatusForbidden)
 		return
 	}
@@ -114,13 +116,14 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	tok, err := c.Exchange(ctx, r.FormValue("code"), oauth2.VerifierOption(l.verifier))
+	tok, err := c.Exchange(ctx, r.FormValue("code"), oauth2.VerifierOption(l.Verifier))
 	if err != nil {
-		refuse("the provider did not accept the code")
+		// Not recorded: anybody can send a wrong code, and the log only grows.
+		http.Error(w, "The provider did not accept this login. Try again.", http.StatusForbidden)
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
-	id, err := s.identity(ctx, p, raw, l.nonce)
+	id, err := s.identity(ctx, p, raw, l.Nonce)
 	if err != nil {
 		refuse(err.Error())
 		return
@@ -136,9 +139,13 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	sid := random()
 	s.mu.Lock()
+	for k, old := range s.sessions {
+		if time.Now().After(old.expires) {
+			delete(s.sessions, k)
+		}
+	}
 	s.sessions[sid] = session{id, time.Now().Add(sessionAge)}
 	s.mu.Unlock()
-	http.SetCookie(w, s.cookie("login", "", -time.Second))
 	http.SetCookie(w, s.cookie("session", sid, sessionAge))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
