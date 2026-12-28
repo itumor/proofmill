@@ -1,6 +1,6 @@
 # Third-party code
 
-Sortie is the base of this repository: all files outside those named in D6 of `DECISIONS.md` are theirs, under `LICENSE` and `NOTICE`. Changes to their files: one line in `cmd/sortie/main.go`, additions to `go.mod`, `go.sum` and `.gitignore`. Licence files read on 2026-12-28 at these commits:
+Sortie is the base of this repository: all files outside those named in D6 of `DECISIONS.md` are theirs, under `LICENSE` and `NOTICE`. Changes to their files: one line in `cmd/sortie/main.go`, additions to `go.mod`, `go.sum` and `.gitignore`. Its pages, release files, install scripts and GitHub workflows are moved to `docs/sortie`, `scripts/sortie` and `.github/sortie-workflows` (D21); the links to them in `AGENTS.md`, `docs/README.md`, those pages and one test follow. Licence files read on 2026-12-28 at these commits:
 
 | Project | Commit | Licence file says | Files taken |
 |---|---|---|---|
