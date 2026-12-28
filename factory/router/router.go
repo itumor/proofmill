@@ -43,6 +43,7 @@ type Router struct {
 	planner   ports.Planner
 	scheduler ports.Scheduler
 	sandbox   ports.Sandbox
+	writer    ports.Sandbox // the sandbox, or another factory as the engine of the route
 	forge     ports.Forge
 	checks    []ports.Check
 	memory    ports.Memory
@@ -74,6 +75,13 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
 		return
 	})
 	one("sandbox", func() (ok bool, err error) { r.sandbox, ok, err = ports.One[ports.Sandbox](env, "sandbox"); return })
+	r.writer = r.sandbox
+	if command, ok := strings.CutPrefix(route.Engine, "exec:"); ok && err == nil {
+		if ports.NewEngine == nil {
+			return nil, errors.New("this version cannot use an external engine yet")
+		}
+		r.writer, err = ports.NewEngine(env, command)
+	}
 	one("memory", func() (ok bool, err error) { r.memory, ok, err = ports.One[ports.Memory](env, "memory"); return })
 	one("gates", func() (ok bool, err error) { r.gates, ok, err = ports.One[ports.Gates](env, "gates"); return })
 	one("model_choice", func() (ok bool, err error) { r.models, ok, err = ports.One[ports.Models](env, "model_choice"); return })
@@ -335,6 +343,9 @@ func (j *job) write(ctx context.Context, u *unit) (string, error) {
 	if err != nil {
 		return "failed", err
 	}
+	if strings.HasPrefix(j.route.Engine, "exec:") {
+		w.Model = j.route.Engine
+	}
 	limits := contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: j.cfg.Limit("usd_per_run")}
 	rounds := int(j.cfg.Limit("repair_rounds"))
 	u.tree = u.clone
@@ -344,7 +355,7 @@ func (j *job) write(ctx context.Context, u *unit) (string, error) {
 		if err := os.MkdirAll(result, 0o700); err != nil {
 			return "failed", err
 		}
-		o, err := j.sandbox.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback,
+		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback,
 			Command: w.Command, Limits: limits, Role: "writer", Result: result})
 		j.usage = j.usage.Add(o.Usage)
 		if err == nil && o.ExitCode != 0 {
@@ -447,7 +458,8 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 		if len(j.res.Requests) > 0 {
 			text += "\nMerge first: " + strings.Join(j.res.Requests, ", ") + "\n"
 		}
-		req, err := j.forge.Open(ctx, ports.OpenIn{Repo: u.repo, Base: u.base, Branch: j.branch(), Title: title, Body: text, DependsOn: slices.Clone(j.res.Requests)})
+		req, err := j.forge.Open(ctx, ports.OpenIn{Repo: u.repo, Base: u.base, Branch: j.branch(), Title: title, Body: text, DependsOn: slices.Clone(j.res.Requests),
+			PatchSHA256: patch.Sum(u.patch), Evidence: u.evidence})
 		if err != nil {
 			return "failed", err
 		}

@@ -97,3 +97,20 @@ func TestProtectedClassNeverRises(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyBuiltinProvidersSwitchThemselvesOn(t *testing.T) {
+	c, err := load(t, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer delete(Built, "scheduler")
+	for _, x := range []struct {
+		built []string
+		on    bool
+	}{{nil, false}, {[]string{"exec"}, false}, {[]string{"exec", "builtin"}, true}} {
+		Built["scheduler"] = x.built
+		if c.Feature("scheduler").On != x.on {
+			t.Errorf("providers %v: on is %v", x.built, !x.on)
+		}
+	}
+}

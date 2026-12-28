@@ -36,7 +36,7 @@ For each port: a scout finds reusable code, the builder writes the failing proof
 
 The Breaker writes planted defects and hidden tests. Every proof has a control that must fail. Judge by effects on the forge, tracker or network, not by the factory's log. Every port needs its off switch tested, except sandbox, gates and audit.
 
-Run independent tests side by side, and keep `make factory-test` green. Commit often on your own branch, with the repo's git identity. Do not merge and do not edit `STATUS.md`.
+Run independent tests side by side, and keep `make factory-test` green. Commit often on your own branch, with the repo's git identity. Merge local `main` into your branch whenever you need something from it. Do not merge into `main`, do not take in branches of other sessions, and do not edit `STATUS.md`.
 
 ## Hand-back
 
