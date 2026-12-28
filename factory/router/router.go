@@ -323,7 +323,9 @@ func (j *job) allowed(d ports.Decision, action string) (bool, error) {
 }
 
 func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
-	j.print = ledger.Print(j.ticket, given, j.route, j.cfg.Features, j.cfg.Models, j.cfg.Limits, j.cfg.ExtraProtected)
+	text := j.ticket
+	text.Labels = nil // people sort tickets with labels, and an approval does not name them
+	j.print = ledger.With(ledger.Print(text, given, j.route, j.cfg.Features, j.cfg.Models, j.cfg.ExtraProtected), j.cfg.Limits)
 	if j.Seen != nil {
 		first, _ := j.Seen.LoadOrStore(j.route.From.Connection+"\x00"+j.ticket.Key, j.data)
 		j.second = first != j.data
@@ -392,6 +394,9 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		return state, err
 	}
 	defer j.leave()
+	if j.requested(ctx) {
+		return "exists", nil
+	}
 	if state, err := j.makePlan(ctx, given); state != "" {
 		return state, err
 	}
@@ -526,6 +531,29 @@ func (j *job) spent(ctx context.Context, used contract.Usage, err error) error {
 		err = limit
 	}
 	return err
+}
+
+// requested says that every repo of the route has a request for this ticket. Then there is nothing to
+// plan and nobody to ask. Whether some of them are enough only a plan can tell. So prepare asks
+// again, and it reports what goes wrong here.
+func (j *job) requested(ctx context.Context) bool {
+	if !j.cfg.Feature("request").On || j.kept != nil {
+		return false
+	}
+	var urls []string
+	for _, repo := range j.route.To.Repos {
+		base, err := j.forge.Base(ctx, repo)
+		if err != nil {
+			return false
+		}
+		old, err := j.forge.Find(ctx, repo, base, j.branch())
+		if err != nil {
+			return false
+		}
+		urls = append(urls, old.URL)
+	}
+	j.res.Requests = urls
+	return true
 }
 
 func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error) {

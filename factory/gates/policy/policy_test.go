@@ -153,3 +153,29 @@ func TestEditorsCannotApprove(t *testing.T) {
 		t.Error("an approval survives a change of the text")
 	}
 }
+
+// Somebody edited the ticket while it waited. The page must not offer the plan of the old text,
+// because an approval of it does nothing.
+func TestOnlyTheNewestPlanOfATicketIsOpen(t *testing.T) {
+	want := func(url, text, repo, scope string) Wanted {
+		return Want(contract.Ticket{Key: "o-r-1", URL: url, Title: "t", Body: text}, contract.Plan{Scope: scope, Changes: []contract.Change{{Repo: repo}}})
+	}
+	asked := func(list ...Wanted) (recs []audit.Record) {
+		for _, w := range list {
+			b, _ := json.Marshal(w.Detail())
+			recs = append(recs, audit.Record{Action: "approval.wanted", Job: w.Job, Detail: b})
+		}
+		return recs
+	}
+	old, edited := want("u", "a", "o/r", "1"), want("u", "b", "o/r", "2")
+	if got := Open(asked(old, edited)); len(got) != 1 || got[0].Plan.Scope != "2" {
+		t.Errorf("%+v", got)
+	}
+	if got := Open(asked(old, edited, old)); len(got) != 1 || got[0].Plan.Scope != "1" {
+		t.Errorf("the edit was taken back: %+v", got)
+	}
+	// Control: another ticket, or a second route that leads to another repo, waits for itself.
+	if got := Open(asked(old, want("u", "a", "o/web", "2"), want("other", "a", "o/r", "3"))); len(got) != 3 {
+		t.Errorf("%+v", got)
+	}
+}

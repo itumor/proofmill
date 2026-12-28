@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -36,6 +37,15 @@ type entry struct {
 	// Plan is the plan that a person was asked about. An approval counts for exactly this plan, and a
 	// model would write another one the next time.
 	Plan json.RawMessage `json:"plan,omitempty"`
+}
+
+// With adds what the result depends on and the plan does not, such as the limits: more money must
+// not cost the approval of a plan.
+func With(print string, parts ...any) string { return print + "." + Print(parts...) }
+
+func about(print string) string {
+	print, _, _ = strings.Cut(print, ".")
+	return print
 }
 
 // Open uses a folder below data, the private folder of a route.
@@ -84,7 +94,7 @@ func (l *Ledger) Settled(key, print string) (state, why string, err error) {
 	e, err := l.read(key)
 	switch {
 	case err != nil || e.Print != print:
-		return "", "", err
+		return "", "", err // another ticket, or limits that may give another result
 	case e.State == "failed" && e.Failed >= tries:
 		return e.State, fmt.Sprintf("not tried again until the ticket or the config changes: it failed %d times, the last time with: %s", e.Failed, e.Reason), nil
 	case e.State == "refused":
@@ -106,7 +116,10 @@ func (l *Ledger) Save(key, print, state, reason string, worked bool) error {
 	e := entry{Print: print, State: state, Reason: reason}
 	if state == "failed" {
 		if old.Print == print {
-			e.Failed, e.Plan = old.Failed, old.Plan
+			e.Failed = old.Failed
+		}
+		if about(old.Print) == about(print) {
+			e.Plan = old.Plan
 		}
 		if worked {
 			e.Failed++
@@ -131,7 +144,7 @@ func (l *Ledger) Planned(key, print string, plan any) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e, err := l.read(key)
-	if err != nil || e.Print != print || len(e.Plan) == 0 {
+	if err != nil || about(e.Print) != about(print) || len(e.Plan) == 0 {
 		return false, err
 	}
 	return true, json.Unmarshal(e.Plan, plan)
