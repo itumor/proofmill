@@ -39,6 +39,7 @@ the docs and the program.
 | Tests of one worktree used the image of another | `83b55b3f` | the image is named by its ID |
 | `scripts/release.sh` was not executable; Helm refused the chart; the tag command signed with GPG; a failed build blocked the next | `2cf9c7e3` | `TestRelease` |
 | Kubernetes: a worker with a process in the background lost its work after ten minutes; another policy opened a way out; "did not start in time" without a reason; `<nil>` in `doctor` | `5e151a2d` | `TestSandboxKubernetes`, `TestAnotherPolicyOpensTheWay`, `TestWhyAPodDidNotStart` |
+| Two mistakes that this branch had made itself, found by its own last rerun: a stopped job left its plan behind although the plan stood in the ticket; a free model call answered 502 to a client that only closed its sending side | `6b79c9e0` | `TestSecondRouterStopAndRole`, `TestSandboxModelProxy` (both unchanged), `TestAClientThatOnlyListensGetsItsAnswer` |
 | `doctor` was content with a data folder that no run accepts; more tickets than `parallel` waited 30 seconds for a free place; a model address without `http://` was called missing (all three found by the attacker) | `9b70b563` | `TestDoctorLooksAtTheDataFolder`, `TestAFreePlaceIsFilledSoon` |
 | A downloaded `proofmill_0.1.0_linux_amd64` started as Sortie; `ca_file` was looked up in the current folder | `6d911ea0` | `TestNameOfTheProgram`, `TestCAFileIsNextToTheConfig` |
 
