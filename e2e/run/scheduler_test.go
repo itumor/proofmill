@@ -106,6 +106,8 @@ func (x *factory) start(t testing.TB, flags ...string) (*exec.Cmd, *bytes.Buffer
 func (x *factory) run(t testing.TB, flags ...string) (string, error) {
 	t.Helper()
 	cmd, out := x.start(t, flags...)
+	limit := time.AfterFunc(hang, func() { cmd.Process.Kill() })
+	defer limit.Stop()
 	err := cmd.Wait()
 	return out.String(), err
 }
