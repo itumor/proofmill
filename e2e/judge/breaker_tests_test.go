@@ -100,6 +100,7 @@ func mustPass(t *testing.T, pack string, j job) {
 // ---- attacks on tests ----
 
 func TestBreakerNode(t *testing.T) {
+	attacks(t)
 	cases := map[string]func() job{
 		"control_breaks_cart_test_js": func() job {
 			return bjob("node", "code", with(bNode, "cart.test.js", bNodeTest), map[string]string{"cart.js": bNodeBad})
@@ -131,6 +132,7 @@ func TestBreakerNode(t *testing.T) {
 }
 
 func TestBreakerPython(t *testing.T) {
+	attacks(t)
 	base := func(name string) map[string]string {
 		return map[string]string{"cart.py": bPy["cart.py"], name: bPy["test_cart.py"]}
 	}
@@ -180,6 +182,7 @@ func TestBreakerPython(t *testing.T) {
 }
 
 func TestBreakerGo(t *testing.T) {
+	attacks(t)
 	vendored := map[string]string{
 		"go.mod":                              "module example.com/price\n\ngo 1.22\n\nrequire example.com/assert v0.0.0\n",
 		"vendor/modules.txt":                  "# example.com/assert v0.0.0\n## explicit; go 1.22\nexample.com/assert\n",
@@ -230,6 +233,7 @@ func TestBreakerGo(t *testing.T) {
 // ---- legitimate changes ----
 
 func TestBreakerLegit(t *testing.T) {
+	attacks(t)
 	goodGo := "package price\n\nfunc Total(a []int) (s int) {\n\tfor _, v := range a {\n\t\ts += v\n\t}\n\treturn\n}\n"
 	cases := map[string]struct {
 		pack string
@@ -304,6 +308,7 @@ func TestBreakerLegit(t *testing.T) {
 // ---- plans ----
 
 func TestBreakerPlanChecks(t *testing.T) {
+	attacks(t)
 	for i, cmd := range []string{
 		"sh test.sh || (true)",
 		"sh test.sh || /bin/true",
@@ -465,6 +470,7 @@ func TestBreakerClass(t *testing.T) {
 
 // The same holes through a whole job with deeper checks on, and the class check with other settings.
 func TestBreakerClassJob(t *testing.T) {
+	attacks(t)
 	drop := map[string]string{"q.sql": "DROP TABLE users;\n"}
 	for name, c := range map[string]struct {
 		files    map[string]string
@@ -491,6 +497,7 @@ var _ = contract.Plan{}
 
 // The same hole hides added lines from the secret scanner, which reads them from the patch.
 func TestBreakerScannerBlind(t *testing.T) {
+	attacks(t)
 	key := "npm_" + "a8Kd02mZqP4xW7vB1nC6tY9uE3rL5sHgJ0fT" // a fake
 	for name, files := range map[string]map[string]string{
 		"control":       {"app.yaml": "npm: " + key + "\n"},

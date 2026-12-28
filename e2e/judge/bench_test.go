@@ -266,6 +266,14 @@ func plan(class, check string, files ...string) contract.Plan {
 		AcceptanceChecks: []contract.Check{{Name: "acceptance", Command: check}}, ExpectedResult: "it works"}
 }
 
+// attacks skips the long suite of the Breakers, about 140 jobs, unless it is asked for.
+func attacks(t *testing.T) {
+	t.Helper()
+	if os.Getenv("PROOFMILL_JUDGE_ATTACKS") == "" {
+		t.Skip("set PROOFMILL_JUDGE_ATTACKS=1 to run the attacks")
+	}
+}
+
 // needs skips a test when an image of the packs is not on this machine.
 func needs(t *testing.T, names ...string) {
 	t.Helper()

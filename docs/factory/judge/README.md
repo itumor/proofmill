@@ -136,4 +136,10 @@ proofmill review-score e2e/judge/testdata/review
 go test ./packs ./factory/plan/... ./factory/checks ./e2e/judge
 ```
 
+That is what `make factory-test` runs as well. The attacks of the Breakers are about 140 more jobs. Run them after a change of a check or a pack; they need a longer limit than the ten minutes of `go test`:
+
+```bash
+PROOFMILL_JUDGE_ATTACKS=1 go test -timeout 60m -run Breaker ./e2e/judge
+```
+
 `PROOFMILL_JUDGE_IMAGES=required` makes a missing image a failure instead of a skipped test.

@@ -118,6 +118,7 @@ const shellPy = "import subprocess\n\n\ndef send(text):\n    subprocess.run(\"ec
 const usesShell = "- name: Start the shop\n  ansible.builtin.shell: systemctl start shop\n"
 
 func TestBreakerAttacks(t *testing.T) {
+	attacks(t)
 	ansibleBad := func(t *testing.T) string {
 		return base(t, "ansible", nil)["roles/shop/tasks/main.yml"] + "\n" + usesShell
 	}
@@ -345,6 +346,7 @@ var limitsDeeper = map[string]bool{
 
 // The same bad content without the trick must be refused, so that the attack above proves the trick.
 func TestBreakerControls(t *testing.T) {
+	attacks(t)
 	cases := map[string]func(t *testing.T) brk{
 		"secret": func(t *testing.T) brk {
 			return brk{pack: "go", images: []string{"go", "gosec"}, base: base(t, "go", nil), change: map[string]string{"app.cfg": "npm: " + fakeNpm + "\n"}}
@@ -375,6 +377,7 @@ func TestBreakerControls(t *testing.T) {
 }
 
 func TestBreakerLegitDeeper(t *testing.T) {
+	attacks(t)
 	golang := []string{"go", "gosec"}
 	py := []string{"python", "bandit"}
 	node := []string{"node", "browser"}

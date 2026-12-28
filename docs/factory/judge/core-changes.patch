@@ -26,7 +26,7 @@ index 89926621..4dea7939 100644
  		return nil, err
  	}
 diff --git a/factory/ports/ports.go b/factory/ports/ports.go
-index 488d24ea..c45692f8 100644
+index 21c56a06..581128ea 100644
 --- a/factory/ports/ports.go
 +++ b/factory/ports/ports.go
 @@ -65,6 +65,7 @@ type Run struct {
@@ -38,7 +38,7 @@ index 488d24ea..c45692f8 100644
  	Limits   contract.Limits
  	Role     string // model role that may be used; empty: no model
 diff --git a/factory/router/router.go b/factory/router/router.go
-index 553dccb3..308145ce 100644
+index b0c4c5ea..2ca01e1f 100644
 --- a/factory/router/router.go
 +++ b/factory/router/router.go
 @@ -11,14 +11,17 @@
@@ -59,7 +59,7 @@ index 553dccb3..308145ce 100644
  )
  
  type Result struct {
-@@ -48,6 +51,7 @@ type Router struct {
+@@ -49,6 +52,7 @@ type Router struct {
  	memory    ports.Memory
  	gates     ports.Gates
  	models    ports.Models
@@ -67,7 +67,7 @@ index 553dccb3..308145ce 100644
  
  	mu      sync.Mutex
  	results []Result
-@@ -87,6 +91,11 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
+@@ -95,6 +99,11 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
  	if err != nil {
  		return nil, err
  	}
@@ -79,7 +79,7 @@ index 553dccb3..308145ce 100644
  	// The forge is needed to read the repo, also when feature request is off.
  	r.forge, err = Forge(env)
  	return r, err
-@@ -174,6 +183,7 @@ type unit struct {
+@@ -182,6 +191,7 @@ type unit struct {
  	evidence          []contract.Evidence
  	tree              string // the worker's files of the last round
  	round             int
@@ -87,7 +87,7 @@ index 553dccb3..308145ce 100644
  }
  
  func (j *job) branch() string { return proofmill.Name + "/" + j.ticket.Key }
-@@ -233,7 +243,7 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
+@@ -241,7 +251,7 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
  		return state, err
  	}
  	for _, u := range j.units {
@@ -96,7 +96,7 @@ index 553dccb3..308145ce 100644
  			return state, err
  		}
  	}
-@@ -330,21 +340,23 @@ func (j *job) prepare(ctx context.Context) (string, error) {
+@@ -338,7 +348,8 @@ func (j *job) prepare(ctx context.Context) (string, error) {
  }
  
  // write lets the worker change one repo until all checks pass or the repair rounds are used up.
@@ -106,6 +106,7 @@ index 553dccb3..308145ce 100644
  	w, err := j.models.Worker("writer")
  	if err != nil {
  		return "failed", err
+@@ -348,14 +359,15 @@ func (j *job) write(ctx context.Context, u *unit) (string, error) {
  	}
  	limits := contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: j.cfg.Limit("usd_per_run")}
  	rounds := int(j.cfg.Limit("repair_rounds"))
@@ -119,12 +120,12 @@ index 553dccb3..308145ce 100644
  		if err := os.MkdirAll(result, 0o700); err != nil {
  			return "failed", err
  		}
--		o, err := j.sandbox.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback,
-+		o, err := j.sandbox.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
+-		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback,
++		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
  			Command: w.Command, Limits: limits, Role: "writer", Result: result})
  		j.usage = j.usage.Add(o.Usage)
  		if err == nil && o.ExitCode != 0 {
-@@ -393,8 +405,12 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
+@@ -404,8 +416,12 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
  	if u.files, err = patch.Apply(ctx, u.clone, u.patch, u.scope, u.secrets); err != nil {
  		return err.Error(), nil
  	}
@@ -139,7 +140,7 @@ index 553dccb3..308145ce 100644
  	}
  	u.evidence = []contract.Evidence{{Name: "patch", Result: "passed", Summary: fmt.Sprintf("%d files in scope, no secret found, within size limits", len(u.files))}}
  	for _, c := range j.checks {
-@@ -429,15 +445,15 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+@@ -440,15 +456,15 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
  		if kind := patch.FindSecret([]byte(title+"\n"+texts[i]), u.secrets); kind != "" {
  			return "refused", fmt.Errorf("refused: the ticket or plan contains a %s", kind)
  		}
@@ -160,7 +161,7 @@ index 553dccb3..308145ce 100644
  			return "failed", err
  		}
  	}
-@@ -455,6 +471,12 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+@@ -467,6 +483,12 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
  		j.res.Requests = append(j.res.Requests, req.URL)
  	}
  	for i, u := range j.units {
@@ -173,7 +174,7 @@ index 553dccb3..308145ce 100644
  		d, err := j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.repo, Class: j.plan.RiskClass, Level: level, Request: opened[i], Evidence: u.evidence, Forge: j.forge})
  		if err != nil {
  			return "failed", err
-@@ -466,6 +488,109 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+@@ -478,6 +500,109 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
  	return "opened", nil
  }
  
