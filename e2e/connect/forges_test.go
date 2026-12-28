@@ -362,7 +362,7 @@ func TestWebhookAndSchedule(t *testing.T) {
 			t.Fatal(err, out)
 		}
 	}
-	if n := len(g.Pulls["acme/app"]); n != 2 || !strings.HasPrefix(g.Pulls["acme/app"][1].HeadRef, "proofmill/CRON-20") {
+	if n := len(g.Pulls["acme/app"]); n != 2 || !strings.HasPrefix(g.Pulls["acme/app"][1].HeadRef, "proofmill/CRON-20") || g.Pulls["acme/app"][0].HeadRef != "proofmill/webhook_BOT-1" {
 		t.Fatalf("want one more request, got %d", n-1)
 	}
 }

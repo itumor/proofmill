@@ -38,12 +38,12 @@ func newIntake(e ports.Env) (ports.Intake, error) {
 
 // planText is a plan as a person writes it in a ticket.
 type planText struct {
-	Scope            string            `yaml:"scope"`
-	Files            []string          `yaml:"files"`   // in the first repo of the route
-	Changes          []contract.Change `yaml:"changes"` // or: files by repo
-	RiskClass        string            `yaml:"risk_class"`
-	AcceptanceChecks []contract.Check  `yaml:"acceptance_checks"`
-	ExpectedResult   string            `yaml:"expected_result"`
+	Scope            string            `yaml:"scope" json:"scope"`
+	Files            []string          `yaml:"files" json:"files"`     // in the first repo of the route
+	Changes          []contract.Change `yaml:"changes" json:"changes"` // or: files by repo
+	RiskClass        string            `yaml:"risk_class" json:"risk_class"`
+	AcceptanceChecks []contract.Check  `yaml:"acceptance_checks" json:"acceptance_checks"`
+	ExpectedResult   string            `yaml:"expected_result" json:"expected_result"`
 }
 
 // plan checks nothing that the router checks: unknown and repeated repos are refused there.
@@ -66,20 +66,37 @@ func (p *planText) plan(repos []string) (*contract.Plan, error) {
 // works in a code block of any tracker and without one.
 const planKey = "proofmill-plan:"
 
+var (
+	anyPlan = regexp.MustCompile(`^\s*["']?proofmill-plan["']?\s*:`)
+	// lostLine is a line that belongs to the plan above it but is not indented.
+	lostLine = regexp.MustCompile(`^(- |(scope|files|changes|risk_class|acceptance_checks|expected_result):)`)
+)
+
+// planInText refuses what it cannot read for sure. Half a plan would hide checks from people.
 func planInText(text string) (*planText, error) {
 	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
-	is := func(l string) bool { return strings.TrimRight(l, " \t") == planKey }
-	start := slices.IndexFunc(lines, is)
+	start := slices.IndexFunc(lines, anyPlan.MatchString)
 	if start < 0 {
 		return nil, nil
 	}
+	if strings.TrimRight(lines[start], " \t") != planKey {
+		return nil, fmt.Errorf("%s must stand alone at the start of its line", planKey)
+	}
 	end := start + 1
-	for end < len(lines) && (strings.TrimSpace(lines[end]) == "" || lines[end][0] == ' ') {
+	// A comment may start at the left, and a tab gives an error from the YAML reader.
+	for end < len(lines) && (strings.TrimSpace(lines[end]) == "" || strings.ContainsRune(" \t#", rune(lines[end][0]))) {
 		end++
 	}
-	if slices.ContainsFunc(lines[end:], is) {
+	if slices.ContainsFunc(lines[end:], anyPlan.MatchString) {
 		return nil, errors.New("the ticket has more than one plan")
 	}
+	if end < len(lines) && strings.TrimSpace(lines[end-1]) != "" && lostLine.MatchString(lines[end]) {
+		return nil, fmt.Errorf("the plan ends before %q, which is not indented", lines[end])
+	}
+	for strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	lines[end-1] = strings.TrimSuffix(strings.TrimRight(lines[end-1], " \t"), "{code}") // the end of a block in Jira
 	var doc struct {
 		Plan *planText `yaml:"proofmill-plan"`
 	}

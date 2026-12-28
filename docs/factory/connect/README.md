@@ -23,9 +23,9 @@ routes:
 | `github` | `owner/repo` | search terms, for example `milestone:"1.0"` | personal access token. For an Enterprise Server set `url` to its address |
 | `gitlab` | full path with all groups | `milestone=1.0&assignee_username=ann` | token with scope `api` |
 | `gitea` | `owner/repo` | list parameters | token |
-| `file` | folder with one YAML file for each ticket | | none |
+| `file` | folder with one YAML or JSON file for each ticket; `key`, `title` and `author` are needed | | none |
 
-**Labels.** A ticket must have all labels of the route. On GitHub, GitLab and Gitea a status is a label too, and the first label of the route means "to do". After the job it is replaced by `proofmill-review`.
+**Labels.** A ticket must have all labels of the route. On Gitea they must be labels of the repo itself: its search ignores labels of the organization, so the factory refuses them after the first one. On GitHub, GitLab and Gitea a status is a label too, and the first label of the route means "to do". After the job it is replaced by `proofmill-review`.
 
 **Status names.** Defaults are `To Do` (Linear: `Todo`), `In Review` and `Done`. Other names, for each connection:
 
@@ -34,7 +34,7 @@ features:
   intake: { on: true, statuses: { jira: { todo: Bereit, review: In Prüfung, done: Fertig } } }
 ```
 
-**Same event twice.** The ticket key names the branch, for example `proofmill/KAN-12`, or `proofmill/acme-app-12` for issue 12 of `acme/app`. If a request for that branch exists in any state, no second one is opened. This also holds when the factory's database is lost. Two Jira servers that both have a `KAN-12` need separate repos.
+**Same event twice.** The ticket key names the branch, for example `proofmill/KAN-12`, or `proofmill/acme-app-12` for issue 12 of `acme/app`. Other repo names get a part of a hash, for example `proofmill/acme-web-app-1f2e3d4c-12`, because `web_app` and `web-app` would meet otherwise. If a request for that branch exists in any state, no second one is opened. This also holds when the factory's database is lost. Two servers with the same project, for example two Jira servers with `KAN`, need separate repos; the factory refuses to start otherwise.
 
 **Plan in a ticket.** Until a model writes plans, a person can put one in the text. It starts with a line `proofmill-plan:` and ends with the first line that is not indented. A code block around it is fine.
 
@@ -52,11 +52,13 @@ proofmill-plan:
 
 `files: [..]` instead of `changes` means the first repo of the route.
 
+The first line stands alone at the left, every other line is indented with spaces. A ticket with two plans, a tab, or a line of the plan at the left is refused, because half a plan would hide a check.
+
 **Author.** The author of a ticket is the account that created it, not the Jira reporter, because a reporter can be changed.
 
 ### Requests from bots
 
-`proofmill webhook --connection <file connection> --secret env:PROOFMILL_WEBHOOK_SECRET` stores each request as a ticket file. The body is JSON with the fields of a ticket file. The header `X-Hub-Signature-256` holds `sha256=` and the HMAC-SHA256 of the body, as in GitHub's webhooks. It answers 201 for a new ticket, 200 for the same one again and 409 when another ticket has the key. The author becomes `webhook:<author>`. It listens on this machine only; put a proxy with TLS in front of it.
+`proofmill webhook --connection <file connection> --secret env:PROOFMILL_WEBHOOK_SECRET` stores each request as a ticket file in JSON. The body is JSON with the fields of a ticket file; `title` and `author` are needed. The header `X-Hub-Signature-256` holds `sha256=` and the HMAC-SHA256 of the body, as in GitHub's webhooks. It answers 201 for a new ticket, 200 for the same one again and 409 when another event has the key. The key becomes `webhook_<key>`, so that no bot can take the branch of another ticket. The author becomes `webhook:<author>`. It listens on this machine only; put a proxy with TLS in front of it.
 
 Webhooks of the trackers themselves are not needed, because polling finds the same tickets.
 

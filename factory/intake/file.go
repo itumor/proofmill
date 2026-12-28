@@ -1,10 +1,12 @@
 package intake
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,14 +23,14 @@ import (
 
 // ticketFile is the format of one file in a connection of type file.
 type ticketFile struct {
-	Key    string    `yaml:"key"`
-	Title  string    `yaml:"title"`
-	Body   string    `yaml:"body"`
-	Author string    `yaml:"author"`
-	Labels []string  `yaml:"labels"`
-	Plan   *planText `yaml:"plan"`
+	Key    string    `yaml:"key" json:"key"`
+	Title  string    `yaml:"title" json:"title"`
+	Body   string    `yaml:"body" json:"body"`
+	Author string    `yaml:"author" json:"author"`
+	Labels []string  `yaml:"labels" json:"labels"`
+	Plan   *planText `yaml:"plan" json:"plan,omitempty"`
 	// Schedule makes a new ticket every period.
-	Schedule *schedule `yaml:"schedule"`
+	Schedule *schedule `yaml:"schedule" json:"schedule,omitempty"`
 
 	file string
 }
@@ -43,12 +45,16 @@ func newFiles(e ports.Env, conn config.Connection) (*files, error) {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(e.Config.Dir, dir)
 	}
-	list, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	list, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot read the ticket folder: %w", err)
 	}
 	f := &files{repos: e.Route.To.Repos, tickets: map[string]ticketFile{}}
-	for _, name := range list {
+	for _, entry := range list {
+		name := filepath.Join(dir, entry.Name())
+		if ext := filepath.Ext(name); ext != ".yaml" && ext != ".json" || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
 		t, err := readTicket(name)
 		if err == nil && t.Schedule != nil {
 			var due bool
@@ -80,15 +86,37 @@ func readTicket(file string) (ticketFile, error) {
 	if err != nil {
 		return t, err
 	}
-	dec := yaml.NewDecoder(strings.NewReader(string(b)))
-	dec.KnownFields(true)
-	if err := dec.Decode(&t); err != nil {
+	if filepath.Ext(file) == ".json" {
+		err = readJSON(b, &t)
+	} else {
+		dec := yaml.NewDecoder(bytes.NewReader(b))
+		dec.KnownFields(true)
+		err = dec.Decode(&t)
+	}
+	if err != nil {
 		return t, err
+	}
+	if t.Title == "" || t.Author == "" {
+		return t, errors.New("a ticket needs a title and an author")
 	}
 	if !validKey.MatchString(t.Key) {
 		return t, fmt.Errorf("ticket key %q is not usable as a branch name", t.Key)
 	}
 	return t, nil
+}
+
+// readJSON takes one object without unknown fields. The YAML reader is no help here: it refuses
+// some valid JSON and changes some more.
+func readJSON(b []byte, to any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(to); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("there is text after the ticket")
+	}
+	return nil
 }
 
 func (f *files) Workflow(dir string) (map[string]any, error) {

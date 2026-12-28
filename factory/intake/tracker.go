@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,6 +49,14 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 	if t.project == "" {
 		return nil, fmt.Errorf("connection %s needs a path: the project key, the team key or the repo that holds the tickets", t.name)
 	}
+	// Ticket KAN-12 of two servers would share a branch, and one of them would never be done.
+	for _, r := range e.Config.Routes {
+		other := e.Config.Connections[r.From.Connection]
+		if r.From.Connection != t.name && other.Type != "file" && strings.EqualFold(other.Path, conn.Path) && conn.Path != "" && r.To.Connection == e.Route.To.Connection &&
+			slices.ContainsFunc(r.To.Repos, func(repo string) bool { return slices.Contains(t.repos, repo) }) {
+			return nil, fmt.Errorf("connections %s and %s both have tickets of %s: send them to different repos", t.name, r.From.Connection, conn.Path)
+		}
+	}
 	for _, l := range append([]string{t.project}, t.labels...) {
 		if strings.ContainsAny(l, "\"\\\n,") {
 			return nil, fmt.Errorf("label or project %q contains a character that no query can hold", l)
@@ -65,6 +75,11 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 		}
 	}
 	names, _ := e.Settings["statuses"].(map[string]any)
+	for name := range names {
+		if _, ok := e.Config.Connections[name]; !ok {
+			return nil, fmt.Errorf("statuses: there is no connection %s", name)
+		}
+	}
 	own, _ := names[t.name].(map[string]any)
 	for k, v := range own {
 		s, ok := v.(string)
@@ -105,6 +120,11 @@ func (t *tracker) Workflow(string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t.conn.Type == "gitea" && len(t.labels) > 0 {
+		if err := t.knownLabels(); err != nil {
+			return nil, err
+		}
+	}
 	// The file names a variable, never the token.
 	const variable = "PROOFMILL_TRACKER_TOKEN"
 	if err := os.Setenv(variable, t.token); err != nil {
@@ -119,6 +139,34 @@ func (t *tracker) Workflow(string) (map[string]any, error) {
 		m["api_version"] = t.jiraVersion()
 	}
 	return map[string]any{"tracker": m}, nil
+}
+
+// knownLabels refuses labels that Gitea would leave out of a query without a word: it looks at the
+// labels of the repo only, so a label of the organization would let every ticket in.
+func (t *tracker) knownLabels() error {
+	have := map[string]bool{}
+	for page := 1; page <= 100; page++ {
+		b, err := fetch(context.Background(), "GET", fmt.Sprintf("%s/api/v1/repos/%s/labels?limit=50&page=%d", t.endpoint, t.project, page), "token "+t.token, nil)
+		if err != nil {
+			return fmt.Errorf("cannot read the labels of %s: %w", t.project, err)
+		}
+		var list []struct{ Name string }
+		if err := json.Unmarshal(b, &list); err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			break
+		}
+		for _, l := range list {
+			have[l.Name] = true
+		}
+	}
+	for _, l := range t.labels {
+		if !have[l] {
+			return fmt.Errorf("%q is no label of the repo %s itself, and Gitea ignores labels of the organization in a query", l, t.project)
+		}
+	}
+	return nil
 }
 
 func (t *tracker) jiraVersion() string {
@@ -182,13 +230,14 @@ func (t *tracker) filter() (string, error) {
 var notKey = regexp.MustCompile(`[^A-Za-z0-9]+`)
 
 // key makes a ticket name that is unique for the forge, because it names the branch. Issue 7 of two
-// projects must not meet in proofmill/7.
+// projects must not meet in proofmill/7. Where the name of the project does not survive, a part of
+// its hash keeps web_app and web-app apart.
 func (t *tracker) key(identifier string) (string, error) {
 	key := identifier
 	if t.conn.Type != "jira" && t.conn.Type != "linear" {
 		slug := strings.Trim(notKey.ReplaceAllString(t.project, "-"), "-")
-		if len(slug) > 40 {
-			slug = strings.Trim(slug[len(slug)-32:], "-") + fmt.Sprintf("-%x", sha256.Sum256([]byte(t.project)))[:7]
+		if len(slug) > 40 || strings.Replace(t.project, "/", "-", 1) != slug || strings.Count(slug, "-") > 1 {
+			slug = strings.Trim(slug[max(len(slug)-32, 0):], "-") + fmt.Sprintf("-%x", sha256.Sum256([]byte(strings.ToLower(t.project))))[:9]
 		}
 		key = slug + "-" + identifier
 	}
@@ -203,6 +252,11 @@ func (t *tracker) Ticket(ctx context.Context, issue domain.Issue) (contract.Tick
 	var err error
 	if out.Key, err = t.key(issue.Identifier); err != nil {
 		return out, nil, err
+	}
+	for _, l := range t.labels {
+		if t.conn.Type == "gitea" && !slices.ContainsFunc(issue.Labels, func(have string) bool { return strings.EqualFold(have, l) }) {
+			return out, nil, fmt.Errorf("the ticket has no label %s", l)
+		}
 	}
 	if out.Author, err = t.author(ctx, issue); err != nil {
 		return out, nil, fmt.Errorf("cannot read who wrote %s: %w", out.Key, err)
@@ -281,22 +335,27 @@ func fetch(ctx context.Context, method, address, auth string, body []byte) ([]by
 		}
 		req.Header.Set("Authorization", auth)
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		resp.Body.Close()
-		if err != nil || resp.StatusCode == http.StatusOK {
-			return b, err
-		}
-		busy := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 502 && resp.StatusCode <= 504
-		if !busy || try == 4 {
-			return nil, fmt.Errorf("%s", resp.Status)
-		}
 		delay := time.Duration(1<<try) * time.Second
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
-			delay = min(time.Duration(s)*time.Second, time.Minute)
+		resp, err := client.Do(req)
+		if err == nil {
+			var b []byte
+			b, err = io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+			resp.Body.Close()
+			if err == nil && resp.StatusCode == http.StatusOK {
+				return b, nil
+			}
+			if err == nil {
+				err = errors.New(resp.Status)
+				if resp.StatusCode != http.StatusTooManyRequests && (resp.StatusCode < 502 || resp.StatusCode > 504) {
+					return nil, err
+				}
+			}
+			if s, bad := strconv.Atoi(resp.Header.Get("Retry-After")); bad == nil && s >= 0 {
+				delay = min(time.Duration(s)*time.Second, time.Minute)
+			}
+		}
+		if try == 4 {
+			return nil, err
 		}
 		select {
 		case <-ctx.Done():

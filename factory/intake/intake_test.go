@@ -1,17 +1,26 @@
 package intake
 
 import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/httpkit"
 )
 
@@ -26,7 +35,13 @@ func TestPlanInText(t *testing.T) {
 	if p, err := planInText("see proofmill-plan: in the docs\n"); p != nil || err != nil {
 		t.Error("a mention became a plan", p, err)
 	}
-	for name, text := range map[string]string{"two plans": planLines + "x\n" + planLines, "unknown field": planLines + "  risk_clas: code\n", "empty": "proofmill-plan:\n"} {
+	if p, err := planInText("{code}\n" + planLines + "# a comment\n  expected_result: ok{code}\n\n- a list"); err != nil || p.ExpectedResult != "ok" {
+		t.Errorf("a comment or the end of a block changed the plan: %+v %v", p, err)
+	}
+	for name, text := range map[string]string{"two plans": planLines + "x\n" + planLines, "unknown field": planLines + "  risk_clas: code\n", "empty": "proofmill-plan:\n",
+		"second with a comment": planLines + "x\nproofmill-plan: # newer\n  scope: t\n", "second in one line": planLines + "x\nproofmill-plan: {scope: t}", "second in quotes": planLines + "x\n\"proofmill-plan\":\n  scope: t\n",
+		"in one line": "proofmill-plan: {scope: t}", "indented": "  " + strings.ReplaceAll(planLines, "\n", "\n  "), "a tab": planLines + "\texpected_result: ok\n",
+		"a field at the left": planLines + "expected_result: ok\n", "a list at the left": planLines + "  acceptance_checks:\n- name: a\n  command: b\n"} {
 		if p, err := planInText(text); err == nil {
 			t.Errorf("%s was accepted: %+v", name, p)
 		}
@@ -36,13 +51,16 @@ func TestPlanInText(t *testing.T) {
 func TestKeysDoNotMeet(t *testing.T) {
 	seen := map[string]string{}
 	long := strings.Repeat("group/", 12)
-	for _, project := range []string{"acme/app", "acme/web", long + "a", "x" + long + "a"} {
+	for _, project := range []string{"acme/app", "acme/web", long + "a", "x" + long + "a", "acme/web_app", "acme/web.app", "acme/web-app", "acme-web/app", "acme/web/app"} {
 		tr := &tracker{conn: config.Connection{Type: "gitlab"}, project: project}
 		k, err := tr.key("7")
 		if err != nil || seen[k] != "" {
 			t.Errorf("%s: key %q, also of %q: %v", project, k, seen[k], err)
 		}
 		seen[k] = project
+	}
+	if k, _ := (&tracker{conn: config.Connection{Type: "gitlab"}, project: "acme/app"}).key("7"); k != "acme-app-7" {
+		t.Error("a simple name stays readable:", k)
 	}
 	if _, err := (&tracker{conn: config.Connection{Type: "jira"}}).key("A-1/../../main"); err == nil {
 		t.Error("a key that is no branch name was accepted")
@@ -78,21 +96,172 @@ func TestSchedule(t *testing.T) {
 	}
 }
 
-func TestWebhookCannotTakeAnotherKey(t *testing.T) {
-	h := receiver{dir: t.TempDir()}
-	os.WriteFile(filepath.Join(h.dir, "zz.yaml"), []byte("{key: T-1, title: a, author: ann}"), 0o600)
-	for body, ok := range map[string]bool{`{"key":"t-1","title":"x","author":"bot"}`: false, `{"key":"../x","title":"x","author":"bot"}`: false,
-		`{"title":"x","author":"bot","schedule":{"every":"1h"}}`: false, `{"title":"x"}`: false, `{"title":"x","author":"ann"}`: true} {
-		if created, err := h.store([]byte(body)); created != ok {
-			t.Errorf("%s: %v %v", body, created, err)
+func post(h http.Handler, method, body, signature string) int {
+	r := httptest.NewRequest(method, "/", strings.NewReader(body))
+	if signature != "" {
+		r.Header.Set("X-Hub-Signature-256", signature)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code
+}
+
+func sign(key, body string) string {
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte(body))
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestWebhookTakesOnlySignedTickets(t *testing.T) {
+	const key, good = "0123456789abcdef", `{"title":"x","author":"bot"}`
+	h := receiver{t.TempDir(), []byte(key)}
+	big := `{"title":"x","author":"bot","body":"` + strings.Repeat("x", 1<<20) + `"}`
+	for _, c := range []struct {
+		name, method, body, signature string
+		want                          int
+	}{
+		{"no signature", "POST", good, "", 401}, {"another key", "POST", good, sign("x", good), 401}, {"another body", "POST", good, sign(key, good+" "), 401},
+		{"no POST", "PUT", good, sign(key, good), 405}, {"too large", "POST", big, sign(key, big), 413},
+	} {
+		if got := post(h, c.method, c.body, c.signature); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}
-	list, _ := filepath.Glob(filepath.Join(h.dir, "webhook-*"))
-	if len(list) != 1 {
-		t.Fatal(list)
+	if list, _ := os.ReadDir(h.dir); len(list) != 0 {
+		t.Error("a refused request left a file:", list)
 	}
-	if tk, _ := readTicket(list[0]); tk.Author != "webhook:ann" {
-		t.Error("a bot can pose as a person:", tk.Author)
+	for _, bad := range []string{`{"key":"../x","title":"x","author":"bot"}`, `{"title":"x","author":"bot","schedule":{}}`, `{"title":"x"}`, `{"author":"x"}`,
+		`{"title":"x","author":"bot","files":[]}`, good + good, `{"title":"x","author":"bot","key":"` + strings.Repeat("k", 60) + `"}`} {
+		if got := post(h, "POST", bad, sign(key, bad)); got != 400 {
+			t.Errorf("%s: %d", bad, got)
+		}
+	}
+	for i, want := range []int{201, 200} {
+		if got := post(h, "POST", good, sign(key, good)); got != want {
+			t.Error("control: delivery", i+1, got)
+		}
+	}
+}
+
+func fileRoute(dir string, labels ...string) (ports.Env, *[]string) {
+	var refused []string
+	e := ports.Env{Config: &config.Config{Connections: map[string]config.Connection{"c": {Type: "file", Path: dir}}},
+		Record: func(kind, job string, _ any) error { refused = append(refused, kind+" "+job); return nil }}
+	e.Route.From.Connection, e.Route.From.Labels, e.Route.To.Repos = "c", labels, []string{"o/first", "o/second"}
+	return e, &refused
+}
+
+// What a bot sends arrives unchanged, whatever its JSON library escapes.
+func TestWebhookKeepsTheText(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tickets [prod]") // the name is no pattern
+	os.Mkdir(dir, 0o700)
+	h := receiver{dir: dir}
+	for i, text := range []string{"\tgo test ./...\nfails", "\n", "a\u007fb\u0085c\u2028d", "😀 <b>&", "- x: [", "#!/bin/sh"} {
+		b, _ := json.Marshal(map[string]any{"key": fmt.Sprint(i), "title": "t", "author": "ann", "body": text, "plan": map[string]any{"files": []string{"a"}, "risk_class": "code"}})
+		if created, err := h.store(b); !created {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+	if created, err := h.store([]byte(`{"key":"esc","title":"a\/b \ud83d\ude00","author":"ann"}`)); !created {
+		t.Error(err)
+	}
+	e, refused := fileRoute(dir)
+	p, err := newIntake(e)
+	if err != nil || len(*refused) > 0 {
+		t.Fatal(err, *refused)
+	}
+	got := p.(*files).tickets
+	if len(got) != 7 || got["webhook_0"].Body != "\tgo test ./...\nfails" || got["webhook_1"].Body != "\n" || got["webhook_2"].Body != "a\u007fb\u0085c\u2028d" ||
+		got["webhook_0"].Plan.RiskClass != "code" || got["webhook_esc"].Title != "a/b 😀" {
+		t.Errorf("%+v", got)
+	}
+	if got["webhook_0"].Author != "webhook:ann" {
+		t.Error("a bot can pose as a person")
+	}
+}
+
+// A key from a webhook can never be the key of a ticket from elsewhere, whichever comes first.
+func TestWebhookCannotTakeAnotherKey(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"KAN-1", "T-1", "CRON-20260305-0000"} {
+		if _, err := (receiver{dir: dir}).store([]byte(`{"key":"` + key + `","title":"x","author":"bot"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "zz.yaml"), []byte("{key: T-1, title: a, author: ann}"), 0o600)
+	e, refused := fileRoute(dir)
+	p, err := newIntake(e)
+	if err != nil || len(*refused) > 0 {
+		t.Fatal(err, *refused)
+	}
+	for key, tk := range p.(*files).tickets {
+		if strings.HasPrefix(key, "webhook_") != strings.HasPrefix(tk.Author, "webhook:") {
+			t.Error(key, tk.Author)
+		}
+	}
+	if p.(*files).tickets["T-1"].Author != "ann" {
+		t.Error("the ticket of a person is gone")
+	}
+}
+
+func TestWebhookSettings(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_GOOD", "0123456789abcdef")
+	t.Setenv("PROOFMILL_TEST_SHORT", "0123456789abcde")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // a receiver that starts ends at once
+	run := func(on bool, connection, secret string) error {
+		c := &config.Config{Connections: map[string]config.Connection{"files": {Type: "file", Path: t.TempDir()}, "jira": {Type: "jira"}},
+			Features: map[string]config.Feature{"intake": {On: on}}}
+		return serve(ctx, command.Env{Config: c}, []string{"--listen", "127.0.0.1:0", "--connection", connection, "--secret", "env:" + secret})
+	}
+	for name, err := range map[string]error{"off": run(false, "files", "PROOFMILL_TEST_GOOD"), "not a folder": run(true, "jira", "PROOFMILL_TEST_GOOD"),
+		"unknown": run(true, "x", "PROOFMILL_TEST_GOOD"), "short secret": run(true, "files", "PROOFMILL_TEST_SHORT"), "no secret": run(true, "files", "PROOFMILL_TEST_NONE")} {
+		if err == nil {
+			t.Error(name, "was accepted")
+		}
+	}
+	if err := run(true, "files", "PROOFMILL_TEST_GOOD"); err != nil {
+		t.Error("control:", err)
+	}
+}
+
+// One bad file leaves a trace and does not stop the others.
+func TestTicketFiles(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"a.yaml": "{key: A, title: a, author: ann, labels: [x, y], plan: {files: [f]}}", "b.yaml": "{key: A, title: twice, author: ann, labels: [x]}",
+		"c.yaml": "{key: C, title: c, labels: [x]}", "d.yaml": "{key: D, author: ann, labels: [x]}", "e.yaml": "{key: ../e, title: e, author: ann}",
+		"f.yaml": "{key: F, title: f, author: ann, oops: 1}", "g.yaml": "{key: G, title: g, author: ann, labels: [y]}", "h.yaml": "{key: H, title: h, author: ann, labels: [x]}",
+		"i.yaml": "{key: I, title: i, author: ann, schedule: {every: 30s}}", "j.yaml": "{key: J, title: j, author: ann, schedule: {every: 1h, at: 1h}}",
+		"k.yaml": "{key: " + strings.Repeat("k", 60) + ", title: k, author: ann, schedule: {every: 1h}}", "notes.txt": "x", ".hidden.yaml": "x",
+	} {
+		os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	os.Chtimes(filepath.Join(dir, "k.yaml"), old, old)
+	e, refused := fileRoute(dir, "x")
+	p, err := newIntake(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := p.(*files).tickets
+	if len(got) != 2 || got["A"].Title != "a" || got["H"].Title != "h" {
+		t.Errorf("%+v", got)
+	}
+	slices.Sort(*refused)
+	var want []string
+	for _, f := range strings.Split("bcdefijk", "") {
+		want = append(want, "ticket.refused "+f+".yaml")
+	}
+	if !slices.Equal(*refused, want) {
+		t.Errorf("refused %v, want %v", *refused, want)
+	}
+	if _, plan, err := p.Ticket(t.Context(), domain.Issue{Identifier: "A"}); err != nil || plan.Changes[0].Repo != "o/first" {
+		t.Error("files belong to the first repo:", plan, err)
+	}
+	e, _ = fileRoute(filepath.Join(dir, "missing"))
+	if _, err := newIntake(e); err == nil {
+		t.Error("a missing folder looks like no tickets")
 	}
 }
 
@@ -141,9 +310,39 @@ func TestFilters(t *testing.T) {
 		if got, err := p.(*tracker).filter(); err != nil || got != want {
 			t.Errorf("%s: %s %v", typ, got, err)
 		}
+		e.Settings = map[string]any{"statuses": map[string]any{"typo": map[string]any{"todo": "x"}}}
+		if _, err := newIntake(e); err == nil {
+			t.Errorf("%s: statuses of an unknown connection were ignored", typ)
+		}
+		e.Settings = nil
+		for _, bad := range []string{"a,b", "a\nb", `a\`} {
+			e.Route.From.Labels = []string{bad}
+			if _, err := newIntake(e); err == nil {
+				t.Errorf("%s: label %q was accepted", typ, bad)
+			}
+		}
 		e.Route.From.Labels = []string{`a" OR project = "SECRET`}
 		if _, err := newIntake(e); err == nil {
 			t.Errorf("%s: a label changed the query", typ)
 		}
+	}
+}
+
+// Two servers can both have a ticket KAN-1, which would be one branch.
+func TestSameProjectOnTwoServers(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_TOKEN", "x")
+	conn := func(url string) config.Connection {
+		return config.Connection{Type: "jira", URL: url, Path: "KAN", Token: "env:PROOFMILL_TEST_TOKEN"}
+	}
+	var a, b config.Route
+	a.From.Connection, a.To.Connection, a.To.Repos = "a", "out", []string{"o/r"}
+	b.From.Connection, b.To.Connection, b.To.Repos = "b", "out", []string{"o/other", "o/r"}
+	e := ports.Env{Config: &config.Config{Connections: map[string]config.Connection{"a": conn("https://a"), "b": conn("https://b")}, Routes: []config.Route{a, b}}, Route: a}
+	if _, err := newIntake(e); err == nil {
+		t.Error("two tickets can share a branch")
+	}
+	e.Config.Routes[1].To.Repos = []string{"o/other"}
+	if _, err := newIntake(e); err != nil {
+		t.Error("control:", err)
 	}
 }

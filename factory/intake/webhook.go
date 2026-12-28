@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,10 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
@@ -105,13 +103,11 @@ func (h receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var errOther = errors.New("another ticket has this key")
+var errOther = errors.New("another event has this key")
 
 func (h receiver) store(body []byte) (created bool, err error) {
 	var t ticketFile
-	dec := yaml.NewDecoder(bytes.NewReader(body)) // JSON is YAML
-	dec.KnownFields(true)
-	if err := dec.Decode(&t); err != nil {
+	if err := readJSON(body, &t); err != nil {
 		return false, err
 	}
 	if t.Schedule != nil {
@@ -121,24 +117,18 @@ func (h receiver) store(body []byte) (created bool, err error) {
 		return false, errors.New("title and author are needed")
 	}
 	if t.Key == "" { // the same content is the same event
-		t.Key = fmt.Sprintf("hook-%x", sha256.Sum256(body))[:21]
+		t.Key = fmt.Sprintf("%x", sha256.Sum256(body))[:16]
 	}
+	// No tracker makes keys with this start, so a bot cannot take the branch of another ticket, not
+	// even of one that comes later.
+	t.Key = "webhook_" + t.Key
 	if !validKey.MatchString(t.Key) {
 		return false, fmt.Errorf("ticket key %q is not usable as a branch name", t.Key)
 	}
-	file := filepath.Join(h.dir, "webhook-"+t.Key+".yaml")
-	others, err := filepath.Glob(filepath.Join(h.dir, "*.yaml"))
-	if err != nil {
-		return false, errors.New("cannot store the ticket")
-	}
-	for _, name := range others { // a bot must not take the place of a person's ticket
-		if o, err := readTicket(name); err == nil && name != file && strings.EqualFold(o.Key, t.Key) {
-			return false, errOther
-		}
-	}
+	file := filepath.Join(h.dir, t.Key+".json")
 	// The sender proved that it knows the secret, not that it is this person.
 	t.Author = "webhook:" + t.Author
-	text, err := yaml.Marshal(t)
+	text, err := json.Marshal(t)
 	if err != nil {
 		return false, err
 	}

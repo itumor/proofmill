@@ -177,3 +177,41 @@ func TestIntakeSettings(t *testing.T) {
 		t.Error("the job is not in the audit log")
 	}
 }
+
+// Gitea leaves an unknown label out of a query without a word, and it knows the labels of the repo
+// only. A ticket without the label must not become a job because of that.
+func TestGiteaLabels(t *testing.T) {
+	short(t)
+	s := startGitea(t)
+	repo := giteaRepo(t, s, "code")
+	s.must(t, "POST", "/orgs", m{"username": "acme"}, nil)
+	s.must(t, "POST", "/orgs/acme/repos", m{"name": "plans", "auto_init": true, "default_branch": "main"}, nil)
+	label := func(path, name string) int {
+		var l struct{ ID int }
+		s.must(t, "POST", path+"/labels", m{"name": name, "color": "#00ff00"}, &l)
+		return l.ID
+	}
+	factory, web, backend := label("/repos/acme/plans", "factory"), label("/repos/acme/plans", "web"), label("/orgs/acme", "backend")
+	for _, labels := range [][]int{{factory}, {factory, web}, {web}, {factory, backend}} {
+		s.must(t, "POST", "/repos/acme/plans/issues", m{"title": "times.sh is wrong", "body": body, "labels": labels}, nil)
+	}
+	run := func(labels ...string) (string, error) {
+		return newFactory(t, m{"type": "gitea", "url": s.url, "path": "acme/plans"}, m{"type": "gitea", "url": s.url}, s.token, s.token, m{"labels": labels}, []string{repo}, fix).run(t, "run")
+	}
+	if out, err := run("factory", "backend"); err == nil || !strings.Contains(out, "backend") || len(giteaPulls(t, s, repo)) != 0 {
+		t.Error("a label of the organization let tickets in:", err, out)
+	}
+	if out, err := run("factory", "web"); err != nil {
+		t.Fatal(err, out)
+	}
+	if p := giteaPulls(t, s, repo); len(p) != 1 || p[0].Head.Ref != "proofmill/acme-plans-2" {
+		t.Errorf("control: want issue 2 only: %+v", p)
+	}
+	// As the first label it is a status, and Sortie checks that itself.
+	out, err := run("backend")
+	for _, p := range giteaPulls(t, s, repo) {
+		if p.Head.Ref != "proofmill/acme-plans-2" && p.Head.Ref != "proofmill/acme-plans-4" {
+			t.Error("a ticket without the first label became a job:", p.Head.Ref, err, out)
+		}
+	}
+}
