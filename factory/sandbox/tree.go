@@ -102,9 +102,10 @@ func unpack(r io.Reader, dir string) error {
 		if name == "." || isGit(name) {
 			continue
 		}
-		if total += h.Size; n > maxFiles || total > maxBytes {
+		if n > maxFiles || h.Size > maxBytes-total { // a sum could overflow
 			return errors.New("worker returned too much data")
 		}
+		total += h.Size
 		if len(name) > maxPath || strings.Count(name, "/") >= maxDepth {
 			return errors.New("worker returned a path that is too long")
 		}

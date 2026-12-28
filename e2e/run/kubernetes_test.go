@@ -94,6 +94,7 @@ echo end-of-probe`
 			if err != nil || o.ExitCode != 7 {
 				t.Fatal(err, o.ExitCode, o.Log)
 			}
+			answered(t, probe+more, o.Log)
 			got := open(o.Log)
 			// Every pod has a default route. What counts is that nothing answers through it.
 			if got = slices.DeleteFunc(got, func(s string) bool { return s == "default-route" }); strings.Join(got, " ") != "allowed-host" {
@@ -106,8 +107,12 @@ echo end-of-probe`
 	}
 	t.Run("control: an ordinary pod is open", func(t *testing.T) {
 		t.Parallel()
-		out := kubectl(t, "", "-n", ns, "run", "open", "--image", worker, "--image-pull-policy=Never", "--restart=Never", "--rm", "-i", "--quiet",
+		kubectl(t, "", "-n", ns, "run", "open", "--image", worker, "--image-pull-policy=Never", "--restart=Never",
 			"--env=X=must-stay-outside", "--command", "--", "sh", "-c", set+probe+more)
+		// "run -i" loses what the pod prints before the client is attached.
+		kubectl(t, "", "-n", ns, "wait", "--for=jsonpath={.status.phase}=Succeeded", "pod/open", "--timeout=120s")
+		out := kubectl(t, "", "-n", ns, "logs", "open")
+		answered(t, probe+more, out)
 		got := " " + strings.Join(open(out), " ") + " "
 		for _, want := range []string{"allowed-host", "unknown-host", "raw-ip-direct", "good-ip-direct", "cluster-api", "cluster-dns", "service-account",
 			"dns-embedded-unknown", "default-route", "variables", "root", "write-system", "no-memory-limit", "no-processor-limit"} {
