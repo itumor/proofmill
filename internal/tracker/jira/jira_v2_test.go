@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -906,5 +907,41 @@ func TestV3Regression_ColonGuardPreserved(t *testing.T) {
 				t.Error("adapter should be nil on a malformed v3 credential")
 			}
 		})
+	}
+}
+
+// One deleted issue makes Data Center refuse the whole query unless validation is off, and the
+// search of the cloud lags behind a transition unless it is told which issues matter.
+func TestStatesByID_AskForWhatIsThere(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		config              func(string) map[string]any
+		validate, reconcile string
+	}{
+		"data center": {v2Config, "false", ""},
+		"cloud":       {validConfig, "", "1,2"},
+	} {
+		var got, candidates url.Values
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.URL.Query()
+			w.Write([]byte(`{"issues":[],"total":0}`)) //nolint:errcheck // test helper
+		}))
+		a := mustAdapter(t, tt.config(srv.URL))
+		if _, err := a.FetchCandidateIssues(context.Background()); err != nil {
+			t.Fatalf("%s: FetchCandidateIssues: %v", name, err)
+		}
+		candidates = got
+		if _, err := a.FetchIssueStatesByIDs(context.Background(), []string{"1", "2"}); err != nil {
+			t.Fatalf("%s: FetchIssueStatesByIDs: %v", name, err)
+		}
+		srv.Close()
+		if got.Get("validateQuery") != tt.validate || strings.Join(got["reconcileIssues"], ",") != tt.reconcile {
+			t.Errorf("%s: query = %v", name, got)
+		}
+		// A misspelt status in the config must still be an error.
+		if candidates.Has("validateQuery") {
+			t.Errorf("%s: candidates are read without validation: %v", name, candidates)
+		}
 	}
 }

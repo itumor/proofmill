@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -352,7 +353,7 @@ func (a *JiraAdapter) FetchCandidateIssues(ctx context.Context) ([]domain.Issue,
 	err := trackermetrics.Track(a.metrics, "fetch_candidates", func() error {
 		var fetchErr error
 		jql := buildCandidateJQL(a.project, active, a.queryFilter)
-		issues, fetchErr = a.paginatedSearch(ctx, jql, searchFields)
+		issues, fetchErr = a.paginatedSearch(ctx, jql, searchFields, nil)
 		return fetchErr
 	})
 	return issues, err
@@ -409,7 +410,7 @@ func (a *JiraAdapter) FetchIssuesByStates(ctx context.Context, states []string) 
 	err := trackermetrics.Track(a.metrics, "fetch_by_states", func() error {
 		var fetchErr error
 		jql := buildStatesFetchJQL(a.project, states, a.queryFilter)
-		issues, fetchErr = a.paginatedSearch(ctx, jql, searchFields)
+		issues, fetchErr = a.paginatedSearch(ctx, jql, searchFields, nil)
 		return fetchErr
 	})
 	return issues, err
@@ -473,7 +474,12 @@ func (a *JiraAdapter) fetchStatesByIDs(ctx context.Context, issueIDs []string, f
 			continue
 		}
 
-		issues, err := a.paginatedSearch(ctx, jql, fields)
+		// The cloud's search lags behind a transition, except for the issues that are named here.
+		extra := url.Values{"reconcileIssues": issueIDs[start:end]}
+		if a.apiVersion == "2" { // one deleted issue would make the whole query fail
+			extra = url.Values{"validateQuery": {"false"}}
+		}
+		issues, err := a.paginatedSearch(ctx, jql, fields, extra)
 		if err != nil {
 			return nil, err
 		}
@@ -506,7 +512,11 @@ func (a *JiraAdapter) FetchIssueStatesByIdentifiers(ctx context.Context, identif
 			batch := identifiers[start:end]
 
 			jql := buildKeyINJQL(batch)
-			issues, err := a.paginatedSearch(ctx, jql, "status")
+			var extra url.Values
+			if a.apiVersion == "2" { // one deleted issue would make the whole query fail
+				extra = url.Values{"validateQuery": {"false"}}
+			}
+			issues, err := a.paginatedSearch(ctx, jql, "status", extra)
 			if err != nil {
 				return err
 			}
@@ -747,9 +757,9 @@ func (a *JiraAdapter) editLabels(ctx context.Context, path string, edits []map[s
 // paginatedSearch executes a paginated JQL search and returns all
 // normalized issues. Comments are set to nil. Version "2" uses an
 // offset loop; any other version uses cursor pagination.
-func (a *JiraAdapter) paginatedSearch(ctx context.Context, jql, fields string) ([]domain.Issue, error) {
+func (a *JiraAdapter) paginatedSearch(ctx context.Context, jql, fields string, extra url.Values) ([]domain.Issue, error) {
 	if a.apiVersion == "2" {
-		return a.paginatedSearchV2(ctx, jql, fields)
+		return a.paginatedSearchV2(ctx, jql, fields, extra)
 	}
 
 	params := url.Values{
@@ -757,6 +767,7 @@ func (a *JiraAdapter) paginatedSearch(ctx context.Context, jql, fields string) (
 		"fields":     {fields},
 		"maxResults": {maxSearchResults},
 	}
+	maps.Copy(params, extra)
 
 	paginator := httpkit.NewTokenPaginator(a.client, a.basePath+"/search/jql", params, "nextPageToken", func(body []byte) ([]domain.Issue, string, error) {
 		var sr searchResponse
@@ -784,7 +795,7 @@ func (a *JiraAdapter) paginatedSearch(ctx context.Context, jql, fields string) (
 // v2 search endpoint and returns all normalized issues. Comments are
 // set to nil. The loop terminates on an empty page or when the cursor
 // reaches the reported total, mirroring the comment-pagination loop.
-func (a *JiraAdapter) paginatedSearchV2(ctx context.Context, jql, fields string) ([]domain.Issue, error) {
+func (a *JiraAdapter) paginatedSearchV2(ctx context.Context, jql, fields string, extra url.Values) ([]domain.Issue, error) {
 	issues := make([]domain.Issue, 0)
 	startAt := 0
 
@@ -799,6 +810,7 @@ func (a *JiraAdapter) paginatedSearchV2(ctx context.Context, jql, fields string)
 			"maxResults": {maxSearchResults},
 			"startAt":    {strconv.Itoa(startAt)},
 		}
+		maps.Copy(params, extra)
 
 		body, _, err := a.client.Get(ctx, a.basePath+"/search", params)
 		if err != nil {
