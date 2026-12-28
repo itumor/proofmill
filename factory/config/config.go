@@ -136,7 +136,7 @@ func (c *Config) Protected() []string { return append(slices.Clone(protected), c
 func (c *Config) Feature(port string) Feature {
 	f, ok := c.Features[port]
 	if !ok {
-		f.On = Built[port] != nil || slices.Contains(alwaysOn, port)
+		f.On = slices.Contains(Built[port], "builtin") || slices.Contains(alwaysOn, port)
 	}
 	if port == "sandbox" && f.Settings["provider"] == nil {
 		f.Settings = maps.Clone(f.Settings)

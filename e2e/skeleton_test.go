@@ -350,12 +350,36 @@ echo done`
 	t.Run("a stuck worker is stopped", func(t *testing.T) {
 		l := limits
 		l.TimeoutS = 3
-		_, err := sandbox.Docker{}.Run(context.Background(), ports.Run{Image: worker, Source: t.TempDir(), Command: []string{"sleep", "60"}, Limits: l})
+		// The odd number tells this container from those of other test runs on the same machine.
+		mark := fmt.Sprintf("60%d", os.Getpid())
+		running := func() bool {
+			return strings.Contains(docker(t, "ps", "-a", "--no-trunc", "--filter", "label=proofmill.sandbox=1", "--format", "{{.Command}}"), "sleep "+mark)
+		}
+		done := make(chan error, 1)
+		src := t.TempDir()
+		go func() {
+			_, err := sandbox.Docker{}.Run(context.Background(), ports.Run{Image: worker, Source: src, Command: []string{"sleep", mark}, Limits: l})
+			done <- err
+		}()
+		// Control: the container is visible while it runs, so its absence later means something.
+		seen := false
+		var err error
+		for ended := false; !ended; {
+			select {
+			case err = <-done:
+				ended = true
+			case <-time.After(100 * time.Millisecond):
+				seen = seen || running()
+			}
+		}
+		if !seen {
+			t.Error("the check never saw the running container")
+		}
 		if err == nil || !strings.Contains(err.Error(), "stopped after") {
 			t.Error(err)
 		}
-		if left := docker(t, "ps", "-aq", "--filter", "label=proofmill.sandbox=1"); left != "" {
-			t.Error("containers left:", left)
+		if running() {
+			t.Error("the container is still there")
 		}
 	})
 }
