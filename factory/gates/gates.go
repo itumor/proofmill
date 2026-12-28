@@ -110,7 +110,22 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 	return d, err
 }
 
+// may refuses a command that the role of its caller does not allow.
+func may(e command.Env, action string) error {
+	p, err := policy.Load(e.Config)
+	if err != nil {
+		return err
+	}
+	if d := p.Authorize(ports.AuthRequest{Actor: e.Actor, Role: e.Role, Action: action}); !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	return nil
+}
+
 func sweep(ctx context.Context, e command.Env, _ []string) error {
+	if err := may(e, "start"); err != nil {
+		return err
+	}
 	did, err := Sweep(ctx, e)
 	for _, l := range did {
 		fmt.Println(l)
@@ -162,6 +177,9 @@ func reverted(_ context.Context, e command.Env, args []string) error {
 	}
 	if fs.NArg() != 1 {
 		return errors.New("reverted needs one job, for example: reverted --practised T-1")
+	}
+	if err := may(e, "cancel"); err != nil {
+		return err
 	}
 	log, err := audit.Open(audit.File(e.Data))
 	if err != nil {
