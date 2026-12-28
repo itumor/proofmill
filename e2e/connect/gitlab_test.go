@@ -203,6 +203,12 @@ func TestGitLab(t *testing.T) {
 		}
 	})
 
+	t.Run("one ticket over many runs", func(t *testing.T) {
+		t.Parallel()
+		path, _ := project(t, "Life_Cycle.1")
+		lifecycle(t, s.gitlabPlace(t, path, out, bot))
+	})
+
 	t.Run("refused", func(t *testing.T) {
 		t.Parallel()
 		path, id := project(t, "refused")
