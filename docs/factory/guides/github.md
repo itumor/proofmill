@@ -1,0 +1,90 @@
+# GitHub, from issue to pull request
+
+You need a repo on GitHub.com or on your own Enterprise Server, a model key, and the factory built as in the [README](../../../README.md).
+
+## 1. Make a token
+
+Use an account of its own for the factory, so that people can see what it did and approve its requests. Make a fine-grained token for that account, only for the repos of the factory:
+
+| Permission | Right |
+|---|---|
+| Contents | read and write |
+| Pull requests | read and write |
+| Issues | read and write |
+| Checks, commit statuses | read |
+
+Do not give it the right `workflows`. Then a change of a workflow cannot even be pushed.
+
+## 2. Build the images
+
+```bash
+make -C deploy image harness
+```
+
+This makes `proofmill:latest`, which holds the proxy of the workers, and the images of OpenCode and Codex.
+
+## 3. Write factory.yaml
+
+```yaml
+version: 1
+connections:
+  gh: { type: github, token: "env:PROOFMILL_GITHUB_TOKEN" }
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to: { connection: gh, repos: [acme/website] }
+    pack: [node]
+models:
+  planner:  { harness: opencode, provider: anthropic, model: MODEL-A, key: "env:PROOFMILL_ANTHROPIC_KEY" }
+  writer:   { harness: opencode, provider: anthropic, model: MODEL-A, key: "env:PROOFMILL_ANTHROPIC_KEY" }
+  reviewer: { harness: codex, provider: openai, model: MODEL-B, key: "env:PROOFMILL_OPENAI_KEY" }
+features:
+  model_choice:
+    on: true
+    prices: # US dollars for a million tokens, from the price list of your provider
+      MODEL-A: { input: 3, output: 15 }
+      MODEL-B: { input: 2, output: 8 }
+limits: { parallel: 2, usd_per_run: 3, usd_per_day: 20 }
+```
+
+- Put the names and prices of your models in place of `MODEL-A` and `MODEL-B`. The reviewer must be another model than the writer.
+- `pack` picks the checks: `go`, `node`, `python`, `terraform`, `helm`, `ansible`, or several of them.
+- **Enterprise Server:** add `url: https://github.example.com`, and `ca_file: company.pem` if its certificate is private.
+
+The packs run in public images. Get them once, in the folder of `factory.yaml`:
+
+```bash
+proofmill packs images | grep -v ^proofmill/ | xargs -n1 docker pull
+```
+
+## 4. Check it
+
+```bash
+export PROOFMILL_GITHUB_TOKEN=... PROOFMILL_ANTHROPIC_KEY=... PROOFMILL_OPENAI_KEY=...
+```
+
+```bash
+proofmill doctor
+```
+
+It asks GitHub and each model server, and names every problem in one sentence.
+
+## 5. Give it a ticket
+
+Make the label `factory` in the repo, open an issue and add the label. Then:
+
+```bash
+proofmill run
+```
+
+A model writes the plan, another container writes the change, and the pull request links the ticket and shows the evidence. The label `factory` turns into `proofmill-review`.
+
+You can also [write the plan yourself](../connect/README.md#trackers) in the text of the issue.
+
+**Who adds the label decides.** On a public repo everybody can open an issue, and only people with the right to label can hand it to the factory. Read an issue of a stranger before you add the label.
+
+## 6. Afterwards
+
+- Protect the default branch, and ask for one review. The factory does not need to get around that.
+- Look at one request in every detail before you raise `limits.parallel`.
+- To undo a merged job: `proofmill undo <job>`, then merge its draft.
+- To stop: end the process. A job that was running starts again at the next `run`, without a second request.

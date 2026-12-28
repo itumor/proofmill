@@ -55,7 +55,7 @@
           "ca_file": {
             "type": "string",
             "minLength": 1,
-            "description": "File with the certificate authority of a server with a private certificate, relative to this file. For a tracker it is trusted in the whole router process."
+            "description": "File with the certificate authority of a server with a private certificate, relative to this file. It is trusted for this server only."
           },
           "path": {
             "type": "string",

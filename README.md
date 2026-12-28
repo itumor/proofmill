@@ -1,99 +1,102 @@
-<p align="center">
-  <img src="docs/assets/banner.jpg" alt="Sortie - Turn tracker tickets into agent sessions" width="100%">
-</p>
+# Proofmill
 
-<div align="center">
+A software factory that you run yourself. It takes tickets from your tracker, lets a coding agent write each change in a sealed container, proves the change with checks that the agent cannot touch, and opens a pull or merge request. A person merges.
 
+- **Any tracker with any forge:** Jira Cloud and Data Center, GitHub, GitLab, Gitea and Linear; GitHub, GitLab and Gitea for the code, also on your own servers.
+- **Any model:** Anthropic, OpenAI, Bedrock, Vertex, or a local server that speaks the OpenAI API. OpenCode, Codex or Claude Code drive it.
+- **One program, one file of settings, no other service.** It calls only what you configure, and it works without the internet.
 
-**Your next sprint isn't capped by headcount.**
+What the agent gets is a copy of the source and the plan. It gets no token, no key and no way out except to its model. The factory makes the patch itself, compares it with the plan, looks for secrets, runs the tests in their original version, lets a second model review, and writes everything into a log in which a later change is visible.
 
-The open-source coding agent orchestrator.<br/>
-Run the coding agents you already use on tasks from your issue tracker - in parallel, on your own machine or server.
+## Try it in ten minutes
 
-[![CI](https://github.com/sortie-ai/sortie/actions/workflows/ci.yml/badge.svg)](https://github.com/sortie-ai/sortie/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/sortie-ai/sortie/graph/badge.svg?token=K2TPXBCbvb)](https://codecov.io/gh/sortie-ai/sortie)
-[![Go Reference](https://pkg.go.dev/badge/github.com/sortie-ai/sortie.svg)](https://pkg.go.dev/github.com/sortie-ai/sortie)
+You need curl, make, git 2.41 or later, [Go](https://go.dev/dl/) 1.26 or later and Docker 28 or later. No account and no model key: a small script plays the agent, and the forge runs on your machine. Everything else is real.
 
-[Website](https://sortie-ai.com) · [Documentation](https://docs.sortie-ai.com) · [GitHub Action](https://github.com/marketplace/actions/sortie-action) · [Discord](https://discord.gg/KZJHXmZ5YA) · [Contributing](CONTRIBUTING.md)
-
-**English | [简体中文](README.zh-CN.md)**
-
-</div>
-
-## The Problem
-
-Coding agents can fix bugs, update dependencies, add tests, and build features. But running agents you trust across a backlog takes more than launching sessions: isolated workspaces, retries, tracker integration, and cost tracking all need to work together.
-
-Building and maintaining that infrastructure becomes another engineering project.
-
-Sortie is that infrastructure.
-
-## Works With
-
-**Issue trackers:** GitHub Issues, GitLab Issues, Gitea Issues, Linear and Jira.
-
-**Coding agents:** Claude Code, Copilot, OpenCode, Codex, Kiro and Gemini.
-
-## Install
+**1. Build it.**
 
 ```bash
-curl -sSL https://get.sortie-ai.com/install.sh | sh
+git clone <address of this repo> proofmill && cd proofmill
 ```
 
-Or via Homebrew: `brew install --cask sortie-ai/tap/sortie`
-
-Try the [local demo](https://docs.sortie-ai.com/getting-started/quick-start/) with a simulated agent and no external services, or [connect your tracker and coding agent](https://docs.sortie-ai.com/getting-started/).
-
-## How It Works
-
-You describe the work in one `WORKFLOW.md` file: which issues to pick up, which agent to run, and what to tell it.
-
-```markdown
----
-tracker:
-  kind: github
-  api_key: $GITHUB_TOKEN
-  project: acme/billing-api
-  query_filter: "label:agent-ready"
-  active_states: [todo, in-progress]
-  handoff_state: review
-  terminal_states: [done]
-
-agent:
-  kind: claude-code
-  max_concurrent_agents: 4
----
-
-You are a senior engineer.
-
-## {{ .issue.identifier }}: {{ .issue.title }}
-
-{{ .issue.description }}
+```bash
+make factory
 ```
 
-Sortie polls your tracker for matching issues and runs an agent on each one in its own workspace, several at a time. A failed run is retried. Turn on CI and review feedback, and failed checks and review comments go back to the agent to fix.
+**2. Start a forge with one repo and two tickets.** It listens on `127.0.0.1:3080`; set `PROOFMILL_QUICKSTART_PORT` for another port.
 
-You can edit `WORKFLOW.md` while Sortie runs, and it picks up the change without a restart. Run history survives restarts too, so progress and costs are still there afterwards.
+```bash
+eval "$(sh examples/quickstart/start.sh)"
+```
 
-Follow along in the built-in dashboard, or connect your own tools: a JSON API with a live stream of changes, health probes, and Prometheus metrics, all on one port.
+This sets `DEMO`, a new temporary folder with a `factory.yaml`, and a token for this forge. It prints where the tickets are and how to log in.
 
-Sortie runs the same way on a laptop, a VM, or a Kubernetes cluster. It ships as a container image at `ghcr.io/sortie-ai/sortie`, its health probes plug straight into liveness and readiness checks, and it shuts down cleanly when the pod stops. The [Kubernetes guide](https://docs.sortie-ai.com/guides/deploy-sortie-to-kubernetes/) walks through a full deployment.
+**3. Check the setup.** The last line has to be `no problems found`.
 
-Sortie is a single binary. There's no separate database or job queue to deploy, and Sortie itself sends no telemetry.
+```bash
+bin/proofmill --config "$DEMO/factory.yaml" --data "$DEMO/data" doctor
+```
 
-## Documentation
+**4. Let the factory work.** This takes about half a minute.
 
-Full configuration reference, CLI usage, and getting started guide: [docs.sortie-ai.com](https://docs.sortie-ai.com)
+```bash
+bin/proofmill --config "$DEMO/factory.yaml" --data "$DEMO/data" run
+```
 
-- [Guides](https://docs.sortie-ai.com/guides/)
-- [Architecture](https://docs.sortie-ai.com/concepts/architecture/)
-- [Roadmap](https://github.com/orgs/sortie-ai/projects/1)
-- [Code signing policy](https://docs.sortie-ai.com/code-signing-policy/)
+You should see two results, and at the end `1 of 2 runs did not reach a request`. That is right:
 
-## Prior Art
+| Ticket | Result | Why |
+|---|---|---|
+| 1, "3 times 4 gives 7" | `opened`, with the address of the request | The change stayed in the plan, and the test that failed before passes now. |
+| 2, "A worker that goes too far" | `refused`: `"test.sh" is outside the plan` | The agent also changed the test. Nothing was pushed. |
 
-Sortie's architecture is informed by [OpenAI Symphony](https://github.com/openai/symphony), a spec-first orchestration framework with an Elixir reference implementation. Sortie diverges in language (Go for deployment simplicity), persistence (SQLite instead of in-memory state), extensibility (pluggable adapters for any tracker or agent, not hardcoded to Linear and Codex), and completion signaling (orchestrator-managed handoff transitions instead of relying solely on agent-initiated tracker writes).
+Open the address of the request. It holds the plan, the evidence and the number of its record in the log.
 
-## License
+**5. Check the log.** `audit checkpoint` prints a position. Give it to `audit verify` later, and any change before it is found.
 
-[Apache License 2.0](LICENSE)
+```bash
+bin/proofmill --data "$DEMO/data" audit checkpoint
+```
+
+**6. Clean up.**
+
+```bash
+sh examples/quickstart/stop.sh
+```
+
+## Use it for real
+
+1. Pick the guide for your place: [GitHub](docs/factory/guides/github.md), [GitLab](docs/factory/guides/gitlab.md), [Jira](docs/factory/guides/jira.md), or [a network without internet](docs/factory/guides/air-gapped.md).
+2. Run it for good [on one machine or in Kubernetes](docs/factory/run/README.md#self-host).
+3. Give people the [panel with roles and approvals](docs/factory/govern/README.md).
+
+Start with the level `propose`, where a person merges everything. That is the default.
+
+| I want to | Read |
+|---|---|
+| look up a setting | [Reference](docs/factory/config.md), generated from the schema |
+| know what is checked, or add a check | [Plans, tests, review and checks](docs/factory/judge/README.md) |
+| let it merge simple changes alone | [Autonomy](docs/factory/govern/README.md#autonomy) |
+| watch releases, undo a job, keep lessons | [After the merge](docs/factory/learn/README.md) |
+| connect my own tool or model harness | [Provider guide](factory/provider/guide.md) |
+| keep company rules in a private repo | [Example of an overlay](examples/overlay-company/README.md) |
+| upgrade, or go back | [Upgrade and rollback](docs/factory/guides/upgrade.md) |
+| know what is proven and what is not | [Status](STATUS.md) |
+| report a security problem | [Security](SECURITY.md) |
+| change the code | [Contributing](CONTRIBUTING.md) |
+
+## Turn it off, take it back
+
+- `bin/proofmill undo <job>` drafts requests that revert a job. A person merges them.
+- `features.<name>.on: false` switches a feature off. Sandbox, gates and audit also need the start flag `--unsafe`, and every page and report then says so.
+- The factory never force-pushes, never deletes a branch and never applies infrastructure.
+
+## Limits you should know
+
+- It runs on Linux and macOS, not on Windows. One router works with one data folder.
+- With Docker, the router needs the Docker socket, which is as strong as root on that machine. Give it a machine of its own, or use Kubernetes.
+- The rules that find dangerous changes read text. They help the person who merges and do not replace them.
+- Nobody has measured yet how many real tickets a real model solves with it. See [Status](STATUS.md).
+
+## Licence and origin
+
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Proofmill stands on [Sortie](https://github.com/sortie-ai/sortie) (Apache-2.0), which schedules and starts the jobs; its own documents are in [docs/sortie](docs/sortie/README.md). Proofmill is not made or endorsed by the Sortie project. Everything else that it uses is in [THIRD_PARTY.md](THIRD_PARTY.md) and [DEPENDENCIES.md](DEPENDENCIES.md).

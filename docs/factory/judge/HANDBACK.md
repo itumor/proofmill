@@ -62,7 +62,7 @@ The two local images are built from `packs/images/Dockerfile`. They exist on thi
 
 ## 5. Changes I need in folders of others
 
-1. **Router core (lead):** apply [core-changes.patch](core-changes.patch), made for `main` at `983c840f`. It holds the class of the patch in the router, CI logs back to the worker as a second commit on the same branch (no force push), and `/work/job/guide.md` with the text of the packs for the writer. After that, remove the build tag in `e2e/judge/core_test.go` and delete the patch and `core.sh`. Until then the product itself does not do those three things.
+1. **Router core (lead):** apply `core-changes.patch` (applied, and removed since), made for `main` at `983c840f`. It holds the class of the patch in the router, CI logs back to the worker as a second commit on the same branch (no force push), and `/work/job/guide.md` with the text of the packs for the writer. After that, remove the build tag in `e2e/judge/core_test.go` and delete the patch and `core.sh`. Until then the product itself does not do those three things.
 2. **Govern:** nothing to change. `auto` must keep counting only `passed`. My checks use `skipped` for "a person has to look".
 3. **Run:** a harness for the roles `planner` and `reviewer`. It gets the job in `PROMPT.md` and writes `plan.json` or `review.json`.
 4. **`doctor` (lead):** could list missing images with `packs images`.

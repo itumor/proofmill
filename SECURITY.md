@@ -1,136 +1,34 @@
-# Security Policy
+# Security
 
-## Supported Versions
+## Report a problem
 
-Sortie follows [Semantic Versioning](https://semver.org/). Security fixes are applied to the **current minor release** of the latest major version. The immediately preceding minor enters a **3-month security-maintenance window** during which it continues to receive critical and high severity security patches only.
+Please do not open a public issue. Use the private report form of the place where this repo is hosted ("Report a vulnerability" on GitHub). Say which version you use, what an attacker needs, and what they get. A small example helps most. You get an answer within seven days.
 
-<!--
-  Per-minor-release maintenance (policy is in the prose below):
-  1. New minor's ship date = its dated "## [X.Y.0] - DATE" heading in CHANGELOG.md.
-  2. Shift the three rows: current -> "Yes (X.Y.0 recommended)";
-     preceding -> "Security patches until <ship date + 3 months>"; older -> "No".
-  3. Also bump the "(e.g., X.Y.0)" / "(e.g., X.(Y-1).x)" examples in the paragraph below.
--->
+Only the newest release gets fixes. A problem in Sortie itself, the part below `internal/` and `cmd/`, should also go to [its project](https://github.com/sortie-ai/sortie/security).
 
-| Version | Supported |
-|---------|-----------|
-| 1.33.x | Yes (1.33.0 recommended) |
-| 1.32.x | Security patches until 17 Mar 2027 |
-| < 1.32 | No |
+## What the factory protects
 
-When a new minor version ships (e.g., 1.33.0), the immediately preceding minor (e.g., 1.32.x) enters a 3-month security-maintenance window. During that window, only critical and high severity patches are backported; all other fixes ship only on the current minor. After the window ends, only the current minor release of the latest major version is supported; all older versions are unsupported.
+It assumes that a ticket, a comment, a repo, a CI log and the answer of a model can all be hostile.
 
-## Reporting a Vulnerability
+| Against | By |
+|---|---|
+| a stolen key or token | A worker never has one. The proxy adds the model key, and only the router talks to tracker and forge. |
+| data that leaves | A worker reaches its model and the hosts you allow, nothing else. |
+| a change that hides something | The router makes the patch itself, compares it with the plan, looks for secrets and derives the risk class from the change. |
+| a change that weakens its own checks | Tests, checks and rules come from the base commit. |
+| approving one's own work | The requester, and everybody whom the tracker names as an editor of the ticket, cannot approve. |
+| a changed log | Each record holds the hash of the one before. A position that you store elsewhere shows a cut end. |
+| high cost | Limits for each job and each day stop a running job. |
 
-**Do not open a public GitHub issue for security vulnerabilities.**
+[docs/factory/security](docs/factory/security) lists the attacks that were tried, those that worked at first, and the tests that keep them closed.
 
-Report vulnerabilities privately through:
+## What it does not protect
 
-- [GitHub Security Advisories](https://github.com/sortie-ai/sortie/security/advisories/new): "Report a vulnerability" button (preferred)
-- If you are unable to use GitHub Security Advisories, email **security@sortie-ai.com** with the subject line `[VULNERABILITY] <short description>`.
+- **The machine of the router.** Whoever has a shell as its user can read its secrets. With Docker, the router can do what root can do there.
+- **An allowed host.** A worker can send the source to every host in `allow_hosts`, and to its model.
+- **Between the repos of one route.** The planner reads all of them, and its words stand in each request.
+- **An approver on Gitea or Linear who edits the ticket of somebody else.** These trackers do not say who edited. The page of approvals says so.
+- **Code that is made to deceive its own tests.** The tests run in one container with the code. The review and the person who merges are there for that.
+- **Against you.** `--unsafe` and `--role` belong to the person who starts the program.
 
-### What to Include
-
-A good report helps us triage quickly. Please include:
-
-- **Affected component:** e.g., workspace manager, config loader, agent adapter, persistence layer.
-- **Sortie version:** output of `sortie version` or the Git commit SHA.
-- **Environment:** OS, architecture, Go version (if building from source).
-- **Steps to reproduce:** minimal WORKFLOW.md, commands, and configuration that trigger the issue.
-- **Impact assessment:** what an attacker can achieve (path traversal, secret leak, arbitrary execution, etc.).
-- **Proof of concept:** code, logs, or a patch demonstrating the issue. If you have a fix, include it.
-
-You do not need to encrypt your report. If you require encrypted communication, note this in your initial report and we will establish a secure channel.
-
-## Response Process
-
-| Stage | Timeline |
-|-------|----------|
-| Acknowledgment | Within **3 business days** of receipt |
-| Initial triage and severity assessment | Within **7 business days** |
-| Fix development and review | Depends on severity and complexity |
-| Coordinated release | Negotiated with reporter |
-
-We will keep you informed at each stage. If you have not received an acknowledgment within the stated window, follow up on the same channel.
-
-### Severity Classification
-
-We use a four-level severity model to prioritize response:
-
-| Severity | Description | Target Fix |
-|----------|-------------|------------|
-| Critical | Remote code execution, workspace escape, secret exfiltration | Patch release within days |
-| High | Privilege escalation, path traversal, sandbox bypass | Patch release within 1&ndash;2 weeks |
-| Medium | Information disclosure, denial of service, configuration injection | Next scheduled release |
-| Low | Hardening improvements, defense-in-depth gaps | Tracked and prioritized |
-
-## Disclosure Policy
-
-We follow **coordinated disclosure**:
-
-1. The reporter and maintainers agree on a disclosure date, defaulting to **90 days** from the initial report or sooner once a fix is available.
-2. We publish a [GitHub Security Advisory](https://github.com/sortie-ai/sortie/security/advisories) with full details, affected versions, and remediation steps.
-3. A new release containing the fix is published simultaneously with the advisory.
-4. The reporter is credited in the advisory unless they request anonymity.
-
-We may shorten the disclosure window if:
-- The vulnerability is already being actively exploited.
-- The vulnerability has been independently disclosed elsewhere.
-
-We may request an extension beyond 90 days for issues requiring coordinated fixes across multiple projects. Extensions require reporter agreement.
-
-## Scope
-
-### In Scope
-
-- Workspace path traversal or escape from the configured workspace root.
-- Bypass of workspace key sanitization (`[A-Za-z0-9._-]` enforcement).
-- Symlink-based attacks against path containment validation.
-- Secret leakage through logs, error messages, API responses, or metrics.
-- Unauthorized command execution outside the designated workspace.
-- Prompt injection vectors in the orchestrator that bypass workflow-defined boundaries.
-- SQLite persistence layer vulnerabilities (injection, corruption, unauthorized access).
-- Configuration injection via environment variable handling or YAML parsing.
-- Denial of service against the orchestrator (crash, resource exhaustion, deadlock).
-- Cross-site request forgery against the HTTP API.
-- Vulnerabilities in direct dependencies of code that ships in the binary: Go modules (see [go.mod](go.mod)) and any third-party code bundled into the embedded dashboard.
-
-### Out of Scope
-
-The following are **not** security vulnerabilities in Sortie. Please report them as regular GitHub issues instead:
-
-- Bugs in third-party coding agents (Claude Code, etc.) launched by Sortie.
-- Vulnerabilities in the underlying OS, container runtime, or hosting environment.
-- Issues that require the attacker to already have write access to `WORKFLOW.md` (workflow configuration is a trusted input - see [architecture Section 15.4](docs/architecture/20-security-and-operational-safety.md#154-hook-script-safety)).
-- Misconfiguration of deployment-specific hardening (sandbox settings, network policies, credential scoping).
-- Automated scanner output without analysis demonstrating actual exploitability.
-- Issues in pre-release branches or unreleased code not present in any tagged version.
-
-If you are unsure whether an issue is in scope, report it. We would rather
-triage a borderline report than miss a real vulnerability.
-
-## Security Architecture
-
-Sortie's security model is documented in the [architecture specification](docs/architecture/20-security-and-operational-safety.md) (Section 15). Key invariants:
-
-- **Path containment**: all workspace paths are validated to remain under the configured workspace root using symlink resolution and relative-path checks.
-- **Input sanitization**: workspace directory names are restricted to `[A-Za-z0-9._-]`; all other characters are replaced. Filesystem special names (`.`, `..`) are explicitly rejected.
-- **Cross-origin requests**: the HTTP server refuses a state-changing request that a page served from another origin sends. DNS rebinding is outside this protection.
-- **Agent execution boundary**: the coding agent subprocess `cwd` is validated to equal the workspace path before every launch.
-- **Secret handling**: API tokens and secret values support `$VAR` indirection and are never logged or expanded beyond a single level.
-- **Minimal dependency surface**: the binary is statically linked with zero runtime dependencies. No CGo. The Go code uses a small set of direct dependencies, with Prometheus metrics support remaining optional. Tooling used only to develop or build Sortie never ships in the binary.
-
-## Security Announcements
-
-Security advisories are published through [GitHub Security Advisories](https://github.com/sortie-ai/sortie/security/advisories) and noted in the [CHANGELOG](CHANGELOG.md).
-
-Watch this repository's **Security** tab or subscribe to release notifications to receive security updates.
-
-## Acknowledgments
-
-We value the work of security researchers. Contributors who report valid vulnerabilities will be:
-
-- Credited by name (or handle) in the security advisory, unless anonymity is requested.
-- Listed in a [Security Acknowledgments](SECURITY_ACKNOWLEDGMENTS.md) file in the repository after disclosure.
-
-We do not currently operate a paid bug bounty program. If this changes, it will be announced here.
+External providers (`exec:`) run with the rights of the factory. Use only programs that you trust.
