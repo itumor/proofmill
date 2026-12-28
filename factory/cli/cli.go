@@ -343,6 +343,13 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 
 func live(ctx context.Context, c *config.Config) []string {
 	var out []string
+	if g, ok, err := ports.One[ports.Gates](ports.Env{Config: c}, "gates"); err != nil {
+		out = append(out, fmt.Sprintf("Feature gates cannot be used: %v.", err))
+	} else if ok {
+		if d := g.Authorize(ports.AuthRequest{Actor: "doctor", Role: "viewer", Action: "read"}); !d.Allow {
+			out = append(out, fmt.Sprintf("Feature gates does not even allow to read: %s.", d.Reason))
+		}
+	}
 	for i, r := range c.Routes {
 		if !slices.Contains(config.Forges, c.Connections[r.To.Connection].Type) {
 			continue // Problems already names it

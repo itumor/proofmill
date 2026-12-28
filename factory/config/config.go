@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -187,8 +189,8 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	doc, err := document(raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s is not valid YAML: %w", path, err)
 	}
 	if doc, err = overlay(path, doc); err != nil {
@@ -292,6 +294,12 @@ func (c *Config) Problems() []string {
 			}
 		}
 	}
+	targets, _ := c.Feature("after_merge").Settings["targets"].(map[string]any)
+	for _, repo := range slices.Sorted(maps.Keys(targets)) {
+		if !slices.ContainsFunc(c.Routes, func(r Route) bool { return slices.Contains(r.To.Repos, repo) }) {
+			add("Feature after_merge has targets for %s, but no route leads to this repo.", repo)
+		}
+	}
 	for role, m := range c.Models {
 		if !slices.Contains(speaks[m.Harness], m.Provider) {
 			add("Model %s cannot work: %s does not speak the API of %s.", role, m.Harness, m.Provider)
@@ -305,6 +313,18 @@ func sameSet(a, b []string) bool {
 	slices.Sort(x)
 	slices.Sort(y)
 	return slices.Equal(x, y)
+}
+
+// document reads the one document of a file. A second one would be ignored without a word.
+func document(raw []byte) (doc any, err error) {
+	d := yaml.NewDecoder(bytes.NewReader(raw))
+	if err := d.Decode(&doc); err != nil && err != io.EOF {
+		return nil, err
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return nil, errors.Join(errors.New("it holds more than one document"), err)
+	}
+	return doc, nil
 }
 
 // Secret resolves env:NAME, file:/path or exec:command. Errors never contain the value.

@@ -63,7 +63,6 @@ func TestARouteWithoutWorkEnds(t *testing.T) {
 	}
 }
 
-// People write the flag behind the command, as in every other program, and the docs do too.
 // The guide says how to write the config, so it cannot need one.
 func TestTheGuideNeedsNoConfig(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -85,12 +84,78 @@ func TestRevertedNamesTheJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	for job, want := range map[string]string{"1": "did you mean factory-shop-1", "factory-shop-1": "no such request was opened at level shadow or auto"} {
-		if err := command.All["reverted"].Run(t.Context(), command.Env{Config: &config.Config{}, Data: data, Actor: "a"}, []string{job}); err == nil || !strings.Contains(err.Error(), want) {
+		if err := command.All["reverted"].Run(t.Context(), command.Env{Config: &config.Config{}, Data: data, Actor: "a", Role: "operator"}, []string{job}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: want %q, got %v", job, want, err)
 		}
 	}
 }
 
+func reverting(t *testing.T, gate, role string, flags ...string) (error, string) {
+	t.Helper()
+	dir := t.TempDir()
+	c := &config.Config{Dir: dir, Routes: make([]config.Route, 1)}
+	if gate != "" {
+		c.Features = map[string]config.Feature{"gates": {On: true, Settings: map[string]any{"on": true, "provider": gate}}}
+	}
+	data := filepath.Join(dir, "data")
+	os.Mkdir(data, 0o700)
+	log, err := audit.Open(audit.File(data))
+	if err == nil {
+		_, err = log.Append("a", "autonomy.opened", "shop-1", map[string]any{"repo": "a/b", "id": "1"})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "freeze.sh"), []byte("grep -q '\"action\":\"start\"' && a=false || a=true; echo '{\"output\":{\"allow\":'$a',\"policy_version\":\"1\",\"reason\":\"freeze\"}}'\n"), 0o600)
+	err = command.All["reverted"].Run(t.Context(), command.Env{Config: c, Data: data, Actor: "a", Role: role}, append(flags, "shop-1"))
+	b, _ := os.ReadFile(audit.File(data))
+	return err, string(b)
+}
+
+// A practised revert is half of what unlocks a merge without a person, so not everybody may report one.
+func TestRevertedAsksTheGates(t *testing.T) {
+	for _, role := range []string{"viewer", "approver", "boss"} {
+		if err, log := reverting(t, "", role); err == nil || strings.Contains(log, "autonomy.revert") {
+			t.Errorf("%s: %v", role, err)
+		}
+	}
+	if err, log := reverting(t, "exec:false", "operator"); err == nil || strings.Contains(log, "autonomy.revert") {
+		t.Error("the external policy was not asked:", err)
+	}
+	// A freeze stops an exercise, but never the report that a merge was wrong.
+	if err, log := reverting(t, "exec:sh ./freeze.sh", "operator", "--practised"); err == nil || !strings.Contains(err.Error(), "freeze") || strings.Contains(log, "autonomy.revert") {
+		t.Error("an exercise in a freeze:", err)
+	}
+	if err, log := reverting(t, "exec:sh ./freeze.sh", "operator"); err != nil || !strings.Contains(log, "autonomy.revert") {
+		t.Error("a real revert in a freeze:", err)
+	}
+	if err, log := reverting(t, "", "operator"); err != nil || !strings.Contains(log, "autonomy.revert") {
+		t.Error("control:", err, log)
+	}
+}
+
+// With a gate that cannot answer, every job is refused. Doctor has to say so before the first one.
+func TestDoctorAsksTheGate(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "gate.sh"), []byte("cat > /dev/null; echo '{\"output\":{\"allow\":true,\"policy_version\":\"1\",\"reason\":\"fine\"}}'\n"), 0o600)
+	for gate, bad := range map[string]bool{"exec:no-such-program": true, "exec:false": true, "exec:sh ./gate.sh": false, "builtin": false} {
+		c := &config.Config{Dir: dir, Features: map[string]config.Feature{"gates": {On: true, Settings: map[string]any{"on": true, "provider": gate}}}}
+		if got := live(t.Context(), c); (len(got) > 0) != bad {
+			t.Errorf("%s: %q", gate, got)
+		}
+	}
+}
+
+func TestExtraWordsAreRefused(t *testing.T) {
+	for _, words := range [][]string{{"autonomy", "extra"}, {"after-merge", "shop-1", "nope"}} {
+		err := command.All[words[0]].Run(t.Context(), command.Env{Config: &config.Config{}, Data: t.TempDir(), Actor: "a", Role: "operator"}, words[1:])
+		if err == nil || !strings.Contains(err.Error(), words[len(words)-1]) {
+			t.Errorf("%v: %v", words, err)
+		}
+	}
+}
+
+// People write the flag behind the command, as in every other program, and the docs do too.
 func TestFlagsBehindTheCommand(t *testing.T) {
 	dir := t.TempDir()
 	os.Mkdir(filepath.Join(dir, "tickets"), 0o700)

@@ -93,6 +93,9 @@ func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, 
 	// Gitea's own summary covers one page only, so every status is judged here.
 	log, pending, passed := "", false, false
 	for page := 1; ; page++ {
+		if page > 100 {
+			return "", "", fmt.Errorf("commit %s has more than 100 pages of statuses", r.Head)
+		}
 		var s struct {
 			Statuses []struct {
 				Status, Context, Description string

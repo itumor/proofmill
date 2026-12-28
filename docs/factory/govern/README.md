@@ -84,6 +84,8 @@ propose, because the factory does not follow a request there.
 
 `auto` unlocks for one route and one class after 20 right predictions in a row and one practised
 revert (`reverted --practised JOB`). `reverted JOB`, or the button in the panel, puts the class back.
+Both need the role operator or admin, and the policy is asked: for an exercise like for a start, for a
+real revert like for a cancel, so that a freeze of new work does not hide a wrong merge.
 `undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
 
 A prediction counts when `autonomy` ran twice: once after the CI of the request passed, and once after

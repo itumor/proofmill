@@ -510,6 +510,20 @@ func TestCommitCI(t *testing.T) {
 	}
 }
 
+// A forge that ignores the page number must not keep us asking for ever.
+func TestStatusesWithoutAnEnd(t *testing.T) {
+	asked := 0
+	f := answers(t, "gitea", m{"GET /repos/o/a/commits/" + shaA + "/status": func(string) any {
+		if asked++; asked > 300 {
+			return m{} // the end of the test, not of the forge
+		}
+		return m{"statuses": []m{{"status": "success"}}}
+	}})
+	if _, _, err := f.CommitCI(t.Context(), "o/a", shaA); err == nil || asked > 101 {
+		t.Errorf("asked %d times: %v", asked, err)
+	}
+}
+
 // The answer to a merge can get lost. Then the state of the request decides.
 func TestLostAnswerToAMerge(t *testing.T) {
 	for _, merged := range []bool{true, false} {

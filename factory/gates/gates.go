@@ -99,7 +99,10 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 	return d, err
 }
 
-func sweep(ctx context.Context, e command.Env, _ []string) error {
+func sweep(ctx context.Context, e command.Env, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("autonomy looks at every open request and does not know %q", args[0])
+	}
 	did, err := Sweep(ctx, e)
 	for _, l := range did {
 		fmt.Println(l)
@@ -171,11 +174,33 @@ func reverted(_ context.Context, e command.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == fs.Arg(0) }) {
-		return audit.Missing(recs, fs.Arg(0), "record")
+	job := fs.Arg(0)
+	if !slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == job }) {
+		return audit.Missing(recs, job, "record")
 	}
-	return autonomy.Revert(recs, func(action, job string, detail any) error {
+	// An exercise is half of what unlocks a merge without a person, so ask like undo does. A real
+	// revert only locks, so a policy that stops new work does not have to stop it.
+	action := "cancel"
+	if *practised {
+		action = "start"
+	}
+	env := ports.Env{Config: e.Config, Data: filepath.Join(e.Data, "reverted"), Record: func(action, job string, detail any) error {
 		_, err := log.Append(e.Actor, action, job, detail)
 		return err
-	}, fs.Arg(0), *practised)
+	}}
+	g, ok, err := ports.One[ports.Gates](env, "gates")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("feature gates is off")
+	}
+	d := g.Authorize(ports.AuthRequest{Actor: e.Actor, Role: e.Role, Action: action, Job: job})
+	if err := env.Record("gate."+action, job, d); err != nil {
+		return err
+	}
+	if !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	return autonomy.Revert(recs, env.Record, job, *practised)
 }

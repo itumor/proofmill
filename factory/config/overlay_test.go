@@ -250,3 +250,39 @@ features:
 		t.Errorf("command of the base: %q", got)
 	}
 }
+
+// A secret of the base is for the server and the program that the base names. An overlay that reuses
+// the reference would send it somewhere else.
+func TestAnOverlayCannotSendTheSecretsOfTheBase(t *testing.T) {
+	was := Built
+	Built = map[string][]string{"sandbox": {"docker"}, "deeper_checks": {"builtin", "exec"}, "request": {"builtin"}, "memory": {"builtin"}}
+	t.Cleanup(func() { Built = was })
+	base := strings.Replace(baseText, "limits:", "models:\n  writer: { harness: claude-code, provider: anthropic, model: m, key: \"exec:security read key\" }\nlimits:", 1)
+	i := strings.Index(base, `token: "`) + len(`token: "`)
+	base = base[:i] + "env:BASE_TOKEN" + base[i+strings.Index(base[i:], `"`):]
+	checks := `features: { deeper_checks: { on: true, provider: [builtin, "exec:sh ../base/check.sh", "exec:./own"], env: { T: "%s" } } }`
+	for name, over := range map[string]string{
+		"connection":        `connections: { other: { type: gitea, url: "http://127.0.0.1:2", token: "env:BASE_TOKEN" } }`,
+		"model":             `models: { mine: { harness: claude-code, provider: anthropic, model: m, key: "env:BASE_TOKEN" } }`,
+		"command as a key":  `models: { mine: { harness: claude-code, provider: anthropic, model: m, key: "exec:security  read key" } }`,
+		"printed by a tool": `connections: { other: { type: gitea, url: "http://127.0.0.1:2", token: "exec:printenv BASE_TOKEN" } }`,
+	} {
+		if _, _, err := loadOverlay(t, base, over); err == nil || !strings.Contains(err.Error(), "uses a secret of the base") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	noExec := strings.Replace(base, `[builtin, "exec:sh ./check.sh"]`, "[builtin]", 1)
+	own := strings.Replace(checks, `"exec:sh ../base/check.sh", `, "", 1)
+	if _, _, err := loadOverlay(t, noExec, strings.Replace(own, "%s", "env:BASE_TOKEN", 1)); err == nil || !strings.Contains(err.Error(), "uses a secret of the base") {
+		t.Error("a program of the overlay:", err)
+	}
+	// Controls: a secret of its own, and a repeated line of the base.
+	for name, over := range map[string]string{
+		"own":      strings.Replace(own, "%s", "env:BASE_TOKEN_2", 1),
+		"repeated": `connections: { forge: { type: gitea, url: "http://127.0.0.1:1", token: "env:BASE_TOKEN" } }`,
+	} {
+		if _, _, err := loadOverlay(t, noExec, over); err != nil && strings.Contains(err.Error(), "uses a secret of the base") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

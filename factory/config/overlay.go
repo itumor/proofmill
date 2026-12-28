@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // guards are the features that hold a change back. An overlay may add to them and change nothing.
@@ -44,9 +42,13 @@ func overlay(path string, doc any) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: extends: %w", path, err)
 	}
-	var base map[string]any
-	if err := yaml.Unmarshal(raw, &base); err != nil {
+	lower, err := document(raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s is not valid YAML: %w", ref, err)
+	}
+	base, ok := lower.(map[string]any)
+	if !ok && lower != nil {
+		return nil, fmt.Errorf("%s must be a block of settings", ref)
 	}
 	if base["extends"] != nil {
 		return nil, fmt.Errorf("%s extends another file, and only one level is allowed", ref)
@@ -124,6 +126,7 @@ func overlay(path string, doc any) (any, error) {
 		refuse("version differs from the base")
 	}
 	sameRepo(out, base, refuse)
+	borrowed(base, top, here, refuse)
 	if len(bad) > 0 {
 		return nil, fmt.Errorf("%s cannot weaken %s: %s", path, ref, strings.Join(bad, "; "))
 	}
@@ -143,6 +146,51 @@ func engineEnv(base map[string]any, routes []any, refuse func(string, ...any)) {
 		r, _ := route.(map[string]any)
 		if engine, _ := r["engine"].(string); strings.HasPrefix(engine, "exec:") {
 			refuse("the engine %s of a route would get sandbox.engine.env of the base", engine)
+		}
+	}
+}
+
+// borrowed refuses a secret of the base at another place of the overlay: the base gives each secret
+// to one server or program, and the overlay would send it somewhere else. It finds a reference in
+// plain sight, not a command that hides one: whoever may write commands is trusted.
+func borrowed(base, top map[string]any, here string, refuse func(string, ...any)) {
+	theirs := map[string]string{}
+	secrets(base, "", "", func(at, ref string) { theirs[at] = ref })
+	secrets(top, "", "", func(at, ref string) {
+		if file, ok := strings.CutPrefix(ref, "file:"); ok && !filepath.IsAbs(file) {
+			ref = "file:" + filepath.Join(here, file)
+		}
+		if theirs[at] == ref {
+			return
+		}
+		for _, x := range theirs {
+			_, value, _ := strings.Cut(x, ":")
+			if x == ref || strings.HasPrefix(ref, "exec:") && slices.Contains(words.Split(ref, -1), value) {
+				refuse("%s uses a secret of the base", at)
+				return
+			}
+		}
+	})
+}
+
+// words cuts a command at everything that is not part of a name or a path.
+var words = regexp.MustCompile(`[^A-Za-z0-9_./-]+`)
+
+// secrets calls found for every reference to a secret, in a fixed order.
+func secrets(v any, at, key string, found func(at, ref string)) {
+	switch v := v.(type) {
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			secrets(v[k], strings.TrimPrefix(at+"."+k, "."), k, found)
+		}
+	case []any:
+		for i, x := range v {
+			secrets(x, fmt.Sprintf("%s.%d", at, i), key, found)
+		}
+	case string:
+		kind, _, ok := strings.Cut(v, ":")
+		if ok && key != "provider" && key != "engine" && slices.Contains([]string{"env", "file", "exec"}, kind) {
+			found(at, strings.Join(strings.Fields(v), " "))
 		}
 	}
 }

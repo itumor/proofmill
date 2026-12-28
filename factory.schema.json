@@ -695,6 +695,23 @@
                       "minLength": 1,
                       "description": "A branch, an address, an Argo CD application or a plan file."
                     }
+                  },
+                  "if": {
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "http",
+                          "argocd"
+                        ]
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "ref": {
+                        "pattern": "^https?://[^/]"
+                      }
+                    }
                   }
                 }
               },
@@ -734,7 +751,7 @@
             },
             "repo": {
               "type": "string",
-              "minLength": 1,
+              "pattern": "^[^/\\s]+(/[^/\\s]+)+$",
               "description": "The repo with the lessons, on the forge of the route. Without it there are no lessons."
             }
           },
