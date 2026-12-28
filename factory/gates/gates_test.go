@@ -3,10 +3,16 @@ package gates
 import (
 	"testing"
 
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
 
 func TestAuthorize(t *testing.T) {
+	builtin, err := policy.Load(&config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		r    ports.AuthRequest
 		want bool
@@ -21,7 +27,7 @@ func TestAuthorize(t *testing.T) {
 		{ports.AuthRequest{Actor: "a", Role: "admin", Action: "approve", Requester: "a"}, false},
 		{ports.AuthRequest{Actor: "a", Role: "approver", Action: "approve", Requester: ""}, false},
 	} {
-		if got := (builtin{}).Authorize(c.r); got.Allow != c.want {
+		if got := builtin.Authorize(c.r); got.Allow != c.want {
 			t.Errorf("%+v: %+v", c.r, got)
 		}
 	}

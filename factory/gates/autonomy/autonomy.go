@@ -1,0 +1,325 @@
+// Package autonomy decides whether a request may merge without a person. It keeps no state of its
+// own: everything follows from the audit log, so whoever trusts the log can check each decision.
+package autonomy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/ports"
+)
+
+// Needed is the number of right shadow decisions in a row that unlocks auto.
+const Needed = 20
+
+// Key is what earns or loses trust: one change class of one route.
+type Key struct {
+	Route string `json:"route"`
+	Class string `json:"class"`
+}
+
+// RouteID names a route by what it connects. A route that reads or writes elsewhere starts again.
+func RouteID(r config.Route) string {
+	b, _ := json.Marshal([]any{r.From, r.To.Connection, r.To.Repos})
+	return string(b)
+}
+
+// The details of the records that this package reads and writes.
+type (
+	Opened struct {
+		Key
+		Level string `json:"level"`
+		Repo  string `json:"repo"`
+		ID    string `json:"id"`
+		Head  string `json:"head"`
+		Green bool   `json:"green"` // all evidence of the factory passed
+		Why   string `json:"why,omitempty"`
+		Test  bool   `json:"test,omitempty"` // replayed test data, which never counts for a real merge
+	}
+	event struct {
+		Repo   string `json:"repo"`
+		ID     string `json:"id"`
+		Would  bool   `json:"would_merge,omitempty"`
+		Merged bool   `json:"merged,omitempty"`
+		Head   string `json:"head,omitempty"`
+		Why    string `json:"why,omitempty"`
+	}
+	revert struct {
+		Practised bool `json:"practised"`
+	}
+)
+
+// Unit is one request of a route at level shadow or auto. Its own level is propose when its class is protected.
+type Unit struct {
+	Opened
+	Job      string
+	Seq      int
+	Ready    bool  // the job ended, so all its requests are known
+	Would    *bool // the shadow decision
+	decided  int   // its record number
+	Ours     bool  // the factory merged it, or tried to
+	Failed   bool  // the forge refused the merge, so a person takes over
+	Done     bool  // merged or closed
+	Merged   bool
+	Siblings int // requests of the same job, this one included
+}
+
+type Trust struct {
+	Streak    int
+	Practised bool
+	since     int // decisions before this record do not count any more
+}
+
+func (t Trust) Unlocked() bool { return t.Streak >= Needed && t.Practised }
+
+type State struct {
+	Units []*Unit
+	Trust map[Key]Trust
+}
+
+// Replay computes the state. Records marked as test data count only when test is true.
+func Replay(recs []audit.Record, test bool) State {
+	s := State{Trust: map[Key]Trust{}}
+	for _, r := range recs {
+		if state, ok := strings.CutPrefix(r.Action, "job."); ok && state == "opened" {
+			for _, u := range s.Units {
+				if u.Job == r.Job {
+					u.Ready = true
+				}
+			}
+			continue
+		}
+		kind, ok := strings.CutPrefix(r.Action, "autonomy.")
+		if !ok {
+			continue
+		}
+		if kind == "opened" {
+			u := &Unit{Job: r.Job, Seq: r.Seq, Siblings: 1}
+			if json.Unmarshal(r.Detail, &u.Opened) != nil || (u.Test && !test) {
+				continue
+			}
+			for _, o := range s.Units {
+				if o.Job == u.Job {
+					o.Siblings++
+					u.Siblings = o.Siblings
+				}
+			}
+			s.Units = append(s.Units, u)
+			continue
+		}
+		if kind == "revert" {
+			var d revert
+			if json.Unmarshal(r.Detail, &d) == nil {
+				s.revert(r, d.Practised)
+			}
+			continue
+		}
+		var e event
+		if json.Unmarshal(r.Detail, &e) != nil {
+			continue
+		}
+		i := slices.IndexFunc(s.Units, func(u *Unit) bool { return u.Job == r.Job && u.Repo == e.Repo && u.ID == e.ID })
+		if i < 0 {
+			continue
+		}
+		u := s.Units[i]
+		switch kind {
+		case "decision":
+			if u.Would == nil && !u.Done {
+				u.Would, u.decided = &e.Would, r.Seq
+			}
+		case "merging":
+			u.Ours = true
+		case "merge_failed":
+			u.Failed = true
+		case "outcome":
+			if !u.Done {
+				u.Done, u.Merged = true, e.Merged
+				s.count(u, e.Merged && e.Head == u.Head)
+			}
+		}
+	}
+	return s
+}
+
+// count compares a shadow decision with what the person did. same: merged without a change.
+func (s State) count(u *Unit, same bool) {
+	t := s.Trust[u.Key]
+	switch {
+	case u.Would == nil || u.decided < t.since:
+		return // nothing was predicted, or before the last revert
+	case u.Ours && !u.Failed && same:
+		return // the factory agrees with itself
+	case *u.Would && same:
+		t.Streak++
+	case !*u.Would && !u.Merged:
+		return // right, but it says nothing about whether good changes can merge alone
+	default:
+		t.Streak = 0
+	}
+	s.Trust[u.Key] = t
+}
+
+func (s State) revert(r audit.Record, practised bool) {
+	for _, u := range s.Units {
+		if u.Job != r.Job || !u.Merged {
+			continue
+		}
+		t := s.Trust[u.Key]
+		if practised {
+			t.Practised = true
+		} else {
+			t.Streak, t.since = 0, r.Seq
+		}
+		s.Trust[u.Key] = t
+	}
+}
+
+// Record is ports.Env.Record.
+type Record func(action, job string, detail any) error
+
+// Open handles a new request: it records it when a machine may have a say, and explains the
+// decision. It never merges, because the CI of the forge has not run yet.
+func Open(record Record, route, declared, level string, protected []string, o ports.Opened, diff []byte) (string, error) {
+	class := declared
+	if c := Detect(diff); c != "" {
+		class = c
+	}
+	if level != "shadow" && level != "auto" {
+		return "level propose: a person merges", nil
+	}
+	why := green(o.Evidence)
+	reason := "level " + level + ": the merge decision follows when the CI of the forge ends"
+	if class == "" || class == "unreadable" || slices.Contains(protected, class) {
+		// It is recorded all the same, so that the other requests of the job wait for a person too.
+		level, reason = "propose", fmt.Sprintf("class %q always needs a person", class)
+	}
+	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why}
+	return reason, record("autonomy.opened", o.Job, d)
+}
+
+// green returns why the evidence is not enough, or "". Besides the patch check, at least one
+// check must have run, and a skipped one is not a green one.
+func green(ev []contract.Evidence) string {
+	checks := 0
+	for _, e := range ev {
+		if e.Result != "passed" {
+			return fmt.Sprintf("%s: %s", e.Name, e.Result)
+		}
+		if e.Name != "patch" {
+			checks++
+		}
+	}
+	if checks == 0 {
+		return "no check ran"
+	}
+	return ""
+}
+
+// Sweeper looks at open requests again: it records shadow decisions and their outcomes, and
+// merges where auto is unlocked.
+type Sweeper struct {
+	Read      func() ([]audit.Record, error)
+	Record    Record
+	Forge     ports.Forge
+	Route     config.Route
+	Protected []string
+	Test      bool // count test data; only for tests
+}
+
+// Sweep handles every open request of the route and returns one line for each thing it did.
+func (s Sweeper) Sweep(ctx context.Context) ([]string, error) {
+	recs, err := s.Read()
+	if err != nil {
+		return nil, err
+	}
+	var did []string
+	var errs []error
+	for _, u := range Replay(recs, s.Test).Units {
+		if u.Route != RouteID(s.Route) || u.Done || !u.Ready {
+			continue
+		}
+		line, err := s.one(ctx, u)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s in %s: %w", u.Job, u.Repo, err)) // the others still get their turn
+		}
+		if line != "" {
+			did = append(did, fmt.Sprintf("%s in %s: %s", u.Job, u.Repo, line))
+		}
+	}
+	return did, errors.Join(errs...)
+}
+
+func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
+	st, err := s.Forge.State(ctx, u.Repo, u.ID)
+	if err != nil {
+		return "", err
+	}
+	e := event{Repo: u.Repo, ID: u.ID, Head: st.Head}
+	switch st.State {
+	case "merged", "closed":
+		e.Merged = st.State == "merged"
+		return st.State, s.Record("autonomy.outcome", u.Job, e)
+	case "open":
+	default:
+		return "", fmt.Errorf("the forge reports the unknown state %q", st.State)
+	}
+	if u.Level == "propose" || st.Head != u.Head {
+		return "", nil // a person changed the branch, so a person merges it
+	}
+	line := ""
+	if u.Would == nil {
+		switch st.CI {
+		case "passed", "failed":
+		default:
+			return "", nil // still running, or the repo has no CI: never green
+		}
+		e.Would, e.Why = u.Green && st.CI == "passed", u.Why
+		if st.CI == "failed" {
+			e.Why = "the CI of the forge failed"
+		}
+		if err := s.Record("autonomy.decision", u.Job, e); err != nil {
+			return "", err
+		}
+		line = fmt.Sprintf("would merge: %t", e.Would)
+	}
+	if u.Failed || u.Level != "auto" || s.Route.Level(u.Class, s.Protected) != "auto" || slices.Contains(s.Protected, u.Class) || u.Siblings != 1 || st.CI != "passed" {
+		return line, nil
+	}
+	// Read again: a revert, or the decision above, may be newer than the start of this sweep.
+	recs, err := s.Read()
+	if err != nil {
+		return line, err
+	}
+	now := Replay(recs, s.Test)
+	i := slices.IndexFunc(now.Units, func(o *Unit) bool { return o.Seq == u.Seq })
+	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() {
+		return line, nil
+	}
+	ev := event{Repo: u.Repo, ID: u.ID, Head: u.Head}
+	if err := s.Record("autonomy.merging", u.Job, ev); err != nil {
+		return line, err
+	}
+	if err := s.Forge.Merge(ctx, u.Repo, u.ID, u.Head); err != nil {
+		ev.Why = err.Error()
+		return "merge refused by the forge", errors.Join(err, s.Record("autonomy.merge_failed", u.Job, ev))
+	}
+	ev.Merged = true
+	return "merged", s.Record("autonomy.outcome", u.Job, ev)
+}
+
+// Revert records that the merged change of a job was taken back. practised says that it was a
+// planned exercise; anything else puts the class of the job back to shadow.
+func Revert(recs []audit.Record, record Record, job string, practised bool) error {
+	if !slices.ContainsFunc(Replay(recs, false).Units, func(u *Unit) bool { return u.Job == job && u.Merged }) {
+		return fmt.Errorf("job %s has no merged request that was opened at level shadow or auto", job)
+	}
+	return record("autonomy.revert", job, revert{practised})
+}

@@ -1,0 +1,365 @@
+// Package web is the panel: queue, job page, approvals and cost. It is the one place where the
+// factory knows who somebody is, because people log in through OIDC. The pages are plain HTML
+// without a script, and everything they show comes from the audit log.
+package web
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"html/template"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/gates/autonomy"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/sortie-ai/sortie/factory/ports"
+)
+
+// Packages that cannot be imported from here fill these in.
+var (
+	// Start handles every waiting ticket once, as the run command does. Without it the panel
+	// shows no start button.
+	Start func(ctx context.Context, actor, role string) error
+	// Sweep is gates.Sweep.
+	Sweep func(ctx context.Context, e command.Env) ([]string, error)
+	// Unsafe is set by the start flag --unsafe.
+	Unsafe bool
+)
+
+//go:embed page.html style.css
+var files embed.FS
+
+const (
+	sessionAge = 8 * time.Hour
+	loginAge   = 10 * time.Minute
+	maxLogins  = 1000 // unfinished ones
+)
+
+type server struct {
+	env      command.Env
+	log      *audit.Log
+	public   *url.URL
+	start    func(ctx context.Context, actor, role string) error
+	pages    *template.Template
+	life     context.Context // ends with the panel
+	provider *oidc.Provider
+
+	// ponytail: sessions live in memory, so a restart logs everybody out.
+	mu       sync.Mutex
+	sessions map[string]session
+	logins   map[string]login
+	running  bool
+	lastRun  string
+}
+
+type session struct {
+	id      string // value of the login claim
+	expires time.Time
+}
+
+func random() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func newServer(ctx context.Context, e command.Env, public string) (*server, error) {
+	if !e.Config.Feature("gates").On || !e.Config.Feature("audit").On {
+		return nil, errors.New("the panel needs the features gates and audit")
+	}
+	u, err := url.Parse(public)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && policy.Loopback(u.Hostname()))) {
+		return nil, errors.New("--url must be an https address, or http on this machine")
+	}
+	log, err := audit.Open(audit.File(e.Data))
+	if err != nil {
+		return nil, err
+	}
+	s := &server{env: e, log: log, public: u, start: Start, life: ctx, sessions: map[string]session{}, logins: map[string]login{}}
+	p, err := s.policy()
+	if err != nil {
+		return nil, err
+	}
+	if p.Login.Issuer == "" {
+		return nil, errors.New("the panel needs a policy file with a login (features.gates.policy)")
+	}
+	if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
+		return nil, err
+	}
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(files, "page.html")
+	return s, err
+}
+
+// policy reads the file again for each request, so that a removed person is out at once.
+func (s *server) policy() (*policy.File, error) {
+	return policy.Current(s.env.Config, audit.File(s.env.Data), func(action, job string, detail any) error {
+		_, err := s.log.Append("panel", action, job, detail)
+		return err
+	})
+}
+
+// clean removes characters that change how the text around them looks, such as those that turn
+// the writing direction. Ticket text is hostile.
+func clean(v any) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			return '\uFFFD'
+		}
+		return r
+	}, fmt.Sprint(v))
+}
+
+func (s *server) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /login", s.login)
+	mux.HandleFunc("GET /callback", s.callback)
+	mux.HandleFunc("GET /style.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		b, _ := files.ReadFile("style.css")
+		w.Write(b)
+	})
+	mux.HandleFunc("GET /{$}", s.as("read", s.queue))
+	mux.HandleFunc("GET /job", s.as("read", s.job))
+	mux.HandleFunc("GET /approvals", s.as("read", s.approvals))
+	mux.HandleFunc("GET /cost", s.as("read", s.cost))
+	mux.HandleFunc("POST /start", s.as("start", s.startRun))
+	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
+	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
+	mux.HandleFunc("POST /logout", s.logout)
+	sameOrigin := http.NewCrossOriginProtection().Handler(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		if r.Host != s.public.Host {
+			http.Error(w, "unknown host", http.StatusMisdirectedRequest) // a foreign name that points here
+			return
+		}
+		// Every browser sends one of these with a form. The standard library lets requests
+		// without both pass, because they come from no browser; nothing here needs that.
+		if r.Method == "POST" && r.Header.Get("Origin") == "" && r.Header.Get("Sec-Fetch-Site") == "" {
+			http.Error(w, "the request does not say where it comes from", http.StatusForbidden)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		sameOrigin.ServeHTTP(w, r)
+	})
+}
+
+// visit is one request of a person who is logged in.
+type visit struct {
+	w      http.ResponseWriter
+	r      *http.Request
+	policy *policy.File
+	who    policy.Person
+	recs   []audit.Record
+}
+
+func (s *server) fail(w http.ResponseWriter, err error) {
+	fmt.Fprintln(os.Stderr, "panel:", err)
+	http.Error(w, "The factory cannot answer now. Its log says why.", http.StatusInternalServerError)
+}
+
+// as lets a handler run when the person may do action. Refusals of changes are recorded.
+func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.policy()
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		ses, ok := s.session(r)
+		if !ok {
+			if r.Method == "GET" {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+			} else {
+				http.Error(w, "log in first", http.StatusUnauthorized)
+			}
+			return
+		}
+		who, ok := p.LoginOf(ses.id)
+		if !ok {
+			http.Error(w, "The policy file gives you no role.", http.StatusForbidden)
+			return
+		}
+		v := &visit{w: w, r: r, policy: p, who: who}
+		if action != "" && !s.allowed(v, ports.AuthRequest{Action: action, Job: r.PostFormValue("job")}) {
+			return
+		}
+		if v.recs, err = s.log.Records(); err != nil {
+			s.fail(w, err)
+			return
+		}
+		next(v)
+	}
+}
+
+func (s *server) allowed(v *visit, q ports.AuthRequest) bool {
+	q.Actor, q.Role = v.who.ID, v.who.Role
+	d := v.policy.Authorize(q)
+	if q.Action != "read" {
+		if _, err := s.log.Append(v.who.ID, "panel."+q.Action, q.Job, d); err != nil {
+			s.fail(v.w, err)
+			return false
+		}
+	}
+	if !d.Allow {
+		http.Error(v.w, "Not allowed: "+clean(d.Reason)+".", http.StatusForbidden)
+	}
+	return d.Allow
+}
+
+func (s *server) startRun(v *visit) {
+	if s.start == nil {
+		http.Error(v.w, "This panel cannot start jobs. Use the run command.", http.StatusNotImplemented)
+		return
+	}
+	s.mu.Lock()
+	busy := s.running
+	s.running = true
+	s.mu.Unlock()
+	if busy {
+		http.Error(v.w, "A run is active already.", http.StatusConflict)
+		return
+	}
+	go func() {
+		err := s.start(s.life, v.who.ID, v.who.Role)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.running, s.lastRun = false, "The last run ended without an error."
+		if err != nil {
+			s.lastRun = "The last run ended with: " + err.Error()
+		}
+	}()
+	http.Redirect(v.w, v.r, "/", http.StatusSeeOther)
+}
+
+func (s *server) answer(v *visit) {
+	hash, answer := v.r.PostFormValue("hash"), v.r.PostFormValue("answer")
+	if answer != "approve" && answer != "reject" {
+		http.Error(v.w, "answer must be approve or reject", http.StatusBadRequest)
+		return
+	}
+	open := policy.Open(v.recs)
+	i := slices.IndexFunc(open, func(w policy.Wanted) bool { return w.Hash() == hash })
+	if i < 0 {
+		http.Error(v.w, "This plan does not wait for an answer any more.", http.StatusConflict)
+		return
+	}
+	w := open[i]
+	if !s.allowed(v, ports.AuthRequest{Action: "approve", Job: w.Job, Requester: w.Requester, Class: w.Plan.RiskClass}) {
+		return
+	}
+	if _, err := s.log.Append(v.who.ID, "approval.answer", w.Job, policy.Answered{Hash: hash, Approve: answer == "approve", By: v.who.ID}); err != nil {
+		s.fail(v.w, err)
+		return
+	}
+	http.Redirect(v.w, v.r, "/approvals", http.StatusSeeOther)
+}
+
+func (s *server) reverted(v *visit) {
+	err := autonomy.Revert(v.recs, func(action, job string, detail any) error {
+		_, err := s.log.Append(v.who.ID, action, job, detail)
+		return err
+	}, v.r.PostFormValue("job"), false)
+	if err != nil {
+		http.Error(v.w, clean(err), http.StatusConflict)
+		return
+	}
+	http.Redirect(v.w, v.r, "/job?key="+url.QueryEscape(v.r.PostFormValue("job")), http.StatusSeeOther)
+}
+
+func init() {
+	command.All["panel"] = command.Command{Help: "web panel: --listen 127.0.0.1:8470 --url https://factory.example.com", Run: run}
+}
+
+func run(ctx context.Context, e command.Env, args []string) error {
+	fs := flag.NewFlagSet("panel", flag.ContinueOnError)
+	listen := fs.String("listen", "127.0.0.1:8470", "address to listen on")
+	public := fs.String("url", "", "address in the browser, when a TLS proxy stands in front")
+	every := fs.Duration("every", time.Minute, "how often to look at open requests")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	host, _, err := net.SplitHostPort(*listen)
+	if err != nil {
+		return err
+	}
+	if *public == "" {
+		*public = "http://" + *listen
+	}
+	if !policy.Loopback(host) && !strings.HasPrefix(*public, "https://") {
+		return errors.New("--listen opens the panel to other machines, so --url must be the https address of the TLS proxy")
+	}
+	if *every <= 0 {
+		return errors.New("--every must be positive")
+	}
+	if err := os.MkdirAll(e.Data, 0o700); err != nil {
+		return err
+	}
+	s, err := newServer(ctx, e, *public)
+	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	go s.background(ctx, *every)
+	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
+	stop := context.AfterFunc(ctx, func() { srv.Close() })
+	defer stop()
+	fmt.Fprintln(os.Stderr, "panel:", *public)
+	if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return ctx.Err()
+}
+
+// background follows open requests and sends finished runs to OpenTelemetry.
+func (s *server) background(ctx context.Context, every time.Duration) {
+	endpoint, _ := s.env.Config.Feature("audit").Settings["otlp"].(string)
+	for {
+		if Sweep != nil && slices.ContainsFunc(s.env.Config.Routes, watched) {
+			if _, err := Sweep(ctx, s.env); err != nil {
+				fmt.Fprintln(os.Stderr, "panel: autonomy:", err)
+			}
+		}
+		if endpoint != "" {
+			if _, err := audit.SendNew(ctx, endpoint, s.env.Data); err != nil {
+				fmt.Fprintln(os.Stderr, "panel: opentelemetry:", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+// watched reports whether a route has a level at which requests are followed.
+func watched(r config.Route) bool {
+	b, _ := json.Marshal(r.Autonomy)
+	return strings.Contains(string(b), `"shadow"`) || strings.Contains(string(b), `"auto"`)
+}

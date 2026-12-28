@@ -1,0 +1,149 @@
+package audit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/sortie-ai/sortie/factory/contract"
+)
+
+// ErrLimit is the cause of a context that Watch cancelled.
+var ErrLimit = errors.New("stopped")
+
+// Spend is the detail of a "usage" record. The cost of a job is the sum of its usage records.
+type Spend struct {
+	Role  string         `json:"role"`
+	Model string         `json:"model"`
+	Usage contract.Usage `json:"usage"`
+}
+
+// spent is the money of one day (UTC), kept up to date with the log.
+type spent struct {
+	day string
+	usd float64
+}
+
+func (s *spent) add(r Record) {
+	var d Spend
+	if r.Action != "usage" || json.Unmarshal(r.Detail, &d) != nil || len(r.At) < 10 {
+		return
+	}
+	if day := r.At[:10]; day != s.day {
+		s.day, s.usd = day, 0
+	}
+	s.usd += d.Usage.USD
+}
+
+func (l *Log) today() float64 {
+	if l.spent.day != time.Now().UTC().Format(time.DateOnly) {
+		return 0
+	}
+	return l.spent.usd
+}
+
+type meterKey struct{}
+
+type meter struct {
+	log        *Log
+	actor, job string
+	run, day   float64
+	cancel     context.CancelCauseFunc
+	mu         sync.Mutex
+	total      contract.Usage
+	stop       error
+}
+
+// Watch starts the meter of one run. The returned context ends with ErrLimit as its cause as soon
+// as the run costs more than run, or all runs of this day (UTC) more than day, in US dollars.
+// Call done when the run is over.
+func Watch(ctx context.Context, log *Log, actor, job string, run, day float64) (watched context.Context, done func()) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	m := &meter{log: log, actor: actor, job: job, run: run, day: day, cancel: cancel}
+	log.mu.Lock()
+	today := log.today()
+	log.mu.Unlock()
+	if today > 0 && today >= day {
+		m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)", ErrLimit, today, day))
+	}
+	return context.WithValue(ctx, meterKey{}, m), func() { cancel(nil) }
+}
+
+// Report books the use of one model call. The model proxy calls it after each answer, with the
+// context that Sandbox.Run got. An error means: answer no further call of this run.
+func Report(ctx context.Context, role, model string, u contract.Usage) error {
+	m, ok := ctx.Value(meterKey{}).(*meter)
+	if !ok {
+		return errors.New("this context has no meter, see audit.Watch")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.book(role, model, u)
+}
+
+// Settle books what the run used in total so far, minus what Report booked already. It covers
+// providers that only know their usage at the end.
+func Settle(ctx context.Context, total contract.Usage) error {
+	m, ok := ctx.Value(meterKey{}).(*meter)
+	if !ok {
+		return errors.New("this context has no meter, see audit.Watch")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rest := contract.Usage{InputTokens: max(0, total.InputTokens-m.total.InputTokens), OutputTokens: max(0, total.OutputTokens-m.total.OutputTokens),
+		USD: total.USD, Measured: total.Measured}
+	if total.USD-m.total.USD > 1e-9 {
+		rest.USD = total.USD - m.total.USD
+	} else if total.USD >= 0 {
+		rest.USD = 0
+	}
+	if rest.InputTokens == 0 && rest.OutputTokens == 0 && rest.USD == 0 {
+		return m.stop
+	}
+	return m.book("rest", "", rest)
+}
+
+func (m *meter) book(role, model string, u contract.Usage) error {
+	// NaN compares false with everything, so it would pass each limit below.
+	if !(u.USD >= 0) || math.IsInf(u.USD, 0) || u.InputTokens < 0 || u.OutputTokens < 0 {
+		return m.halt(fmt.Errorf("%w: a model call reported an impossible usage", ErrLimit))
+	}
+	m.total = contract.Usage{InputTokens: m.total.InputTokens + u.InputTokens, OutputTokens: m.total.OutputTokens + u.OutputTokens, USD: m.total.USD + u.USD}
+	m.log.mu.Lock()
+	_, err := m.log.append(m.actor, "usage", m.job, Spend{role, model, u})
+	today := m.log.today()
+	m.log.mu.Unlock()
+	switch {
+	case err != nil:
+		return m.halt(fmt.Errorf("%w: usage cannot be recorded: %w", ErrLimit, err))
+	case !u.Measured && u.InputTokens+u.OutputTokens > 0:
+		return m.halt(fmt.Errorf("%w: a model call has no price, so the limits cannot be checked", ErrLimit))
+	case m.total.USD > m.run:
+		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)", ErrLimit, m.total.USD, m.run))
+	case today > m.day:
+		return m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)", ErrLimit, today, m.day))
+	}
+	return m.stop
+}
+
+// halt ends the run. The first reason stays.
+func (m *meter) halt(why error) error {
+	if m.stop == nil {
+		m.stop = why
+		m.cancel(why)
+		m.log.Append(m.actor, "limit", m.job, map[string]string{"reason": why.Error()}) // the run ends with or without it
+	}
+	return m.stop
+}
+
+// Limit returns why Watch stopped ctx, or nil.
+func Limit(ctx context.Context) error {
+	if err := context.Cause(ctx); errors.Is(err, ErrLimit) {
+		return err
+	}
+	return nil
+}

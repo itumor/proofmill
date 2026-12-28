@@ -1,52 +1,166 @@
 // Package gates decides who may do what (feature 11). The default is deny.
+//
+// Who is behind an action is only known in the web panel, where people log in. The person at the
+// terminal can read the config and its secrets, so --role there protects against mistakes only.
 package gates
 
 import (
 	"context"
-	"slices"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"path/filepath"
 
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/gates/autonomy"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
 	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/router"
+	"github.com/sortie-ai/sortie/factory/web"
 )
 
-const policyVersion = "builtin-1"
-
 func init() {
-	ports.Register("gates", "builtin", func(ports.Env) (ports.Gates, error) { return builtin{}, nil })
+	web.Sweep = Sweep
+	ports.Register("gates", "builtin", newGates)
+	command.All["autonomy"] = command.Command{Help: "record shadow decisions, merge where auto is unlocked, show the state", Run: sweep}
+	command.All["reverted"] = command.Command{Help: "JOB: a merged change was taken back; --practised for a planned exercise", Run: reverted}
 }
 
-type builtin struct{}
-
-var allowed = map[string][]string{
-	"viewer":   {"read"},
-	"operator": {"read", "start", "cancel"},
-	"approver": {"read", "approve"},
-	"admin":    {"read", "start", "cancel", "approve", "configure"},
+type gates struct {
+	env    ports.Env
+	policy *policy.File
+	log    string // empty: no audit log, for example in doctor
 }
 
-func decide(allow bool, reason string) ports.Decision {
-	return ports.Decision{Allow: allow, Reason: reason, Policy: policyVersion}
-}
-
-func (builtin) Authorize(r ports.AuthRequest) ports.Decision {
-	if r.Actor == "" {
-		return decide(false, "no actor")
+func newGates(e ports.Env) (ports.Gates, error) {
+	g := &gates{env: e}
+	var err error
+	if e.Data == "" || e.Record == nil || !e.Config.Feature("audit").On {
+		g.policy, err = policy.Load(e.Config)
+		return g, err
 	}
-	if !slices.Contains(allowed[r.Role], r.Action) {
-		return decide(false, "role "+r.Role+" may not "+r.Action)
-	}
-	if r.Action == "approve" && (r.Requester == "" || r.Requester == r.Actor) {
-		return decide(false, "the requester cannot approve the same job")
-	}
-	return decide(true, "role "+r.Role+" may "+r.Action)
+	g.log = audit.File(filepath.Dir(e.Data)) // Data is the folder of one route
+	g.policy, err = policy.Current(e.Config, g.log, e.Record)
+	return g, err
 }
 
-// ponytail: every plan is approved by rule, because a person still merges. Approval by a person,
-// shadow and auto come with the Govern workstream.
-func (builtin) Approved(context.Context, string, string, contract.Plan) (ports.Decision, error) {
-	return decide(true, "by rule: a person merges"), nil
+func (g *gates) Authorize(r ports.AuthRequest) ports.Decision { return g.policy.Authorize(r) }
+
+// Approved lets a plan pass by rule, or looks for the approval of a person. The approval counts
+// for exactly this plan and requester, and only while the policy still allows it.
+func (g *gates) Approved(_ context.Context, job, requester string, p contract.Plan) (ports.Decision, error) {
+	d := ports.Decision{Policy: g.policy.ID}
+	if !g.policy.NeedsPerson(p.RiskClass) {
+		d.Allow, d.Reason = true, "by rule: plans of class "+p.RiskClass+" need no person"
+		return d, nil
+	}
+	if g.log == "" {
+		d.Reason = "this plan needs a person, and approvals need the audit log"
+		return d, nil
+	}
+	recs, err := audit.Read(g.log)
+	if err != nil {
+		return d, err
+	}
+	want := policy.Wanted{Job: job, Requester: requester, Plan: p}
+	asked, answer := policy.Answer(recs, want.Hash())
+	switch {
+	case answer == nil:
+		d.Wait, d.Reason = true, "waiting for a person to approve the plan"
+		if !asked {
+			err = g.env.Record("approval.wanted", job, want.Detail())
+		}
+	case !answer.Approve:
+		d.Reason = "the plan was rejected by " + answer.By
+	default:
+		who, _ := g.policy.LoginOf(answer.By)
+		d = g.policy.Authorize(ports.AuthRequest{Actor: who.ID, Role: who.Role, Action: "approve", Job: job, Requester: requester, Class: p.RiskClass})
+		if d.Allow {
+			d.Reason = "the plan was approved by " + answer.By
+		}
+	}
+	return d, err
 }
 
-func (builtin) Opened(context.Context, ports.Opened) (ports.Decision, error) {
-	return decide(false, "level propose: a person merges"), nil
+// diffOf returns the patch behind a request. Without it nothing can merge alone.
+func diffOf(ports.Opened) []byte { return nil }
+
+func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error) {
+	d := ports.Decision{Reason: "without an audit log a person merges", Policy: g.policy.ID}
+	if g.log == "" {
+		return d, nil
+	}
+	var err error
+	d.Reason, err = autonomy.Open(g.env.Record, autonomy.RouteID(g.env.Route), o.Class, o.Level, g.env.Config.Protected(), o, diffOf(o))
+	return d, err
+}
+
+func sweep(ctx context.Context, e command.Env, _ []string) error {
+	did, err := Sweep(ctx, e)
+	for _, l := range did {
+		fmt.Println(l)
+	}
+	recs, readErr := audit.Read(audit.File(e.Data))
+	if readErr != nil {
+		return errors.Join(err, readErr)
+	}
+	for k, t := range autonomy.Replay(recs, false).Trust {
+		b, _ := json.Marshal(map[string]any{"route": k.Route, "class": k.Class, "right_in_a_row": t.Streak, "needed": autonomy.Needed,
+			"practised_revert": t.Practised, "auto_unlocked": t.Unlocked()})
+		fmt.Println(string(b))
+	}
+	return err
+}
+
+// Sweep looks at the open requests of every route.
+func Sweep(ctx context.Context, e command.Env) ([]string, error) {
+	if !e.Config.Feature("gates").On || !e.Config.Feature("audit").On {
+		return nil, errors.New("autonomy needs the features gates and audit")
+	}
+	log, err := audit.Open(audit.File(e.Data))
+	if err != nil {
+		return nil, err
+	}
+	record := func(action, job string, detail any) error {
+		_, err := log.Append(e.Actor, action, job, detail)
+		return err
+	}
+	var did []string
+	var errs []error
+	for _, r := range e.Config.Routes {
+		f, err := router.Forge(ports.Env{Config: e.Config, Route: r, Record: record})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Route: r, Protected: e.Config.Protected()}.Sweep(ctx)
+		did, errs = append(did, d...), append(errs, err)
+	}
+	return did, errors.Join(errs...)
+}
+
+func reverted(_ context.Context, e command.Env, args []string) error {
+	fs := flag.NewFlagSet("reverted", flag.ContinueOnError)
+	practised := fs.Bool("practised", false, "it was a planned exercise")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("reverted needs one job, for example: reverted --practised T-1")
+	}
+	log, err := audit.Open(audit.File(e.Data))
+	if err != nil {
+		return err
+	}
+	recs, err := log.Records()
+	if err != nil {
+		return err
+	}
+	return autonomy.Revert(recs, func(action, job string, detail any) error {
+		_, err := log.Append(e.Actor, action, job, detail)
+		return err
+	}, fs.Arg(0), *practised)
 }
