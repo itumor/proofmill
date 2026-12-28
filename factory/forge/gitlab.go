@@ -1,0 +1,223 @@
+package forge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/sortie-ai/sortie/factory/ports"
+)
+
+type gitlab struct{ *client }
+
+type mergeRequest struct {
+	IID          int       `json:"iid"`
+	URL          string    `json:"web_url"`
+	Description  string    `json:"description"`
+	State        string    `json:"state"` // opened, closed, merged, locked
+	SHA          string    `json:"sha"`
+	Draft        bool      `json:"draft"`
+	MergeStatus  string    `json:"detailed_merge_status"`
+	Source       int       `json:"source_project_id"`
+	Target       int       `json:"target_project_id"`
+	HeadPipeline *pipeline `json:"head_pipeline"`
+}
+
+type pipeline struct {
+	ID     int    `json:"id"`
+	SHA    string `json:"sha"`
+	Status string `json:"status"`
+	URL    string `json:"web_url"`
+}
+
+func (m mergeRequest) request() request {
+	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, draft: m.Draft, raw: m,
+		settled: !slices.Contains([]string{"preparing", "unchecked", "checking", "approvals_syncing"}, m.MergeStatus)}
+	if m.State == "opened" || m.State == "locked" { // locked: a merge is running
+		r.state = "open"
+	}
+	return r
+}
+
+func (g gitlab) path() string { return "/-/merge_requests/" }
+
+// project is the address of a repo in the API. Groups can be nested, so the slashes are escaped.
+func project(repo string) string { return "/projects/" + url.PathEscape(repo) }
+
+func (g gitlab) Base(ctx context.Context, repo string) (string, error) {
+	type access struct {
+		Level int `json:"access_level"`
+	}
+	var p struct {
+		DefaultBranch string `json:"default_branch"`
+		Permissions   struct {
+			Project *access `json:"project_access"`
+			Group   *access `json:"group_access"`
+		} `json:"permissions"`
+	}
+	if err := g.do(ctx, "GET", project(repo), nil, &p); err != nil {
+		return "", err
+	}
+	level := 0
+	for _, a := range []*access{p.Permissions.Project, p.Permissions.Group} {
+		if a != nil {
+			level = max(level, a.Level)
+		}
+	}
+	if level < 30 { // Developer
+		return "", fmt.Errorf("the token may not push to %s: it needs the role Developer", repo)
+	}
+	return p.DefaultBranch, nil
+}
+
+func (g gitlab) find(ctx context.Context, repo, base, branch string) ([]request, error) {
+	all, err := pages[mergeRequest](ctx, g.client, project(repo)+"/merge_requests?state=all&order_by=created_at&sort=desc&source_branch="+
+		url.QueryEscape(branch)+"&target_branch="+url.QueryEscape(base))
+	var out []request
+	for _, m := range all {
+		if m.Source == m.Target {
+			out = append(out, m.request())
+		}
+	}
+	return out, err
+}
+
+func (g gitlab) open(ctx context.Context, in ports.OpenIn) (request, error) {
+	var m mergeRequest
+	if in.Draft {
+		in.Title = "Draft: " + in.Title
+	}
+	err := g.do(ctx, "POST", project(in.Repo)+"/merge_requests", map[string]any{"source_branch": in.Branch, "target_branch": in.Base,
+		"title": in.Title, "description": in.Body, "remove_source_branch": true}, &m)
+	return m.request(), err
+}
+
+func (g gitlab) get(ctx context.Context, repo, id string) (request, error) {
+	var m mergeRequest
+	err := g.do(ctx, "GET", project(repo)+"/merge_requests/"+id, nil, &m)
+	return m.request(), err
+}
+
+// commit returns the newest pipeline of a commit in the form that ci reads.
+func (g gitlab) commit(ctx context.Context, repo, sha string) (request, string, error) {
+	var c struct {
+		Last *pipeline `json:"last_pipeline"`
+	}
+	err := g.do(ctx, "GET", project(repo)+"/repository/commits/"+sha, nil, &c)
+	link := g.web + "/" + repo + "/-/commit/" + sha
+	if c.Last != nil && c.Last.URL != "" {
+		link = c.Last.URL
+	}
+	return request{Request: ports.Request{Head: sha}, settled: true, raw: mergeRequest{HeadPipeline: c.Last}}, link, err
+}
+
+func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string, error) {
+	mr := r.raw.(mergeRequest)
+	p := mr.HeadPipeline
+	switch {
+	case p == nil && r.settled && mr.MergeStatus != "ci_still_running" && mr.MergeStatus != "ci_must_pass":
+		return "none", "", nil
+	case p == nil:
+		return "pending", "", nil
+	case p.SHA != r.Head: // the pipeline of an older push, or of this head merged into the target
+		var c struct {
+			Parents []string `json:"parent_ids"`
+		}
+		err := g.do(ctx, "GET", project(repo)+"/repository/commits/"+url.PathEscape(p.SHA), nil, &c)
+		if err != nil && !errors.Is(err, ports.ErrNotFound) {
+			return "", "", err
+		}
+		if len(c.Parents) != 2 || c.Parents[1] != r.Head {
+			return "pending", "", nil
+		}
+	}
+	switch p.Status {
+	case "success":
+		return "passed", "", nil
+	case "canceled", "skipped":
+		return "canceled", "pipeline " + p.Status + "\n", nil
+	case "failed":
+	default:
+		return "pending", "", nil
+	}
+	jobs, err := pages[struct {
+		ID   int
+		Name string
+	}](ctx, g.client, fmt.Sprintf("%s/pipelines/%d/jobs?scope[]=failed", project(repo), p.ID))
+	if err != nil {
+		return "", "", err
+	}
+	log := "pipeline " + p.Status + "\n"
+	for _, j := range jobs[:min(len(jobs), 5)] {
+		b, err := g.raw(ctx, "GET", fmt.Sprintf("%s/jobs/%d/trace", project(repo), j.ID), nil)
+		if err != nil && !errors.Is(err, ports.ErrNotFound) {
+			return "", "", err
+		}
+		log += "job " + j.Name + ":\n" + tail(g.clean(string(b)), 4<<10) + "\n"
+	}
+	return "failed", tail(log, 16<<10), nil
+}
+
+// approvals ignores an approval from before the last push. The free edition keeps those, so the
+// time of the newest version decides.
+func (g gitlab) approvals(ctx context.Context, repo string, r request) ([]string, error) {
+	mr := project(repo) + "/merge_requests/" + r.ID
+	var a struct {
+		ApprovedBy []struct {
+			User struct {
+				ID       int
+				Username string
+			}
+			ApprovedAt time.Time `json:"approved_at"`
+		} `json:"approved_by"`
+	}
+	if err := g.do(ctx, "GET", mr+"/approvals", nil, &a); err != nil || len(a.ApprovedBy) == 0 {
+		return nil, err
+	}
+	versions, err := pages[struct {
+		Head    string    `json:"head_commit_sha"`
+		Created time.Time `json:"created_at"`
+	}](ctx, g.client, mr+"/versions")
+	if err != nil {
+		return nil, err
+	}
+	if len(versions) == 0 || versions[0].Head != r.Head { // newest first
+		return nil, nil
+	}
+	// A push to the target branch makes a new version with the same head. The first one counts.
+	since := versions[0].Created
+	for _, v := range versions {
+		if v.Head != r.Head {
+			break
+		}
+		since = v.Created
+	}
+	ok := map[string]bool{}
+	for _, x := range a.ApprovedBy {
+		var member struct {
+			Level int    `json:"access_level"`
+			State string `json:"state"` // a blocked person stays a member
+		}
+		err := g.do(ctx, "GET", fmt.Sprintf("%s/members/all/%d", project(repo), x.User.ID), nil, &member)
+		if err != nil && !errors.Is(err, ports.ErrNotFound) {
+			return nil, err
+		}
+		ok[x.User.Username] = member.Level >= 30 && member.State == "active" && x.ApprovedAt.After(since)
+	}
+	return yes(ok), nil
+}
+
+func (g gitlab) merge(ctx context.Context, repo, id, head string) error {
+	var m mergeRequest
+	if err := g.do(ctx, "PUT", project(repo)+"/merge_requests/"+id+"/merge", map[string]any{"sha": head}, &m); err != nil {
+		return err
+	}
+	if m.State != "merged" {
+		return fmt.Errorf("the request is %s after the merge call", m.State)
+	}
+	return nil
+}

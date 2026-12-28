@@ -1,0 +1,83 @@
+# Trackers and forges
+
+A route reads tickets from one connection and opens requests on another. Every tracker works with every forge.
+
+```yaml
+connections:
+  jira:   { type: jira, flavor: data-center, url: "https://jira.example.com:8443/jira", token: "env:PROOFMILL_JIRA_TOKEN", path: KAN, ca_file: /etc/ssl/company.pem }
+  gitlab: { type: gitlab, url: "https://gitlab.example.com:8443", token: "env:PROOFMILL_GITLAB_TOKEN", ca_file: /etc/ssl/company.pem }
+routes:
+  - from: { connection: jira, labels: [factory] }
+    to: { connection: gitlab, repos: [group/sub/api, group/sub/web], order: [group/sub/api, group/sub/web] }
+```
+
+## Trackers
+
+`path` is the place that holds the tickets. If tracker and forge are the same connection, the first repo of the route is the default.
+
+| `type` | `path` | `query` | Token |
+|---|---|---|---|
+| `jira`, `flavor: data-center` | project key | JQL | personal access token, or `user:password`. REST v2 |
+| `jira`, `flavor: cloud` | project key | JQL | `email:token`. REST v3 |
+| `linear` | team key | `IssueFilter` as JSON | personal API key |
+| `github` | `owner/repo` | search terms, for example `milestone:"1.0"` | personal access token. For an Enterprise Server set `url` to its address |
+| `gitlab` | full path with all groups | `milestone=1.0&assignee_username=ann` | token with scope `api` |
+| `gitea` | `owner/repo` | list parameters | token |
+| `file` | folder with one YAML or JSON file for each ticket; `key`, `title` and `author` are needed | | none |
+
+**Labels.** A ticket must have all labels of the route. On Gitea they must be labels of the repo itself: its search ignores labels of the organization, so the factory refuses them after the first one. On GitHub, GitLab and Gitea a status is a label too, and the first label of the route means "to do". After the job it is replaced by `proofmill-review`.
+
+**Status names.** Defaults are `To Do` (Linear: `Todo`), `In Review` and `Done`. Other names, for each connection:
+
+```yaml
+features:
+  intake: { on: true, statuses: { jira: { todo: Bereit, review: In Prüfung, done: Fertig } } }
+```
+
+**Same event twice.** The ticket key names the branch, for example `proofmill/KAN-12`, or `proofmill/acme-app-12` for issue 12 of `acme/app`. Other repo names get a part of a hash, for example `proofmill/acme-web-app-1f2e3d4c-12`, because `web_app` and `web-app` would meet otherwise. If a request for that branch exists in any state, no second one is opened. This also holds when the factory's database is lost. Two servers with the same project, for example two Jira servers with `KAN`, need separate repos; the factory refuses to start otherwise.
+
+**Plan in a ticket.** Until a model writes plans, a person can put one in the text. It starts with a line `proofmill-plan:` and ends with the first line that is not indented. A code block around it is fine.
+
+```yaml
+proofmill-plan:
+  scope: Multiply instead of add
+  risk_class: code
+  changes:
+    - { repo: group/sub/api, files: [times.sh] }
+    - { repo: group/sub/web, files: [web/] }
+  acceptance_checks:
+    - { name: unit test, command: sh test.sh }
+  expected_result: sh test.sh passes
+```
+
+`files: [..]` instead of `changes` means the first repo of the route.
+
+The first line stands alone at the left, every other line is indented with spaces. A ticket with two plans, a tab, or a line of the plan at the left is refused, because half a plan would hide a check.
+
+**Author.** The author of a ticket is the account that created it, not the Jira reporter, because a reporter can be changed.
+
+### Requests from bots
+
+`proofmill webhook --connection <file connection> --secret env:PROOFMILL_WEBHOOK_SECRET` stores each request as a ticket file in JSON. The body is JSON with the fields of a ticket file; `title` and `author` are needed. The header `X-Hub-Signature-256` holds `sha256=` and the HMAC-SHA256 of the body, as in GitHub's webhooks. It answers 201 for a new ticket, 200 for the same one again 409 when another event has the key, and 500 when it could not store the ticket and the sender should try again. The key becomes `webhook_<key>`, so that no bot can take the branch of another ticket. People who can write to the ticket folder choose keys freely, so keep keys like `KAN-12` out of it when a Jira route uses the same repo. The author becomes `webhook:<author>`. It listens on this machine only; put a proxy with TLS in front of it.
+
+Webhooks of the trackers themselves are not needed, because polling finds the same tickets.
+
+### Schedules
+
+A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each week on Monday 03:00 UTC. Missed periods are not made up. The first ticket comes at the first such time after the file was written.
+
+## Forges
+
+| | GitHub | GitLab | Gitea |
+|---|---|---|---|
+| Token needs | contents, pull requests: write; checks, commit statuses: read | role Developer, or Maintainer to merge into a protected branch; scope `api` | write access |
+| Approvals that count | of this head, by people with write access | of this head, by Developer and above; one from the first seconds after opening may not count | of this head, official, not stale, and the person can still write |
+| CI | check runs and commit statuses | head pipeline or that of the merged result, with the logs of failed jobs | commit statuses |
+
+- **Merge** works only for an open request whose head is the judged commit. The factory compares it, and the forge compares it again in the merge call.
+- **Several repos:** requests open in the order of `order`. Each names the earlier ones in the line `Merge first: ...` below the patch hash, and the factory refuses to merge out of order. Text below that line cannot weaken it: every such line counts. Whoever removes the line, or merges by hand on the forge, removes the order.
+- **Redirects are refused.** Use the final address of the server and the current name of a repo.
+- **Drafts:** GitHub gets `draft: true`, GitLab the title `Draft: ...`, Gitea the title `WIP: ...`. The factory refuses to merge a draft, and so does the forge. GitHub has no drafts in private repos of its free plan; there the request is not opened and the job says why.
+- **CI of a commit** (after a merge) is `none` when its run was canceled or skipped, because often a newer push stopped it. For a request the same counts as failed.
+- **CI "none"** also means that only skipped jobs ran, or, shortly after a push, that nothing has started yet.
+- **`ca_file`** of a tracker is trusted for all connections of the process that have no `ca_file` of their own.

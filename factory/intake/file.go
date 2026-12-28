@@ -1,15 +1,18 @@
-// Package intake connects trackers (feature 1).
 package intake
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -19,57 +22,49 @@ import (
 	"github.com/sortie-ai/sortie/internal/domain"
 )
 
-func init() {
-	config.Trackers = append(config.Trackers, "file")
-	ports.Register("intake", "builtin", newIntake)
-}
-
-func newIntake(e ports.Env) (ports.Intake, error) {
-	conn := e.Config.Connections[e.Route.From.Connection]
-	switch conn.Type {
-	case "file":
-		return newFiles(e, conn)
-	}
-	return nil, fmt.Errorf("no tracker of type %s", conn.Type)
-}
-
 // ticketFile is the format of one file in a connection of type file.
 type ticketFile struct {
-	Key    string   `yaml:"key"`
-	Title  string   `yaml:"title"`
-	Body   string   `yaml:"body"`
-	Author string   `yaml:"author"`
-	Labels []string `yaml:"labels"`
-	Plan   *struct {
-		Scope            string           `yaml:"scope"`
-		Files            []string         `yaml:"files"`
-		RiskClass        string           `yaml:"risk_class"`
-		AcceptanceChecks []contract.Check `yaml:"acceptance_checks"`
-		ExpectedResult   string           `yaml:"expected_result"`
-	} `yaml:"plan"`
+	Key    string    `yaml:"key" json:"key"`
+	Title  string    `yaml:"title" json:"title"`
+	Body   string    `yaml:"body" json:"body"`
+	Author string    `yaml:"author" json:"author"`
+	Labels []string  `yaml:"labels" json:"labels"`
+	Plan   *planText `yaml:"plan" json:"plan,omitempty"`
+	// Schedule makes a new ticket every period.
+	Schedule *schedule `yaml:"schedule" json:"schedule,omitempty"`
 
 	file string
 }
 
 type files struct {
-	repo    string
+	repos   []string
 	tickets map[string]ticketFile
 }
-
-var validKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 func newFiles(e ports.Env, conn config.Connection) (*files, error) {
 	dir := conn.Path
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(e.Config.Dir, dir)
 	}
-	list, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil {
-		return nil, err
+	list, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) { // no tickets yet, or a wrong path
+		fmt.Fprintf(os.Stderr, "the ticket folder %s does not exist\n", dir)
+	} else if err != nil {
+		return nil, fmt.Errorf("cannot read the ticket folder: %w", err)
 	}
-	f := &files{repo: e.Route.To.Repos[0], tickets: map[string]ticketFile{}}
-	for _, name := range list {
+	f := &files{repos: e.Route.To.Repos, tickets: map[string]ticketFile{}}
+	for _, entry := range list {
+		name := filepath.Join(dir, entry.Name())
+		if ext := filepath.Ext(name); ext != ".yaml" && ext != ".json" || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
 		t, err := readTicket(name)
+		if err == nil && t.Schedule != nil {
+			var due bool
+			if due, err = t.next(name); err == nil && !due {
+				continue
+			}
+		}
 		if err == nil && f.tickets[t.Key].Key != "" {
 			err = fmt.Errorf("ticket %s exists twice", t.Key)
 		}
@@ -94,15 +89,42 @@ func readTicket(file string) (ticketFile, error) {
 	if err != nil {
 		return t, err
 	}
-	dec := yaml.NewDecoder(strings.NewReader(string(b)))
-	dec.KnownFields(true)
-	if err := dec.Decode(&t); err != nil {
+	if filepath.Ext(file) == ".json" {
+		err = readJSON(b, &t)
+	} else {
+		dec := yaml.NewDecoder(bytes.NewReader(b))
+		dec.KnownFields(true)
+		if err = dec.Decode(&t); err == nil && dec.Decode(new(any)) != io.EOF {
+			err = errors.New("a file holds one ticket")
+		}
+	}
+	if err != nil {
 		return t, err
+	}
+	if t.Title == "" || t.Author == "" {
+		return t, errors.New("a ticket needs a title and an author")
 	}
 	if !validKey.MatchString(t.Key) {
 		return t, fmt.Errorf("ticket key %q is not usable as a branch name", t.Key)
 	}
 	return t, nil
+}
+
+// readJSON takes one object without unknown fields. The YAML reader is no help here: it refuses
+// some valid JSON and changes some more.
+func readJSON(b []byte, to any) error {
+	if !utf8.Valid(b) {
+		return errors.New("the text is not UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(to); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("there is text after the ticket")
+	}
+	return nil
 }
 
 func (f *files) Workflow(dir string) (map[string]any, error) {
@@ -128,9 +150,36 @@ func (f *files) Ticket(_ context.Context, issue domain.Issue) (contract.Ticket, 
 		return contract.Ticket{}, nil, fmt.Errorf("no ticket %s", issue.Identifier)
 	}
 	out := contract.Ticket{Key: t.Key, Title: t.Title, Body: t.Body, Author: t.Author, URL: "file:" + t.file, Labels: t.Labels}
-	if t.Plan == nil {
-		return out, nil, nil
+	p, err := t.Plan.plan(f.repos)
+	return out, p, err
+}
+
+// schedule repeats a ticket. Times are UTC, and weeks start on Monday.
+type schedule struct {
+	Every time.Duration `yaml:"every"` // for example 24h
+	At    time.Duration `yaml:"at"`    // offset in the period, for example 3h
+}
+
+var now = time.Now
+
+// next turns a scheduled ticket into the one of the current period. Its key holds the time, so that
+// polling again finds the same ticket. Missed periods are not made up. The first ticket comes at
+// the first time after the file was written.
+func (t *ticketFile) next(file string) (due bool, err error) {
+	s := t.Schedule
+	if s.Every < time.Minute || s.At < 0 || s.At >= s.Every {
+		return false, errors.New("a schedule needs every (at least 1m) and an at below every")
 	}
-	return out, &contract.Plan{Scope: t.Plan.Scope, Changes: []contract.Change{{Repo: f.repo, Files: t.Plan.Files}},
-		RiskClass: t.Plan.RiskClass, AcceptanceChecks: t.Plan.AcceptanceChecks, ExpectedResult: t.Plan.ExpectedResult}, nil
+	info, err := os.Stat(file)
+	if err != nil {
+		return false, err
+	}
+	at := now().UTC().Add(-s.At).Truncate(s.Every).Add(s.At)
+	if !at.After(info.ModTime()) {
+		return false, nil
+	}
+	if t.Key += at.Format("-20060102-1504"); !validKey.MatchString(t.Key) {
+		return false, fmt.Errorf("the key %s of a scheduled ticket is too long", t.Key)
+	}
+	return true, nil
 }

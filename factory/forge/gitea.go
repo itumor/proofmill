@@ -1,131 +1,52 @@
-// Package forge talks to the place where code and requests live.
 package forge
 
 import (
-	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
-	"os"
+	"slices"
 	"strconv"
-	"strings"
-	"time"
 
-	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
 
-func init() {
-	config.Forges = append(config.Forges, "gitea")
-	ports.Register("request", "builtin", New)
-}
+type gitea struct{ *client }
 
-// New returns the forge of the route's target connection.
-func New(e ports.Env) (ports.Forge, error) {
-	conn := e.Config.Connections[e.Route.To.Connection]
-	token, err := config.Secret(conn.Token)
-	if err != nil {
-		return nil, err
-	}
-	switch conn.Type {
-	case "gitea":
-		return newGitea(conn.URL, token, conn.CAFile)
-	}
-	return nil, fmt.Errorf("no forge of type %s", conn.Type)
-}
-
-type Gitea struct {
-	base, token, ca string
-	client          *http.Client
-}
-
-type pull struct {
+type giteaPull struct {
 	Number int    `json:"number"`
 	URL    string `json:"html_url"`
+	Body   string `json:"body"`
+	State  string `json:"state"`
+	Draft  bool   `json:"draft"`
+	Merged bool   `json:"merged"`
 	Head   struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
 }
 
-func newGitea(base, token, caFile string) (*Gitea, error) {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	if caFile != "" {
-		pem, err := os.ReadFile(caFile)
-		if err != nil {
-			return nil, err
-		}
-		pool, err := x509.SystemCertPool()
-		if err != nil {
-			pool = x509.NewCertPool()
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("%s contains no certificate", caFile)
-		}
-		t.TLSClientConfig = &tls.Config{RootCAs: pool}
+func (p giteaPull) request() request {
+	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: true}
+	if p.Merged {
+		r.state = "merged"
 	}
-	return &Gitea{strings.TrimRight(base, "/"), token, caFile, &http.Client{Transport: t, Timeout: 30 * time.Second}}, nil
+	return r
 }
 
-func (g *Gitea) Remote(repo string) (string, []string, []string) {
-	basic := base64.StdEncoding.EncodeToString([]byte("proofmill:" + g.token))
-	env := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http." + g.base + "/.extraHeader",
-		"GIT_CONFIG_VALUE_0=Authorization: Basic " + basic}
-	if g.ca != "" {
-		env = append(env, "GIT_SSL_CAINFO="+g.ca)
-	}
-	return g.base + "/" + repo + ".git", env, []string{g.token, basic}
+func (g gitea) path() string { return "/pulls/" }
+
+type giteaRepo struct {
+	DefaultBranch string `json:"default_branch"`
+	Permissions   struct {
+		Push bool `json:"push"`
+	} `json:"permissions"`
+	Merge  bool `json:"allow_merge_commits"`
+	Squash bool `json:"allow_squash_merge"`
+	Rebase bool `json:"allow_rebase"`
 }
 
-func (g *Gitea) do(ctx context.Context, method, path string, in, out any) error {
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, g.base+"/api/v1"+path, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "token "+g.token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := g.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("%s %s: %w", method, path, ports.ErrNotFound)
-	}
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("%s %s: %s", method, path, resp.Status)
-	}
-	if out == nil {
-		return nil
-	}
-	return json.Unmarshal(b, out)
-}
-
-func (g *Gitea) Base(ctx context.Context, repo string) (string, error) {
-	var r struct {
-		DefaultBranch string `json:"default_branch"`
-		Permissions   struct {
-			Push bool `json:"push"`
-		} `json:"permissions"`
-	}
+func (g gitea) Base(ctx context.Context, repo string) (string, error) {
+	var r giteaRepo
 	if err := g.do(ctx, "GET", "/repos/"+repo, nil, &r); err != nil {
 		return "", err
 	}
@@ -135,27 +56,131 @@ func (g *Gitea) Base(ctx context.Context, repo string) (string, error) {
 	return r.DefaultBranch, nil
 }
 
-func (p pull) request() ports.Request {
-	return ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}
-}
-
-func (g *Gitea) Find(ctx context.Context, repo, base, branch string) (ports.Request, error) {
-	var p pull
+// find asks for the branch by name. Without "user:" in front Gitea looks in the repo itself, so
+// requests from forks do not appear. It returns merged and closed ones too.
+func (g gitea) find(ctx context.Context, repo, base, branch string) ([]request, error) {
+	var p giteaPull
 	err := g.do(ctx, "GET", "/repos/"+repo+"/pulls/"+url.PathEscape(base)+"/"+url.PathEscape(branch), nil, &p)
-	return p.request(), err
+	if errors.Is(err, ports.ErrNotFound) {
+		return nil, nil
+	}
+	return []request{p.request()}, err
 }
 
-func (g *Gitea) Open(ctx context.Context, in ports.OpenIn) (ports.Request, error) {
-	var p pull
+func (g gitea) open(ctx context.Context, in ports.OpenIn) (request, error) {
+	var p giteaPull
+	if in.Draft {
+		in.Title = "WIP: " + in.Title
+	}
 	err := g.do(ctx, "POST", "/repos/"+in.Repo+"/pulls",
 		map[string]string{"base": in.Base, "head": in.Branch, "title": in.Title, "body": in.Body}, &p)
 	return p.request(), err
 }
 
-func (g *Gitea) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
-	return ports.RequestState{}, errors.New("gitea: State is not built yet")
+func (g gitea) get(ctx context.Context, repo, id string) (request, error) {
+	var p giteaPull
+	err := g.do(ctx, "GET", "/repos/"+repo+"/pulls/"+id, nil, &p)
+	return p.request(), err
 }
 
-func (g *Gitea) Merge(ctx context.Context, repo, id, expectedHead string) error {
-	return errors.New("gitea: Merge is not built yet")
+func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, error) {
+	// Gitea's own summary covers one page only, so every status is judged here.
+	log, pending, passed := "", false, false
+	for page := 1; ; page++ {
+		var s struct {
+			Statuses []struct {
+				Status, Context, Description string
+			} `json:"statuses"`
+		}
+		if err := g.do(ctx, "GET", fmt.Sprintf("/repos/%s/commits/%s/status?limit=50&page=%d", repo, r.Head, page), nil, &s); err != nil {
+			return "", "", err
+		}
+		for _, x := range s.Statuses {
+			switch x.Status {
+			case "success":
+				passed = true
+			case "skipped":
+			case "pending", "running":
+				pending = true
+			default:
+				log += x.Context + ": " + x.Status + " " + x.Description + "\n"
+			}
+		}
+		if len(s.Statuses) == 0 {
+			break
+		}
+	}
+	return verdict(log, pending, false, passed), tail(g.clean(log), 16<<10), nil
+}
+
+// verdict sums up jobs. Skipped ones prove nothing.
+func verdict(failures string, pending, canceled, passed bool) string {
+	switch {
+	case failures != "":
+		return "failed"
+	case pending:
+		return "pending"
+	case canceled:
+		return "canceled"
+	case passed:
+		return "passed"
+	}
+	return "none"
+}
+
+func (g gitea) approvals(ctx context.Context, repo string, r request) ([]string, error) {
+	reviews, err := pages[struct {
+		State     string
+		Stale     bool
+		Official  bool
+		Dismissed bool
+		CommitID  string `json:"commit_id"`
+		User      *struct{ Login string }
+	}](ctx, g.client, "/repos/"+repo+"/pulls/"+r.ID+"/reviews")
+	if err != nil {
+		return nil, err
+	}
+	// "Official" was decided when the review was written, so ask who may write now.
+	var writers []struct{ Login string }
+	if err := g.do(ctx, "GET", "/repos/"+repo+"/assignees", nil, &writers); err != nil {
+		return nil, err
+	}
+	may := map[string]bool{}
+	for _, w := range writers {
+		may[w.Login] = true
+	}
+	last := map[string]bool{}
+	for _, v := range reviews { // oldest first
+		if v.User != nil && (v.State == "APPROVED" || v.State == "REQUEST_CHANGES") {
+			last[v.User.Login] = v.State == "APPROVED" && v.Official && !v.Stale && !v.Dismissed && v.CommitID == r.Head && may[v.User.Login]
+		}
+	}
+	return yes(last), nil
+}
+
+func yes(m map[string]bool) []string {
+	var out []string
+	for name, ok := range m {
+		if ok {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (g gitea) merge(ctx context.Context, repo, id, head string) error {
+	var r giteaRepo
+	if err := g.do(ctx, "GET", "/repos/"+repo, nil, &r); err != nil {
+		return err
+	}
+	style := "merge"
+	switch {
+	case r.Merge:
+	case r.Squash:
+		style = "squash"
+	case r.Rebase:
+		style = "rebase"
+	}
+	return g.do(ctx, "POST", "/repos/"+repo+"/pulls/"+id+"/merge", map[string]string{"Do": style, "head_commit_id": head}, nil)
 }
