@@ -45,7 +45,8 @@ Write exactly one JSON document to standard output and end with exit code 0:
 {"output": {"handle": "job-1"}}
 ```
 
-- `output` follows `$defs/<verb>.out`. A field that the contract does not name is an error.
+- `output` follows `$defs/<verb>.out`. A field that the contract does not name is an error, and so are
+  more than 64 MiB.
 - Exit code 10 means "try again". The same call comes again with the same `idempotency_key`, up to
   five times. Any other exit code is a failure, and what you wrote to standard error is shown.
 - An unknown verb or an unknown handle must end with an exit code that is neither 0 nor 10.
@@ -77,7 +78,7 @@ end within `call_timeout_s` (30 seconds by default). The whole job must end with
 - The working folder is the folder of `factory.yaml`. Only there or in a folder of your own can state
   survive, because `HOME` is deleted after each call.
 - `source_archive` is the path of a tar file with the source on the same machine. Read it, do not
-  change it. It is deleted when the job ends.
+  change it. It is deleted when the job ends. It holds the base, without the patch.
 - `patch` is a unified diff, as `git diff` prints it. An added line starts with `+`, and the line
   `+++ b/<file>` is a header.
 - `checks_ref` is the full commit id of the base, where the checks and test files are taken from.
@@ -158,9 +159,12 @@ What the contract alone does not say:
   `labels` takes only tickets that carry all of them, so send the labels too. Send a `source_id`
   again, with the same key, when somebody edited the ticket.
 - **plan**: a plan that a person wrote in the ticket is used as it is, and your program is not asked.
-- **scheduler**: an area is `<repo>:<file of the plan>`. Whether two areas overlap is your decision.
+- **scheduler**: an area is `<repo>:<file of the plan>`, or a folder when it ends with `/`. Whether two
+  areas overlap is your decision.
 - **sandbox**: `repo` says which repo the archive holds. A plan can name several, with one call for each.
-- **request**: the address that `open` returns has to be on the host of the connection's `url`, and
+  `image` and `command` are the worker of the config. A program with a worker of its own may ignore them.
+- **request**: the branch is pushed before `open` is called, and `head` is the commit id that the forge
+  shows for it. The address that `open` returns has to be on the host of the connection's `url`, and
   its last part has to be the number of the request. `undo` and `after-merge` read it from there.
 - **review_agent**: `writer_model` is written as `provider/model`. `anthropic/x` and `x` are the same.
 - **after_merge**: `healthy` ends the watch for good. Answer `pending` until you are sure.
@@ -168,11 +172,12 @@ What the contract alone does not say:
 - **gates**: `action` is `read`, `start`, `plan`, `approve` or `merge`. The factory asks for `merge`
   again right before it merges alone, which can be days after the start. Allow what you do not know:
   the built-in rules are asked as well.
-- **model_choice**: `harness` in the config says what a name stands for, for example
+- **model_choice**: `resolve` gets the role and the job, not the plan or its class. `harness` in the config says what a name stands for, for example
   `harness: { small: { image: my-worker, command: [work] } }`. The names of provider and model go into the
   records. The calls themselves still go to the model in `models` of the config.
 
-`kit check` asks for every verb of a port, but the factory does not call all of them today: `report` of
+`kit check` does not call `renew` and `release` of `scheduler`, and it does not cancel work that still
+runs: try these yourself. It asks for some verbs that the factory does not call today: `report` of
 `intake`, `pick` of `scheduler`, `price` of `model_choice`, `draft_revert` of `after_merge`, and
 `checkpoint`, `verify` and `export` of `audit` are reserved.
 
@@ -182,6 +187,11 @@ What the contract alone does not say:
 2. Then show that your program finds something. Give it an input with a planted defect and one
    without, through `kit run`. For checks, look at `evidence` in the answer of `status`.
 3. A check that cannot fail is no check.
+
+`<command>` is the text of `provider`, with or without `exec:`. Both commands start your program in the
+real folder with the settings and secrets of the feature in `factory.yaml`, and what it stores there
+stays. The file for `kit run` holds only the `input`. The same input gets the same `idempotency_key`
+each time, so a program that keeps its results answers with the old one: delete its state after a change.
 
 `kit run` prints only `output`. For a job port, take the handle that `start` prints and pass
 `{"handle": "..."}` to `status`.

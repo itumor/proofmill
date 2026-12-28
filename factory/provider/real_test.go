@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/internal/waittest"
 )
 
 // These tests hold what a real program or a real repo does, and what the tidy ones in the other
@@ -202,5 +204,56 @@ cancel) echo '{"output":{"state":"cancelled"}}';; esac`, settings)
 	}
 	if _, err := run(nil); err == nil {
 		t.Error("control: without a setting the limit of the job counts")
+	}
+}
+
+// What a person reads when the program is wrong has to say which program, and what to change.
+func TestMessagesThatHelp(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_A", "fake-value-a")
+	t.Setenv("PROOFMILL_TEST_B", "fake-value-b")
+	ask := map[string]any{"actor": "a", "role": "operator", "action": "start"}
+	for name, c := range map[string]struct {
+		body string
+		want []string
+	}{
+		"slow":      {"sleep 60", []string{"p.sh authorize", "did not end within 1s", "call_timeout_s"}},
+		"busy":      {"exit 10", []string{"p.sh authorize", "exit code 10", "5 tries"}},
+		"too much":  {`head -c 70000000 /dev/zero | tr '\0' x`, []string{"p.sh authorize", "more than 67108864 bytes"}},
+		"a secret":  {`echo "{\"output\":{\"allow\":true,\"policy_version\":\"1\",\"reason\":\"$B\"}}"`, []string{"p.sh authorize", "secret B "}},
+		"a mistake": {"echo no; exit 1", []string{"p.sh authorize", "exit status 1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, _ := parse(t, c.body, map[string]any{"call_timeout_s": 1.0, "env": map[string]any{"A": "env:PROOFMILL_TEST_A", "B": "env:PROOFMILL_TEST_B"}})
+			if name != "slow" {
+				p.Timeout = waittest.HangGuard
+			}
+			err := p.Call(t.Context(), "gates", "authorize", "k", ask, nil)
+			for _, want := range c.want {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("want %q in: %.300v", want, err)
+				}
+			}
+		})
+	}
+}
+
+func TestKitTakesACommandAsTheConfigWritesIt(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{"in.json": `{"actor":"a","role":"operator","action":"start"}`, "p.sh": `echo '{"output":{"allow":true,"policy_version":"1","reason":"fine"}}'`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	e := command.Env{Config: &config.Config{}}
+	if err := kit(t.Context(), e, []string{"run", "gates", "authorize", "in.json", "exec:sh", "./p.sh"}); err != nil {
+		t.Error(err)
+	}
+	if err := kit(t.Context(), e, []string{"run", "gates", "authorise", "in.json", "sh", "./p.sh"}); err == nil || !strings.Contains(err.Error(), "authorize") {
+		t.Error("an unknown verb should list the verbs:", err)
+	}
+	if err := kit(t.Context(), e, []string{"run", "gate", "authorize", "in.json", "sh", "./p.sh"}); err == nil || !strings.Contains(err.Error(), "gates") {
+		t.Error("an unknown port should list the ports:", err)
 	}
 }

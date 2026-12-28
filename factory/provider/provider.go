@@ -138,7 +138,10 @@ func (p *Program) Call(ctx context.Context, port, verb, key string, in, out any)
 	wait := 500 * time.Millisecond
 	for try := 1; ; try++ {
 		err := p.once(ctx, port, verb, key, in, out)
-		if !errors.Is(err, ErrRetry) || try == 5 {
+		if errors.Is(err, ErrRetry) && try == 5 {
+			return fmt.Errorf("%w (exit code 10, %d tries)", err, try)
+		}
+		if !errors.Is(err, ErrRetry) {
 			return err
 		}
 		select {
@@ -232,6 +235,7 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 		return err
 	}
 	defer os.RemoveAll(home)
+	name, parent := strings.Join(argv, " "), ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:len(argv):len(argv)], cmp.Or(p.verb, verb))...)
@@ -244,17 +248,20 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	stdout, stderr := &Tail{Max: maxOutput}, &Tail{Max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err = cmd.Run()
+	stdout.Bytes() // it sets Cut
 	var exit *exec.ExitError
 	switch {
+	case ctx.Err() != nil && parent.Err() == nil:
+		return fmt.Errorf("provider %s %s did not end within %s, see call_timeout_s: %w", name, verb, timeout, ctx.Err())
 	case ctx.Err() != nil:
-		return fmt.Errorf("provider %s %s: %w", argv[0], verb, ctx.Err())
+		return fmt.Errorf("provider %s %s: %w", name, verb, ctx.Err())
 	case errors.As(err, &exit) && exit.ExitCode() == 10:
-		return fmt.Errorf("%s %s: %w: %s", argv[0], verb, ErrRetry, p.reason(stderr))
+		return fmt.Errorf("%s %s: %w: %s", name, verb, ErrRetry, p.reason(stderr))
 	case errors.Is(err, exec.ErrWaitDelay): // it ended well, and work that it left behind holds an output open
 	case err != nil:
-		return fmt.Errorf("provider %s %s failed: %w: %s", argv[0], verb, err, p.reason(stderr))
+		return fmt.Errorf("provider %s %s failed: %w: %s", name, verb, err, p.reason(stderr))
 	case stdout.Cut:
-		return fmt.Errorf("provider %s %s wrote more than %d bytes", argv[0], verb, maxOutput)
+		return fmt.Errorf("provider %s %s wrote more than %d bytes", name, verb, maxOutput)
 	}
 	var resp struct {
 		Output  json.RawMessage `json:"output"`
@@ -267,20 +274,24 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 		if len(head) > 200 {
 			head = strings.ToValidUTF8(head[:200], "")
 		}
-		return fmt.Errorf("provider %s %s did not write a valid response: standard output must hold one JSON document {\"output\": {...}} and nothing else, it starts with %q", argv[0], verb, head)
+		return fmt.Errorf("provider %s %s did not write a valid response: standard output must hold one JSON document {\"output\": {...}} and nothing else, it starts with %q", name, verb, head)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("provider %s %s wrote more than one document", argv[0], verb)
+		return fmt.Errorf("provider %s %s wrote more than one document", name, verb)
 	}
 	if err := contract.Validate(port, verb+".out", resp.Output); err != nil {
-		return fmt.Errorf("provider %s %s broke the contract: %w", argv[0], verb, err)
+		return fmt.Errorf("provider %s %s broke the contract: %w", name, verb, err)
 	}
 	var answer any
 	if err := json.Unmarshal(resp.Output, &answer); err != nil {
 		return err
 	}
-	if p.leaks(answer) {
-		return fmt.Errorf("provider %s %s wrote one of its secrets", argv[0], verb)
+	for i := range p.secrets {
+		one := Program{secrets: p.secrets[i : i+1]}
+		if one.leaks(answer) {
+			granted, _, _ := strings.Cut(p.Env[i], "=")
+			return fmt.Errorf("provider %s %s wrote its secret %s into the answer", name, verb, granted)
+		}
 	}
 	if out == nil {
 		return nil
