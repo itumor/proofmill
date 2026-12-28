@@ -26,6 +26,8 @@ const (
 // Config is the one line that the router writes to the proxy. It holds the key, so it travels on
 // standard input and never in an argument, a variable or a file.
 type Config struct {
+	// Listen picks the interface: only the sandbox's own network may use the proxy. Empty: all.
+	Listen  netip.Prefix   `json:"listen,omitzero"`
 	Allow   []string       `json:"allow,omitempty"`
 	Private []netip.Prefix `json:"private,omitempty"`
 	Model   *Upstream      `json:"model,omitempty"`
@@ -33,12 +35,16 @@ type Config struct {
 
 func init() {
 	command.All["proxy"] = command.Command{Help: "way out of a sandbox; the router starts it", Run: func(ctx context.Context, _ command.Env, _ []string) error {
-		return Serve(ctx, os.Stdin, os.Stdout, "")
+		return Serve(ctx, os.Stdin, os.Stdout)
 	}}
 }
 
-// Serve reads one Config from in, writes events to out and ends when in closes: the router is gone then.
-func Serve(ctx context.Context, in io.Reader, out io.Writer, host string) error {
+// grace is the time that open model calls get at the end, so that their cost is still counted.
+const grace = 10 * time.Second
+
+// Serve reads one Config from in, writes events to out and ends when in closes: the job is over or
+// the router is gone then.
+func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	r := bufio.NewReader(in)
@@ -59,16 +65,21 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, host string) error 
 		b, _ := json.Marshal(e)
 		out.Write(append(b, '\n'))
 	}
+	host, err := address(c.Listen)
+	if err != nil {
+		return err
+	}
 	servers := map[string]http.Handler{}
+	var running []*http.Server
+	var model *Model
 	if len(c.Allow) > 0 {
 		servers[OutboundPort] = &Outbound{Allow: c.Allow, Private: c.Private}
 	}
 	if c.Model != nil {
-		m, err := NewModel(*c.Model, report)
-		if err != nil {
+		if model, err = NewModel(*c.Model, report); err != nil {
 			return err
 		}
-		servers[ModelPort] = m
+		servers[ModelPort] = model
 	}
 	failed := make(chan error, len(servers))
 	for port, h := range servers {
@@ -78,13 +89,39 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, host string) error 
 		}
 		s := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, MaxHeaderBytes: 64 << 10}
 		defer s.Close()
+		running = append(running, s)
 		go func() { failed <- s.Serve(l) }()
 	}
 	report(Event{Type: "ready"})
 	select {
 	case <-ctx.Done():
+		end, cancel := context.WithTimeout(context.Background(), grace)
+		defer cancel()
+		for _, s := range running {
+			s.Shutdown(end)
+		}
+		if model != nil {
+			model.close()
+		}
 		return nil
 	case err := <-failed:
 		return err
 	}
+}
+
+// address returns the address of this container inside p.
+func address(p netip.Prefix) (string, error) {
+	if !p.IsValid() {
+		return "", nil
+	}
+	list, err := net.InterfaceAddrs()
+	if err != nil {
+		return "", err
+	}
+	for _, a := range list {
+		if own, err := netip.ParsePrefix(a.String()); err == nil && p.Contains(own.Addr()) {
+			return own.Addr().String(), nil
+		}
+	}
+	return "", errors.New("proxy: not connected to the network of the sandbox")
 }

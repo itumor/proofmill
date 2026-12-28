@@ -275,6 +275,16 @@ func (m *Model) settle(reserved, usd float64) {
 	m.spent += usd
 }
 
+// close counts the calls that did not end in time with their highest price.
+func (m *Model) close() {
+	m.mu.Lock()
+	open := m.reserved
+	m.mu.Unlock()
+	if open > 1e-12 {
+		m.report(Event{Type: "usage", USD: open})
+	}
+}
+
 const defaultOutput = 32_000 // tokens that count when a request sets no limit of its own
 
 // prepare rewrites the request and returns the most that it can cost.

@@ -265,7 +265,7 @@ func TestServeEndsWithTheRouter(t *testing.T) {
 	in, router := io.Pipe()
 	var out bytes.Buffer
 	done := make(chan error, 1)
-	go func() { done <- Serve(t.Context(), in, &out, "127.0.0.1") }()
+	go func() { done <- Serve(t.Context(), in, &out) }()
 	io.WriteString(router, "{}\n")
 	router.Close()
 	select {
