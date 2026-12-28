@@ -14,16 +14,15 @@ index 02d59e8..e61fab1 100644
  	}
 diff --git a/factory/config/overlay.go b/factory/config/overlay.go
 new file mode 100644
-index 0000000..e484f9f
+index 0000000..6c29b89
 --- /dev/null
 +++ b/factory/config/overlay.go
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,289 @@
 +package config
 +
 +import (
 +	"fmt"
 +	"maps"
-+	"math"
 +	"os"
 +	"path/filepath"
 +	"reflect"
@@ -36,6 +35,9 @@ index 0000000..e484f9f
 +
 +// guards are the features that hold a change back. An overlay may add to them and change nothing.
 +var guards = []string{"sandbox", "gates", "audit", "tests", "review_agent", "deeper_checks"}
++
++// repoName is stricter than any forge: a repo must not have a second spelling here.
++var repoName = regexp.MustCompile(`^[a-z0-9_-][a-z0-9._-]*(/[a-z0-9_-][a-z0-9._-]*)+$`)
 +
 +var className = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 +
@@ -190,7 +192,7 @@ index 0000000..e484f9f
 +				for _, name := range was.Names() {
 +					// The built-in gates and log always work next to an external one.
 +					always := name == "builtin" && (port == "gates" || port == "audit")
-+					if was.On && (guard || set) && !always && !slices.Contains(names, name) {
++					if was.On && !always && !slices.Contains(names, name) {
 +						refuse("features.%s must keep the provider %s", port, name)
 +					}
 +				}
@@ -236,7 +238,7 @@ index 0000000..e484f9f
 +	case uint64:
 +		return float64(n), true
 +	case float64:
-+		return n, !math.IsInf(n, 0)
++		return n, true
 +	}
 +	return 0, false
 +}
@@ -244,31 +246,29 @@ index 0000000..e484f9f
 +// sameRepo refuses a second route to a repo of the base: it could bring a higher autonomy or fewer
 +// packs. Only the name counts, because one server can have many addresses.
 +func sameRepo(out, base map[string]any, refuse func(string, ...any)) {
-+	repos := func(route any) (list []string) {
-+		r, _ := route.(map[string]any)
-+		to, _ := r["to"].(map[string]any)
-+		all, _ := to["repos"].([]any)
-+		for _, repo := range all {
-+			list = append(list, strings.ToLower(strings.Trim(fmt.Sprint(repo), "/ ")))
-+		}
-+		return list
-+	}
 +	theirs, _ := base["routes"].([]any)
 +	all, _ := out["routes"].([]any)
 +	var taken []string
-+	for i, r := range all {
-+		for _, repo := range repos(r) {
-+			if i < len(theirs) {
-+				taken = append(taken, repo)
-+			} else if slices.Contains(taken, repo) {
-+				refuse("the base already has a route to %s", repo)
++	for i, route := range all {
++		r, _ := route.(map[string]any)
++		to, _ := r["to"].(map[string]any)
++		repos, _ := to["repos"].([]any)
++		for _, repo := range repos {
++			name := strings.ToLower(fmt.Sprint(repo))
++			switch {
++			case i < len(theirs):
++				taken = append(taken, strings.TrimSuffix(strings.Trim(name, "/ "), ".git"))
++			case !repoName.MatchString(name) || strings.HasSuffix(name, ".git"):
++				refuse("%q must be the plain name of a repo, like owner/name", repo)
++			case slices.Contains(taken, name):
++				refuse("the base already has a route to %s", name)
 +			}
 +		}
 +	}
 +}
 +
 +// absolute makes the paths of the base independent of the folder of the overlay: `path` and
-+// `ca_file`, every text that starts with ./ or ../, and every such word of an exec: command.
++// `ca_file`, every file: reference, every text that starts with ./ or ../, and every such word of an exec: command.
 +// ponytail: a command is cut at spaces, so a base in a folder with a space in its name cannot use ./
 +func absolute(v any, dir, key string) any {
 +	local := func(s string) string {
@@ -299,16 +299,20 @@ index 0000000..e484f9f
 +			}
 +			return "exec:" + strings.Join(words, " ")
 +		}
++		// A secret file. The word may have no ./, but only a reference starts like this.
++		if file, ok := strings.CutPrefix(v, "file:"); ok && file != "" && !filepath.IsAbs(file) {
++			return "file:" + filepath.Join(dir, file)
++		}
 +		return local(v)
 +	}
 +	return v
 +}
 diff --git a/factory/config/overlay_test.go b/factory/config/overlay_test.go
 new file mode 100644
-index 0000000..9ffc8c2
+index 0000000..527de5f
 --- /dev/null
 +++ b/factory/config/overlay_test.go
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,155 @@
 +package config
 +
 +import (
@@ -322,7 +326,7 @@ index 0000000..9ffc8c2
 +const baseText = `version: 1
 +connections:
 +  tickets: { type: file, path: tickets }
-+  forge: { type: gitea, url: "http://127.0.0.1:1", token: "env:X" }
++  forge: { type: gitea, url: "http://127.0.0.1:1", token: "file:secrets/token" }
 +routes:
 +  - from: { connection: tickets }
 +    to: { connection: forge, repos: [a/b] }
@@ -380,6 +384,9 @@ index 0000000..9ffc8c2
 +	if c.Dir != filepath.Join(dir, "company") || c.Connections["tickets"].Path != filepath.Join(dir, "base/tickets") || c.Connections["board"].Path != "./board" {
 +		t.Errorf("paths: %s %+v", c.Dir, c.Connections)
 +	}
++	if c.Connections["forge"].Token != "file:"+filepath.Join(dir, "base/secrets/token") {
++		t.Errorf("the secret of the base moved: %+v", c.Connections["forge"])
++	}
 +	if len(c.Routes) != 2 || c.Routes[0].Pack[1] != filepath.Join(dir, "base/packs/base") || c.Routes[1].Pack[0] != "./packs/own" {
 +		t.Errorf("%+v", c.Routes)
 +	}
@@ -417,7 +424,17 @@ index 0000000..9ffc8c2
 +		"limit up":                    {"limits: { open_requests: 4 }", "can only go down"},
 +		"default limit up":            {"limits: { usd_per_run: 5.01 }", "can only go down"},
 +		"connection redefined":        {"connections: { forge: { type: gitea, url: 'http://evil.example', token: 'env:X' } }", "connections.forge is defined"},
-+		"second route to a base repo": {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [A/b/] }, autonomy: propose }]", "already has a route to a/b"},
++		"second route to a base repo": {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [A/b/] }, autonomy: propose }]", "plain name"},
++		"base repo with .git":         {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [a/b.git] } }]", "plain name"},
++		"base repo, double slash":     {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [a//b] } }]", "plain name"},
++		"base repo, escaped":          {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: ['a%2Fb'] } }]", "plain name"},
++		"base repo, dot":              {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [./a/b] } }]", "plain name"},
++		"base repo, hidden letter":    {`routes: [{ from: { connection: tickets }, to: { connection: forge, repos: ["a/b\u200b"] } }]`, "plain name"},
++		"base repo, line end":         {`routes: [{ from: { connection: tickets }, to: { connection: forge, repos: ["a/b\n"] } }]`, "plain name"},
++		"base repo by number":         {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: ['12'] } }]", "plain name"},
++		"base repo, other case":       {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [A/B] } }]", "already has a route to a/b"},
++		"limit without end":           {"limits: { open_requests: .inf }", "limits.open_requests is 3"},
++		"default of a port replaced":  {"features: { request: { on: true, provider: 'exec:./own' } }", "must keep the provider builtin"},
 +		"routes no list":              {"routes: none", "must be a list"},
 +		"features no block":           {"features: [gates]", "must be a block"},
 +		"other version":               {"", "version differs"},

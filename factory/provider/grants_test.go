@@ -119,6 +119,13 @@ func TestAStoppedJobIsCancelled(t *testing.T) {
 	if err == nil || state == "succeeded" || calls[len(calls)-1] != "cancel" {
 		t.Errorf("timeout: %q %v %v", state, err, calls)
 	}
+	// A start that takes too long may have started the work. The same key gives the handle.
+	slow := body
+	body = strings.Replace(body, "start) ", `start) [ -f again ] || { touch again; sleep 30; }; `, 1)
+	if _, err, calls := run(t.Context(), map[string]any{"call_timeout_s": 1.0}); err == nil || strings.Join(calls, " ") != "start start cancel" {
+		t.Errorf("slow start: %v %v", err, calls)
+	}
+	body = slow
 	ctx, stop := context.WithTimeout(t.Context(), time.Second)
 	defer stop()
 	if _, err, calls := run(ctx, nil); err == nil || calls[len(calls)-1] != "cancel" {

@@ -137,7 +137,7 @@ granted secret shows up in your output, the call is refused.
 | intake | the tickets | refuses keys that are no branch name, and a second job for one `source_id` |
 | plan | the plan | refuses repos outside the route and plans without checks |
 | scheduler | who may write where | gives leases back |
-| sandbox | the files after the work | makes the patch itself, then applies every check |
+| sandbox | the patch, as text: no binary data, copies or renames, 1 MiB at most | applies it to a clean copy, makes the patch again itself, then applies every check |
 | request | opening, reading, merging a request | pushes the branch; `connections` needs `url` and `token` |
 | tests, review_agent, deeper_checks | the evidence | no evidence counts as failed; the reviewer must name another model than the writer |
 | after_merge | healthy, pending or broken | writes the revert itself and opens it as a draft |

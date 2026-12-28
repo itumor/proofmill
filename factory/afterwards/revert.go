@@ -287,29 +287,36 @@ func prepare(ctx context.Context, m merged, key string) (draft, error) {
 	if _, err := git(ctx, m.dir, id, []byte(msg), "commit", "--quiet", "--no-verify", "-F", "-"); err != nil {
 		return d, err
 	}
-	// A crash between push and request leaves the branch. The same content is taken up again,
-	// anything else is not ours to touch.
+	d.again, err = Pushed(ctx, m.dir, m.env, m.remote, m.branch(key))
+	if err != nil {
+		return d, fmt.Errorf("%s: %w", m.repo, err)
+	}
+	return d, nil
+}
+
+// Pushed says whether the branch is on the forge with the change of HEAD. A crash between push and
+// request leaves it there, and then it is taken up again. Other content is not ours to touch.
+func Pushed(ctx context.Context, dir string, env []string, remote, branch string) (bool, error) {
 	const old = "refs/" + proofmill.Name + "/old"
-	have, err := git(ctx, m.dir, m.env, nil, "ls-remote", m.remote, "refs/heads/"+m.branch(key))
+	have, err := git(ctx, dir, env, nil, "ls-remote", remote, "refs/heads/"+branch)
 	if err != nil || have == "" {
-		return d, err
+		return false, err
 	}
-	if _, err := git(ctx, m.dir, m.env, nil, "fetch", "--quiet", "--no-tags", m.remote, "+refs/heads/"+m.branch(key)+":"+old); err != nil {
-		return d, err
+	if _, err := git(ctx, dir, env, nil, "fetch", "--quiet", "--no-tags", remote, "+refs/heads/"+branch+":"+old); err != nil {
+		return false, err
 	}
-	a, err := patchIDs(ctx, m.dir, "diff", "HEAD~1", "HEAD")
+	a, err := patchIDs(ctx, dir, "diff", "HEAD~1", "HEAD")
 	if err != nil {
-		return d, err
+		return false, err
 	}
-	b, err := patchIDs(ctx, m.dir, "diff", old+"~1", old)
+	b, err := patchIDs(ctx, dir, "diff", old+"~1", old)
 	if err != nil {
-		return d, err
+		return false, err
 	}
 	if len(a) != 1 || len(b) != 1 || a[0][0] != b[0][0] {
-		return d, fmt.Errorf("%s: branch %s exists with other content, so a person has to look", m.repo, m.branch(key))
+		return false, fmt.Errorf("branch %s exists with other content, so a person has to look", branch)
 	}
-	d.again = true
-	return d, nil
+	return true, nil
 }
 
 // Identity is the author of the factory's commits.
@@ -363,24 +370,25 @@ func revert(ctx context.Context, f ports.Forge, draftMark string, j job, why str
 		}
 		out = append(out, Reverted{Repo: q.repo, Reverts: q.url, Skipped: err.Error()})
 	}
+	title := func(d draft) string { return draftMark + "Revert " + oneLine(d.title) }
+	for _, d := range ready { // all of them, before the first push
+		if kind := patch.FindSecret([]byte(title(d)+"\n"+revertBody(j, d, why, nil)), d.secrets); kind != "" {
+			return nil, fmt.Errorf("refused: the text of the revert in %s contains a %s", d.repo, kind)
+		}
+	}
 	for i, d := range ready {
-		title := draftMark + "Revert " + oneLine(d.title)
 		var first []string
 		for _, r := range out[:at[i]] {
 			if r.URL != "" {
 				first = append(first, r.URL)
 			}
 		}
-		text := revertBody(j, d, why, first)
-		if kind := patch.FindSecret([]byte(title+"\n"+text), d.secrets); kind != "" {
-			return out, fmt.Errorf("refused: the text of the revert contains a %s", kind)
-		}
 		if !d.again {
 			if _, err := git(ctx, d.dir, d.env, nil, "push", "--quiet", d.remote, "HEAD:refs/heads/"+d.branch(j.key)); err != nil {
 				return out, err
 			}
 		}
-		req, err := f.Open(ctx, ports.OpenIn{Repo: d.repo, Base: d.base, Branch: d.branch(j.key), Title: title, Body: text, DependsOn: first,
+		req, err := f.Open(ctx, ports.OpenIn{Repo: d.repo, Base: d.base, Branch: d.branch(j.key), Title: title(d), Body: revertBody(j, d, why, first), DependsOn: first,
 			Draft: true, PatchSHA256: patch.Sum(d.patch)})
 		if err != nil {
 			return out, err
@@ -392,7 +400,7 @@ func revert(ctx context.Context, f ports.Forge, draftMark string, j job, why str
 
 func infrastructure(files []string) bool {
 	return slices.ContainsFunc(files, func(f string) bool {
-		return slices.Contains([]string{".tf", ".tfvars", ".hcl", ".tofu"}, filepath.Ext(f)) || strings.HasSuffix(f, ".tf.json")
+		return slices.Contains([]string{".tf", ".tfvars", ".hcl", ".tofu"}, filepath.Ext(strings.TrimSuffix(f, ".json")))
 	})
 }
 

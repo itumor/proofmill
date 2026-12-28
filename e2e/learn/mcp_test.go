@@ -64,7 +64,11 @@ func TestMCPGivesNoMoreThanTheRole(t *testing.T) {
 		got := j.talk(t, role, append(hello,
 			callTool("4", "approve", `{"job":"T-1"}`), callTool("5", "merge", `{"job":"T-1"}`), callTool("6", "approve_job", `{"job":"T-1"}`),
 			callTool("7", "list_jobs", `{"role":"admin"}`), callTool("8", "get_job", `{}`),
-			`{"jsonrpc":"2.0","id":9,"method":"tools/approve"}`, `no json`)...)
+			`{"jsonrpc":"2.0","id":9,"method":"tools/approve"}`, `no json`,
+			`{"jsonrpc":"2.0","id":10,"method":"ping","x":"`+strings.Repeat("x", 5<<20)+`"}`, `{"jsonrpc":"2.0","id":11,"method":"ping"}`)...)
+		if !strings.Contains(got["11"], `"result"`) {
+			t.Errorf("a message that is too long stops the server: %s", got["11"])
+		}
 		for _, word := range []string{"approve", "merge_", "configure"} {
 			if strings.Contains(strings.ReplaceAll(got["1"], "merged", ""), `"name":"`+word) {
 				t.Errorf("%s is offered %s", role, word)

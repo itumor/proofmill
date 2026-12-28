@@ -159,7 +159,23 @@ func (p *Program) Job(ctx context.Context, port string, total time.Duration, in,
 	var h struct {
 		Handle string `json:"handle"`
 	}
+	cancel := func(late context.Context, err error) error {
+		var ignored json.RawMessage
+		if e := p.Call(late, port, "cancel", key, h, &ignored); e != nil {
+			return fmt.Errorf("%w; and it could not be cancelled: %w", err, e)
+		}
+		return err
+	}
 	if err := p.Call(ctx, port, "start", key, in, &h); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			// The work may run already. The same key gives its handle back without a second start.
+			late, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*p.Timeout)
+			defer stop()
+			if e := p.Call(late, port, "start", key, in, &h); e != nil {
+				return "", fmt.Errorf("%w; it may still run, because it gave no handle to cancel it", err)
+			}
+			return "", cancel(late, err)
+		}
 		return "", err
 	}
 	for wait := p.Poll / 10; ; wait = min(wait*2, p.Poll) {
@@ -183,11 +199,7 @@ func (p *Program) Job(ctx context.Context, port string, total time.Duration, in,
 		if err != nil {
 			late, stop := context.WithTimeout(context.WithoutCancel(ctx), p.Timeout)
 			defer stop()
-			var ignored json.RawMessage
-			if e := p.Call(late, port, "cancel", key, h, &ignored); e != nil {
-				err = fmt.Errorf("%w; and it could not be cancelled: %w", err, e)
-			}
-			return "", err
+			return "", cancel(late, err)
 		}
 		if s.State == "cancelled" {
 			return s.State, fmt.Errorf("provider %s cancelled the work: %s", p.Argv[0], s.Error)

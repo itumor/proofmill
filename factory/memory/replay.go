@@ -90,12 +90,15 @@ func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson
 	}
 	var with, without []ports.Lesson
 	for _, f := range files {
-		if !strings.HasSuffix(f.Path, ".md") || problem(f.Text, nil) != "" {
-			continue
-		}
-		with = append(with, f)
-		if f.Path != name {
-			without = append(without, f)
+		why := problem(f.Text, nil)
+		switch {
+		case !strings.HasSuffix(f.Path, ".md"):
+		case f.Path == name && why != "":
+			return out, errors.New("no job gets it: " + why)
+		case f.Path == name:
+			with = append(with, f)
+		case why == "" && len(without) < maxLessons-1: // a job never gets more
+			with, without = append(with, f), append(without, f)
 		}
 	}
 	for n := range replays {
@@ -192,6 +195,7 @@ func (d desk) once(ctx context.Context, r replay, lessons []ports.Lesson, dir st
 	if _, err := patch.Apply(ctx, clone, diff, p.Changes[0].Files, secrets); err != nil {
 		return false, used, nil // refused: that is a failed job, not a failed replay
 	}
+	passed := false
 	for _, c := range tests {
 		ev, u, err := c.Check(ctx, ports.CheckIn{Job: r.Ticket.Key, Ticket: r.Ticket, Plan: p, Repo: r.Repo, Clone: clone, Patch: diff,
 			Packs: d.env.Route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: box, Models: models})
@@ -202,6 +206,10 @@ func (d desk) once(ctx context.Context, r replay, lessons []ports.Lesson, dir st
 		if slices.ContainsFunc(ev, func(e contract.Evidence) bool { return e.Result == "failed" }) {
 			return false, used, nil
 		}
+		passed = passed || slices.ContainsFunc(ev, func(e contract.Evidence) bool { return e.Result == "passed" })
+	}
+	if !passed {
+		return false, used, errors.New("no check gave a verdict")
 	}
 	return true, used, nil
 }

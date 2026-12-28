@@ -21,8 +21,8 @@ features:
 | Answer | What happens |
 |---|---|
 | healthy | nothing |
-| pending: no answer yet, server away, no pipeline, old plan | nothing; the next run asks again |
-| broken | a **draft** request that reverts the merge, with the reason in it |
+| pending: no pipeline result yet, old plan, forge or Argo CD away | nothing; the next run asks again |
+| broken: also an `http` address that three times does not answer with a 2xx status | a **draft** request that reverts the merge, with the reason in it |
 
 - The factory never merges the revert. For Terraform files the draft says that a revert of the code
   changes no real resource by itself, and that a new plan and a person are needed.

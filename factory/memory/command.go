@@ -238,8 +238,12 @@ func (d desk) request(ctx context.Context, c change) (string, error) {
 	if _, err := patch.Git(ctx, dir, afterwards.Identity(), []byte(c.title+"\n"), "commit", "--quiet", "--no-verify", "-F", "-"); err != nil {
 		return "", err
 	}
-	if _, err := patch.Git(ctx, dir, env, nil, "push", "--quiet", url, "HEAD:refs/heads/"+branch); err != nil {
+	if again, err := afterwards.Pushed(ctx, dir, env, url, branch); err != nil {
 		return "", err
+	} else if !again {
+		if _, err := patch.Git(ctx, dir, env, nil, "push", "--quiet", url, "HEAD:refs/heads/"+branch); err != nil {
+			return "", err
+		}
 	}
 	sum := patch.Sum(diff)
 	req, err := d.forge.Open(ctx, ports.OpenIn{Repo: d.store, Base: base, Branch: branch, Title: d.DraftMark(d.route) + c.title,

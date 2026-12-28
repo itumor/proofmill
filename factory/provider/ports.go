@@ -218,17 +218,44 @@ func (x Sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	if r.Result == "" {
 		return o, nil
 	}
-	// The router compares files, so the patch is applied to a copy of what was sent.
-	if err := unpack(archive, r.Result); err != nil {
-		return o, err
+	return o, x.fill(ctx, r, out.Patch, filepath.Join(tmp, "clean.tar"))
+}
+
+// fill puts the source and the patch into r.Result, which the router compares with the source. The
+// patch is hostile, and so is the archive that the program could write to, so the source is packed
+// again.
+func (x Sandbox) fill(ctx context.Context, r ports.Run, diff, archive string) error {
+	// A small patch must not write a lot. Binary data and copies of files can grow without a limit.
+	if len(diff) > patch.MaxBytes {
+		return fmt.Errorf("the external patch has %d bytes, the limit is %d", len(diff), patch.MaxBytes)
 	}
-	if out.Patch != "" {
-		env := []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(r.Result)}
-		if _, err := patch.Git(ctx, r.Result, env, []byte(out.Patch), "apply", "--binary", "--whitespace=nowarn", "-"); err != nil {
-			return o, fmt.Errorf("the external patch does not fit: %w", err)
+	for line := range strings.Lines(diff) {
+		for _, kind := range []string{"GIT binary patch", "copy from ", "rename from "} {
+			if strings.HasPrefix(line, kind) {
+				return fmt.Errorf("the external patch holds %q; send plain text changes only", strings.TrimSpace(kind))
+			}
 		}
 	}
-	return o, nil
+	if err := pack(r.Source, archive); err != nil {
+		return err
+	}
+	if err := unpack(archive, r.Result); err != nil {
+		return err
+	}
+	if diff == "" {
+		return nil
+	}
+	env := []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(r.Result)}
+	if _, err := patch.Git(ctx, r.Result, env, []byte(diff), "apply", "--whitespace=nowarn", "-"); err != nil {
+		return fmt.Errorf("the external patch does not fit: %w", err)
+	}
+	// git refuses these paths itself. Look again, because a planted .git/config runs commands here.
+	return filepath.WalkDir(r.Result, func(name string, d fs.DirEntry, err error) error {
+		if err == nil && strings.EqualFold(d.Name(), ".git") {
+			return errors.New("the external patch writes to .git")
+		}
+		return err
+	})
 }
 
 // pack writes the files of dir to a tar archive, without .git.

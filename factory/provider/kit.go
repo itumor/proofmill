@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -187,24 +188,24 @@ func Check(ctx context.Context, p *Program, port string, w io.Writer) error {
 		report("start and status until the end", err, state+" "+string(out))
 		err = p.Call(ctx, port, "cancel", key, a, &out)
 		report("cancel a job that may have ended", err, string(out))
-		if e := p.Call(ctx, port, "status", key, map[string]string{"handle": "no-such-handle"}, &out); e == nil {
-			err = errors.New("it answered for a handle that does not exist, use an exit code that is not 0")
-		} else {
-			err = nil
-		}
-		report("status of an unknown handle fails", err, "")
+		report("status of an unknown handle fails", refuses(p.Call(ctx, port, "status", key, map[string]string{"handle": "no-such-handle"}, &out)), "")
 	}
 	cmd := *p
 	cmd.Argv = append(slices.Clone(p.Argv), "no-such-verb")
 	var out json.RawMessage
-	err = nil
-	if e := cmd.once(ctx, port, all[port][0].verb, "k", all[port][0].in, &out); e == nil {
-		err = errors.New("an unknown verb must end with an exit code that is not 0")
-	}
-	report("an unknown verb fails", err, "")
+	report("an unknown verb fails", refuses(cmd.once(ctx, port, all[port][0].verb, "k", all[port][0].in, &out)), "")
 	if bad > 0 {
 		return fmt.Errorf("%d checks failed", bad)
 	}
 	fmt.Fprintln(w, "the contract is kept; now test that it finds a planted defect")
 	return nil
+}
+
+// refuses wants the exit code of a refusal. An answer that only breaks the contract is none.
+func refuses(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return nil
+	}
+	return fmt.Errorf("it must end with an exit code that is neither 0 nor 10, got: %v", err)
 }

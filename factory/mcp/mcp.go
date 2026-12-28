@@ -142,16 +142,22 @@ func Serve(ctx context.Context, e command.Env, in io.Reader, out io.Writer) erro
 	s := server{e, g}
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
-	lines := bufio.NewScanner(in)
-	lines.Buffer(nil, 4<<20)
-	for lines.Scan() && ctx.Err() == nil {
-		line := bytes.TrimSpace(lines.Bytes())
-		if len(line) == 0 {
+	r := bufio.NewReader(in)
+	for ctx.Err() == nil {
+		line, long, err := readLine(r)
+		if err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if line = bytes.TrimSpace(line); len(line) == 0 {
 			continue
 		}
 		var m message
 		reply := map[string]any{"jsonrpc": "2.0"}
-		if err := json.Unmarshal(line, &m); err != nil {
+		if long {
+			reply["id"], reply["error"] = nil, rpcError{-32600, fmt.Sprintf("a message may have %d bytes", maxLine)}
+		} else if err := json.Unmarshal(line, &m); err != nil {
 			reply["id"], reply["error"] = nil, rpcError{-32700, "this is no JSON-RPC message"}
 		} else if m.ID == nil {
 			continue // a notification gets no answer, and it cannot call a tool
@@ -172,7 +178,26 @@ func Serve(ctx context.Context, e command.Env, in io.Reader, out io.Writer) erro
 			return err
 		}
 	}
-	return lines.Err()
+	return ctx.Err()
+}
+
+const maxLine = 4 << 20
+
+// readLine returns the next line, also the last one without an end. It reads past the rest of a line
+// that is too long, so that the next message still gets its answer.
+func readLine(r *bufio.Reader) (line []byte, long bool, err error) {
+	for {
+		part, more, err := r.ReadLine()
+		if err != nil {
+			return nil, false, err
+		}
+		if long = long || len(line)+len(part) > maxLine; !long {
+			line = append(line, part...)
+		}
+		if !more {
+			return line, long, nil
+		}
+	}
 }
 
 type server struct {
