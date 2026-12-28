@@ -1,0 +1,56 @@
+# The proof round
+
+Goal: every feature of `STATUS.md` works end to end, shown again from zero by somebody who did not
+build it. "The tests are green" is where this round starts, not its result.
+
+Why: on GitHub, GitLab and Gitea an approved plan was never found again, although all tests were
+green. The fake tickets had the same text for two names that differ in real life. Look for more
+mistakes of this kind: **where does a test make life easier than the real world?**
+
+## Rules
+
+`WORKSTREAMS.md` holds, with these changes:
+
+1. **Work as a user.** Build `bin/proofmill`, write a `factory.yaml` from the public docs only, and
+   use real servers in containers. Prefer a tracker that numbers its tickets over ticket files.
+2. **List the claims first.** Read the docs and the help of your features. Every promise, command,
+   setting, limit and off switch becomes a line of your table. A claim without a line is a gap.
+3. **Judge by effects**: the forge, the tracker, the network, the files, the exit code. Each proof
+   needs a control that must fail. Break the code or the input on purpose and see it fail, then undo that.
+4. **Second round by a fresh agent.** Give it only the docs and the binary, and the task to break it.
+5. **Found a mistake?** Write the failing test first, then fix it, then look for its brothers in the
+   other providers. You may change any file for that; put a change outside your folders in a commit
+   of its own that starts with `core:`. Keep it small. No new features.
+6. **A test that is flaky or hides something is a mistake too.** Do not skip, loosen or delete a test
+   to get green.
+7. **Heavy tests wait for a slot**: `scripts/slot.sh docker CMD` for tests with several containers,
+   `scripts/slot.sh big CMD` for kind and GitLab. Run them in the background. Clean up your own
+   containers, volumes, clusters and temporary folders right after. Never prune: other work lives here.
+8. **Say what is not proven**, and why. An honest gap is worth more than a green line. Nobody can
+   answer questions tonight: choose, write the choice down, go on.
+9. Use subagents: cheap ones for reading, running and listing, a fresh one as the attacker. Check
+   what they report yourself.
+
+## Hand-back
+
+`docs/factory/proof/<session>.md`, at most 150 lines, committed on your branch, with your last
+message as its summary:
+
+- the table: claim, what was done, what was seen, control, result (`proven`, `fixed`, `failed`, `UNPROVEN`)
+- each mistake: what a user would have seen, the commit, the test that now holds it
+- what stays unproven and what it needs
+- commands that show it again
+
+Merge local `main` into your branch before the end, and run the tests of what you changed again after it.
+
+## Who proves what
+
+| Session | Features | Also |
+|---|---|---|
+| Tickets | 1 intake, 5 requests, 15 own GitLab, 16 Jira Data Center | every pair of tracker and forge with real numbers; one ticket over several runs: waiting, approved, changed, closed, reopened |
+| Engine | 3 parallel, 4 sandbox, 13 models, 14 self-host, upgrade | the cluster tests on kind; one whole job with a real small model on this machine (llama.cpp server, an Apache-2.0 or MIT model below 1.5 GB) to prove the path, not the quality; gVisor with plain Docker inside a container of your own, if that works |
+| Quality | 2 plan, 6 tests and fixes, 7 review, 8 deeper checks, all packs | the attacks with `PROOFMILL_JUDGE_ATTACKS=1`; are the planted defects still found, are good changes let through |
+| People | 11 gates and roles, 12 audit and cost, autonomy, web panel | log in through a real provider (Dex or Keycloak in a container); every page, button, role and refusal of the panel in a browser against a running factory, by keyboard, on a phone's width |
+| After | 9 after merge, 10 memory, 17 extend, `undo`, overlay, MCP | Argo CD on kind; reverts on a real GitLab too, not only Gitea |
+
+The lead joins the branches, runs everything again on the joined code, and tests the panel last.
