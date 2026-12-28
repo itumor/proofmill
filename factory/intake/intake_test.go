@@ -19,6 +19,7 @@ import (
 
 	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/ports"
 	"github.com/sortie-ai/sortie/internal/domain"
 	"github.com/sortie-ai/sortie/internal/httpkit"
@@ -344,5 +345,51 @@ func TestSameProjectOnTwoServers(t *testing.T) {
 	e.Config.Routes[1].To.Repos = []string{"o/other"}
 	if _, err := newIntake(e); err != nil {
 		t.Error("control:", err)
+	}
+}
+
+func TestTrackerSettingsAreChecked(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_TOKEN", "x")
+	try := func(typ, project, query string, statuses map[string]any) error {
+		e := ports.Env{Config: &config.Config{Connections: map[string]config.Connection{"c": {Type: typ, URL: "https://x", Path: project, Token: "env:PROOFMILL_TEST_TOKEN"}}},
+			Settings: map[string]any{"statuses": map[string]any{"c": statuses}}}
+		e.Route.From.Connection, e.Route.From.Labels, e.Route.From.Query, e.Route.To.Repos = "c", []string{"a", "b"}, query, []string{"o/r"}
+		p, err := newIntake(e)
+		if err == nil {
+			_, err = p.(*tracker).filter()
+		}
+		return err
+	}
+	for name, err := range map[string]error{"project": try("jira", `K" OR project = "S`, "", nil), "two lists of labels": try("gitlab", "g/p", "labels=x", nil),
+		"unknown status": try("jira", "K", "", map[string]any{"doing": "x"}), "status without a name": try("jira", "K", "", map[string]any{"todo": ""})} {
+		if err == nil {
+			t.Error(name, "was accepted")
+		}
+	}
+	if err := try("jira", "K", "", map[string]any{"todo": "Open"}); err != nil {
+		t.Error("control:", err)
+	}
+	if _, err := (&planText{Files: []string{"a"}, Changes: []contract.Change{{Repo: "o/r"}}}).plan([]string{"o/r"}); err == nil {
+		t.Error("files and changes together were accepted")
+	}
+}
+
+// The person counts before the bot that acted for them, and the token follows no redirect.
+func TestAuthor(t *testing.T) {
+	hit := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit = true }))
+	defer other.Close()
+	answer := func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":{"issue":{"creator":{"email":"ann@example.com"},"botActor":{"name":"bot"}}}}`))
+	}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { answer(w, r) }))
+	defer s.Close()
+	tr := &tracker{conn: config.Connection{Type: "linear"}, endpoint: s.URL, token: "x"}
+	if a, err := tr.author(t.Context(), domain.Issue{ID: "1"}); err != nil || a != "ann@example.com" {
+		t.Error(a, err)
+	}
+	answer = func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, 307) }
+	if _, err := tr.author(t.Context(), domain.Issue{ID: "1"}); err == nil || hit {
+		t.Error("the redirect was followed", err)
 	}
 }
