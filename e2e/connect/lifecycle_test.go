@@ -461,6 +461,12 @@ func (s *server) gitlabPlace(t *testing.T, repo string, conn func() m, bot *serv
 				return s.call(t, "PUT", fmt.Sprintf("%s/merge_requests/%d/merge", id, n), m{}, nil)/100 == 2
 			})
 		},
-		address: func(n int) string { return fmt.Sprintf("%s/%s/-/issues/%d", s.url, repo, n) },
+		address: func(n int) string { // GitLab 19 calls it a work item
+			var i struct {
+				WebURL string `json:"web_url"`
+			}
+			s.must(t, "GET", issue(n), nil, &i)
+			return i.WebURL
+		},
 	}
 }
