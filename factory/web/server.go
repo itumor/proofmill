@@ -63,11 +63,12 @@ type server struct {
 	provider *oidc.Provider
 
 	// ponytail: sessions live in memory, so a restart logs everybody out.
-	mu       sync.Mutex
-	sessions map[string]session
-	key      []byte // signs unfinished logins
-	running  bool
-	lastRun  string
+	answering sync.Mutex
+	mu        sync.Mutex
+	sessions  map[string]session
+	key       []byte // signs unfinished logins
+	running   bool
+	lastRun   string
 }
 
 type session struct {
@@ -320,7 +321,15 @@ func (s *server) answer(v *visit) {
 		s.say(v.w, http.StatusBadRequest, "answer must be approve or reject")
 		return
 	}
-	open := policy.Open(v.recs)
+	// One answer after the other, and each sees the one before.
+	s.answering.Lock()
+	defer s.answering.Unlock()
+	recs, err := s.log.Records()
+	if err != nil {
+		s.fail(v.w, err)
+		return
+	}
+	open := policy.Open(recs)
 	i := slices.IndexFunc(open, func(w policy.Wanted) bool { return w.Hash() == hash })
 	if i < 0 {
 		s.say(v.w, http.StatusConflict, "This plan does not wait for an answer any more.")

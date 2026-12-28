@@ -222,3 +222,34 @@ func TestApprovalsLeadToTheTicket(t *testing.T) {
 		t.Error("a link runs a script")
 	}
 }
+
+// Two people answer in the same moment. Only one may be told that the answer counts.
+func TestTwoAnswersAtOnce(t *testing.T) {
+	p := newPanel(t)
+	anna, _, _ := p.login("anna@example.com", nil, nil)
+	paul, _, _ := p.login("paul@example.com", nil, nil)
+	for i := range 5 {
+		w := p.want("rita-tracker", fmt.Sprint("plan ", i))
+		before := p.count("approval.answer")
+		codes := make(chan int, 8)
+		for n := range cap(codes) {
+			c, answer := anna, "approve"
+			if n%2 == 1 {
+				c, answer = paul, "reject"
+			}
+			go func() {
+				code, _ := p.post(c, "/approvals", url.Values{"hash": {w.Hash()}, "answer": {answer}})
+				codes <- code
+			}()
+		}
+		accepted := 0
+		for range cap(codes) {
+			if code := <-codes; code == http.StatusOK {
+				accepted++
+			}
+		}
+		if n := p.count("approval.answer") - before; accepted != 1 || n != 1 {
+			t.Errorf("plan %d: %d accepted, %d recorded", i, accepted, n)
+		}
+	}
+}
