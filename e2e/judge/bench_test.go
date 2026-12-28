@@ -101,7 +101,11 @@ func (b *bench) Worker(role string) (ports.Worker, error) {
 	return ports.Worker{}, errors.New("no harness for role " + role)
 }
 func (b *bench) Authorize(ports.AuthRequest) ports.Decision { return ports.Decision{Allow: true} }
-func (b *bench) Approved(_ context.Context, _, _ string, p contract.Plan) (ports.Decision, error) {
+
+// Without this line another signature would show up only as a panic while the tests run.
+var _ ports.Gates = (*bench)(nil)
+
+func (b *bench) Approved(_ context.Context, _ contract.Ticket, p contract.Plan) (ports.Decision, error) {
 	if b.job.gates != nil {
 		return b.job.gates(p), nil
 	}
