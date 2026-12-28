@@ -124,7 +124,7 @@ func (s Session) Allowed(env ports.Env, job string) error {
 // job loses its trust as soon as a revert is asked for, not only after somebody merged it.
 func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, practised bool) ([]Reverted, error) {
 	done, err := revert(ctx, f, j, why)
-	detail := map[string]any{"reverts": done, "reason": why}
+	detail := map[string]any{"reverts": done, "reason": why, "practised": practised}
 	if err != nil {
 		detail["error"] = err.Error()
 	}
@@ -140,8 +140,11 @@ func (s Session) distrust(key string, practised bool) error {
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == key && r.Action == "autonomy.revert" }) {
-		return nil // a second look at the same revert
+	for _, r := range recs {
+		var d struct{ Practised bool }
+		if r.Job == key && r.Action == "autonomy.revert" && json.Unmarshal(r.Detail, &d) == nil && (practised || !d.Practised) {
+			return nil // a second look at the same revert; an exercise does not excuse a real one
+		}
 	}
 	err = autonomy.Revert(recs, s.Record, key, practised)
 	if errors.Is(err, autonomy.ErrNoUnit) && !practised {
@@ -166,7 +169,7 @@ func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (s
 		}
 	}
 	if len(plan.Plan.Changes) == 0 {
-		return "", plan.Plan, fmt.Errorf("job %s has no plan in the audit log", key)
+		return "", plan.Plan, audit.Missing(recs, key, "plan")
 	}
 	j, err := findJob(s.Config, recs, key)
 	if err != nil { // it never reached a request
@@ -267,25 +270,12 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	final := map[string]bool{} // job and repo
-	reverted := map[string]bool{}
+	final := finished(recs)
 	var keys []string
 	for _, r := range recs {
-		var d Seen
-		switch r.Action {
-		case "job.opened", "job.exists":
-			if !slices.Contains(keys, r.Job) {
-				keys = append(keys, r.Job)
-			}
-		case "after.healthy", "after.broken":
-			if json.Unmarshal(r.Detail, &d) == nil {
-				final[r.Job+" "+d.Repo] = true
-			}
-		case "revert":
-			var done struct{ Error string }
-			if json.Unmarshal(r.Detail, &done) == nil && done.Error == "" {
-				reverted[r.Job] = true
-			}
+		var d struct{ Result struct{ Requests []string } }
+		if strings.HasPrefix(r.Action, "job.") && !slices.Contains(keys, r.Job) && json.Unmarshal(r.Detail, &d) == nil && len(d.Result.Requests) > 0 {
+			keys = append(keys, r.Job)
 		}
 	}
 	if len(args) > 0 {
@@ -294,9 +284,6 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 	allowed := map[int]error{}
 	bad := 0
 	for _, key := range keys {
-		if reverted[key] && len(args) == 0 {
-			continue
-		}
 		j, err := findJob(s.Config, recs, key)
 		if err == nil {
 			if _, asked := allowed[j.route]; !asked {
@@ -320,6 +307,32 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 		return fmt.Errorf("%d of %d jobs could not be looked at", bad, len(keys))
 	}
 	return ctx.Err()
+}
+
+// finished lists the jobs and repos that need no other look.
+func finished(recs []audit.Record) map[string]bool {
+	final := map[string]bool{}
+	for _, r := range recs {
+		switch r.Action {
+		case "after.healthy", "after.broken":
+			var d Seen
+			if json.Unmarshal(r.Detail, &d) == nil {
+				final[r.Job+" "+d.Repo] = true
+			}
+		case "revert":
+			var d struct {
+				Error     string
+				Practised bool
+				Reverts   []Reverted
+			}
+			if json.Unmarshal(r.Detail, &d) == nil && d.Error == "" && !d.Practised {
+				for _, x := range d.Reverts {
+					final[r.Job+" "+x.Repo] = final[r.Job+" "+x.Repo] || x.URL != "" // one repo may not be merged yet
+				}
+			}
+		}
+	}
+	return final
 }
 
 func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]Seen, error) {
@@ -361,15 +374,7 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 		if err != nil {
 			return out, err
 		}
-		at, err := git(ctx, m.dir, nil, nil, "log", "-1", "--format=%cI", m.commits[0])
-		if err != nil {
-			return out, err
-		}
-		merged, err := time.Parse(time.RFC3339, at)
-		if err != nil {
-			return out, err
-		}
-		got, err := w.Watch(ctx, WatchIn{Repo: q.repo, Commit: m.commits[0], Targets: targets[q.repo], Merged: merged})
+		got, err := w.Watch(ctx, WatchIn{Repo: q.repo, Commit: m.commits[0], Targets: targets[q.repo], Merged: m.at})
 		if err != nil {
 			return out, err
 		}
@@ -391,7 +396,11 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 					why += "\n  " + sig.Kind + ": " + oneLine(sig.Detail)
 				}
 			}
-			// The revert comes first: when it fails, the next look tries again.
+			// The trust is lost also when a person has to write the revert.
+			if err := s.distrust(j.key, false); err != nil {
+				return append(out, x), err
+			}
+			// The revert comes before the record: when it fails, the next look tries again.
 			if x.Reverts, err = s.revert(ctx, f, j, why, false); err != nil {
 				return append(out, x), err
 			}

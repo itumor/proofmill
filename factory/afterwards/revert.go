@@ -1,6 +1,7 @@
 package afterwards
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	proofmill "github.com/sortie-ai/sortie"
 	"github.com/sortie-ai/sortie/factory/audit"
@@ -19,6 +21,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/router"
 )
 
 // ErrNotMerged means that the request is not on the base branch, so there is nothing to revert.
@@ -50,55 +53,88 @@ func findJob(c *config.Config, recs []audit.Record, key string) (job, error) {
 			Plan   contract.Plan
 			Result struct{ Requests []string }
 		}
-		switch r.Action {
-		case "plan", "job.opened", "job.exists":
-			if err := json.Unmarshal(r.Detail, &d); err != nil {
-				return j, fmt.Errorf("audit record %d: %w", r.Seq, err)
-			}
+		ended := strings.HasPrefix(r.Action, "job.")
+		if r.Action != "plan" && !ended {
+			continue
 		}
-		switch r.Action {
-		case "plan":
+		if err := json.Unmarshal(r.Detail, &d); err != nil {
+			return j, fmt.Errorf("audit record %d: %w", r.Seq, err)
+		}
+		if !ended {
 			plan = d.Plan
-		case "job.opened", "job.exists":
+		} else if len(d.Result.Requests) > 0 { // also a refused job can have one, when its CI failed
 			urls = d.Result.Requests
 		}
 	}
 	if len(urls) == 0 {
-		return j, fmt.Errorf("job %s has no request in the audit log", key)
+		return j, audit.Missing(recs, key, "request")
 	}
 	j.class = plan.RiskClass
+	var routes []int
+	forges := map[string]bool{}
 	for i, r := range c.Routes {
 		all := len(plan.Changes) > 0
 		for _, ch := range plan.Changes {
 			all = all && slices.Contains(r.To.Repos, ch.Repo)
 		}
-		if all && under(urls[0], c.Connections[r.To.Connection].URL) {
-			j.route = i
-			break
+		if !all {
+			continue
 		}
+		if j.route < 0 && host(urls[0]) == home(c.Connections[r.To.Connection]) {
+			j.route = i
+		}
+		routes, forges[r.To.Connection] = append(routes, i), true
+	}
+	if j.route < 0 && len(forges) == 1 { // the forge calls itself by another name than the config
+		j.route = routes[0]
 	}
 	if j.route < 0 {
 		return j, fmt.Errorf("no route of the config leads to the repos of job %s", key)
 	}
 	for _, u := range urls {
-		q := request{url: u, id: path.Base(u)} // every supported forge ends the address in the number
-		for _, ch := range plan.Changes {
-			if strings.Contains(u, "/"+ch.Repo+"/") {
-				q.repo = ch.Repo
-			}
+		q := request{url: u, repo: repoOf(u, plan.Changes)}
+		if q.repo == "" {
+			return j, fmt.Errorf("cannot tell the repo of request %s", u)
 		}
-		if q.repo == "" || !number.MatchString(q.id) {
-			return j, fmt.Errorf("cannot tell the repo and number of request %s", u)
+		if id := path.Base(u); number.MatchString(id) { // GitHub, GitLab and Gitea end the address in the number
+			q.id = id
 		}
 		j.requests = append(j.requests, q)
 	}
 	return j, nil
 }
 
-func under(address, base string) bool {
-	a, err1 := url.Parse(address)
-	b, err2 := url.Parse(base)
-	return err1 == nil && err2 == nil && a.Host == b.Host
+// host is the server of an address, written in one way.
+func host(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return strings.ToLower(u.Hostname()) + ":" + port
+}
+
+// home is the server of a connection. GitHub and GitLab have a public one, which needs no url.
+func home(c config.Connection) string {
+	return host(cmp.Or(c.URL, map[string]string{"github": "https://github.com", "gitlab": "https://gitlab.com"}[c.Type]))
+}
+
+// repoOf finds the repo in the address of a request. Forges ignore capital letters. acme/app is a
+// part of x/acme/app, so the longest name wins.
+func repoOf(address string, changes []contract.Change) string {
+	best := ""
+	for _, ch := range changes {
+		if strings.Contains(strings.ToLower(address), "/"+strings.ToLower(ch.Repo)+"/") && len(ch.Repo) > len(best) {
+			best = ch.Repo
+		}
+	}
+	if best == "" && len(changes) == 1 { // the address of an external forge can have any form
+		return changes[0].Repo
+	}
+	return best
 }
 
 // merged is a request that is on the base branch, in a full clone of its repo.
@@ -110,6 +146,7 @@ type merged struct {
 	commits      []string // on the base branch, newest first
 	mainline     bool     // the one commit is a merge commit
 	title        string
+	at           time.Time // when it was merged
 }
 
 func git(ctx context.Context, dir string, env []string, stdin []byte, args ...string) (string, error) {
@@ -117,8 +154,13 @@ func git(ctx context.Context, dir string, env []string, stdin []byte, args ...st
 	return strings.TrimSpace(string(b)), err
 }
 
-// locate clones the repo and finds the commits that brought the request in. It asks git and not
-// the forge, so merge commits, squash and rebase work the same on each forge.
+// Landed is an optional method of a forge. An external one does not have it, and then git alone is
+// asked, which cannot see every squash and knows no time of the merge.
+type Landed interface {
+	Landed(ctx context.Context, repo, id string) (ports.Landing, error)
+}
+
+// locate clones the repo and finds the commits that brought the request in.
 func locate(ctx context.Context, f ports.Forge, key string, q request, tmp string) (merged, error) {
 	m := merged{request: q}
 	var err error
@@ -134,23 +176,121 @@ func locate(ctx context.Context, f ports.Forge, key string, q request, tmp strin
 	}
 	const head = "refs/" + proofmill.Name + "/head"
 	found := false
-	for _, ref := range []string{"refs/pull/" + q.id + "/head", "refs/merge-requests/" + q.id + "/head", "refs/heads/" + proofmill.Name + "/" + key} {
+	refs := []string{"refs/heads/" + proofmill.Name + "/" + key}
+	if q.id != "" {
+		refs = append([]string{"refs/pull/" + q.id + "/head", "refs/merge-requests/" + q.id + "/head"}, refs...)
+	}
+	for _, ref := range refs {
 		if _, err := git(ctx, m.dir, m.env, nil, "fetch", "--quiet", "--no-tags", m.remote, "+"+ref+":"+head); err == nil {
 			found = true
 			break
 		}
 	}
-	if !found {
-		return m, fmt.Errorf("%s: the head of request %s cannot be fetched", q.repo, q.id)
+	var l ports.Landing
+	if x, ok := f.(Landed); ok && q.id != "" {
+		if l, err = x.Landed(ctx, q.repo, q.id); err != nil {
+			return m, err
+		}
 	}
-	if m.commits, m.mainline, err = landed(ctx, m.dir, head, key); err != nil {
+	here := false // the base branch may have been rewritten since
+	if l.State == "merged" && sha.MatchString(l.Commit) {
+		_, err := git(ctx, m.dir, nil, nil, "merge-base", "--is-ancestor", l.Commit, "HEAD")
+		here = err == nil
+	}
+	subject := head
+	switch {
+	case here:
+		m.at = l.At
+		if !found { // GitLab forgets the head of a request some time after its merge
+			subject = l.Commit
+		}
+		m.commits, m.mainline, err = brought(ctx, m.dir, l, found, head, key)
+	case !found:
+		return m, fmt.Errorf("%s: the head of request %s cannot be fetched", q.repo, q.id)
+	default: // also a request that a person merged with git, so that the forge calls it open or closed
+		m.commits, m.mainline, err = landed(ctx, m.dir, head, key)
+	}
+	if err != nil {
 		return m, fmt.Errorf("%s request %s: %w", q.repo, q.id, err)
 	}
-	m.title, err = git(ctx, m.dir, nil, nil, "log", "-1", "--format=%s", head)
+	if m.at.IsZero() {
+		at, err := git(ctx, m.dir, nil, nil, "log", "-1", "--format=%cI", m.commits[0])
+		if err != nil {
+			return m, err
+		}
+		if m.at, err = time.Parse(time.RFC3339, at); err != nil {
+			return m, err
+		}
+	}
+	m.title, err = git(ctx, m.dir, nil, nil, "log", "-1", "--format=%s", subject)
 	return m, err
 }
 
-// landed returns the commits of HEAD's first-parent line that contain the request.
+var sha = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+func parents(ctx context.Context, dir, commit string) (int, error) {
+	line, err := git(ctx, dir, nil, nil, "rev-list", "--parents", "-n", "1", commit)
+	return len(strings.Fields(line)) - 1, err
+}
+
+// brought returns the commits that the forge put on the base branch, newest first. The forge names
+// the newest one. A merge commit and a squash are one commit. A rebase and a fast-forward are as many as
+// the request has, and they keep subject and author date.
+func brought(ctx context.Context, dir string, l ports.Landing, found bool, head, key string) ([]string, bool, error) {
+	n, err := parents(ctx, dir, l.Commit)
+	if err != nil || n > 1 || !found {
+		return []string{l.Commit}, n > 1, err
+	}
+	from := l.Base
+	if _, err := git(ctx, dir, nil, nil, "merge-base", "--is-ancestor", from, head); from == "" || err != nil {
+		if from, err = git(ctx, dir, nil, nil, "merge-base", "HEAD", head); err != nil {
+			return nil, false, err
+		}
+	}
+	tip, err := git(ctx, dir, nil, nil, "rev-parse", head)
+	if err != nil {
+		return nil, false, err
+	}
+	if from == tip { // a fast-forward, and the forge does not say where the request began
+		return landed(ctx, dir, head, key)
+	}
+	list := func(end string) ([]string, error) {
+		out, err := git(ctx, dir, nil, nil, "log", "--first-parent", "--format=%H %at %s", from+".."+end)
+		return strings.Split(out, "\n"), err
+	}
+	of, err := list(head)
+	if err != nil {
+		return nil, false, err
+	}
+	on, err := list(l.Commit)
+	if err != nil {
+		return nil, false, err
+	}
+	mine := map[string]bool{}
+	for _, c := range of {
+		_, what, _ := strings.Cut(c, " ")
+		mine[what] = true
+	}
+	var out []string
+	for _, c := range on {
+		id, what, _ := strings.Cut(c, " ")
+		if !mine[what] {
+			break
+		}
+		if n, err := parents(ctx, dir, id); err != nil {
+			return nil, false, err
+		} else if n > 1 {
+			return nil, false, errors.New("the request holds a merge commit of its own, so a person has to write this revert")
+		}
+		out = append(out, id)
+	}
+	if len(out) == 0 { // a squash
+		out = []string{l.Commit}
+	}
+	return out, false, nil
+}
+
+// landed finds the commits of HEAD's first-parent line that contain the request with git alone.
 func landed(ctx context.Context, dir, head, key string) ([]string, bool, error) {
 	line, err := git(ctx, dir, nil, nil, "rev-list", "--first-parent", "--parents", "HEAD")
 	if err != nil {
@@ -173,13 +313,17 @@ func landed(ctx context.Context, dir, head, key string) ([]string, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
-		var out []string
+		var all []string
+		first := 0 // a repair has the same subject as the first commit, so the oldest one counts
 		for _, l := range strings.Split(log, "\n") {
-			sha, subject, _ := strings.Cut(l, " ")
-			out = append(out, sha)
+			id, subject, _ := strings.Cut(l, " ")
+			all = append(all, id)
 			if strings.HasPrefix(subject, key+": ") {
-				return out, false, nil
+				first = len(all)
 			}
+		}
+		if first > 0 {
+			return all[:first], false, nil
 		}
 		return nil, false, errors.New("merged by fast-forward, and its first commit cannot be told, so a person has to look")
 	}
@@ -212,7 +356,8 @@ func landed(ctx context.Context, dir, head, key string) ([]string, bool, error) 
 			}
 		}
 		if len(want) > 0 && len(out) == len(want) {
-			return out, false, nil
+			n, err := parents(ctx, dir, out[0]) // a squash can come with a merge commit
+			return out, len(out) == 1 && n > 1, err
 		}
 	}
 	return nil, false, ErrNotMerged
@@ -283,7 +428,7 @@ func prepare(ctx context.Context, m merged, key string) (draft, error) {
 		return d, fmt.Errorf("%s: %w", m.repo, err)
 	}
 	d.patch = p
-	msg := "Revert \"" + oneLine(m.title) + "\"\n\nReverts " + strings.Join(m.commits, ", ") + "\n"
+	msg := "Revert \"" + router.Inert(oneLine(m.title)) + "\"\n\nReverts " + strings.Join(m.commits, ", ") + "\n"
 	if _, err := git(ctx, m.dir, id, []byte(msg), "commit", "--quiet", "--no-verify", "-F", "-"); err != nil {
 		return d, err
 	}
@@ -355,7 +500,20 @@ func revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, 
 			// revert leaves nothing to build.
 			var old ports.Request
 			if old, err = f.Find(ctx, q.repo, m.base, m.branch(j.key)); err == nil {
-				out = append(out, Reverted{Repo: q.repo, URL: old.URL, Reverts: q.url, Commits: m.commits, Existed: true})
+				r := Reverted{Repo: q.repo, URL: old.URL, Reverts: q.url, Commits: m.commits, Existed: true}
+				if x, ok := f.(Landed); ok {
+					l, err := x.Landed(ctx, q.repo, old.ID)
+					if err != nil {
+						return nil, err
+					}
+					switch l.State {
+					case "closed":
+						r.URL, r.Skipped = "", "a person closed the revert "+old.URL+", so open that one again if you want it"
+					case "merged":
+						r.URL, r.Skipped = "", "taken back already by "+old.URL
+					}
+				}
+				out = append(out, r)
 				continue
 			} else if !errors.Is(err, ports.ErrNotFound) {
 				return nil, err
@@ -372,7 +530,8 @@ func revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, 
 		}
 		out = append(out, Reverted{Repo: q.repo, Reverts: q.url, Skipped: err.Error()})
 	}
-	title := func(d draft) string { return "Revert " + oneLine(d.title) }
+	// The subject can come from a person who added a commit, and it must not close an issue.
+	title := func(d draft) string { return "Revert " + router.Inert(oneLine(d.title)) }
 	for _, d := range ready { // all of them, before the first push
 		if kind := patch.FindSecret([]byte(title(d)+"\n"+revertBody(j, d, why, nil)), d.secrets); kind != "" {
 			return nil, fmt.Errorf("refused: the text of the revert in %s contains a %s", d.repo, kind)
@@ -425,10 +584,4 @@ func revertBody(j job, d draft, why string, first []string) string {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // Fence shows untrusted text literally: no mention, link or image in it becomes active.
-func Fence(s string) string {
-	f := "```"
-	for strings.Contains(s, f) {
-		f += "`"
-	}
-	return f + "text\n" + strings.TrimRight(s, "\n") + "\n" + f + "\n"
-}
+func Fence(s string) string { return router.Fence(s) }
