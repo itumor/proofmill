@@ -47,9 +47,15 @@ plan:
 
 func newFactory(t testing.TB, f *forge, forgeURL, repo, command, features, more string) *factory {
 	t.Helper()
+	cmd, _ := json.Marshal([]string{"sh", "-c", command})
+	return configured(t, f, forgeURL, repo, fmt.Sprintf("image: %q, command: %s", worker, cmd), features, more)
+}
+
+// configured makes a factory with these sandbox settings.
+func configured(t testing.TB, f *forge, forgeURL, repo, sandbox, features, more string) *factory {
+	t.Helper()
 	dir := t.TempDir()
 	os.Mkdir(filepath.Join(dir, "tickets"), 0o700)
-	cmd, _ := json.Marshal([]string{"sh", "-c", command})
 	text := fmt.Sprintf(`version: 1
 connections:
   tickets: { type: file, path: tickets }
@@ -58,8 +64,8 @@ routes:
   - from: { connection: tickets, labels: [factory] }
     to: { connection: forge, repos: [factory/%s] }
 features:
-  sandbox: { on: true, provider: docker, image: %q, command: %s }
-%s%s`, forgeURL, "env:PROOFMILL_E2E_GITEA", repo, worker, cmd, features, more)
+  sandbox: { on: true, provider: docker, %s }
+%s%s`, forgeURL, "env:PROOFMILL_E2E_GITEA", repo, sandbox, features, more)
 	if err := os.WriteFile(filepath.Join(dir, "factory.yaml"), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
