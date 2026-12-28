@@ -2,6 +2,9 @@
 
 A release is one program (or image) and one data folder. The data folder holds the audit log, the leases and the finished work that has no request yet. Nothing else has to be saved: tickets, plans in tickets, requests and code are in your tracker and forge.
 
+The commands below are for a program on your machine, in the folder of its `data`. Compose and Helm have
+[their own way](#commands-on-compose-and-helm) to run the same commands.
+
 ## Before
 
 1. Read the part of the new version in `CHANGELOG.md`. "Changed" and "Removed" are what can surprise you.
@@ -24,14 +27,14 @@ proofmill doctor
 
 3. Start it.
 
-When a release needs another layout of the data folder, its first run copies the folder to `backup-<old number>` inside the data folder and only then goes on. If the copy fails, it stops and changes nothing. The file `format` holds the number of the layout.
+When a release needs another layout of the data folder, its first run copies the folder to `backup-<old number>` inside the data folder and only then goes on. A copy from an earlier upgrade stays as `backup-<old number>-until-<time>`, so remove old ones yourself. If the copy fails, it stops and changes nothing. The file `format` holds the number of the layout.
 
 | Layout | Since | What changed |
 |---|---|---|
 | 1 | before the first release | |
-| 2 | first release | The folder of a route is named after what it connects, not after its place in the file. One `requests.json` for all routes |
+| 2 | first release | The folder of a route is named after what it connects, not after its place in the file. One `requests.json` for all routes. Finished work comes along; answers, waiting plans and the count of open requests start anew |
 
-**With Compose:** set `PROOFMILL_IMAGE` to the new tag, then `docker compose up -d`. **With Helm:** `helm upgrade factory deploy/helm/proofmill -f values.yaml --set image=<new image>`.
+**With Compose:** write `PROOFMILL_IMAGE=<new image>` into `.env`, then `compose up -d`. The proxies of the sandboxes follow it. **With Helm:** write `image: <new image>` into `values.yaml`, not into `--set`, which the next upgrade would forget. Then `helm upgrade factory deploy/helm/proofmill -f values.yaml`, which also ends a pause.
 
 ## Go back one version
 
@@ -39,7 +42,7 @@ When a release needs another layout of the data folder, its first run copies the
 2. If the layout did not change, start the old program. That is all.
 3. If it did change, the old program says that a newer release wrote the folder. Then, in the data folder: move `format`, `leases.json`, `requests.json` and all `route-*` away, and copy those of them back that are in `backup-<old number>`. Keep the current `audit.jsonl`, so that no record is lost. Start the old program.
 
-**With Compose:** set `PROOFMILL_IMAGE` to the old tag. **With Helm:** `helm rollback factory`.
+**With Compose:** set `PROOFMILL_IMAGE` in `.env` to the old image, then `compose up -d`. **With Helm:** `helm rollback factory`, and put the old image back into `values.yaml`.
 
 ## Afterwards, in both directions
 
@@ -47,3 +50,41 @@ When a release needs another layout of the data folder, its first run copies the
 - `proofmill --seq N --hash H audit verify` with the position from before prints `valid`.
 - `proofmill run` opens no second request for a ticket that has one.
 - `docker ps -a --filter label=proofmill.sandbox=1` shows no old container when no job runs.
+
+## Commands on Compose and Helm
+
+**Compose.** Name the file and the folder of your `factory.yaml` once. Then the command and its flags go in quotes, with `--data /data`:
+
+```bash
+compose() { docker compose -f deploy/compose.yaml --project-directory <folder> "$@"; }
+```
+
+```bash
+compose stop
+```
+
+```bash
+compose run --rm factory 'proofmill --data /data doctor'
+```
+
+**Helm.** Pause the schedule, and go on later with `false`. The factory has stopped when the second command prints nothing:
+
+```bash
+kubectl patch cronjob factory -p '{"spec":{"suspend":true}}'
+```
+
+```bash
+kubectl get pods -l app.kubernetes.io/instance=factory --field-selector=status.phase=Running
+```
+
+A command runs as a job of its own, with the config, the volume and the rights of the factory. The words in `args` are the flags and the command:
+
+```bash
+kubectl create job factory-doctor --from=cronjob/factory --dry-run=client -o json | jq '.spec.template.spec.containers[0].args = ["--data", "/data", "doctor"]' | kubectl create -f -
+```
+
+```bash
+kubectl logs -f job/factory-doctor
+```
+
+The panel has no service in the Compose file or the chart. Do not use `plan_approval` there, because the panel is where a person approves.
