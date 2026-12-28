@@ -1,11 +1,13 @@
 # Findings of gosec without line numbers. A changed file that a build constraint leaves out on
 # Linux is scanned with the tags and systems that take it in. If none does, it goes to "skipped".
+# Four rules are left out, because correct code breaks them every day: a file whose path is a
+# variable (G304), and files and folders that others may read (G301, G302, G306).
 export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false CGO_ENABLED=0
 findings=.proofmill-run/out/findings
 
 scan() { # further arguments go to gosec
 	rm -f /tmp/r
-	gosec -nosec -quiet -no-fail -severity medium -confidence medium -fmt golint "$@" -out /tmp/r ./... || exit 3
+	gosec -nosec -exclude=G301,G302,G304,G306 -quiet -no-fail -severity medium -confidence medium -fmt golint "$@" -out /tmp/r ./... || exit 3
 	[ ! -s /tmp/r ] || sed -E 's|^/work/src/||; s/:[0-9]+:[0-9]+:/:/' /tmp/r
 }
 

@@ -13,7 +13,8 @@ case $verb in validate | plan) ;; *) exit 3 ;; esac
 top=$PWD
 out=$PWD/.proofmill-run/out
 bad=0
-left=0
+left=0 # whether a root was left out
+roots=0
 
 files() { find . -path ./.proofmill-run -prune -o -type f \( -name '*.tf' -o -name '*.tofu' -o -name '*.tf.json' -o -name '*.tofu.json' \) -print; }
 
@@ -38,6 +39,7 @@ values() { # the files of values of the root in this folder; tofu reads the othe
 }
 
 one() { # folder, variant
+	roots=1
 	key=$(key "$1" "$2")
 	before=$top/.proofmill-run/base/plan-$key.json
 	echo "== $1"
@@ -122,4 +124,4 @@ while IFS= read -r f; do
 	[ ! -e "$t" ] || { rm "$f"; twice=1; }
 done < /tmp/tofu
 [ -z "$twice" ] || every -tf
-[ "$verb" = plan ] || { [ $left = 1 ] || echo "every root checked"; exit $bad; }
+[ "$verb" = plan ] || { [ $left = 1 ] || [ $roots = 0 ] || echo "every root checked"; exit $bad; }
