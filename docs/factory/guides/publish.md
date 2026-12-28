@@ -11,7 +11,7 @@ For the owner of the project. **Nothing here has been done.** Each step makes so
 | Author of the commits | `proofmill <proofmill@localhost>` | the history keeps it; set your own from now on |
 
 ```bash
-git grep -lz 'github.com/sortie-ai/sortie' -- '*.go' go.mod | xargs -0 perl -pi -e 's{github\.com/sortie-ai/sortie(?=["/\s])}{github.com/OWNER/proofmill}g'
+git grep -lz 'github.com/sortie-ai/sortie' -- '*.go' go.mod | xargs -0 perl -pi -e 's{(?<!://)github\.com/sortie-ai/sortie(?=["/\s])}{github.com/OWNER/proofmill}g'
 ```
 
 After that, `go build ./... && make factory-test`. Later merges from Sortie need the same command on their side first.
@@ -23,8 +23,10 @@ git log --format='%an <%ae>' | sort -u
 ```
 
 ```bash
-docker run --rm -v "$PWD:/repo:ro" registry.gitlab.com/security-products/secrets:7 gitleaks git /repo
+docker run --rm --network none -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact --no-banner /repo
 ```
+
+On 2026-12-28 this named 46 places. All of them are in test data of Sortie, which is public already, and none is in a commit of Proofmill. Look only at what is new.
 
 The history also holds the working papers: `STATUS.md`, `DECISIONS.md`, `WORKSTREAMS.md`, the briefs and hand-backs, and the attack reports. They name test containers and no person or company.
 
