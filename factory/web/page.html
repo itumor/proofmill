@@ -1,0 +1,84 @@
+{{define "top"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{t .Title}} - Proofmill</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+{{with .Unsafe}}<p class="unsafe" role="alert">{{.}}</p>{{end}}
+<header>
+<nav aria-label="Pages">
+<a href="/"{{if eq .Page "queue"}} aria-current="page"{{end}}>Queue</a>
+<a href="/approvals"{{if eq .Page "approvals"}} aria-current="page"{{end}}>Approvals</a>
+<a href="/cost"{{if eq .Page "cost"}} aria-current="page"{{end}}>Cost</a>
+</nav>
+<form method="post" action="/logout"><span>{{t .Who.ID}}, {{.Who.Role}}</span> <button>Log out</button></form>
+</header>
+<main id="main" tabindex="-1">
+<h1>{{t .Title}}</h1>
+{{end}}
+
+{{define "bottom"}}</main>
+</body>
+</html>
+{{end}}
+
+{{define "requests"}}{{range .}}<a href="{{.}}" rel="noreferrer">{{t .}}</a><br>{{end}}{{end}}
+
+{{define "queue"}}{{template "top" .}}
+{{if .MayStart}}<form method="post" action="/start"><button{{if .Running}} disabled{{end}}>Start waiting tickets</button></form>{{end}}
+{{if .Running}}<p role="status">A run is active.</p>{{else if .Last}}<p role="status">{{t .Last}}</p>{{end}}
+{{if .Waiting}}<p><a href="/approvals">Plans that wait for approval: {{.Waiting}}</a></p>{{end}}
+{{if .Jobs}}<table>
+<thead><tr><th scope="col">Job</th><th scope="col">State</th><th scope="col">Since</th><th scope="col">Requests</th><th scope="col">Reason</th></tr></thead>
+<tbody>{{range .Jobs}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td>{{t .State}}</td><td>{{.At}}</td><td>{{template "requests" .Requests}}</td><td>{{t .Reason}}</td></tr>
+{{end}}</tbody>
+</table>{{else}}<p>No job has started yet.</p>{{end}}
+{{template "bottom"}}{{end}}
+
+{{define "job"}}{{template "top" .}}
+<dl>
+<dt>State</dt><dd>{{t .Job.State}}, {{.Job.At}}</dd>
+{{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
+{{if .Job.Requests}}<dt>Requests</dt><dd>{{template "requests" .Job.Requests}}</dd>{{end}}
+<dt>Cost</dt><dd>{{usd .Job.USD}} US dollars{{if .Job.NoPrice}}, plus calls without a price{{end}}</dd>
+</dl>
+{{if .MayRevert}}<form method="post" action="/reverted"><input type="hidden" name="job" value="{{.Job.Job}}">
+<p id="why">Use this when the merged change was taken back. Its change class then needs a person again.</p>
+<button aria-describedby="why">Report as reverted</button></form>{{end}}
+<h2>Records</h2>
+{{range .Lines}}<details><summary>{{.Seq}}. {{t .Action}}, {{.At}}, {{t .Actor}}</summary><pre tabindex="0">{{t .Detail}}</pre></details>
+{{end}}{{template "bottom"}}{{end}}
+
+{{define "approvals"}}{{template "top" .}}
+{{range .Items}}<section aria-label="Plan of job {{t .Job}}">
+<h2><a href="/job?key={{.Job}}">{{t .Job}}</a></h2>
+<dl>
+<dt>Requested by</dt><dd>{{t .Requester}}</dd>
+<dt>Class</dt><dd>{{t .Plan.RiskClass}}</dd>
+<dt>Scope</dt><dd>{{t .Plan.Scope}}</dd>
+<dt>Files</dt><dd><ul>{{range .Plan.Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: {{t .}}</li>{{end}}{{end}}</ul></dd>
+<dt>Checks</dt><dd><ul>{{range .Plan.AcceptanceChecks}}<li>{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
+<dt>Expected result</dt><dd>{{t .Plan.ExpectedResult}}</dd>
+</dl>
+{{if .Can.Allow}}<form method="post" action="/approvals"><input type="hidden" name="hash" value="{{.Hash}}">
+<button name="answer" value="approve">Approve {{t .Job}}</button> <button name="answer" value="reject">Reject {{t .Job}}</button></form>
+{{else}}<p>You cannot approve this plan: {{t .Can.Reason}}.</p>{{end}}
+</section>
+{{else}}<p>No plan waits for approval.</p>{{end}}
+{{template "bottom"}}{{end}}
+
+{{define "cost"}}{{template "top" .}}
+<p>{{.Limits}}</p>
+{{if .Days}}<table><caption>By day</caption>
+<thead><tr><th scope="col">Day</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
+<tbody>{{range .Days}}<tr><th scope="row">{{.Day}}</th><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td></tr>
+{{end}}</tbody></table>
+<table><caption>By job</caption>
+<thead><tr><th scope="col">Job</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
+<tbody>{{range .Jobs}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td></tr>
+{{end}}</tbody></table>{{else}}<p>No model call was recorded yet.</p>{{end}}
+{{template "bottom"}}{{end}}

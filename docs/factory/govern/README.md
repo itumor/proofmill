@@ -1,0 +1,85 @@
+# Roles, approvals, autonomy, audit and cost
+
+This describes the parts that Govern built. `--unsafe`, the approval pause and the live limits work
+after `lead.patch` in this folder is applied.
+
+## What is a security boundary
+
+| Way in | Who are you? | Boundary |
+|---|---|---|
+| Web panel | the login at your OpenID Connect provider | yes: the role comes from the policy file, on every request |
+| Command line, `--role` | whatever the caller types | **no**: it only prevents mistakes |
+
+Whoever has a shell as the user of the factory can read its secrets and write its files. So protect
+that account, and give people the panel only. The command line has no command to approve a plan.
+
+## Policy file
+
+```yaml
+# factory.yaml
+features:
+  gates: { on: true, policy: policy.yaml }
+```
+
+```yaml
+# policy.yaml
+version: 1                      # raise it with every change, or the file is refused
+login:
+  issuer: https://login.example.com
+  client_id: proofmill
+  client_secret: env:PROOFMILL_OIDC_SECRET   # leave it out for a public client
+  claim: email                  # or sub
+people:
+  - { id: vera@example.com, role: viewer }
+  - { id: otto@example.com, role: operator }
+  - { id: anna@example.com, role: approver, also: [anna-in-the-tracker] }
+  - { id: rita@example.com, also: [rita-in-the-tracker] }   # may ask for work, cannot log in
+plan_approval: [dependency]     # classes whose plan waits for a person, or [all]
+```
+
+| Role | read | start, report a revert | approve | configure |
+|---|---|---|---|---|
+| viewer | yes | | | |
+| operator | yes | yes | | |
+| approver | yes | | yes | |
+| admin | yes | yes | yes | yes |
+
+- Nobody approves their own job, also not an admin. `also` connects the names of one person.
+- Nobody can approve a job whose requester is not in the file.
+- The first answer to a plan is final. A changed plan needs a new answer.
+- Each decision in the audit log names the version and hash of the policy.
+- Once a policy file was in use, the factory refuses to run without one.
+
+## Web panel
+
+`panel` listens on `127.0.0.1:8470`. For other machines put a proxy with TLS in front and name its
+address: `panel --listen 0.0.0.0:8470 --url https://factory.example.com`. Register `<url>/callback`
+at the provider. The panel does not start without a login in the policy file.
+
+## Autonomy
+
+| Level | What happens |
+|---|---|
+| observe | a plan, nothing else |
+| propose | a person merges (default) |
+| shadow | a person merges; the factory records what it would have done |
+| auto | like shadow, until the class is unlocked; then the factory merges |
+
+`auto` unlocks for one route and one class after 20 right predictions in a row and one practised
+revert (`reverted --practised JOB`). `reverted JOB`, or the button in the panel, puts the class back.
+
+The factory never merges: a protected class, a file that is not a document or program text, a job
+with several requests, a branch that somebody changed, a repo without CI, or a request without any
+passed check besides the patch check. It finds protected changes by patterns. That is a help and
+no proof: a deletion hidden in ordinary code is a matter for the review and the checks.
+
+The panel looks at open requests every minute. Without the panel, run `autonomy` from a timer.
+
+## Audit log and cost
+
+- `audit-export --from 1 --limit 1000` prints records and the position to go on from.
+- `audit-otlp` sends finished runs as traces to `features.audit.otlp`. No ticket text is sent.
+- Each record holds the hash of the one before. Store the last number and hash on another machine:
+  without that, somebody who can write the file can also cut its end or write all of it again.
+- `usd_per_run` and `usd_per_day` (UTC) stop a running job. A model call without a price also stops
+  it, because the limit cannot be checked.
