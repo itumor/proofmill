@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	proofmill "github.com/sortie-ai/sortie"
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
 
@@ -109,7 +111,7 @@ func records(e command.Env, job string) (any, error) {
 		}
 	}
 	if err == nil && len(out) == 0 {
-		err = fmt.Errorf("no job %q", job)
+		err = audit.Missing(recs, job, "record")
 	}
 	return out, err
 }
@@ -132,7 +134,7 @@ var versions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 // Serve answers one JSON-RPC message per line until the input ends.
 func Serve(ctx context.Context, e command.Env, in io.Reader, out io.Writer) error {
-	g, ok, err := ports.One[ports.Gates](ports.Env{Config: e.Config, Data: e.Data, Record: func(action, job string, detail any) error { return record(e, action, job, detail) }}, "gates")
+	g, ok, err := ports.One[ports.Gates](ports.Env{Config: e.Config, Data: filepath.Join(e.Data, "mcp"), Record: func(action, job string, detail any) error { return record(e, action, job, detail) }}, "gates")
 	if err != nil {
 		return err
 	}
@@ -266,8 +268,14 @@ func (s server) call(ctx context.Context, t Tool, given map[string]any) (any, er
 		return nil, &rpcError{-32602, fmt.Sprintf("%s needs %v", t.Name, t.Args)}
 	}
 	d := s.allowed(t, args["job"])
-	// Record first: a call that leaves no trace does not happen.
-	if err := record(s.Env, "mcp.call", args["job"], map[string]any{"tool": t.Name, "args": args, "decision": d}); err != nil {
+	// Record first: a call that leaves no trace does not happen. The log keeps no secret, though.
+	kept := maps.Clone(args)
+	for k, v := range kept {
+		if kind := patch.FindSecret([]byte(v), nil); kind != "" {
+			kept[k] = "[withheld: it contains a " + kind + "]"
+		}
+	}
+	if err := record(s.Env, "mcp.call", kept["job"], map[string]any{"tool": t.Name, "args": kept, "decision": d}); err != nil {
 		return nil, err
 	}
 	if !d.Allow {

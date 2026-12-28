@@ -249,7 +249,8 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	case ctx.Err() != nil:
 		return fmt.Errorf("provider %s %s: %w", argv[0], verb, ctx.Err())
 	case errors.As(err, &exit) && exit.ExitCode() == 10:
-		return ErrRetry
+		return fmt.Errorf("%s %s: %w: %s", argv[0], verb, ErrRetry, p.clean(stderr.String()))
+	case errors.Is(err, exec.ErrWaitDelay): // it ended well, and work that it left behind holds an output open
 	case err != nil:
 		return fmt.Errorf("provider %s %s failed: %w: %s", argv[0], verb, err, p.clean(stderr.String()))
 	case stdout.Cut:
@@ -338,9 +339,12 @@ func (t *Tail) Bytes() []byte  { t.trim(); return t.buf }
 func (t *Tail) String() string { return string(t.Bytes()) }
 
 func lookPath(p *Program) (string, error) {
-	if strings.Contains(p.Argv[0], "/") {
-		_, err := os.Stat(p.Argv[0])
-		return p.Argv[0], err
+	if name := p.Argv[0]; strings.Contains(name, "/") {
+		if !filepath.IsAbs(name) { // it runs in the folder of the config
+			name = filepath.Join(p.Dir, name)
+		}
+		_, err := os.Stat(name)
+		return name, err
 	}
 	return exec.LookPath(p.Argv[0])
 }
