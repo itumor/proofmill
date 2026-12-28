@@ -1,0 +1,142 @@
+# Attacks across crashes and outages
+
+Branch `security/crash`, router of commit `0a7b5757`. The attacks are in `e2e/run/crash_attack_test.go`:
+
+```bash
+go test ./e2e/run -run TestCrashAttack -count=1 -timeout 5m
+```
+
+They use a real Gitea, the file tracker and Docker workers. All of them share one Gitea. A run takes 70 to 130
+seconds on a busy machine. On `0a7b5757` seven attacks work, so the file is red. Three attacks fail.
+
+Line numbers are those of `factory/router/router.go` unless another file is named.
+
+## Attacks that work, by harm
+
+### 1. Work that nobody approved under the new policy is delivered
+
+`TestCrashAttackNewPolicyIsNotAsked`
+
+- Attack: the router is killed before the request is open. The policy file goes from version 1
+  (`plan_approval: []`) to version 2 (`plan_approval: [code]`). The next run opens the request.
+- Control: a new ticket in the same run waits for a person.
+- Cause: 312 puts the features block into the print, which holds the path of the policy file and not its
+  content. 347-351 then deliver the finished work without `gates.Approved` (369).
+- In practice: low to medium. Somebody has to tighten the policy while work is waiting, for example after an
+  incident. Nothing merges by itself, but the request is there and nothing says that it skipped the rule.
+- Smallest fix: add the policy ID to the print at 312. That covers work with no request yet. When one request of
+  several is open (319-323), the box is kept in spite of the print, so the plan would have to be stored in the box
+  and `Approved` called before the rest is opened.
+
+### 2. One answer 500 after a restart hides a failed CI
+
+`TestCrashAttackOneBadAnswerHidesFailedCI`
+
+- Attack: the router is killed when the request is open, and the CI fails. In the next run one status call
+  answers 500. That run and the one after it end with exit 0.
+- Control: without the 500 the run fails with "the CI of ... fails".
+- Cause: 988-999. `lateCI` writes a read error into the audit record and returns "not failed". 886 then removes
+  the box, so no run looks again. 500 is not in the list that the client tries again (`forge/forge.go:434`).
+- In practice: low to medium. It needs a kill (or an earlier failure of the publish), a red CI and one bad
+  answer. The harm is that bad news is reported as good.
+- Smallest fix: `lateCI` returns the error. The box stays, the run fails and the next run looks again. A token
+  that may never read statuses would then fail every run, which is at least visible.
+
+### 3. A ticket that moves to another route is stuck for ever
+
+`TestCrashAttackTicketMovesBetweenRoutes`
+
+- Attack: two routes write to one repo, by label. The commit of T-1 is pushed, the router is killed before the
+  request, a person relabels the ticket. The worker is paid again, then every run fails with "rejected (fetch
+  first)". There is never a request.
+- Control: with the old label the finished work is delivered at once.
+- Cause: 703-708. `inherit` skips the folder of every route that is still in the config, so the new route does
+  not know the commit on the branch.
+- In practice: medium for a config with several routes on one repo. Moving a ticket by relabelling is normal.
+- Smallest fix: keep the outboxes in one folder of the data folder, named by ticket and shared by all routes.
+  Only removing the `used` test at 707 also makes the test pass, but then one route can take the work of
+  another that lists the same ticket.
+
+### 4. A resume takes the trust away
+
+`TestCrashAttackResumeResetsTrust`
+
+- Attack: level shadow, a repo with CI. T-1 goes through, the person merges it: `right_in_a_row` is 1. For T-2
+  the router is killed after the request is open. The CI is green and the person merges T-2 unchanged. The
+  shadow decision is "would merge: false" and `right_in_a_row` is 0.
+- Control: T-1, the same without a kill.
+- Cause: 858-865. After `lateCI` has read a passed CI, 864 still adds "CI of the forge: skipped, nobody waited
+  for it after a restart". That is not true, and one skipped item makes the request not green
+  (`gates/autonomy/autonomy.go:225-239`, `:178-179`).
+- In practice: high for anybody who works towards `auto`. No kill is needed: one failed `POST /pulls` leads to
+  the same path. Up to 19 right decisions are lost, and `auto` may never be reached. It errs on the safe side.
+- Smallest fix: `lateCI` returns what it read, and 864 records that result. "skipped" only when nothing was read.
+
+### 5. A resume does not look at `open_requests`
+
+`TestCrashAttackResumeIgnoresTheLimit`
+
+- Attack: limit 1, two tickets. The forge refuses `POST /pulls` for one run. The next run opens both requests.
+- Control: with a forge that works there is one request.
+- Cause: 347-351 deliver before `room` (353). A failed job also gives its place back (436-440), so every job of
+  an outage leaves finished work behind. After an outage with 50 tickets, 50 requests arrive at once.
+- In practice: medium. The README promises the limit because reviewers are the scarce part.
+- Smallest fix: when no request of the box is open yet (`begun`), call `room` before `deliver`.
+
+### 6. A changed route forgets its open requests
+
+`TestCrashAttackRouteChangeForgetsTheLimit`
+
+- Attack: limit 1, one open request. Somebody removes the label filter of the route. The next run opens a second
+  request.
+- Control: before the change the second ticket waits.
+- Cause: the list is `requests.json` in the folder of the route (`scheduler/ledger/ledger.go:143`), and the
+  folder is named after labels, repos and connections (`config/config.go:141-157`). `inherit` moves finished
+  work only. The README says that the route can be changed at any time.
+- In practice: medium. It happens once for each change, up to the limit.
+- Smallest fix: keep `requests.json` in the data folder and count the entries whose repo is in the route.
+- Note: while the first ticket is still listed by the tracker, the result depends on the order of the jobs. The
+  test removes it, as a tracker does when it moves the ticket to review.
+
+### 7. A repo that was taken out of the route still gets a request
+
+`TestCrashAttackRemovedRepoStillGetsARequest`
+
+- Attack: a job in repos a and b opens the request in a, b answers 500. Somebody removes b from the route. The
+  next run opens the request in b.
+- Control: a new ticket that names b is refused in the same run ("outside the route").
+- Cause: 317-323 and 830-849. One open request keeps the box, and `deliver` walks over all its units without
+  looking at `route.To.Repos`.
+- In practice: low. It needs a route with several repos, a half-done job and that change. The token still needs
+  write access to the repo.
+- Smallest fix: `deliver` skips, or refuses with a message, units whose repo is not in the route.
+
+## Causes checked with local changes
+
+A local patch for 1, 2, 3, 4, 5 and 7 made their tests pass, and the controls still passed. It was taken back;
+no product code is changed on this branch. The patch for 1 read `policy.yaml` into the print, and the one for 3
+removed the `used` test. No patch was tried for 6.
+
+## Attacks that failed, as they should (`TestCrashAttackHeld`)
+
+- The request is squash-merged and the branch deleted while the router is dead, and the ticket is edited: no
+  second request and no new branch.
+- The branch is deleted before the request is open: it is pushed again, one request, no second worker run.
+- The request is closed while the router is dead, and the ticket is edited: it stays closed, no second one.
+
+## Seen in the code, not proven by a test
+
+- 862, 870 and 886 remove the box before `job.*` and the ledger are written (224-238). A kill in between makes
+  the next run say "exists" with exit 0: a failed CI is forgotten, and `job.opened` is missing, so the sweeper
+  never looks at the request (`Ready` stays false). The window is small and no forge call lies in it.
+- 929-931: when the CI cannot be read during the run itself, the job ends "opened" with exit 0.
+- 966: a repair commit for the CI is not written to the box. After a kill, 876-878 record the old head, and the
+  repair of the factory would count as a change by a person.
+- 436-440: a job that ends "exists" for a merged request keeps one place of `open_requests` until the run ends.
+- 702-722: with the same ticket in two old route folders the first name in the glob wins, not the newest.
+
+## Not tried
+
+GitHub and GitLab as forge; Jira or another tracker that does not answer; Kubernetes; the 30-minute end of
+`waitCI`; a kill in the middle of the rename in `inherit`; a changed default branch of the repo; cost limits
+across restarts; concurrent jobs during a resume with the scheduler off.

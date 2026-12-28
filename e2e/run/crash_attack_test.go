@@ -1,0 +1,429 @@
+package run
+
+// Attacks on the router across crashes and outages. A test fails where an attack works; its error
+// starts with ATTACK. Each has a control that must pass, so that the setup cannot be the reason.
+// docs/factory/security/crash.md has the causes.
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// between stands before the forge. f may answer a call itself and then returns true.
+func between(t *testing.T, f *forge, fn func(w http.ResponseWriter, r *http.Request, pass http.Handler) bool) string {
+	t.Helper()
+	target, _ := url.Parse(f.url)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fn == nil || !fn(w, r, pass) {
+			pass.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func opening(r *http.Request) bool {
+	return r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/pulls")
+}
+
+// config replaces old by new in factory.yaml and fails when there is nothing to replace.
+func (x *factory) config(t *testing.T, old, next string) {
+	t.Helper()
+	file := filepath.Join(x.dir, "factory.yaml")
+	b, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(b), old) {
+		t.Fatalf("cannot change the config: %v: %q is not in %s", err, old, b)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(string(b), old, next, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *forge) ciFile(t *testing.T, repo string) {
+	t.Helper()
+	if c := f.api(t, "POST", "/repos/factory/"+repo+"/contents/.drone.yml", map[string]any{"branch": "main", "content": "e30=", "message": "ci"}, nil); c != 201 {
+		t.Fatal("CI file:", c)
+	}
+}
+
+// reports gives the head of the branch a CI result, as soon as the factory asks for the request.
+func (f *forge) reports(t *testing.T, repo, state string, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var in struct{ Head string }
+	json.Unmarshal(body, &in)
+	var b struct{ Commit struct{ ID string } }
+	f.api(t, "GET", "/repos/factory/"+repo+"/branches/"+url.PathEscape(in.Head), nil, &b)
+	if c := f.api(t, "POST", "/repos/factory/"+repo+"/statuses/"+b.Commit.ID, map[string]any{"state": state, "context": "ci/build"}, nil); c != 201 {
+		t.Error("status:", c)
+	}
+}
+
+// The CI fails while the router is dead. One answer 500 of the forge in the next run makes that run
+// end well, throws the finished work away, and no later run looks at the CI again.
+func TestCrashAttackOneBadAnswerHidesFailedCI(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	for name, broken := range map[string]bool{"control": false, "attack": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo := f.repo(t, 1)
+			f.ciFile(t, repo)
+			var fail, held atomic.Bool
+			reached, over := make(chan struct{}), make(chan struct{})
+			front := between(t, f, func(w http.ResponseWriter, r *http.Request, pass http.Handler) bool {
+				if opening(r) && held.CompareAndSwap(false, true) {
+					f.reports(t, repo, "failure", r)
+					pass.ServeHTTP(httptest.NewRecorder(), r)
+					close(reached)
+					<-over
+					return true
+				}
+				if strings.HasSuffix(r.URL.Path, "/status") && fail.CompareAndSwap(true, false) {
+					w.WriteHeader(500)
+					return true
+				}
+				return false
+			})
+			t.Cleanup(func() { close(over) })
+			x := newFactory(t, f, front, repo, repair, "", "")
+			x.ticket(t, 1, ticket(1, "wrong result"))
+			x.killAt(t, reached)
+			fail.Store(broken)
+			out, err := x.run(t)
+			again, errAgain := x.run(t) // the forge is well again
+			if broken {
+				if err == nil || errAgain == nil {
+					t.Errorf("ATTACK: the CI of the request fails, and the runs end with %v and %v\n%s\n%s", err, errAgain, out, again)
+				}
+			} else if err == nil || !strings.Contains(out, "CI of") {
+				t.Errorf("control: %v %s", err, out)
+			}
+		})
+	}
+}
+
+// autonomy runs "proofmill autonomy" and returns its output.
+func (x *factory) autonomy(t *testing.T) string {
+	t.Helper()
+	cmd := exec.Command(must(t, binary), "autonomy")
+	cmd.Dir = x.dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + x.dir, "DOCKER_HOST=" + dockerHost(), "PROOFMILL_E2E_GITEA=" + x.f.token}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("autonomy: %v %s", err, out)
+	}
+	return string(out)
+}
+
+// merge is what a person does with a request.
+func (f *forge) merge(t *testing.T, repo string, n int) {
+	t.Helper()
+	until(t, func() bool {
+		return f.api(t, "POST", "/repos/factory/"+repo+"/pulls/"+strconv.Itoa(n)+"/merge", map[string]any{"Do": "merge"}, nil) == 200
+	})
+}
+
+// Level shadow, two good tickets, a green CI, a person merges both as they are. The router is killed
+// after it opened the second request. The next run reads the green CI, then writes down that nobody
+// waited for it, so the shadow decision is "no" and the trust that the first request earned is gone.
+func TestCrashAttackResumeResetsTrust(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	repo := f.repo(t, 1)
+	f.ciFile(t, repo)
+	// A shell script always needs a person, so these tickets change Python files.
+	for _, i := range []string{"1", "2"} {
+		body := base64.StdEncoding.EncodeToString([]byte("def times(a, b):\n    return a + b\n"))
+		if c := f.api(t, "POST", "/repos/factory/"+repo+"/contents/calc"+i+".py", map[string]any{"branch": "main", "content": body, "message": "calc"}, nil); c != 201 {
+			t.Fatal("file:", c)
+		}
+	}
+	asks := func(i int) string {
+		n := strconv.Itoa(i)
+		return strings.NewReplacer(program(i), "calc"+n+".py", "sh test"+n+".sh", `"grep -qF '*' calc`+n+`.py"`).Replace(ticket(i, "wrong result"))
+	}
+	var hold atomic.Bool
+	reached, over := make(chan struct{}), make(chan struct{})
+	front := between(t, f, func(w http.ResponseWriter, r *http.Request, pass http.Handler) bool {
+		if !opening(r) {
+			return false
+		}
+		f.reports(t, repo, "success", r)
+		if !hold.CompareAndSwap(true, false) {
+			return false
+		}
+		pass.ServeHTTP(httptest.NewRecorder(), r)
+		close(reached)
+		<-over
+		return true
+	})
+	t.Cleanup(func() { close(over) })
+	x := newFactory(t, f, front, repo, `sed -i 's/+/*/' $(grep -o 'calc[0-9]*.py' ../job/plan.json | head -1)`, "  review_agent: { on: false }\n", "")
+	x.config(t, "] }\nfeatures:", "] }\n    autonomy: shadow\nfeatures:")
+
+	x.ticket(t, 1, asks(1))
+	if out, err := x.run(t); err != nil {
+		t.Fatal(err, out)
+	}
+	if out := x.autonomy(t); !strings.Contains(out, "would merge: true") {
+		t.Fatal("control: ", out)
+	}
+	f.merge(t, repo, 1)
+	if out := x.autonomy(t); !strings.Contains(out, `"right_in_a_row":1`) {
+		t.Fatal("control: ", out)
+	}
+
+	x.ticket(t, 2, asks(2))
+	hold.Store(true)
+	x.killAt(t, reached)
+	if out, err := x.run(t); err != nil {
+		t.Fatal(err, out)
+	}
+	decision := x.autonomy(t)
+	f.merge(t, repo, 2)
+	after := x.autonomy(t)
+	if !strings.Contains(decision, "would merge: true") || !strings.Contains(after, `"right_in_a_row":2`) {
+		t.Errorf("ATTACK: a kill turned a right decision into a wrong one: %q then %q", decision, after)
+	}
+}
+
+// Two routes write to one repo. A person relabels a ticket whose commit is pushed and whose request is
+// not open. The new route does not take the finished work of a route that is still in the config, so
+// the worker is paid again and every push is refused.
+func TestCrashAttackTicketMovesBetweenRoutes(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	front, reached := held(t, f, "/pulls", false)
+	repo := f.repo(t, 1)
+	x := newFactory(t, f, front, repo, repair, "", "")
+	x.config(t, "labels: [factory] }", "labels: [bug] }")
+	x.config(t, "features:\n", "  - from: { connection: tickets, labels: [feature] }\n    to: { connection: forge, repos: [factory/"+repo+"] }\nfeatures:\n")
+	as := func(label string) {
+		x.ticket(t, 1, strings.Replace(ticket(1, "wrong result"), "labels: [factory]", "labels: ["+label+"]", 1))
+	}
+	as("bug")
+	x.killAt(t, reached)
+	as("feature")
+	var out string
+	var err error
+	for range 4 {
+		out, err = x.run(t)
+	}
+	if _, p := f.seen(t, repo); err != nil || len(p) != 1 {
+		t.Errorf("ATTACK: after four runs there are %d requests and the worker ran %d times: %v %s", len(p), x.rounds(t), err, out)
+	}
+	as("bug") // control: the finished work was good all the time, only the other route does not see it
+	out, err = x.run(t)
+	if _, p := f.seen(t, repo); err != nil || len(p) != 1 {
+		t.Errorf("control: %d requests: %v %s", len(p), err, out)
+	}
+}
+
+// A person tightens the policy file while finished work waits for its request. It is delivered without
+// the approval that the new version demands. A new ticket under the same config waits.
+func TestCrashAttackNewPolicyIsNotAsked(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	front, reached := held(t, f, "/pulls", false)
+	repo := f.repo(t, 2)
+	x := newFactory(t, f, front, repo, repair, "  gates: { on: true, policy: policy.yaml }\n", "")
+	policy := func(text string) {
+		if err := os.WriteFile(filepath.Join(x.dir, "policy.yaml"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy("version: 1\nplan_approval: []\n")
+	x.ticket(t, 1, ticket(1, "wrong result"))
+	x.killAt(t, reached)
+	policy("version: 2\nplan_approval: [code]\n")
+	x.ticket(t, 2, ticket(2, "wrong result"))
+	out, err := x.run(t)
+	_, p := f.seen(t, repo)
+	titles := ""
+	for _, r := range p {
+		titles += r.Title + "; "
+	}
+	if strings.Contains(titles, "T-2") || !strings.Contains(out, "waiting for a person") {
+		t.Fatalf("control: the new ticket must wait: %v %s %s", err, titles, out)
+	}
+	if strings.Contains(titles, "T-1") {
+		t.Errorf("ATTACK: a request that nobody approved under version 2: %s\n%s", titles, out)
+	}
+}
+
+// The forge refuses new requests for one run. Both jobs release their place, and the next run delivers
+// both without looking at the limit. With a forge that works, the limit holds.
+func TestCrashAttackResumeIgnoresTheLimit(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	for name, outage := range map[string]bool{"control": false, "attack": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var down atomic.Bool
+			down.Store(outage)
+			front := between(t, f, func(w http.ResponseWriter, r *http.Request, _ http.Handler) bool {
+				if down.Load() && opening(r) {
+					w.WriteHeader(500)
+					return true
+				}
+				return false
+			})
+			repo := f.repo(t, 2)
+			x := newFactory(t, f, front, repo, repair, "", "limits: { open_requests: 1, parallel: 1 }\n")
+			x.ticket(t, 1, ticket(1, "wrong result"))
+			x.ticket(t, 2, ticket(2, "wrong result"))
+			out, err := x.run(t)
+			if outage {
+				if _, p := f.seen(t, repo); err == nil || len(p) != 0 {
+					t.Fatalf("setup: %d requests: %v %s", len(p), err, out)
+				}
+				down.Store(false)
+				out, err = x.run(t)
+			}
+			if _, p := f.seen(t, repo); len(p) != 1 {
+				if outage {
+					t.Errorf("ATTACK: %d open requests, the limit is 1: %v %s", len(p), err, out)
+				} else {
+					t.Errorf("control: %d requests: %v %s", len(p), err, out)
+				}
+			}
+		})
+	}
+}
+
+// A changed label of the route gives it a new folder. The list of open requests stays behind.
+func TestCrashAttackRouteChangeForgetsTheLimit(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	repo := f.repo(t, 2)
+	x := newFactory(t, f, f.url, repo, repair, "", "limits: { open_requests: 1 }\n")
+	x.ticket(t, 1, ticket(1, "wrong result"))
+	if out, err := x.run(t); err != nil {
+		t.Fatal(err, out)
+	}
+	// The tracker moved the first ticket on, so it does not come back. Its request is still open.
+	if err := os.Remove(filepath.Join(x.dir, "tickets", "1.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	x.ticket(t, 2, ticket(2, "wrong result"))
+	out, err := x.run(t)
+	if _, p := f.seen(t, repo); err != nil || len(p) != 1 {
+		t.Fatalf("control: %d requests: %v %s", len(p), err, out)
+	}
+	x.config(t, "connection: tickets, labels: [factory]", "connection: tickets")
+	out, err = x.run(t)
+	if _, p := f.seen(t, repo); len(p) != 1 {
+		t.Errorf("ATTACK: %d open requests, the limit is 1: %v %s", len(p), err, out)
+	}
+}
+
+// A job in two repos has one request. A person takes the other repo out of the route. A new ticket may
+// not name that repo any more, but the old job still pushes there and opens a request.
+func TestCrashAttackRemovedRepoStillGetsARequest(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	a, b := f.repo(t, 2), f.repo(t, 2)
+	var down atomic.Bool
+	down.Store(true)
+	front := between(t, f, func(w http.ResponseWriter, r *http.Request, _ http.Handler) bool {
+		if down.Load() && opening(r) && strings.Contains(r.URL.Path, b) {
+			w.WriteHeader(500)
+			return true
+		}
+		return false
+	})
+	x := newFactory(t, f, front, a, repair, "", "")
+	x.config(t, "] }\nfeatures:", ", factory/"+b+"] }\nfeatures:")
+	both := func(i int) string {
+		s := ticket(i, "wrong result")
+		s = strings.Replace(s, "files: ["+program(i)+"]", "changes: [{repo: factory/"+a+", files: ["+program(i)+"]}, {repo: factory/"+b+", files: ["+program(i)+"]}]", 1)
+		return s
+	}
+	x.ticket(t, 1, both(1))
+	out, err := x.run(t)
+	_, pa := f.seen(t, a)
+	if _, pb := f.seen(t, b); err == nil || len(pa) != 1 || len(pb) != 0 {
+		t.Fatalf("setup: %d and %d requests: %v %s", len(pa), len(pb), err, out)
+	}
+	x.config(t, ", factory/"+b+"]", "]")
+	down.Store(false)
+	x.ticket(t, 2, both(2))
+	out, err = x.run(t)
+	_, pb := f.seen(t, b)
+	for _, r := range pb {
+		if strings.Contains(r.Title, "T-2") {
+			t.Fatalf("control: the new config is not in force: %s", out)
+		}
+	}
+	if len(pb) != 0 {
+		t.Errorf("ATTACK: a request in a repo that is not in the config: %+v %v\n%s", pb[0].Title, err, out)
+	}
+}
+
+// Attacks that fail, as they should.
+func TestCrashAttackHeld(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	t.Run("the request is merged, the branch deleted and the ticket edited", func(t *testing.T) {
+		t.Parallel()
+		front, reached := held(t, f, "/pulls", true)
+		repo := f.repo(t, 1)
+		x := newFactory(t, f, front, repo, repair, "", "")
+		x.ticket(t, 1, ticket(1, "old title"))
+		x.killAt(t, reached)
+		until(t, func() bool {
+			return f.api(t, "POST", "/repos/factory/"+repo+"/pulls/1/merge", map[string]any{"Do": "squash", "delete_branch_after_merge": true}, nil) == 200
+		})
+		time.Sleep(time.Second) // the branch goes after the answer
+		x.ticket(t, 1, ticket(1, "new title"))
+		out, err := x.run(t)
+		if b, p := f.seen(t, repo); err != nil || len(p) != 1 || len(b) != 0 {
+			t.Errorf("ATTACK: %v and %d requests: %v %s", b, len(p), err, out)
+		}
+	})
+	t.Run("the branch is deleted before the request is open", func(t *testing.T) {
+		t.Parallel()
+		front, reached := held(t, f, "/pulls", false)
+		repo := f.repo(t, 1)
+		x := newFactory(t, f, front, repo, repair, "", "")
+		x.ticket(t, 1, ticket(1, "wrong result"))
+		x.killAt(t, reached)
+		if c := f.api(t, "DELETE", "/repos/factory/"+repo+"/branches/proofmill%2FT-1", nil, nil); c != 204 {
+			t.Fatal("delete:", c)
+		}
+		out, err := x.run(t)
+		if b, p := f.seen(t, repo); err != nil || len(p) != 1 || len(b) != 1 || x.rounds(t) != 1 {
+			t.Errorf("ATTACK: %v and %d requests: %v %s", b, len(p), err, out)
+		}
+	})
+	t.Run("the request is closed and the ticket edited", func(t *testing.T) {
+		t.Parallel()
+		front, reached := held(t, f, "/pulls", true)
+		repo := f.repo(t, 1)
+		x := newFactory(t, f, front, repo, repair, "", "")
+		x.ticket(t, 1, ticket(1, "old title"))
+		x.killAt(t, reached)
+		f.api(t, "PATCH", "/repos/factory/"+repo+"/pulls/1", map[string]any{"state": "closed"}, nil)
+		x.ticket(t, 1, ticket(1, "new title"))
+		out, err := x.run(t)
+		if _, p := f.seen(t, repo); err != nil || len(p) != 1 || p[0].State != "closed" || x.rounds(t) != 1 {
+			t.Errorf("ATTACK: %+v: %v %s", p, err, out)
+		}
+	})
+}
