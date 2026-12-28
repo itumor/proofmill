@@ -75,6 +75,10 @@ func New(e ports.Env) (*Program, error) {
 
 // Parse makes a program from its command line and settings.
 func Parse(dir, command string, settings map[string]any) (*Program, error) {
+	dir, err := filepath.Abs(dir) // a relative one would turn ./x into x, which is searched in PATH
+	if err != nil {
+		return nil, err
+	}
 	p := &Program{Argv: strings.Fields(command), Dir: dir, Settings: map[string]any{}, Timeout: 30 * time.Second, Total: 10 * time.Minute, Poll: time.Second}
 	if len(p.Argv) == 0 {
 		return nil, errors.New("exec: needs a command")
@@ -243,7 +247,11 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	dec := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&resp); err != nil || resp.Output == nil {
-		return fmt.Errorf("provider %s %s did not write a valid response", argv[0], verb)
+		head := p.clean(stdout.String())
+		if len(head) > 200 {
+			head = strings.ToValidUTF8(head[:200], "")
+		}
+		return fmt.Errorf("provider %s %s did not write a valid response: standard output must hold one JSON document {\"output\": {...}} and nothing else, it starts with %q", argv[0], verb, head)
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return fmt.Errorf("provider %s %s wrote more than one document", argv[0], verb)

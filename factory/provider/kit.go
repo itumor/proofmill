@@ -169,7 +169,9 @@ func Check(ctx context.Context, p *Program, port string, w io.Writer) error {
 			report(s.verb, err, string(out))
 			continue
 		}
-		var a, b struct{ Handle string }
+		var a, b struct {
+			Handle string `json:"handle"`
+		}
 		key := Key(port, "start", time.Now().UnixNano())
 		err := p.Call(ctx, port, "start", key, s.in, &a)
 		report("start", err, a.Handle)
