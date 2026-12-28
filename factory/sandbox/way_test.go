@@ -55,13 +55,21 @@ func TestClaim(t *testing.T) {
 	if err := c.claim(func(owner string) error { reaped = owner; return nil }); err != nil || reaped == "" {
 		t.Fatal("the next run does not try again:", err)
 	}
-	if err := (&core{data: data}).claim(func(string) error { return nil }); err == nil {
-		t.Error("two routers work with one data folder")
+	// The planner of the same job has a provider of its own.
+	other := &core{data: data}
+	if err := other.claim(func(string) error { return errors.New("it would remove the sandboxes of its own job") }); err != nil || other.owner != c.owner {
+		t.Error("a second provider of the same router is refused:", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(data, "sandbox.owner")); string(b) != reaped || c.owner != reaped {
 		t.Errorf("%q %q %q", b, reaped, c.owner)
 	}
-	c.lock.Close()
+	// Another process: its claims start empty, and its open file is not ours.
+	ours := claims.of[data]
+	delete(claims.of, data)
+	if err := (&core{data: data}).claim(func(string) error { return nil }); err == nil {
+		t.Error("two routers work with one data folder")
+	}
+	ours.lock.Close()
 	next := &core{data: data}
 	if err := next.claim(func(owner string) error { reaped = "again " + owner; return nil }); err != nil || reaped != "again "+c.owner {
 		t.Error("what the old router left is not removed:", err, reaped)

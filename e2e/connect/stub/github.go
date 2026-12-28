@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,8 @@ type GitHub struct {
 	Checks  map[string][]map[string]any // by commit
 	Squash  bool                        // the repos allow squash merges only
 	Calls   []string
+
+	LabelsRefused bool // the token may read issues and not change them
 }
 
 type Pull struct {
@@ -281,7 +284,7 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case len(rest) == 3 && rest[0] == "commits" && rest[2] == "status":
 		reply(200, map[string]any{"state": "pending", "total_count": 0, "statuses": []any{}}) // GitHub says pending when there is none
 	case rest[0] == "issues":
-		g.issues(repo, rest, q.Get("labels"), q.Get("state"), page, reply, fail)
+		g.issues(r.Method, in, repo, rest, q.Get("labels"), q.Get("state"), page, reply, fail)
 	default:
 		fail(404, "Not Found")
 	}
@@ -301,7 +304,7 @@ func (g *GitHub) issue(repo string, i Issue) map[string]any {
 	return out
 }
 
-func (g *GitHub) issues(repo string, rest []string, labels, state string, page func([]any), reply func(int, any), fail func(int, string)) {
+func (g *GitHub) issues(method string, in map[string]any, repo string, rest []string, labels, state string, page func([]any), reply func(int, any), fail func(int, string)) {
 	if len(rest) == 1 {
 		var all []any
 		for _, i := range g.Issues[repo] {
@@ -324,10 +327,29 @@ func (g *GitHub) issues(repo string, rest []string, labels, state string, page f
 		if strconv.Itoa(i.Number) != rest[1] {
 			continue
 		}
-		if len(rest) == 2 {
-			reply(200, g.issue(repo, g.Issues[repo][n]))
-		} else {
-			reply(200, []any{}) // comments, labels
+		now := &g.Issues[repo][n]
+		switch {
+		case len(rest) == 2:
+			reply(200, g.issue(repo, *now))
+		case rest[2] == "comments" || rest[2] == "dependencies":
+			reply(200, []any{})
+		case rest[2] != "labels":
+			fail(404, "Not Found") // such as parent, which an issue without one does not have
+		case method != "GET" && g.LabelsRefused:
+			fail(403, "Resource not accessible by integration")
+		case method == "POST":
+			list, _ := in["labels"].([]any)
+			for _, l := range list {
+				if l, _ := l.(string); !slices.Contains(now.Labels, l) {
+					now.Labels = append(slices.Clone(now.Labels), l)
+				}
+			}
+			reply(200, g.issue(repo, *now)["labels"])
+		case method == "DELETE" && len(rest) == 4:
+			now.Labels = slices.DeleteFunc(slices.Clone(now.Labels), func(l string) bool { return l == rest[3] })
+			reply(200, g.issue(repo, *now)["labels"])
+		default:
+			reply(200, g.issue(repo, *now)["labels"])
 		}
 		return
 	}

@@ -128,6 +128,6 @@ if name == "after_merge.watch":
 if name == "request.open":
     if how == "no":
         sys.exit("the forge is closed")
-    p = api("POST", "/repos/%s/pulls" % inp["repo"], {"base": inp["base"], "head": inp["branch"], "title": inp["title"], "body": inp["body"] + "\nopened by the external program\n"})
+    p = api("POST", "/repos/%s/pulls" % inp["repo"], {"base": inp["base"], "head": inp["branch"], "title": ("WIP: " if inp.get("draft") else "") + inp["title"], "body": inp["body"] + "\nopened by the external program\n"})
     out(id=str(p["number"]), url=p["html_url"], head=p["head"]["sha"])
 sys.exit("unknown verb " + name)

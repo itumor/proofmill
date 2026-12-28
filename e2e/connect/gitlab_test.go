@@ -320,6 +320,13 @@ func TestGitLab(t *testing.T) {
 		}
 	})
 
+	t.Run("one Jira ticket, two GitLab repos", func(t *testing.T) {
+		t.Parallel()
+		web, webID := project(t, "jira-web")
+		api, apiID := project(t, "jira-api")
+		jiraToGitLab(t, s, ca, bot.token, web, api, func(repo string) []mr { return mrs(t, map[string]string{web: webID, api: apiID}[repo]) })
+	})
+
 	t.Run("two repos and a fork", func(t *testing.T) {
 		t.Parallel()
 		web, webID := project(t, "web")

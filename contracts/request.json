@@ -81,6 +81,7 @@
             }
           }
         },
+        "draft": { "type": "boolean", "description": "true: open it so that nobody can merge it by accident. A revert is a draft." },
         "depends_on": {
           "type": "array",
           "items": {

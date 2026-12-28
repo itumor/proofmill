@@ -145,6 +145,10 @@ func actor() string {
 	return "local"
 }
 
+// idle ends the turn of a route. The orchestrator waits for ever for a ticket that the tracker lists
+// and does not let it read, and the other routes would wait with it.
+var idle = 5 * time.Minute
+
 // jobs hands each route to the orchestrator, one after the other.
 // ponytail: one route at a time, one poll. A service that polls all routes is feature 1 and 3.
 func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string, engine Engine) error {
@@ -182,7 +186,27 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 			return err
 		}
 		factoryjob.Active = r
-		code := engine(ctx, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
+		turn, end := context.WithCancel(ctx)
+		defer end()
+		stuck := false
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			for start := time.Now(); ; {
+				select {
+				case <-turn.Done():
+					return
+				case <-time.After(idle / 20):
+				}
+				if r.Idle(start) > idle {
+					stuck = true
+					end()
+				}
+			}
+		}()
+		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
+		end()
+		<-over
 		for _, res := range r.Results() {
 			b, _ := json.Marshal(res)
 			fmt.Println(string(b))
@@ -190,6 +214,9 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 			if res.Bad() {
 				bad++
 			}
+		}
+		if stuck {
+			return fmt.Errorf("the tracker held tickets back, and no job worked for %s; the next run tries them again", idle)
 		}
 		if code == 1 {
 			return errors.New("the orchestrator could not start")
@@ -228,11 +255,17 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		t["handoff_evidence"] = "off" // the request itself is the evidence
 	}
 	front["workspace"] = map[string]any{"root": filepath.Join(dir, "workspaces")}
-	front["db_path"] = filepath.Join(dir, "sortie.db")
+	// The orchestrator gets a new database for each run of the factory. The ledger and the audit log
+	// remember what counts, and an edited ticket or a new answer must get a new try.
+	pass := filepath.Join(dir, "pass")
+	if err := errors.Join(os.RemoveAll(pass), os.Mkdir(pass, 0o700)); err != nil {
+		return "", err
+	}
+	front["db_path"] = filepath.Join(pass, "sortie.db")
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
 	// Repair rounds are inside one run, so the orchestrator starts a job once for each run of the factory.
-	// It must not count earlier runs, because an edited ticket gets a new try: the ledger decides.
-	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 0, "max_retry_backoff_ms": 1,
+	// Without max_sessions it would try for ever to move a ticket that the tracker does not let it move.
+	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 1, "max_retry_backoff_ms": 10_000,
 		// A job gives no sign of life while its worker runs, or while it waits for another writer. The
 		// sandbox has its own time limit.
 		"stall_timeout_ms": 0, "turn_timeout_ms": int((24 * time.Hour).Milliseconds()),
