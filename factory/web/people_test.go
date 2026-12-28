@@ -2,12 +2,15 @@ package web
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/gates/autonomy"
@@ -101,5 +104,39 @@ func TestARevertedJobIsNotReportedTwice(t *testing.T) {
 	p.post(otto, "/reverted", url.Values{"job": {"J-1"}})
 	if _, page := p.get(otto, "/job?key=J-1"); strings.Contains(page, "Report as reverted") {
 		t.Error("the page asks again for a revert that is reported")
+	}
+}
+
+// A browser sends the host in small letters and without the usual port, however --url is written.
+func TestURLAsABrowserSendsIt(t *testing.T) {
+	p := newPanel(t)
+	for public, host := range map[string]string{
+		"https://factory.example.com": "factory.example.com", "https://Factory.Example.com/": "factory.example.com",
+		"https://factory.example.com:443": "factory.example.com", "http://127.0.0.1:80": "127.0.0.1",
+		"https://factory.example.com:8443": "factory.example.com:8443", "http://[::1]:80": "[::1]"} {
+		s, err := newServer(t.Context(), p.s.env, public)
+		if err != nil {
+			t.Errorf("%s: %v", public, err)
+			continue
+		}
+		for h, want := range map[string]int{host: http.StatusSeeOther, "evil.example.com": http.StatusMisdirectedRequest} {
+			r, w := httptest.NewRequest("GET", "/", nil), httptest.NewRecorder()
+			r.Host = h
+			if s.handler().ServeHTTP(w, r); w.Code != want {
+				t.Errorf("--url %s, host %s: %d", public, h, w.Code)
+			}
+		}
+	}
+	for _, public := range []string{"https://factory.example.com/panel", "https://factory.example.com?a=b", "https://ada@factory.example.com", "factory.example.com"} {
+		if _, err := newServer(t.Context(), p.s.env, public); err == nil {
+			t.Errorf("--url %s is accepted, although the panel answers at the root of a host only", public)
+		}
+	}
+}
+
+func TestPanelRefusesExtraArguments(t *testing.T) {
+	err := run(t.Context(), command.Env{Config: &config.Config{}, Data: t.TempDir()}, []string{"--listen", "127.0.0.1:0", "8471"})
+	if err == nil || !strings.Contains(err.Error(), "8471") {
+		t.Error(err)
 	}
 }

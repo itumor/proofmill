@@ -90,6 +90,11 @@ func newServer(ctx context.Context, e command.Env, public string) (*server, erro
 	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && policy.Loopback(u.Hostname()))) {
 		return nil, errors.New("--url must be an https address, or http on this machine")
 	}
+	if strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.User != nil {
+		return nil, errors.New("--url must end after the host, because the panel answers only at the root of a host")
+	}
+	// The way a browser writes the host.
+	u.Host = strings.TrimSuffix(strings.ToLower(u.Host), map[string]string{"https": ":443", "http": ":80"}[u.Scheme])
 	log, err := audit.Open(audit.File(e.Data))
 	if err != nil {
 		return nil, err
@@ -346,6 +351,9 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	every := fs.Duration("every", time.Minute, "how often to look at open requests")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("panel does not know %q", fs.Arg(0))
 	}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil {
