@@ -499,6 +499,98 @@ func TestCrashAndOtherPeople(t *testing.T) {
 	})
 }
 
+// The router dies twice: the second time after it put the new commit behind the old one.
+func TestCrashAfterEditAfterCrash(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	target, _ := url.Parse(f.url)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	reached, over := make(chan struct{}), make(chan struct{})
+	var left atomic.Int32
+	left.Store(2)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/pulls") && left.Add(-1) >= 0 {
+			reached <- struct{}{}
+			<-over
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+	defer close(over)
+	repo := f.repo(t, 1)
+	x := newFactory(t, f, front.URL, repo, repair, "", "")
+	x.ticket(t, 1, ticket(1, "old title"))
+	x.killAt(t, reached)
+	x.ticket(t, 1, ticket(1, "new title"))
+	x.killAt(t, reached)
+	out, err := x.run(t)
+	if _, p := f.seen(t, repo); err != nil || len(p) != 1 || !strings.Contains(p[0].Title, "new title") || x.rounds(t) != 2 {
+		t.Errorf("%d requests, %d rounds: %v %s", len(p), x.rounds(t), err, out)
+	}
+}
+
+// The router dies when the request is open. The next run does not hide what the CI says about it.
+func TestCIAfterCrash(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	for state, ok := range map[string]bool{"failure": false, "success": true} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			front, reached := held(t, f, "/pulls", true)
+			repo := f.repo(t, 1)
+			if c := f.api(t, "POST", "/repos/factory/"+repo+"/contents/.drone.yml", map[string]any{"branch": "main", "content": "e30=", "message": "ci"}, nil); c != 201 {
+				t.Fatal("CI file:", c)
+			}
+			x := newFactory(t, f, front, repo, repair, "", "")
+			x.ticket(t, 1, ticket(1, "wrong result"))
+			x.killAt(t, reached)
+			var b struct{ Commit struct{ ID string } }
+			f.api(t, "GET", "/repos/factory/"+repo+"/branches/proofmill%2FT-1", nil, &b)
+			if c := f.api(t, "POST", "/repos/factory/"+repo+"/statuses/"+b.Commit.ID, map[string]any{"state": state, "context": "ci/build"}, nil); c != 201 {
+				t.Fatal("status:", c)
+			}
+			out, err := x.run(t)
+			if (err == nil) != ok || strings.Contains(out, "CI of") == ok {
+				t.Errorf("%v %s", err, out)
+			}
+			if _, p := f.seen(t, repo); len(p) != 1 || p[0].State != "open" || x.rounds(t) != 1 {
+				t.Errorf("%+v, %d rounds", p, x.rounds(t))
+			}
+		})
+	}
+}
+
+// Without its forge a run does nothing, and it says so.
+func TestForgeAway(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	target, _ := url.Parse(f.url)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	var up atomic.Bool
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+	repo := f.repo(t, 1)
+	x := newFactory(t, f, front.URL, repo, repair, "", "")
+	x.ticket(t, 1, ticket(1, "wrong result"))
+	if out, err := x.run(t); err == nil || !strings.Contains(out, "503") {
+		t.Errorf("a run without a forge ended well: %v %s", err, out)
+	}
+	up.Store(true)
+	if out, err := x.run(t); err != nil {
+		t.Error(err, out)
+	}
+	if _, p := f.seen(t, repo); len(p) != 1 {
+		t.Error(len(p), "requests")
+	}
+}
+
 // A forge that is away for longer than the number of tries does not end a ticket.
 func TestForgeOutage(t *testing.T) {
 	t.Parallel()
