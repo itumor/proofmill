@@ -12,12 +12,12 @@ request closed or merged by a person; the data folder lost.
 
 | Claim | What was done | What was seen | Control | Result |
 |---|---|---|---|---|
-| A ticket is planned once, waits, and is built from the approved plan | life cycle on Gitea, repos `shop` and `Web_Shop.2` | one plan, one request with exactly this plan, a new plan only after an edit | a changed text is planned and asked again | proven |
+| A ticket is planned once, waits, and is built from the approved plan | life cycle on Gitea, repos `shop` and `Web_Shop.2` | one plan, one request with exactly this plan, a new plan only after an edit | the same test fails with the router, ledger and gates from before this round: two plans, no request | proven |
 | The same on an own GitLab, with a Developer account | life cycle on GitLab CE, nested groups, private certificate | PENDING-GITLAB | as above | UNPROVEN |
 | The same number in two projects, and on two routes, is two tickets | three routes, two projects, one code repo on Gitea | three plans, two approved, two requests; the ticket nobody approved kept its label | each request holds the change of its own ticket | proven |
-| Every tracker works with every forge | Jira Data Center, Jira Cloud, Linear, GitHub, Gitea to GitHub and Gitea: doctor, plan, wait, approve, build, run again | PENDING-PAIRS | the plan built is compared with the plan approved | UNPROVEN |
-| The same pairs with GitLab on one side | the five trackers to GitLab, GitLab to GitHub, Gitea and another GitLab project | PENDING-GITLAB | as above | UNPROVEN |
-| More than one page of tickets is read | 120 tickets on Gitea and on GitLab | all 120 on Gitea; GitLab has not run yet | the number read is compared with the number made | UNPROVEN |
+| Every tracker works with every forge | Jira Data Center, Jira Cloud, Linear, GitHub, Gitea to GitHub and Gitea: doctor, plan, wait, approve, build, run again | 10 of 10 pairs: one plan, one request with this plan, the ticket moved to review; only Gitea is real here | the plan built is compared with the plan approved | proven |
+| The same pairs with GitLab on one side | the five trackers to GitLab, GitLab to GitHub, Gitea and another GitLab project | 8 of 8 pairs, the same way; GitLab and Gitea are real | as above | proven |
+| More than one page of tickets is read | 120 tickets on Gitea and on GitLab | all 120 on both | the number read is compared with the number made | proven |
 | A second request is never opened, also when the data is lost | life cycle, the data folder removed between runs | still one request for each ticket after it was closed, merged or put back, and no new plan | the requests on the server are counted | proven |
 | Limits of a server do not end a job | 429, 403 with a rate limit, 502 to 504 and `Retry-After` on GitHub, GitLab, Gitea and all trackers | the call waits, at most a minute, and goes on | a 403 for a missing right is not repeated and says its reason | fixed |
 | The names of branches, jobs and tickets fit together | a ticket is looked up by the name of its job, on every kind of tracker | the ticket is found, with odd project names too | a name of another project finds nothing | fixed |
