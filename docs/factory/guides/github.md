@@ -61,7 +61,7 @@ export PROOFMILL_GITHUB_TOKEN=... PROOFMILL_ANTHROPIC_KEY=... PROOFMILL_OPENAI_K
 proofmill doctor
 ```
 
-It asks GitHub and each model server, and names every problem in one sentence.
+It asks GitHub, looks for the image of the writer and checks the settings, and names every problem in one sentence. It does not call a model.
 
 ## 5. Give it a ticket
 

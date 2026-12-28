@@ -206,7 +206,42 @@ func TestGitLab(t *testing.T) {
 	t.Run("one ticket over many runs", func(t *testing.T) {
 		t.Parallel()
 		path, _ := project(t, "Life_Cycle.1")
-		lifecycle(t, s.gitlabPlace(t, path, out, bot))
+		devID, dev := s.person(t, "dev") // the guide says that Developer is enough
+		s.must(t, "POST", fmt.Sprintf("/groups/%d/members", top.ID), m{"user_id": devID, "access_level": 30}, nil)
+		lifecycle(t, s.gitlabPlace(t, path, out, dev))
+	})
+
+	tea := startGitea(t)
+	lab := func(name string) func(t *testing.T) place {
+		return func(t *testing.T) place {
+			path, _ := project(t, name+"_"+random())
+			return s.gitlabPlace(t, path, out, bot)
+		}
+	}
+	for name, c := range map[string]struct {
+		from func(*testing.T) source
+		to   func(*testing.T) target
+	}{
+		"jira data center to gitlab": {jiraSource(false), nil}, "jira cloud to gitlab": {jiraSource(true), nil}, "linear to gitlab": {linearSource, nil}, "github to gitlab": {githubSource, nil},
+		"gitea to gitlab":  {func(t *testing.T) source { return giteaPlace(t, tea, "Tickets_2").source(t) }, nil},
+		"gitlab to gitea":  {nil, func(t *testing.T) target { return giteaPlace(t, tea, "Code.2").target() }},
+		"gitlab to github": {nil, githubTarget}, "gitlab to another project": {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if c.from == nil {
+				c.from = func(t *testing.T) source { return lab("Tickets.2")(t).source(t) }
+			}
+			if c.to == nil {
+				c.to = func(t *testing.T) target { return lab("Code.2")(t).target() }
+			}
+			pair(t, c.from(t), c.to(t))
+		})
+	}
+
+	t.Run("more tickets than one page", func(t *testing.T) { // not parallel: it sets a variable
+		path, _ := project(t, "many")
+		manyTickets(t, s.gitlabPlace(t, path, out, bot))
 	})
 
 	t.Run("refused", func(t *testing.T) {

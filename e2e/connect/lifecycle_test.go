@@ -2,6 +2,7 @@ package connect
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -12,7 +13,10 @@ import (
 	"testing"
 
 	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/sortie-ai/sortie/factory/intake"
+	"github.com/sortie-ai/sortie/factory/ports"
 )
 
 // place is one project on a real server that has the tickets and the code.
@@ -246,7 +250,7 @@ func giteaPlace(t *testing.T, s *server, name string) place {
 		}
 		s.must(t, "PUT", issue(n)+"/labels", m{"labels": list}, nil)
 	}
-	return place{repo: repo, token: s.token, conn: func() m { return m{"type": "gitea", "url": s.url} }, label: label,
+	return place{repo: repo, token: s.writer(t, repo), conn: func() m { return m{"type": "gitea", "url": s.url} }, label: label,
 		issue: func(text string) int {
 			var i struct{ Number int }
 			s.must(t, "POST", "/repos/"+repo+"/issues", m{"title": "times.sh is wrong", "body": text, "labels": []int{ids["factory"]}}, &i)
@@ -274,10 +278,73 @@ func giteaPlace(t *testing.T, s *server, name string) place {
 			}
 			return
 		},
-		close:   func(id int) { s.must(t, "PATCH", fmt.Sprintf("/repos/%s/pulls/%d", repo, id), m{"state": "closed"}, nil) },
-		merge:   func(id int) { s.must(t, "POST", fmt.Sprintf("/repos/%s/pulls/%d/merge", repo, id), m{"Do": "merge"}, nil) },
+		close: func(id int) {
+			s.must(t, "PATCH", fmt.Sprintf("/repos/%s/pulls/%d", repo, id), m{"state": "closed"}, nil)
+		},
+		merge: func(id int) {
+			s.must(t, "POST", fmt.Sprintf("/repos/%s/pulls/%d/merge", repo, id), m{"Do": "merge"}, nil)
+		},
 		address: func(n int) string { return fmt.Sprintf("%s/%s/issues/%d", s.url, repo, n) },
 	}
+}
+
+// writer makes an account that may do no more than the guide asks for: write to this repo.
+func (s *server) writer(t *testing.T, repo string) (token string) {
+	t.Helper()
+	name, password := "bot-"+random(), random()+"Aa1"
+	s.must(t, "POST", "/admin/users", m{"username": name, "email": name + "@example.com", "password": password, "must_change_password": false}, nil)
+	s.must(t, "PUT", "/repos/"+repo+"/collaborators/"+name, m{"permission": "write"}, nil)
+	as := &server{api: s.api, client: s.client, auth: "Basic " + base64.StdEncoding.EncodeToString([]byte(name+":"+password))}
+	var made struct{ SHA1 string }
+	as.must(t, "POST", "/users/"+name+"/tokens", m{"name": "factory", "scopes": []string{"write:repository", "write:issue"}}, &made)
+	return made.SHA1
+}
+
+// More tickets than any server returns at once.
+func manyTickets(t *testing.T, p place) {
+	t.Helper()
+	const n = 120
+	for range n {
+		p.issue("one of many")
+	}
+	conn := p.conn()
+	t.Setenv("PROOFMILL_E2E_IN", p.token)
+	conn["token"] = "env:PROOFMILL_E2E_" + "IN"
+	b, _ := json.Marshal(m{"version": 1, "connections": m{"in": conn},
+		"routes": []any{m{"from": m{"connection": "in", "labels": []string{"factory"}}, "to": m{"connection": "in", "repos": []string{p.repo}}}}})
+	file := filepath.Join(t.TempDir(), "factory.yaml")
+	os.WriteFile(file, b, 0o600)
+	c, err := config.Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, _, err := ports.One[ports.Intake](ports.Env{Config: c, Route: c.Routes[0], Data: t.TempDir()}, "intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow, err := in.Workflow(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := intake.Adapter(flow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := a.FetchCandidateIssues(t.Context())
+	seen := map[string]bool{}
+	for _, i := range list {
+		seen[i.Identifier] = true
+	}
+	if err != nil || len(seen) != n {
+		t.Errorf("%d of %d tickets: %v", len(seen), n, err)
+	}
+}
+
+func TestManyTicketsOnGitea(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs Docker")
+	}
+	manyTickets(t, giteaPlace(t, startGitea(t), "many"))
 }
 
 func TestLifecycleOnGitea(t *testing.T) {
@@ -294,7 +361,9 @@ func TestLifecycleOnGitea(t *testing.T) {
 // jobName is what the guide promises: acme-app-7, or a part of a hash when the name of the project
 // cannot be a branch. It is written here again, so that a change of the names is noticed.
 func jobName(repo string, n int) string {
-	slug := strings.Join(strings.FieldsFunc(repo, func(r rune) bool { return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", r) }), "-")
+	slug := strings.Join(strings.FieldsFunc(repo, func(r rune) bool {
+		return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", r)
+	}), "-")
 	if strings.Replace(repo, "/", "-", 1) != slug || strings.Count(slug, "-") > 1 || len(slug) > 40 {
 		slug = strings.Trim(slug[max(len(slug)-32, 0):], "-") + fmt.Sprintf("-%x", sha256.Sum256([]byte(strings.ToLower(repo))))[:9]
 	}
@@ -312,7 +381,7 @@ func TestSameNumberInTwoProjects(t *testing.T) {
 			t.Fatal("control: the number is", n)
 		}
 	}
-	f := planning(t, a.conn, s.token, code)
+	f := planning(t, a.conn, s.token, code) // one account for three repos
 	conns := f.config["connections"].(m)
 	route := func(from, label string) m {
 		return m{"from": m{"connection": from, "labels": []string{label}}, "to": m{"connection": "out", "repos": []string{code}}}
@@ -377,7 +446,9 @@ func (s *server) gitlabPlace(t *testing.T, repo string, conn func() m, bot *serv
 			}
 			return
 		},
-		close: func(n int) { s.must(t, "PUT", fmt.Sprintf("%s/merge_requests/%d", id, n), m{"state_event": "close"}, nil) },
+		close: func(n int) {
+			s.must(t, "PUT", fmt.Sprintf("%s/merge_requests/%d", id, n), m{"state_event": "close"}, nil)
+		},
 		merge: func(n int) {
 			eventually(t, "the merge", func() bool {
 				return s.call(t, "PUT", fmt.Sprintf("%s/merge_requests/%d/merge", id, n), m{}, nil)/100 == 2

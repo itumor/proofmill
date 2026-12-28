@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sortie-ai/sortie/e2e/connect/stub"
 	"github.com/sortie-ai/sortie/factory/config"
@@ -61,6 +64,32 @@ func TestFetchWaitsForARateLimitWith403(t *testing.T) {
 			t.Errorf("%s: %d calls, %v", name, calls, err)
 		}
 		s.Close()
+	}
+}
+
+// The example that GitHub publishes for its signature, not one that this test signed itself.
+func TestWebhookSignatureIsTheOneOfGitHub(t *testing.T) {
+	h := receiver{t.TempDir(), []byte("It's a Secret to Everybody")}
+	const signature = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+	if got := post(h, "POST", "Hello, World!", signature); got != 400 { // signed, and no ticket
+		t.Error(got)
+	}
+	if got := post(h, "POST", "Hello, World?", signature); got != 401 {
+		t.Error("control:", got)
+	}
+}
+
+func TestAWeeklyScheduleStartsOnMonday(t *testing.T) {
+	defer func() { now = time.Now }()
+	file := filepath.Join(t.TempDir(), "a.yaml")
+	os.WriteFile(file, nil, 0o600)
+	os.Chtimes(file, time.Time{}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	for at, want := range map[string]string{"2026-12-21T02:59:00Z": "K-20261214-0300", "2026-12-21T03:00:00Z": "K-20261221-0300", "2026-12-27T23:00:00Z": "K-20261221-0300"} {
+		now = func() time.Time { x, _ := time.Parse(time.RFC3339, at); return x }
+		tk := ticketFile{Key: "K", Schedule: &schedule{Every: 168 * time.Hour, At: 3 * time.Hour}}
+		if due, err := tk.next(file); err != nil || !due || tk.Key != want {
+			t.Errorf("%s: %s %v %v", at, tk.Key, due, err)
+		}
 	}
 }
 
