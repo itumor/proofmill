@@ -3,8 +3,11 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sortie-ai/sortie/factory/config"
 )
 
 func TestUpgradeKeepsACopy(t *testing.T) {
@@ -85,5 +88,31 @@ func TestAFailedCopyStopsTheUpgrade(t *testing.T) {
 	os.Chmod(secret, 0o600)
 	if err := upgrade(data); err != nil {
 		t.Error("the next try:", err)
+	}
+}
+
+// After an upgrade or a way back the guide asks doctor whether all is well.
+func TestDoctorLooksAtTheDataFolder(t *testing.T) {
+	c := &config.Config{}
+	for what, files := range map[string]map[string]string{
+		"good":            {"format": "2\n"},
+		"half a record":   {"format": "2\n", "audit.jsonl": `{"seq":1,"ti`},
+		"a newer release": {"format": "3\n"},
+		"junk":            {"format": "abc"},
+		"a broken log":    {"format": "2\n", "audit.jsonl": "junk\n"},
+	} {
+		data := t.TempDir()
+		for name, text := range files {
+			os.WriteFile(filepath.Join(data, name), []byte(text), 0o600)
+		}
+		before := len(c.Problems())
+		err := doctor(t.Context(), c, data, true)
+		found := err != nil && !strings.HasPrefix(err.Error(), strconv.Itoa(before)+" ")
+		if bad := what != "good" && what != "half a record"; found != bad {
+			t.Errorf("%s: %v", what, err)
+		}
+		if list, _ := os.ReadDir(data); len(list) != len(files) {
+			t.Errorf("%s: doctor changed the folder", what)
+		}
 	}
 }

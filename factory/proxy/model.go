@@ -65,7 +65,7 @@ func NewModel(up Upstream, report func(Event)) (*Model, error) {
 	}
 	base, err := url.Parse(strings.TrimSuffix(up.URL, "/"))
 	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" || base.User != nil {
-		return nil, fmt.Errorf("model server %s needs a url", up.Provider)
+		return nil, fmt.Errorf("model server %s needs a url such as https://models.example.com/v1, without a name or a password in it", up.Provider)
 	}
 	m := &Model{up: up, base: base, report: report, now: time.Now, slots: make(chan struct{}, 8), client: &http.Client{
 		Timeout:       30 * time.Minute,

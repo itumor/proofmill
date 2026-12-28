@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	_ "github.com/sortie-ai/sortie/factory/all"
 	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/ports"
 )
 
 const text = `version: 1
@@ -117,5 +119,30 @@ func TestDoctorComparesTheModels(t *testing.T) {
 		if strings.Contains(got, "same model as the writer") != bad {
 			t.Errorf("reviewer %s: %s", reviewer, got)
 		}
+	}
+}
+
+type quiet struct{ ports.Intake }
+
+func (quiet) Workflow(string) (map[string]any, error) { return map[string]any{}, nil }
+
+// The orchestrator looks for work every 30 seconds by itself, so one job more than limits.parallel
+// waited half a minute for a place that was free.
+func TestAFreePlaceIsFilledSoon(t *testing.T) {
+	flow, err := workflow(&config.Config{}, quiet{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(flow)
+	var front struct {
+		Polling struct {
+			IntervalMS int `json:"interval_ms"`
+		}
+	}
+	if err := json.Unmarshal([]byte(strings.Split(string(b), "---\n")[1]), &front); err != nil {
+		t.Fatal(err)
+	}
+	if ms := front.Polling.IntervalMS; ms < 5_000 || ms > 10_000 { // more often would use up the calls of a tracker
+		t.Error("milliseconds between two looks:", ms)
 	}
 }

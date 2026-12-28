@@ -95,7 +95,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if err != nil {
 			return err
 		}
-		return doctor(ctx, c, *offline)
+		return doctor(ctx, c, *data, *offline)
 	case "run":
 		c, err := load()
 		if err != nil {
@@ -296,6 +296,9 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		return "", err
 	}
 	front["db_path"] = filepath.Join(pass, "sortie.db")
+	// A free place is filled at the next look at the tracker. Six looks in a minute stay far below the limits
+	// of every tracker, also of the search of GitHub.
+	front["polling"] = map[string]any{"interval_ms": 10_000}
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
 	front["notifications"] = []any{map[string]any{"kind": "tracker_comment", "events": []string{"budget.held"}}}
 	// Repair rounds are inside one run, so the orchestrator starts a job once for each run of the factory.
@@ -314,7 +317,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	return flow, os.WriteFile(flow, []byte("---\n"+string(b)+"\n---\n{{ .issue.title }}\n"), 0o600)
 }
 
-func doctor(ctx context.Context, c *config.Config, offline bool) error {
+func doctor(ctx context.Context, c *config.Config, data string, offline bool) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for _, port := range config.Ports {
@@ -326,7 +329,7 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 		}
 		fmt.Printf("%-14s %s\n", port, state)
 	}
-	problems := c.Problems()
+	problems := append(c.Problems(), stored(data)...)
 	if !offline {
 		problems = append(problems, live(ctx, c)...)
 	}
@@ -343,6 +346,23 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 	}
 	fmt.Println("no problems found")
 	return nil
+}
+
+// stored looks for what would stop a run in the data folder. It changes nothing there.
+func stored(data string) (problems []string) {
+	if _, err := layout(data); err != nil {
+		problems = append(problems, fmt.Sprintf("No run can start: %v.", err))
+	}
+	file := filepath.Join(data, "audit.jsonl")
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		return problems
+	}
+	if bad, problem, err := audit.Verify(file, 0, ""); err != nil {
+		problems = append(problems, fmt.Sprintf("The audit log cannot be read: %v.", err))
+	} else if problem != "" {
+		problems = append(problems, fmt.Sprintf("No run can start: record %d of the audit log was %s.", bad, problem))
+	}
+	return problems
 }
 
 // others looks at the models besides the writer. A job would find the same problems only after the

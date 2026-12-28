@@ -6,6 +6,7 @@ This page covers features 3, 4, 13 and 14. All settings are in `factory.yaml`.
 
 The scheduler lets many jobs run at the same time (`limits.parallel`), with one writer for each area
 of a repo. Two areas overlap when one path contains the other. A job whose area is taken waits.
+When more tickets wait than `limits.parallel` allows, a free place is filled within ten seconds.
 
 Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
 a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.

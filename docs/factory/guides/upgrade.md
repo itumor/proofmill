@@ -19,7 +19,7 @@ proofmill audit checkpoint
 ## Upgrade
 
 1. Put the new program or image in place. Keep the old one.
-2. Check the config with the new one. This changes nothing:
+2. Check the config and the data folder with the new one. This changes nothing:
 
 ```bash
 proofmill doctor
