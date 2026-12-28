@@ -39,7 +39,7 @@ func stubImage(t testing.TB) string {
 			return
 		}
 		defer os.RemoveAll(dir)
-		os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM "+worker+"\nCOPY stub /stub\nUSER 65532\nENTRYPOINT [\"/stub\"]\n"), 0o600)
+		os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM "+worker+"\nCOPY stub /stub\nEXPOSE 8000\nUSER 65532\nENTRYPOINT [\"/stub\"]\n"), 0o600)
 		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "stub"), "./stub")
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+docker(t, "version", "-f", "{{.Server.Arch}}"))
 		out, err := cmd.CombinedOutput()

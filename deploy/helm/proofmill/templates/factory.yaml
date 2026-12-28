@@ -1,0 +1,94 @@
+{{- $sandbox := dict "on" true "provider" "kubernetes" "namespace" .Release.Namespace "proxy_image" .Values.image }}
+{{- if .Values.pullSecret }}{{ $_ := set $sandbox "pull_secret" .Values.pullSecret }}{{ end }}
+{{- $_ := required "set config to the content of factory.yaml" .Values.config.version }}
+{{- $config := mergeOverwrite (deepCopy .Values.config) (dict "features" (dict "sandbox" $sandbox)) }}
+{{- /* Helm reads the key on, without quotes, as the word true. */}}
+{{- range $feature := $config.features }}
+{{- if and (kindIs "map" $feature) (hasKey $feature "true") }}
+{{- $_ := set $feature "on" (index $feature "true") }}{{ $_ := unset $feature "true" }}
+{{- end }}
+{{- end }}
+{{- $name := .Release.Name }}
+{{- $labels := dict "app.kubernetes.io/name" "proofmill" "app.kubernetes.io/instance" $name }}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: {{ $name }}, labels: {{ toJson $labels }} }
+data:
+  factory.yaml: |
+    {{- toYaml $config | nindent 4 }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels: {{ toJson $labels }}
+  annotations: { helm.sh/resource-policy: keep } # audit log and leases outlive the release
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.storage.className }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.storage.size }} } }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: {{ $name }}, labels: {{ toJson $labels }} }
+automountServiceAccountToken: false
+---
+# Only what a sandbox needs, and only in this namespace. No Secrets and no ConfigMaps.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: {{ $name }}, labels: {{ toJson $labels }} }
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [create, get, list, delete] }
+  - { apiGroups: [""], resources: [pods/exec], verbs: [create, get] }
+  - { apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [create, get, list, delete] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: {{ $name }}, labels: {{ toJson $labels }} }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }} }
+subjects: [{ kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }} }]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: {{ $name }}, labels: {{ toJson $labels }} }
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # the next run tries again
+      template:
+        metadata: { labels: {{ toJson $labels }} }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $name }}
+          automountServiceAccountToken: true
+          terminationGracePeriodSeconds: 60
+          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+          {{- with .Values.pullSecret }}
+          imagePullSecrets: [{ name: {{ . }} }]
+          {{- end }}
+          containers:
+            - name: factory
+              image: {{ .Values.image }}
+              imagePullPolicy: {{ .Values.pullPolicy }}
+              {{- with .Values.secretName }}
+              envFrom: [{ secretRef: { name: {{ . }} } }]
+              {{- end }}
+              resources: {{ toJson .Values.resources }}
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+              volumeMounts:
+                - { name: config, mountPath: /factory, readOnly: true }
+                - { name: data, mountPath: /data }
+                - { name: tmp, mountPath: /tmp }
+                {{- with .Values.volumeMounts }}{{ toYaml . | nindent 16 }}{{ end }}
+          volumes:
+            - { name: config, configMap: { name: {{ $name }} } }
+            - { name: data, persistentVolumeClaim: { claimName: {{ $name }} } }
+            - { name: tmp, emptyDir: {} }
+            {{- with .Values.volumes }}{{ toYaml . | nindent 12 }}{{ end }}

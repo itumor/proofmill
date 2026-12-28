@@ -1,0 +1,38 @@
+# One factory on one machine. In the folder of your factory.yaml:
+#   docker compose -f <this file> --project-directory . up -d
+# Variables that factory.yaml names (env:PROOFMILL_...) come from the file .env in the same folder.
+#
+# The Docker socket gives this container the rights of root on the machine, because only Docker can
+# start sandboxes. The sandboxes themselves never get the socket. Use a machine of its own.
+name: proofmill
+services:
+  factory:
+    image: ${PROOFMILL_IMAGE:-proofmill:latest}
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    entrypoint: [sh, -c]
+    # One run looks once at every route. A failed ticket ends a run with an error, and the loop goes on.
+    command:
+      - |
+        trap 'kill -TERM $$! 2>/dev/null; wait; exit 0' TERM INT
+        while :; do
+          proofmill --config /factory/factory.yaml --data /data run & wait $$!
+          sleep ${PROOFMILL_POLL_SECONDS:-60} & wait $$!
+        done
+    env_file: [{ path: .env, required: false }]
+    group_add: ["${PROOFMILL_DOCKER_GID:-0}"] # the group of the socket: stat -c %g /var/run/docker.sock
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    volumes:
+      - .:/factory:ro
+      - data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [factory]
+networks:
+  # The proxies of the sandboxes join it by name: set sandbox.network to proofmill in factory.yaml.
+  factory: { name: "${PROOFMILL_NETWORK:-proofmill}" }
+volumes:
+  data: {}

@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 # git makes clones and patches. The docker and kubectl commands start sandboxes, one of them is enough.
 FROM alpine:3.25
-RUN apk add --no-cache ca-certificates git docker-cli kubectl
+RUN apk add --no-cache ca-certificates git docker-cli kubectl && install -d -m 0700 -o 65532 -g 65532 /data
 COPY LICENSE NOTICE /usr/share/licenses/proofmill/
 COPY deploy/proxy.yaml /etc/proofmill/proxy.yaml
 COPY --from=build /proofmill /usr/local/bin/proofmill

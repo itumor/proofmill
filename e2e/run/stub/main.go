@@ -1,11 +1,13 @@
 // Command stub is a model server for tests. It asks the harness to run $STUB_COMMAND, and answers
 // with a last sentence when it sees the result. With STUB_LOOP it never stops asking. It writes one
 // line for each request, and it refuses requests without $STUB_KEY.
+// With STUB_NAMES="name=address ..." it is a name server instead, which writes down every question.
 package main
 
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -18,6 +20,9 @@ type object = map[string]any
 var calls atomic.Int64
 
 func main() {
+	if names := os.Getenv("STUB_NAMES"); names != "" {
+		answer(strings.Fields(names))
+	}
 	http.HandleFunc("/", serve)
 	fmt.Println(http.ListenAndServe(":8000", nil))
 }
@@ -141,4 +146,44 @@ func done(in object) bool {
 	b, _ := json.Marshal([]any{in["messages"], in["input"]})
 	s := string(b)
 	return strings.Contains(s, `"role":"tool"`) || strings.Contains(s, `"function_call_output"`) || strings.Contains(s, `"tool_result"`)
+}
+
+// answer knows the given names and no others.
+func answer(known []string) {
+	c, err := net.ListenPacket("udp", ":53")
+	if err != nil {
+		panic(err)
+	}
+	b := make([]byte, 1500)
+	for {
+		n, from, err := c.ReadFrom(b)
+		if err != nil || n < 17 {
+			continue
+		}
+		var labels []string
+		end := 12
+		for end < n && b[end] != 0 && end+1+int(b[end]) < n {
+			labels = append(labels, string(b[end+1:end+1+int(b[end])]))
+			end += 1 + int(b[end])
+		}
+		name := strings.Join(labels, ".")
+		fmt.Println("asked:", name)
+		if end += 5; end > n {
+			continue
+		}
+		reply := append([]byte{}, b[:end]...)
+		copy(reply[2:], []byte{0x81, 0x83, 0, 1, 0, 0, 0, 0, 0, 0}) // no such name
+		for _, k := range known {
+			host, ip, _ := strings.Cut(k, "=")
+			if host != name {
+				continue
+			}
+			reply[3] = 0x80
+			if b[end-3] == 1 { // an IPv4 address was asked for
+				reply[7] = 1
+				reply = append(append(reply, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4), net.ParseIP(ip).To4()...)
+			}
+		}
+		c.WriteTo(reply, from)
+	}
 }

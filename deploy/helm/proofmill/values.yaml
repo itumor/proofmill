@@ -1,0 +1,16 @@
+image: proofmill:latest # router and proxy; workers use the images of their harness
+pullPolicy: IfNotPresent
+pullSecret: "" # name of a Secret for a private registry, also used for sandboxes
+
+# The content of factory.yaml. The chart itself sets the sandbox provider, namespace and proxy image.
+config: {}
+
+# Name of an existing Secret with the PROOFMILL_ variables that the config refers to.
+secretName: ""
+
+schedule: "* * * * *" # one run looks once at every route; two runs never overlap
+storage: { size: 5Gi, className: "" }
+resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
+
+volumes: [] # more volumes for the router, for example certificates
+volumeMounts: []
