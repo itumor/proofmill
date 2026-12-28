@@ -119,7 +119,7 @@ func (s *server) job(v *visit) {
 	list := rows(v.recs)
 	i := slices.IndexFunc(list, func(j *row) bool { return j.Job == key })
 	if i < 0 {
-		http.Error(v.w, "No such job.", http.StatusNotFound)
+		s.say(v.w, http.StatusNotFound, "No such job.")
 		return
 	}
 	var lines []line

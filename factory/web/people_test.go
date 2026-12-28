@@ -140,3 +140,22 @@ func TestPanelRefusesExtraArguments(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A person who is refused or logged out must find the way on, and a removed one the way out.
+func TestNoPageIsADeadEnd(t *testing.T) {
+	p := newPanel(t)
+	c, _, _ := p.login("vera@example.com", nil, nil)
+	for path, form := range map[string]url.Values{"/start": {}, "/reverted": {"job": {"J-1"}}, "/logout": {}} {
+		if _, page := p.post(c, path, form); !strings.Contains(page, `<a href="/">`) || !strings.Contains(page, "style.css") {
+			t.Errorf("%s leads nowhere: %s", path, page)
+		}
+	}
+	c, _, _ = p.login("vera@example.com", nil, nil)
+	if _, page := p.get(c, "/job?key=J-9"); !strings.Contains(page, `<a href="/">`) {
+		t.Error("an unknown job leads nowhere:", page)
+	}
+	p.writePolicy("2", "people: []\n")
+	if status, page := p.get(c, "/"); status != http.StatusForbidden || !strings.Contains(page, `action="/logout"`) {
+		t.Errorf("a removed person cannot change the account: %d %s", status, page)
+	}
+}

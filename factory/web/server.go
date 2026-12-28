@@ -191,6 +191,15 @@ func (s *server) fail(w http.ResponseWriter, err error) {
 	http.Error(w, "The factory cannot answer now. Its log says why.", http.StatusInternalServerError)
 }
 
+// say answers with one sentence and a way on.
+func (s *server) say(w http.ResponseWriter, status int, text string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	s.pages.ExecuteTemplate(w, "say", map[string]any{"Text": text, "NoRole": text == noRole})
+}
+
+const noRole = "The policy file gives you no role."
+
 // as lets a handler run when the person may do action. Refusals of changes are recorded.
 func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -204,17 +213,17 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 			if r.Method == "GET" {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 			} else {
-				http.Error(w, "log in first", http.StatusUnauthorized)
+				s.say(w, http.StatusUnauthorized, "Log in first.")
 			}
 			return
 		}
 		who, ok := p.LoginOf(ses.id)
 		if !ok {
-			http.Error(w, "The policy file gives you no role.", http.StatusForbidden)
+			s.say(w, http.StatusForbidden, noRole)
 			return
 		}
 		if job := r.PostFormValue("job"); job != "" && !validJob.MatchString(job) { // before anything is recorded
-			http.Error(w, "This is no name of a job.", http.StatusBadRequest)
+			s.say(w, http.StatusBadRequest, "This is no name of a job.")
 			return
 		}
 		v := &visit{w: w, r: r, policy: p, who: who}
@@ -274,14 +283,14 @@ func (s *server) decided(v *visit, q ports.AuthRequest, d ports.Decision) bool {
 		}
 	}
 	if !d.Allow {
-		http.Error(v.w, "Not allowed: "+clean(d.Reason)+".", http.StatusForbidden)
+		s.say(v.w, http.StatusForbidden, "Not allowed: "+clean(d.Reason)+".")
 	}
 	return d.Allow
 }
 
 func (s *server) startRun(v *visit) {
 	if s.start == nil {
-		http.Error(v.w, "This panel cannot start jobs. Use the run command.", http.StatusNotImplemented)
+		s.say(v.w, http.StatusNotImplemented, "This panel cannot start jobs. Use the run command.")
 		return
 	}
 	s.mu.Lock()
@@ -289,7 +298,7 @@ func (s *server) startRun(v *visit) {
 	s.running = true
 	s.mu.Unlock()
 	if busy {
-		http.Error(v.w, "A run is active already.", http.StatusConflict)
+		s.say(v.w, http.StatusConflict, "A run is active already.")
 		return
 	}
 	go func() {
@@ -307,13 +316,13 @@ func (s *server) startRun(v *visit) {
 func (s *server) answer(v *visit) {
 	hash, answer := v.r.PostFormValue("hash"), v.r.PostFormValue("answer")
 	if answer != "approve" && answer != "reject" {
-		http.Error(v.w, "answer must be approve or reject", http.StatusBadRequest)
+		s.say(v.w, http.StatusBadRequest, "answer must be approve or reject")
 		return
 	}
 	open := policy.Open(v.recs)
 	i := slices.IndexFunc(open, func(w policy.Wanted) bool { return w.Hash() == hash })
 	if i < 0 {
-		http.Error(v.w, "This plan does not wait for an answer any more.", http.StatusConflict)
+		s.say(v.w, http.StatusConflict, "This plan does not wait for an answer any more.")
 		return
 	}
 	w := open[i]
@@ -334,7 +343,7 @@ func (s *server) reverted(v *visit) {
 		return err
 	}, v.r.PostFormValue("job"), false)
 	if err != nil {
-		http.Error(v.w, clean(err), http.StatusConflict)
+		s.say(v.w, http.StatusConflict, clean(err))
 		return
 	}
 	http.Redirect(v.w, v.r, "/job?key="+url.QueryEscape(v.r.PostFormValue("job")), http.StatusSeeOther)

@@ -207,3 +207,21 @@
 <table><caption>Limits</caption><thead><tr><th scope="col">Limit</th><th scope="col" class="n">Value</th></tr></thead><tbody>{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Value}}</td></tr>{{end}}</tbody></table></div>
 </div>
 {{template "bottom"}}{{end}}
+
+{{define "say"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{t .Text}} - Proofmill</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="main">
+<h1>{{t .Text}}</h1>
+<p><a href="/">Go to the panel</a></p>
+{{if .NoRole}}<form method="post" action="/logout"><button>Log out</button></form>{{end}}
+</main>
+</body>
+</html>
+{{end}}
