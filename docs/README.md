@@ -108,4 +108,4 @@ These pages are for working on Sortie itself. To install, configure, and run Sor
     - [Own operator accounts in the store and authenticate them on one listener](decisions/0047-own-operator-accounts-in-the-store-and-authenticate-them-on-one-listener.md)
 - **Process**
   - [Contributing](../CONTRIBUTING.md) - setup, making a change, code and testing conventions, commits and PRs
-  - [Releasing](../RELEASING.md) - the ordered checklist for cutting a release
+  - [Releasing](sortie/RELEASING.md) - the ordered checklist for cutting a release

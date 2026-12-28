@@ -93,7 +93,7 @@ We may request an extension beyond 90 days for issues requiring coordinated fixe
 - Configuration injection via environment variable handling or YAML parsing.
 - Denial of service against the orchestrator (crash, resource exhaustion, deadlock).
 - Cross-site request forgery against the HTTP API.
-- Vulnerabilities in direct dependencies of code that ships in the binary: Go modules (see [go.mod](go.mod)) and any third-party code bundled into the embedded dashboard.
+- Vulnerabilities in direct dependencies of code that ships in the binary: Go modules (see [go.mod](../../go.mod)) and any third-party code bundled into the embedded dashboard.
 
 ### Out of Scope
 
@@ -101,7 +101,7 @@ The following are **not** security vulnerabilities in Sortie. Please report them
 
 - Bugs in third-party coding agents (Claude Code, etc.) launched by Sortie.
 - Vulnerabilities in the underlying OS, container runtime, or hosting environment.
-- Issues that require the attacker to already have write access to `WORKFLOW.md` (workflow configuration is a trusted input - see [architecture Section 15.4](docs/architecture/20-security-and-operational-safety.md#154-hook-script-safety)).
+- Issues that require the attacker to already have write access to `WORKFLOW.md` (workflow configuration is a trusted input - see [architecture Section 15.4](../../docs/architecture/20-security-and-operational-safety.md#154-hook-script-safety)).
 - Misconfiguration of deployment-specific hardening (sandbox settings, network policies, credential scoping).
 - Automated scanner output without analysis demonstrating actual exploitability.
 - Issues in pre-release branches or unreleased code not present in any tagged version.
@@ -111,7 +111,7 @@ triage a borderline report than miss a real vulnerability.
 
 ## Security Architecture
 
-Sortie's security model is documented in the [architecture specification](docs/architecture/20-security-and-operational-safety.md) (Section 15). Key invariants:
+Sortie's security model is documented in the [architecture specification](../../docs/architecture/20-security-and-operational-safety.md) (Section 15). Key invariants:
 
 - **Path containment**: all workspace paths are validated to remain under the configured workspace root using symlink resolution and relative-path checks.
 - **Input sanitization**: workspace directory names are restricted to `[A-Za-z0-9._-]`; all other characters are replaced. Filesystem special names (`.`, `..`) are explicitly rejected.
@@ -122,7 +122,7 @@ Sortie's security model is documented in the [architecture specification](docs/a
 
 ## Security Announcements
 
-Security advisories are published through [GitHub Security Advisories](https://github.com/sortie-ai/sortie/security/advisories) and noted in the [CHANGELOG](CHANGELOG.md).
+Security advisories are published through [GitHub Security Advisories](https://github.com/sortie-ai/sortie/security/advisories) and noted in the [CHANGELOG](../../CHANGELOG.md).
 
 Watch this repository's **Security** tab or subscribe to release notifications to receive security updates.
 

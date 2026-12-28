@@ -162,7 +162,7 @@ type nightlyWorkflowDocument struct {
 	Jobs map[string]nightlyWorkflowJob `yaml:"jobs"`
 }
 
-const nightlyWorkflowRelPath = "../../../.github/workflows/nightly.yml"
+const nightlyWorkflowRelPath = "../../../.github/sortie-workflows/nightly.yml"
 
 func readNightlyWorkflow() (nightlyWorkflowDocument, error) {
 	raw, err := os.ReadFile(nightlyWorkflowRelPath) //nolint:gosec // the tracked workflow's own path, resolved from a package-relative constant

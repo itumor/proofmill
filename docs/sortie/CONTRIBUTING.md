@@ -2,7 +2,7 @@
 
 Sortie turns issue tracker tickets into autonomous coding agent sessions - a single Go binary that orchestrates workspaces, retries, and state reconciliation for AI coding agents. The full picture is in the [README](README.md).
 
-The project follows a spec-first model: [docs/architecture.md](docs/architecture.md) defines every entity, state machine, and validation rule. The implementation conforms to it. This matters because if you are fixing a bug in the orchestrator, the architecture doc tells you what the correct behavior *is*. You do not need to reverse-engineer intent from the code.
+The project follows a spec-first model: [docs/architecture.md](../../docs/architecture.md) defines every entity, state machine, and validation rule. The implementation conforms to it. This matters because if you are fixing a bug in the orchestrator, the architecture doc tells you what the correct behavior *is*. You do not need to reverse-engineer intent from the code.
 
 ## Finding something to work on
 
@@ -19,7 +19,7 @@ For larger work - new features, new adapters, architectural changes - open an is
 
 ## Setup
 
-**Requirements:** Go 1.26.2 (see [go.mod](go.mod)), golangci-lint, gopls, and [lychee](https://github.com/lycheeverse/lychee) for documentation changes.
+**Requirements:** Go 1.26.2 (see [go.mod](../../go.mod)), golangci-lint, gopls, and [lychee](https://github.com/lycheeverse/lychee) for documentation changes.
 
 ```bash
 git clone https://github.com/sortie-ai/sortie.git
@@ -100,13 +100,13 @@ You do not need access to Jira, GitHub, or Claude to contribute. The unit test s
 
 **Small changes** (docs, typos, test coverage, bug fixes in a single package): fork, fix, test, submit a PR. No ceremony needed.
 
-**Medium changes** (multi-file bug fixes, new test scenarios, adapter improvements): read the relevant section of [docs/architecture.md](docs/architecture.md) before implementing. The spec defines what correct behavior looks like, so reading it first prevents wasted effort.
+**Medium changes** (multi-file bug fixes, new test scenarios, adapter improvements): read the relevant section of [docs/architecture.md](../../docs/architecture.md) before implementing. The spec defines what correct behavior looks like, so reading it first prevents wasted effort.
 
 **Large changes** (new features, new adapters, orchestrator changes): open an issue to discuss the design before writing code. The architecture doc is the source of truth -changes that contradict it will not be merged. If you believe the spec itself should change, that is a valid conversation to have in an issue.
 
 ## Code conventions
 
-The linter config in [.golangci.yml](.golangci.yml) catches most issues. Beyond what the linter enforces:
+The linter config in [.golangci.yml](../../.golangci.yml) catches most issues. Beyond what the linter enforces:
 
 - **Naming:** core packages use generic names (`agent_*`, `tracker_*`, `session_*`). Adapter-specific names (`jira_*`, `claude_*`) belong only inside their adapter package.
 - **Errors:** wrap with context (`fmt.Errorf("operation: %w", err)`), no capitals, no trailing punctuation. Use the error categories in `internal/domain/errors.go`.
@@ -135,14 +135,14 @@ fix(workspace): reject symlinks escaping workspace root
 test(tracker): cover pagination edge cases in Jira adapter
 ```
 
-PRs use the [template](.github/pull_request_template.md). One logical change per PR. CI lints, tests (including on Windows, and the darwin-only tests on macOS), and builds the binary - all must pass.
+PRs use the [template](../../.github/sortie-workflows/pull_request_template.md). One logical change per PR. CI lints, tests (including on Windows, and the darwin-only tests on macOS), and builds the binary - all must pass.
 
 ## What will not be merged
 
 - CGo or any dependency requiring a C compiler.
 - Adapter-specific logic in core packages (`internal/orchestrator/`, `internal/domain/`).
 - Weakened workspace path containment or input sanitization - these are security boundaries.
-- Behavior that contradicts [docs/architecture.md](docs/architecture.md).
+- Behavior that contradicts [docs/architecture.md](../../docs/architecture.md).
 - Changes the author cannot explain or justify under review ([see below](#ai-assisted-contributions)).
 
 If you are unsure whether a change fits, open an issue. A five-minute conversation saves hours of work.
@@ -159,4 +159,4 @@ Workspace path containment and input sanitization are security boundaries, not c
 
 ## License
 
-Contributions are licensed under [Apache License 2.0](LICENSE).
+Contributions are licensed under [Apache License 2.0](../../LICENSE).

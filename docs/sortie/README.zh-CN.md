@@ -96,4 +96,4 @@ Sortie 的架构借鉴了 [OpenAI Symphony](https://github.com/openai/symphony)�
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](../../LICENSE)
