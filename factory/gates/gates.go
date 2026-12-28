@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
@@ -169,6 +170,9 @@ func reverted(_ context.Context, e command.Env, args []string) error {
 	recs, err := log.Records()
 	if err != nil {
 		return err
+	}
+	if !slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == fs.Arg(0) }) {
+		return audit.Missing(recs, fs.Arg(0), "record")
 	}
 	return autonomy.Revert(recs, func(action, job string, detail any) error {
 		_, err := log.Append(e.Actor, action, job, detail)

@@ -10,6 +10,9 @@ import (
 	"time"
 
 	_ "github.com/sortie-ai/sortie/factory/all"
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/config"
 )
 
 const text = `version: 1
@@ -61,6 +64,22 @@ func TestARouteWithoutWorkEnds(t *testing.T) {
 }
 
 // People write the flag behind the command, as in every other program, and the docs do too.
+func TestRevertedNamesTheJob(t *testing.T) {
+	data := t.TempDir()
+	log, err := audit.Open(audit.File(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append("a", "job.review", "factory-shop-1", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	for job, want := range map[string]string{"1": "did you mean factory-shop-1", "factory-shop-1": "no such request was opened at level shadow or auto"} {
+		if err := command.All["reverted"].Run(t.Context(), command.Env{Config: &config.Config{}, Data: data, Actor: "a"}, []string{job}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want %q, got %v", job, want, err)
+		}
+	}
+}
+
 func TestFlagsBehindTheCommand(t *testing.T) {
 	dir := t.TempDir()
 	os.Mkdir(filepath.Join(dir, "tickets"), 0o700)
