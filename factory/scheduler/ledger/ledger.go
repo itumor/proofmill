@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"time"
 )
 
 // Ledger remembers the last result of each ticket of a route. The orchestrator offers every open
@@ -22,8 +23,8 @@ type Ledger struct {
 	mu  sync.Mutex
 }
 
-// tries is how often a ticket may fail for a reason that is not in the ticket, such as a forge
-// that does not answer.
+// tries is how often the worker may run for the same ticket and fail. A failure before that, such as
+// a forge that does not answer, costs nothing and is tried again without end.
 const tries = 3
 
 type entry struct {
@@ -39,7 +40,11 @@ func Open(data string) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Ledger{dir: dir}, os.MkdirAll(dir, 0o700)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	Sweep(dir)
+	return &Ledger{dir: dir}, nil
 }
 
 // Print identifies what a result depends on: the ticket with its plan, and the config.
@@ -49,13 +54,12 @@ func Print(parts ...any) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-var plainKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+var odd = regexp.MustCompile(`[^A-Za-z0-9-]`)
 
+// file has a hash in its name, because T-1 and t-1 are one file on some disks.
 func (l *Ledger) file(key string) string {
-	if !plainKey.MatchString(key) {
-		key = "x-" + Print(key)
-	}
-	return filepath.Join(l.dir, key+".json")
+	name := odd.ReplaceAllString(key, "_")
+	return filepath.Join(l.dir, name[:min(len(name), 40)]+"-"+Print(key)[:16]+".json")
 }
 
 func (l *Ledger) read(key string) (e entry, err error) {
@@ -78,7 +82,7 @@ func (l *Ledger) Settled(key, print string) (state, why string, err error) {
 	case err != nil || e.Print != print:
 		return "", "", err
 	case e.State == "failed" && e.Failed >= tries:
-		return e.State, fmt.Sprintf("not tried again: it failed %d times, the last time with: %s", e.Failed, e.Reason), nil
+		return e.State, fmt.Sprintf("not tried again until the ticket or the config changes: it failed %d times, the last time with: %s", e.Failed, e.Reason), nil
 	case e.State == "refused":
 		return e.State, "not tried again, because neither the ticket nor the config changed: " + e.Reason, nil
 	case e.State == "opened" || e.State == "exists" || e.State == "planned" || e.State == "checked":
@@ -87,8 +91,8 @@ func (l *Ledger) Settled(key, print string) (state, why string, err error) {
 	return "", "", nil
 }
 
-// Save stores a result.
-func (l *Ledger) Save(key, print, state, reason string) error {
+// Save stores a result. worked says that a worker ran, so that another try costs money.
+func (l *Ledger) Save(key, print, state, reason string, worked bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	old, err := l.read(key)
@@ -97,8 +101,11 @@ func (l *Ledger) Save(key, print, state, reason string) error {
 	}
 	e := entry{Print: print, State: state, Reason: reason}
 	if state == "failed" {
-		if e.Failed = 1; old.Print == print {
-			e.Failed = old.Failed + 1
+		if old.Print == print {
+			e.Failed = old.Failed
+		}
+		if worked {
+			e.Failed++
 		}
 	}
 	return Replace(l.file(key), e)
@@ -107,13 +114,25 @@ func (l *Ledger) Save(key, print, state, reason string) error {
 // Outbox returns the folder that keeps the finished commits of a job until its requests are open.
 func (l *Ledger) Outbox(key string) string { return l.file(key) + ".outbox" }
 
+const draft = ".new-"
+
+// Sweep removes what a killed process was writing in dir.
+func Sweep(dir string) {
+	old, _ := filepath.Glob(filepath.Join(dir, draft+"*"))
+	for _, name := range old { // a young file may belong to a living process
+		if i, err := os.Stat(name); err == nil && time.Since(i.ModTime()) > time.Minute {
+			os.Remove(name)
+		}
+	}
+}
+
 // Replace writes v as JSON in one step.
 func Replace(file string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(file), ".new-")
+	tmp, err := os.CreateTemp(filepath.Dir(file), draft)
 	if err != nil {
 		return err
 	}

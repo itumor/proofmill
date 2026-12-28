@@ -8,6 +8,15 @@
 {{- $_ := set $feature "on" (index $feature "true") }}{{ $_ := unset $feature "true" }}
 {{- end }}
 {{- end }}
+{{- /* A ConfigMap is no place for a secret. */}}
+{{- range $name, $c := $config.connections }}
+{{- range $key := list "token" "key" "secret" "password" }}
+{{- with index $c $key }}{{ if not (regexMatch "^(env|file|exec):" (toString .)) }}{{ fail (printf "config.connections.%s.%s must name a variable, as in env:PROOFMILL_..." $name $key) }}{{ end }}{{ end }}
+{{- end }}
+{{- end }}
+{{- range $name, $m := $config.models }}
+{{- with $m.key }}{{ if not (regexMatch "^(env|file|exec):" (toString .)) }}{{ fail (printf "config.models.%s.key must name a variable, as in env:PROOFMILL_..." $name) }}{{ end }}{{ end }}
+{{- end }}
 {{- $name := .Release.Name }}
 {{- $labels := dict "app.kubernetes.io/name" "proofmill" "app.kubernetes.io/instance" $name }}
 apiVersion: v1
@@ -26,9 +35,9 @@ metadata:
 spec:
   accessModes: [ReadWriteOnce]
   {{- with .Values.storage.className }}
-  storageClassName: {{ . }}
+  storageClassName: {{ . | quote }}
   {{- end }}
-  resources: { requests: { storage: {{ .Values.storage.size }} } }
+  resources: { requests: { storage: {{ .Values.storage.size | quote }} } }
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -71,14 +80,14 @@ spec:
           terminationGracePeriodSeconds: 60
           securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
           {{- with .Values.pullSecret }}
-          imagePullSecrets: [{ name: {{ . }} }]
+          imagePullSecrets: [{ name: {{ . | quote }} }]
           {{- end }}
           containers:
             - name: factory
-              image: {{ .Values.image }}
-              imagePullPolicy: {{ .Values.pullPolicy }}
+              image: {{ .Values.image | quote }}
+              imagePullPolicy: {{ .Values.pullPolicy | quote }}
               {{- with .Values.secretName }}
-              envFrom: [{ secretRef: { name: {{ . }} } }]
+              envFrom: [{ secretRef: { name: {{ . | quote }} } }]
               {{- end }}
               resources: {{ toJson .Values.resources }}
               securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }

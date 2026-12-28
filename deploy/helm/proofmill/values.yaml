@@ -3,6 +3,7 @@ pullPolicy: IfNotPresent
 pullSecret: "" # name of a Secret for a private registry, also used for sandboxes
 
 # The content of factory.yaml. The chart itself sets the sandbox provider, namespace and proxy image.
+# Helm reads the words yes, no, on and off, and numbers such as 0123, in its own way: put them in quotes.
 config: {}
 
 # Name of an existing Secret with the PROOFMILL_ variables that the config refers to.

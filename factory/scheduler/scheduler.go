@@ -57,6 +57,7 @@ func Open(dir string) (*Leases, error) {
 		return nil, err
 	}
 	l := &Leases{dir: dir, now: time.Now, changed: make(chan struct{})}
+	ledger.Sweep(dir)
 	old, _ := os.ReadDir(filepath.Join(dir, "routers"))
 	for _, e := range old { // a young file may belong to a router that has not locked it yet
 		if i, err := e.Info(); err == nil && time.Since(i.ModTime()) > ttl && !l.living(e.Name()) {

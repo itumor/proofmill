@@ -18,8 +18,10 @@ services:
         trap 'kill -TERM $$! 2>/dev/null; wait; exit 0' TERM INT
         while :; do
           proofmill --config /factory/factory.yaml --data /data run & wait $$!
-          sleep ${PROOFMILL_POLL_SECONDS:-60} & wait $$!
+          sleep "$$POLL_SECONDS" & wait $$! || exit 1
         done
+    environment:
+      POLL_SECONDS: "${PROOFMILL_POLL_SECONDS:-60}"
     env_file: [{ path: .env, required: false }]
     group_add: ["${PROOFMILL_DOCKER_GID:-0}"] # the group of the socket: stat -c %g /var/run/docker.sock
     cap_drop: [ALL]

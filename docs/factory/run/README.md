@@ -10,9 +10,16 @@ of a repo. Two areas overlap when one path contains the other. A job whose area 
 Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
 a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.
 
-The ledger (`tickets/` in the data folder of a route) remembers two things: tickets that got a final
-answer, so that they are not tried again before their text changes, and finished work that is not yet
-on the forge, so that a crash while publishing does not run the worker again.
+The ledger (`tickets/` in the data folder of a route) remembers two things:
+
+- **Answers.** A ticket that was refused, or whose worker failed three times, is not tried again before
+  the ticket or the config changes. A forge or tracker that does not answer does not count as a try.
+- **Finished work that has no request yet.** After a crash the next run delivers it, without a new run of
+  the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
+  commit follows the old one on the same branch.
+
+One run at a time works with a data folder. A second one ends at once with an error. The lock and the
+leases work on one machine, so do not share the data folder between machines.
 
 `features.scheduler.on: false` lets jobs run without leases.
 
@@ -20,7 +27,7 @@ on the forge, so that a crash while publishing does not run the worker again.
 
 A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). It runs as user 65532
 without capabilities, with a read-only system, without mounts of the host, and with limits for memory,
-processor and time. Its only way out is a proxy of its own. The sandbox has no off switch.
+processor and time (ten minutes for each round). Its only way out is a proxy of its own. The sandbox has no off switch.
 
 | Setting in `features.sandbox` | Meaning |
 |---|---|
@@ -34,6 +41,12 @@ processor and time. Its only way out is a proxy of its own. The sandbox has no o
 Docker needs version 28 or later. Kubernetes needs a network plugin that enforces network policies:
 the first container of each worker tests this, and the worker does not start when the test fails.
 
+Kubernetes has no setting for the number of processes of one pod. Set `podPidsLimit` on the nodes.
+
+These addresses are closed whatever the settings say: metadata services of the clouds, the machine
+itself, link-local addresses, and IPv4 addresses hidden in IPv6 ones. In an IPv6-only network with NAT64
+the workers therefore reach no IPv4 host.
+
 The allow list sees names, not content. A worker can send data to every host on the list, so keep the
 list short.
 
@@ -43,6 +56,11 @@ list short.
 model proxy and a word without meaning as key. The proxy adds the real key or signs the request,
 allows only the configured model, counts tokens and cost, and refuses a call that could pass
 `limits.usd_per_run`. It counts the worst case before each call, so a job may stop below its limit.
+The limit belongs to one run of a job. After a crash or a stop the next run starts with a new limit.
+
+The proxy passes on only the fields of a request that it knows. It refuses what costs extra or reaches
+other hosts on the side of the provider: hosted tools, stored conversations, linked files and documents
+that are not text. A request may have 8 MB, and a worker may have 8 calls open at the same time.
 
 | Provider | `key` | `url` |
 |---|---|---|
@@ -73,6 +91,9 @@ name it in `images`.
 - **Kubernetes:** `helm install factory deploy/helm/proofmill -f values.yaml`. Put the content of
   `factory.yaml` under `config`, and the variables in a Secret that `secretName` names. The service
   account can only start pods and network policies in its own namespace.
+
+The chart refuses a token or key that is written into `config`, because a ConfigMap is no place for it. Put
+words such as `no` and numbers such as `0123` in quotes, or Helm changes them.
 
 The factory calls only the trackers, forges, models and hosts in `factory.yaml`.
 

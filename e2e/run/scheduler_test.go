@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,6 +26,9 @@ type factory struct {
 	dir string
 	f   *forge
 }
+
+// hang ends a test that will never end. A busy machine needs a minute for a job.
+const hang = 3 * time.Minute
 
 // ticket i asks for the repair of program i.
 func ticket(i int, title string, files ...string) string {
@@ -85,9 +90,9 @@ var dockerHost = sync.OnceValue(func() string {
 })
 
 // start runs the factory with no variable, login or home folder of this machine.
-func (x *factory) start(t testing.TB) (*exec.Cmd, *bytes.Buffer) {
+func (x *factory) start(t testing.TB, flags ...string) (*exec.Cmd, *bytes.Buffer) {
 	t.Helper()
-	cmd := exec.Command(must(t, binary), "run")
+	cmd := exec.Command(must(t, binary), append(flags, "run")...)
 	cmd.Dir = x.dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + x.dir, "DOCKER_HOST=" + dockerHost(), "PROOFMILL_E2E_GITEA=" + x.f.token, "PROOFMILL_FAKE_MODEL_KEY=" + fakeKey}
 	var out bytes.Buffer
@@ -98,9 +103,9 @@ func (x *factory) start(t testing.TB) (*exec.Cmd, *bytes.Buffer) {
 	return cmd, &out
 }
 
-func (x *factory) run(t testing.TB) (string, error) {
+func (x *factory) run(t testing.TB, flags ...string) (string, error) {
 	t.Helper()
-	cmd, out := x.start(t)
+	cmd, out := x.start(t, flags...)
 	err := cmd.Wait()
 	return out.String(), err
 }
@@ -231,7 +236,7 @@ func TestOneWriterPerArea(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- cmd.Wait() }()
 			most, finished := 0, false
-			deadline := time.Now().Add(80 * time.Second)
+			deadline := time.Now().Add(hang)
 			for !finished {
 				ids := x.workers(t)
 				n := working(ids)
@@ -267,57 +272,83 @@ func TestOneWriterPerArea(t *testing.T) {
 	}
 }
 
+// held stands before the forge and holds the first POST to step for ever, after the forge got it or
+// before. The router can then be killed at exactly that point.
+func held(t *testing.T, f *forge, step string, after bool) (front string, reached chan struct{}) {
+	target, _ := url.Parse(f.url)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	var once sync.Once
+	reached, over := make(chan struct{}), make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hold := false
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, step) {
+			once.Do(func() { hold = true })
+		}
+		if hold && !after {
+			close(reached)
+			<-over
+			return
+		}
+		if hold {
+			w = httptest.NewRecorder()
+		}
+		pass.ServeHTTP(w, r)
+		if hold {
+			close(reached)
+			<-over
+		}
+	}))
+	t.Cleanup(s.Close)
+	t.Cleanup(func() { close(over) })
+	return s.URL, reached
+}
+
+func (x *factory) killAt(t *testing.T, reached chan struct{}) {
+	t.Helper()
+	cmd, out := x.start(t)
+	select {
+	case <-reached:
+	case <-time.After(hang):
+		cmd.Process.Kill()
+		cmd.Wait()
+		t.Fatal("the job did not get there: ", out)
+	}
+	cmd.Process.Kill()
+	cmd.Wait()
+}
+
 // The forge stops answering at one step, and the router is killed there.
 func TestCrashWhilePublishing(t *testing.T) {
 	t.Parallel()
 	f := startForge(t)
-	target, _ := url.Parse(f.url)
 	for name, c := range map[string]struct {
-		step     string
-		branches int
-		forget   bool
-		want     int
+		step            string
+		after           bool
+		branches, pulls int
+		forget          bool
+		want            int
 	}{
-		"before the push":                 {"/git-receive-pack", 0, false, 1},
-		"between push and request":        {"/pulls", 1, false, 1},
-		"control: without the saved work": {"/pulls", 1, true, 0},
+		"before the push":                 {"/git-receive-pack", false, 0, 0, false, 1},
+		"between push and request":        {"/pulls", false, 1, 0, false, 1},
+		"after the request":               {"/pulls", true, 1, 1, false, 1},
+		"control: without the saved work": {"/pulls", false, 1, 0, true, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var once sync.Once
-			reached, over := make(chan struct{}), make(chan struct{})
-			pass := httputil.NewSingleHostReverseProxy(target)
-			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == "POST" && strings.HasSuffix(r.URL.Path, c.step) {
-					stopped := false
-					once.Do(func() { stopped = true })
-					if stopped {
-						close(reached)
-						<-over
-						return
-					}
-				}
-				pass.ServeHTTP(w, r)
-			}))
-			defer front.Close()
+			front, reached := held(t, f, c.step, c.after)
 			repo := f.repo(t, 1)
-			x := newFactory(t, f, front.URL, repo, repair, "", "")
+			x := newFactory(t, f, front, repo, repair, "", "")
 			x.ticket(t, 1, ticket(1, "wrong result"))
-			cmd, out := x.start(t)
-			select {
-			case <-reached:
-			case <-time.After(80 * time.Second):
-				cmd.Process.Kill()
-				t.Fatal("the job did not get there: ", out)
-			}
-			cmd.Process.Kill()
-			cmd.Wait()
-			close(over)
-			if b, p := f.seen(t, repo); len(b) != c.branches || len(p) != 0 {
+			x.killAt(t, reached)
+			if b, p := f.seen(t, repo); len(b) != c.branches || len(p) != c.pulls {
 				t.Fatalf("the crash left %v and %d requests", b, len(p))
 			}
 			if c.forget {
-				os.RemoveAll(filepath.Join(x.dir, "data", "route-1", "tickets", "T-1.json.outbox"))
+				boxes, _ := filepath.Glob(filepath.Join(x.dir, "data", "route-1", "tickets", "*.outbox"))
+				if len(boxes) != 1 {
+					t.Fatal(boxes)
+				}
+				os.RemoveAll(boxes[0])
 			}
 			text, err := x.run(t)
 			b, p := f.seen(t, repo)
@@ -328,6 +359,122 @@ func TestCrashWhilePublishing(t *testing.T) {
 				t.Errorf("the worker ran %d times; %s", x.rounds(t), p[0].Body)
 			}
 		})
+	}
+}
+
+// The ticket changes while its finished work waits for the request. The new text counts.
+func TestEditAfterCrash(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	front, reached := held(t, f, "/pulls", false)
+	repo := f.repo(t, 2)
+	x := newFactory(t, f, front, repo, repair, "", "")
+	x.ticket(t, 1, ticket(1, "old title"))
+	x.killAt(t, reached)
+	x.ticket(t, 1, strings.NewReplacer("key: T-2", "key: T-1", "Multiply instead of add", "Only the second program").Replace(ticket(2, "new title")))
+	out, err := x.run(t)
+	b, p := f.seen(t, repo)
+	if err != nil || len(b) != 1 || len(p) != 1 {
+		t.Fatalf("%v and %d requests: %v %s", b, len(p), err, out)
+	}
+	if !strings.Contains(p[0].Body, "Only the second program") {
+		t.Error("the request shows the old text:", p[0].Body)
+	}
+	one, two := f.file(t, repo, "proofmill/T-1", program(1)), f.file(t, repo, "proofmill/T-1", program(2))
+	if strings.Contains(one, "$1 * $2") || !strings.Contains(two, "$1 * $2") {
+		t.Errorf("the branch holds the old change: %q %q", one, two)
+	}
+}
+
+// A forge that is away for longer than the number of tries does not end a ticket.
+func TestForgeOutage(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	target, _ := url.Parse(f.url)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	var up atomic.Bool
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() && strings.Contains(r.URL.String(), "git-upload-pack") {
+			w.WriteHeader(503)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+	repo := f.repo(t, 1)
+	x := newFactory(t, f, front.URL, repo, repair, "", "")
+	x.ticket(t, 1, ticket(1, "wrong result"))
+	for range 4 {
+		if out, err := x.run(t); err == nil || !strings.Contains(out, "503") {
+			t.Fatal(err, out)
+		}
+	}
+	up.Store(true)
+	if out, err := x.run(t); err != nil {
+		t.Error(err, out)
+	}
+	if _, p := f.seen(t, repo); len(p) != 1 {
+		t.Error(len(p), "requests")
+	}
+}
+
+// A second router on the same data folder does nothing, a stopped job has no result, and a refusal
+// because of the caller is not remembered.
+func TestSecondRouterStopAndRole(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	repo := f.repo(t, 1)
+	x := newFactory(t, f, f.url, repo, waiting(repair), "", "")
+	x.ticket(t, 1, ticket(1, "wrong result"))
+	if out, err := x.run(t, "--role", "nobody"); err == nil || !strings.Contains(out, "nobody") {
+		t.Fatal(err, out)
+	}
+	first, out := x.start(t)
+	until(t, func() bool { return working(x.workers(t)) == 1 })
+	ids := x.workers(t)
+	if text, err := x.run(t); err == nil || !strings.Contains(text, "another run works") {
+		t.Error("a second router started:", err, text)
+	}
+	if now := x.workers(t); !slices.Equal(ids, now) {
+		t.Error("the second router touched the worker of the first:", ids, now)
+	}
+	first.Process.Signal(syscall.SIGTERM)
+	if err := first.Wait(); err == nil {
+		t.Error("a stopped run ended well:", out)
+	}
+	if left, _ := filepath.Glob(filepath.Join(x.dir, "data", "route-1", "tickets", "*.json")); len(left) != 0 {
+		b, _ := os.ReadFile(left[0])
+		t.Errorf("a result of a stopped or forbidden job was kept: %s", b)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go x.release(ctx, t)
+	if text, err := x.run(t); err != nil {
+		t.Error(err, text)
+	}
+	if _, p := f.seen(t, repo); len(p) != 1 {
+		t.Error(len(p), "requests")
+	}
+}
+
+// The orchestrator takes an agent without a sign of life for dead after five minutes. A job may work longer.
+func TestLongJob(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes six minutes")
+	}
+	t.Parallel()
+	f := startForge(t)
+	repo := f.repo(t, 1)
+	x := newFactory(t, f, f.url, repo, "sleep 330; "+repair, "", "")
+	x.ticket(t, 1, ticket(1, "wrong result"))
+	cmd, out := x.start(t)
+	limit := time.AfterFunc(9*time.Minute, func() { cmd.Process.Kill() }) // otherwise it starts again without end
+	defer limit.Stop()
+	if err := cmd.Wait(); err != nil {
+		t.Error(err, out)
+	}
+	if _, p := f.seen(t, repo); len(p) != 1 || x.rounds(t) != 1 {
+		t.Errorf("%d requests, %d rounds\n%s", len(p), x.rounds(t), out)
 	}
 }
 
