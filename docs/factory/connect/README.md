@@ -1,0 +1,79 @@
+# Trackers and forges
+
+A route reads tickets from one connection and opens requests on another. Every tracker works with every forge.
+
+```yaml
+connections:
+  jira:   { type: jira, flavor: data-center, url: "https://jira.example.com:8443/jira", token: "env:PROOFMILL_JIRA_TOKEN", path: KAN, ca_file: /etc/ssl/company.pem }
+  gitlab: { type: gitlab, url: "https://gitlab.example.com:8443", token: "env:PROOFMILL_GITLAB_TOKEN", ca_file: /etc/ssl/company.pem }
+routes:
+  - from: { connection: jira, labels: [factory] }
+    to: { connection: gitlab, repos: [group/sub/api, group/sub/web], order: [group/sub/api, group/sub/web] }
+```
+
+## Trackers
+
+`path` is the place that holds the tickets. If tracker and forge are the same connection, the first repo of the route is the default.
+
+| `type` | `path` | `query` | Token |
+|---|---|---|---|
+| `jira`, `flavor: data-center` | project key | JQL | personal access token, or `user:password`. REST v2 |
+| `jira`, `flavor: cloud` | project key | JQL | `email:token`. REST v3 |
+| `linear` | team key | `IssueFilter` as JSON | personal API key |
+| `github` | `owner/repo` | search terms, for example `milestone:"1.0"` | personal access token. For an Enterprise Server set `url` to its address |
+| `gitlab` | full path with all groups | `milestone=1.0&assignee_username=ann` | token with scope `api` |
+| `gitea` | `owner/repo` | list parameters | token |
+| `file` | folder with one YAML file for each ticket | | none |
+
+**Labels.** A ticket must have all labels of the route. On GitHub, GitLab and Gitea a status is a label too, and the first label of the route means "to do". After the job it is replaced by `proofmill-review`.
+
+**Status names.** Defaults are `To Do` (Linear: `Todo`), `In Review` and `Done`. Other names, for each connection:
+
+```yaml
+features:
+  intake: { on: true, statuses: { jira: { todo: Bereit, review: In Prüfung, done: Fertig } } }
+```
+
+**Same event twice.** The ticket key names the branch, for example `proofmill/KAN-12`, or `proofmill/acme-app-12` for issue 12 of `acme/app`. If a request for that branch exists in any state, no second one is opened. This also holds when the factory's database is lost. Two Jira servers that both have a `KAN-12` need separate repos.
+
+**Plan in a ticket.** Until a model writes plans, a person can put one in the text. It starts with a line `proofmill-plan:` and ends with the first line that is not indented. A code block around it is fine.
+
+```yaml
+proofmill-plan:
+  scope: Multiply instead of add
+  risk_class: code
+  changes:
+    - { repo: group/sub/api, files: [times.sh] }
+    - { repo: group/sub/web, files: [web/] }
+  acceptance_checks:
+    - { name: unit test, command: sh test.sh }
+  expected_result: sh test.sh passes
+```
+
+`files: [..]` instead of `changes` means the first repo of the route.
+
+**Author.** The author of a ticket is the account that created it, not the Jira reporter, because a reporter can be changed.
+
+### Requests from bots
+
+`proofmill webhook --connection <file connection> --secret env:PROOFMILL_WEBHOOK_SECRET` stores each request as a ticket file. The body is JSON with the fields of a ticket file. The header `X-Hub-Signature-256` holds `sha256=` and the HMAC-SHA256 of the body, as in GitHub's webhooks. It answers 201 for a new ticket, 200 for the same one again and 409 when another ticket has the key. The author becomes `webhook:<author>`. It listens on this machine only; put a proxy with TLS in front of it.
+
+Webhooks of the trackers themselves are not needed, because polling finds the same tickets.
+
+### Schedules
+
+A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each week on Monday 03:00 UTC. Missed periods are not made up. The first ticket comes at the first such time after the file was written.
+
+## Forges
+
+| | GitHub | GitLab | Gitea |
+|---|---|---|---|
+| Token needs | contents, pull requests: write; checks, commit statuses: read | role Developer, or Maintainer to merge into a protected branch; scope `api` | write access |
+| Approvals that count | of this head, by people with write access | of this head, by Developer and above | the same, official and not stale |
+| CI | check runs and commit statuses | head pipeline, with the logs of failed jobs | commit statuses |
+
+- **Merge** works only for an open request whose head is the judged commit. The factory compares it, and the forge compares it again in the merge call.
+- **Several repos:** requests open in the order of `order`. Each names the earlier ones in its last line, `Merge first: ...`, and the factory refuses to merge out of order. A person can still do that by hand on the forge.
+- **Redirects are refused.** Use the final address of the server and the current name of a repo.
+- **CI "none"** also means "has not started yet" shortly after a push.
+- **`ca_file`** of a tracker is trusted for all connections of the process that have no `ca_file` of their own.

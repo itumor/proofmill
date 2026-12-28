@@ -2,10 +2,11 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/sortie-ai/sortie/factory/ports"
 )
@@ -18,15 +19,8 @@ type giteaPull struct {
 	Body   string `json:"body"`
 	State  string `json:"state"`
 	Merged bool   `json:"merged"`
-	Base   struct {
-		Ref string `json:"ref"`
-	} `json:"base"`
-	Head struct {
-		SHA  string `json:"sha"`
-		Ref  string `json:"ref"`
-		Repo *struct {
-			FullName string `json:"full_name"`
-		} `json:"repo"`
+	Head   struct {
+		SHA string `json:"sha"`
 	} `json:"head"`
 }
 
@@ -61,16 +55,15 @@ func (g gitea) Base(ctx context.Context, repo string) (string, error) {
 	return r.DefaultBranch, nil
 }
 
+// find asks for the branch by name. Without "user:" in front Gitea looks in the repo itself, so
+// requests from forks do not appear. It returns merged and closed ones too.
 func (g gitea) find(ctx context.Context, repo, base, branch string) ([]request, error) {
-	all, err := pages[giteaPull](ctx, g.client, "/repos/"+repo+"/pulls?state=all&sort=recentupdate")
-	var out []request
-	for _, p := range all {
-		// The head repo is empty after its deletion, and then it was a fork.
-		if p.Head.Ref == branch && p.Base.Ref == base && p.Head.Repo != nil && strings.EqualFold(p.Head.Repo.FullName, repo) {
-			out = append(out, p.request())
-		}
+	var p giteaPull
+	err := g.do(ctx, "GET", "/repos/"+repo+"/pulls/"+url.PathEscape(base)+"/"+url.PathEscape(branch), nil, &p)
+	if errors.Is(err, ports.ErrNotFound) {
+		return nil, nil
 	}
-	return out, err
+	return []request{p.request()}, err
 }
 
 func (g gitea) open(ctx context.Context, in ports.OpenIn) (request, error) {

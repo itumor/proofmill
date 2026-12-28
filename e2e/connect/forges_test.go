@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -115,6 +116,16 @@ func TestGiteaStateAndMerge(t *testing.T) {
 		}
 		s.must(t, "POST", path, in, nil)
 	}
+	// Somebody else already uses our branch name, in a fork.
+	fork := people["reader"]
+	var who struct{ Login string }
+	fork.must(t, "GET", "/user", nil, &who)
+	fork.must(t, "POST", "/repos/"+repo+"/forks", m{}, nil)
+	fork.must(t, "POST", "/repos/"+who.Login+"/app/contents/x", m{"content": "YQ==", "message": "x", "branch": "main", "new_branch": "b"}, nil)
+	fork.must(t, "POST", "/repos/"+repo+"/pulls", m{"base": "main", "head": who.Login + ":b", "title": "not ours"}, nil)
+	if r, err := f.Find(t.Context(), repo, "main", "b"); !errors.Is(err, ports.ErrNotFound) {
+		t.Error("the request of a fork was taken for ours:", r, err)
+	}
 	s.must(t, "POST", "/repos/"+repo+"/branches", m{"new_branch_name": "b", "old_branch_name": "main"}, nil)
 	push("b", "YQ==")
 	r, err := f.Open(t.Context(), ports.OpenIn{Repo: repo, Base: "main", Branch: "b", Title: "T", Body: "B"})
@@ -154,7 +165,11 @@ func TestGiteaStateAndMerge(t *testing.T) {
 	if st.Head == r.Head || len(st.Approvals) != 0 || st.CI != "none" {
 		t.Errorf("the new head has the old results: %+v", st)
 	}
-	merged := func() bool { p := giteaPulls(t, s, repo); return p[0].Merged }
+	merged := func() bool {
+		var p giteaPull
+		s.must(t, "GET", "/repos/"+repo+"/pulls/"+r.ID, nil, &p)
+		return p.Merged
+	}
 	if err := f.Merge(t.Context(), repo, r.ID, r.Head); err == nil || merged() {
 		t.Fatal("merged a head that nobody judged:", err)
 	}
