@@ -205,11 +205,19 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 			os.RemoveAll(j.tmp)
 		}
 	}()
-	ctx, done := audit.Watch(ctx, r.log, r.actor, issue.Identifier, r.cfg.Limit("usd_per_run"), r.cfg.Limit("usd_per_day"))
+	// A tracker may call the ticket "1". The job has one name everywhere: the key, which says the project too.
+	ticket, given, err := r.Intake.Ticket(ctx, issue)
+	if j.ticket = ticket; ticket.Key != "" {
+		j.res.Ticket = ticket.Key
+	}
+	ctx, done := audit.Watch(ctx, r.log, r.actor, j.res.Ticket, r.cfg.Limit("usd_per_run"), r.cfg.Limit("usd_per_day"))
 	defer done()
-	state, err := "failed", audit.Limit(ctx) // the limit of the day may be used up already
+	state := "failed"
+	if limit := audit.Limit(ctx); limit != nil { // the limit of the day may be used up already
+		err = limit
+	}
 	if err == nil {
-		state, err = j.run(ctx, issue)
+		state, err = j.run(ctx, given)
 	}
 	if limit := audit.Limit(ctx); limit != nil && err != nil {
 		err = limit // it says more than "context canceled"
@@ -314,12 +322,7 @@ func (j *job) allowed(d ports.Decision, action string) (bool, error) {
 	return d.Allow && err == nil, err
 }
 
-func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
-	var given *contract.Plan
-	var err error
-	if j.ticket, given, err = j.Intake.Ticket(ctx, issue); err != nil {
-		return "failed", err
-	}
+func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	j.print = ledger.Print(j.ticket, given, j.route, j.cfg.Features, j.cfg.Models, j.cfg.Limits, j.cfg.ExtraProtected)
 	if j.Seen != nil {
 		first, _ := j.Seen.LoadOrStore(j.route.From.Connection+"\x00"+j.ticket.Key, j.data)

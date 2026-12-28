@@ -73,7 +73,7 @@ func TestAWaitingTicketKeepsItsPlan(t *testing.T) {
 	r.route.To.Repos = []string{"a/app"}
 	do := func(want string) {
 		t.Helper()
-		r.Do(context.Background(), domain.Issue{Identifier: "T-1"})
+		r.Do(context.Background(), domain.Issue{Identifier: "1"})
 		all := r.Results()
 		if last := all[len(all)-1]; last.State+" "+last.Reason != want {
 			t.Errorf("got %q %q, want %q", last.State, last.Reason, want)
