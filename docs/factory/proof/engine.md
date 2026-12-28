@@ -13,11 +13,11 @@ the docs and the program.
 | One writer for each area, second run refused, leases, long job past its lease | `TestOneWriterPerArea`, `TestSecondRouterStopAndRole`, `TestLongJob` (6 minutes) | as written | areas off: both write | proven |
 | An approved plan is not asked or paid twice | unit tests with label, limit and stop | was planned again | old code fails | fixed |
 | A forge, Docker or model that is away is no failed try | `TestAnOutageIsNoTry` | counted before | old code fails | fixed |
-| Docker: only the proxy leads out, no secrets, no host files, limits, nothing left | `TestSandboxDocker`, a probe of every way out | only the allowed host answers | an ordinary container is open in 16 of them | @DOCKER@ |
+| Docker: only the proxy leads out, no secrets, no host files, limits, nothing left | `TestSandboxDocker`, a probe of every way out | only the allowed host answers | an ordinary container is open in 16 of them | proven |
 | Kubernetes and gVisor there: the same | `TestSandboxKubernetes`, `TestGuardFailsInAnOpenCluster` | the same | ordinary pod is open; guard fails in an open cluster | proven |
 | A second network policy opens no second way out | policy with one address for the workers, on kind | the worker reached it | without the policy: closed | fixed |
 | After a kill the next run removes workers, proxies, networks and policies | `kill -9` on Docker, Compose and kind | gone within a second of the next run | they still ran before it | proven |
-| gVisor with plain Docker | @GVISOR@ |
+| gVisor with plain Docker | `TestSandboxDocker` with `runtime: gvisor` in a privileged `docker:dind` of our own, arm64 | all 6 parts, kernel `4.19.0-gvisor`; without runsc `doctor` names it and no job starts | `runtime: default`: kernel `7.0.14-linuxkit` | proven |
 | Planner, writer and reviewer in one job, harness OpenCode and Codex, each API | `TestPlannerWriterAndReviewerInOneJob`, `TestJobWithHarness`, `TestHarness` with stub models | requests with evidence | a review that says no gives none | proven |
 | Limits of a run and a day stop a harness between two calls | `TestALimitStopsAHarnessBetweenTwoCalls` | stopped, reason in the result | no meter: stopped too | proven |
 | One whole job with a real small model | @LLAMA@ |
@@ -39,6 +39,7 @@ the docs and the program.
 | Tests of one worktree used the image of another | `83b55b3f` | the image is named by its ID |
 | `scripts/release.sh` was not executable; Helm refused the chart; the tag command signed with GPG; a failed build blocked the next | `2cf9c7e3` | `TestRelease` |
 | Kubernetes: a worker with a process in the background lost its work after ten minutes; another policy opened a way out; "did not start in time" without a reason; `<nil>` in `doctor` | `5e151a2d` | `TestSandboxKubernetes`, `TestAnotherPolicyOpensTheWay`, `TestWhyAPodDidNotStart` |
+| `doctor` was content with a data folder that no run accepts; more tickets than `parallel` waited 30 seconds for a free place; a model address without `http://` was called missing (all three found by the attacker) | `9b70b563` | `TestDoctorLooksAtTheDataFolder`, `TestAFreePlaceIsFilledSoon` |
 | A downloaded `proofmill_0.1.0_linux_amd64` started as Sortie; `ca_file` was looked up in the current folder | `6d911ea0` | `TestNameOfTheProgram`, `TestCAFileIsNextToTheConfig` |
 
 Each test failed on the old code first, except `TestTheFolderIsFreeAfterARun` and `TestRefusedCallsAreExplained`,
@@ -58,7 +59,9 @@ it already; `6d911ea0` takes the second check back and keeps the one for ports.
 - `ca_file` does not exist for model servers. `usd_per_run` starts anew after a kill.
 - A Kubernetes policy of another kind (Cilium, Calico) is not seen by the new check. Other plugins than kind's: UNPROVEN.
 - The panel has no service in Compose and the chart, so `plan_approval` cannot be used there.
+- The attacker had no Docker slot, so it attacked the sandbox only through an own provider. `e2e/security` attacks the real one.
 - Data of unreleased builds between layout 1 and 2 with numbers as keys is not converted.
+- gVisor on a real Linux host and on amd64, and its limits of time and processes: UNPROVEN.
 - Real Bedrock and Vertex, paid models, a Linux host with systemd: UNPROVEN, no keys or machine here.
 
 ## Show it again
