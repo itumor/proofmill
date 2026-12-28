@@ -50,16 +50,13 @@ The Go module keeps Sortie's path, because renaming it would make every merge fr
 ## D7. The router computes the patch
 The sandbox contract says that a patch comes back. The Docker provider receives the worker's files, and the router makes the patch from them with its own git, without configuration, hooks or filters. The patch is then applied to a clean clone and the result is checked, not the text. A worker image therefore needs only `sh` and `tar`.
 
-## D8. Limits of the Phase 1 path
-- A ticket contains its plan, and the worker is a command from the config. No model is called.
-- The sandbox has no network at all. The allow list and the model proxy belong to the Run workstream.
-- A ticket whose job was refused is not tried again after an edit, because the orchestrator counts its earlier run. The Run workstream owns this.
-- Checks run in a second sandbox on the patched files. Code under test could still fake its own result, so hidden tests stay necessary (feature 6).
-- One route after the other, one poll. Limits on money have no effect until the model proxy reports usage.
-- The audit log is a JSON Lines file. It moves into the database with the router's other state.
-- Sandbox, gates and audit cannot be switched off. The `--unsafe` flag does not exist yet, which is stricter than the target.
-- The person at the terminal has the role given by `--role`. This is not a security boundary until login exists.
-- A crash between push and open leaves a branch that blocks the next run of that ticket.
+## D8. Known limits
+- `run` does one poll of each route and ends. A route that cannot start does not stop the others.
+- The audit log is a JSON Lines file with a hash chain; several processes may write to it. Sortie's own state stays in SQLite.
+- Sandbox, gates and audit can be switched off only with the start flag `--unsafe`, and every page and report then says so.
+- The role from `--role` prevents mistakes and is no security boundary. The login of the web panel is one. Whoever has a shell as the factory's user can read its secrets, so there is no command to approve a plan.
+- Code under test could still fake its own result, so hidden tests stay necessary (feature 6).
+- After a repair because of the forge's CI, the text of the request still shows the evidence of the first push. The audit log has all rounds.
 
 ## D9. Commit identity
 This repository uses `proofmill <proofmill@localhost>` in its local git config, so that no private or employer address ends up in a history that may become public.
@@ -74,3 +71,18 @@ Our code is not below `internal/`, because a test of Sortie applies its own hous
 
 ## D12. Security of the check step
 Checks see the patched files as a copy in a sandbox. What the router commits is the staged patch it judged itself, so a check cannot change it.
+
+## D13. What came out of joining the workstreams
+- An acceptance check may name its repo. Without a name it runs in every repo of the plan, and a repo without any check is refused.
+- Titles of tickets get an invisible space after `#`, `!`, `@`, `[` and inside `://`, because `closes #1` in a title closed another issue on a real Gitea.
+- A ticket moves on in the tracker only when there is a request. Before, a plan-only job moved it to "In Review".
+- `connections.<name>.path` is a folder only for type `file`. For trackers it is the project, and an overlay leaves it alone.
+
+## D14. Defaults that the workstreams chose
+- **A machine may merge only documents and program text.** YAML, JSON, Terraform, scripts and lock files always need a person, and so does a repo without CI. A list of dangerous patterns alone had gaps.
+- **OpenTofu instead of Terraform** in the pack, because Terraform is under the BUSL.
+- **The reviewer sees the ticket and the diff, not the plan.**
+- **A model call without a price stops the run**, because a limit cannot be checked without one.
+- **A requester whom the policy file does not name** cannot get a job approved.
+- **Lessons live in a repo of their own**, so a change to the code cannot add one.
+- **On GitHub, GitLab and Gitea a status is a label**, and polling alone is enough.
