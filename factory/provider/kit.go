@@ -187,11 +187,14 @@ func Check(ctx context.Context, p *Program, port string, w io.Writer) error {
 		state, err := p.Job(ctx, port, time.Minute, s.in, &out)
 		report("start and status until the end", err, state+" "+string(out))
 		err = p.Call(ctx, port, "cancel", key, a, &out)
+		if err == nil && strings.Contains(string(out), `"running"`) {
+			err = errors.New("after cancel the work must have ended")
+		}
 		report("cancel a job that may have ended", err, string(out))
 		report("status of an unknown handle fails", refuses(p.Call(ctx, port, "status", key, map[string]string{"handle": "no-such-handle"}, &out)), "")
 	}
 	cmd := *p
-	cmd.Argv = append(slices.Clone(p.Argv), "no-such-verb")
+	cmd.verb = "no-such-verb"
 	var out json.RawMessage
 	report("an unknown verb fails", refuses(cmd.once(ctx, port, all[port][0].verb, "k", all[port][0].in, &out)), "")
 	if bad > 0 {

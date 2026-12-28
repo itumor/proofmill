@@ -20,7 +20,7 @@ proofmill doctor --offline      from this folder; reads no secret and calls no s
 |---|---|
 | add connections, models, routes to other repos | change what the base defines, or route a repo of the base again |
 | switch a feature on | switch off a feature that is on in the base, also by default |
-| add a provider to a check, or its own gate | drop or replace a provider, or tune sandbox, gates, audit, tests, review or deeper checks |
+| add a provider to a check, or its own gate | drop or replace a provider; tune sandbox, gates, audit, tests, review or deeper checks; add a setting to any feature that the base sets up |
 | lower a limit | raise a limit, also one that the base leaves at its default |
 | add names to `extra_protected_classes` | remove a protected class, or give one more than `propose` |
 

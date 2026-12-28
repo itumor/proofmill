@@ -3,6 +3,7 @@ package provider
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -50,6 +51,8 @@ type Program struct {
 	Total    time.Duration  // of one job: start, status until it ends
 	Poll     time.Duration
 	secrets  []string
+
+	verb string // the kit sends this one in place of the real verb
 }
 
 // New reads the command and the settings of a configured provider "exec:<command>".
@@ -220,7 +223,7 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	if err := contract.Validate(port, verb+".in", in); err != nil {
 		return fmt.Errorf("refusing to send: %w", err)
 	}
-	body, err := json.Marshal(request{"proofmill/" + port + "/v1", verb, key, timeout.Milliseconds(), in, p.Settings})
+	body, err := json.Marshal(request{"proofmill/" + port + "/v1", cmp.Or(p.verb, verb), key, timeout.Milliseconds(), in, p.Settings})
 	if err != nil {
 		return err
 	}
@@ -231,7 +234,7 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	defer os.RemoveAll(home)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:len(argv):len(argv)], verb)...)
+	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:len(argv):len(argv)], cmp.Or(p.verb, verb))...)
 	cmd.Dir = p.Dir
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}, p.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so that a timeout also stops its children

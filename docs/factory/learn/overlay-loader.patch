@@ -14,10 +14,10 @@ index 02d59e8..e61fab1 100644
  	}
 diff --git a/factory/config/overlay.go b/factory/config/overlay.go
 new file mode 100644
-index 0000000..6c29b89
+index 0000000..1491b57
 --- /dev/null
 +++ b/factory/config/overlay.go
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,295 @@
 +package config
 +
 +import (
@@ -198,8 +198,14 @@ index 0000000..6c29b89
 +				}
 +			case set && !reflect.DeepEqual(before, mine[key]):
 +				refuse("features.%s.%s is set in the base and cannot change", port, key)
-+			case !set && guard && was.On && key != "env":
-+				refuse("features.%s.%s is not set in the base, and an overlay cannot tune a feature that guards changes", port, key)
++			case set || !was.On:
++			case key == "env":
++				// For a program that the overlay adds. One of the base must not get another setup.
++				if slices.ContainsFunc(was.Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
++					refuse("features.%s.env would reach a program of the base", port)
++				}
++			case guard || old != nil:
++				refuse("features.%s.%s is not set in the base, and an overlay cannot tune a feature that the base sets up or that guards changes", port, key)
 +			}
 +			merged[key] = mine[key]
 +		}
@@ -309,10 +315,10 @@ index 0000000..6c29b89
 +}
 diff --git a/factory/config/overlay_test.go b/factory/config/overlay_test.go
 new file mode 100644
-index 0000000..527de5f
+index 0000000..f4aa867
 --- /dev/null
 +++ b/factory/config/overlay_test.go
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,157 @@
 +package config
 +
 +import (
@@ -370,7 +376,7 @@ index 0000000..527de5f
 +    pack: [./packs/own]
 +features:
 +  deeper_checks: { on: true, provider: [builtin, "exec:sh ../base/check.sh", "exec:./own"] }
-+  gates: { on: true, provider: "exec:./policy" }
++  gates: { on: true, provider: "exec:./policy", env: { KEY: "env:X" } }
 +  memory: { on: true, repo: a/lessons }
 +limits: { open_requests: 2, usd_per_day: 1 }
 +extra_protected_classes: [customer_data]
@@ -421,6 +427,8 @@ index 0000000..527de5f
 +		"sandbox replaced":            {"features: { sandbox: { on: true, provider: 'exec:./none' } }", "must keep the provider docker"},
 +		"setting changed":             {"features: { deeper_checks: { on: true, level: lax } }", "level is set in the base"},
 +		"guard tuned":                 {"features: { tests: { on: true, restore_paths: [] } }", "cannot tune"},
++		"env of a base program":       {"features: { deeper_checks: { on: true, env: { MODE: 'env:X' } } }", "would reach a program of the base"},
++		"unset setting of the base":   {"features: { request: { on: true, settle_minutes: 0 } }", "cannot tune"},
 +		"limit up":                    {"limits: { open_requests: 4 }", "can only go down"},
 +		"default limit up":            {"limits: { usd_per_run: 5.01 }", "can only go down"},
 +		"connection redefined":        {"connections: { forge: { type: gitea, url: 'http://evil.example', token: 'env:X' } }", "connections.forge is defined"},
