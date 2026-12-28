@@ -15,13 +15,16 @@ func TestJobWithHarness(t *testing.T) {
 	for name, c := range map[string]struct {
 		harness string
 		stub    string // one more variable of the model server
-		limit   string
+		limit   string // of the run
+		day     string
 		want    int
+		why     string
 	}{
-		"opencode": {"opencode", "", "1000", 1},
-		"codex":    {"codex", "", "1000", 1},
+		"opencode": {"opencode", "", "1000", "1000", 1, ""},
+		"codex":    {"codex", "", "1000", "1000", 1, ""},
 		// The same harness with a model that never stops asking. Only the limit ends the job.
-		"spending limit": {"opencode", "STUB_LOOP=1", "60", 0},
+		"spending limit": {"opencode", "STUB_LOOP=1", "60", "1000", 0, "limit"},
+		"daily limit":    {"opencode", "STUB_LOOP=1", "1000", "20", 0, "usd_per_day"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -36,8 +39,8 @@ func TestJobWithHarness(t *testing.T) {
 				"  model_choice: { on: true, prices: { test-model: { input: 1000, output: 10 } } }\n",
 				fmt.Sprintf(`models:
   writer: { harness: %s, provider: openai-compatible, model: test-model, url: "http://%s:8000/v1", key: %s }
-limits: { repair_rounds: 0, usd_per_run: %s }
-`, c.harness, server, "env:PROOFMILL_FAKE_MODEL_KEY", c.limit))
+limits: { repair_rounds: 0, usd_per_run: %s, usd_per_day: %s }
+`, c.harness, server, "env:PROOFMILL_FAKE_MODEL_KEY", c.limit, c.day))
 			x.ticket(t, 1, ticket(1, "wrong result"))
 			out, err := x.run(t)
 			log := docker(t, "logs", server)
@@ -54,7 +57,7 @@ limits: { repair_rounds: 0, usd_per_run: %s }
 				if got := f.file(t, repo, "proofmill/T-1", program(1)); !strings.Contains(got, "$1 * $2") {
 					t.Errorf("branch holds %q", got)
 				}
-			} else if calls > 60 || !strings.Contains(out, "limit") { // each call costs 1 USD
+			} else if calls > 60 || c.day == "20" && calls > 23 || !strings.Contains(out, c.why) && !strings.Contains(out, "usd_per_run") { // each call costs 1 USD
 				t.Errorf("%d calls with a limit of %s USD: %s", calls, c.limit, out)
 			}
 			if strings.Contains(out, fakeKey) {

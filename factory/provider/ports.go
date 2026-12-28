@@ -503,11 +503,10 @@ type gates struct {
 
 func newGates(p *Program, e ports.Env) (ports.Gates, error) {
 	on := *e.Config
-	f := config.Feature{On: true, Settings: map[string]any{}}
-	for k, v := range e.Settings {
-		f.Settings[k] = v
+	f := config.Feature{On: true, Settings: map[string]any{"provider": "builtin"}}
+	if v, ok := e.Settings["policy"]; ok { // the only setting of the built-in rules; the others are for the program
+		f.Settings["policy"] = v
 	}
-	f.Settings["provider"] = "builtin"
 	on.Features = map[string]config.Feature{"gates": f}
 	e.Config = &on
 	inner, _, err := ports.One[ports.Gates](e, "gates")
@@ -798,6 +797,9 @@ func (f *forge) Open(ctx context.Context, in ports.OpenIn) (ports.Request, error
 		"patch_sha256": in.PatchSHA256, "evidence": ev}
 	if len(in.DependsOn) > 0 {
 		doc["depends_on"] = in.DependsOn
+	}
+	if in.Draft {
+		doc["draft"] = true
 	}
 	var out struct{ ID, URL, Head string }
 	// The same key for the same patch: a second try after a crash must not open a second request.

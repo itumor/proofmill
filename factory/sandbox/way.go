@@ -33,8 +33,7 @@ type core struct {
 	spent map[string]float64 // USD of each job, so that repair rounds share one limit
 
 	claimed sync.Mutex
-	lock    *os.File
-	owner   string // empty until nothing of an earlier process is left
+	owner   string // of the claim, once there is one
 }
 
 // settings is the sandbox block of factory.yaml.
@@ -175,6 +174,19 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 	return used
 }
 
+// claims holds the data folders of this process. The planner, the worker and the reviewer of one job
+// each have a sandbox provider of their own, and all of them belong to the same router.
+var claims = struct {
+	sync.Mutex
+	of map[string]*claim
+}{of: map[string]*claim{}}
+
+type claim struct {
+	sync.Mutex
+	lock  *os.File
+	owner string // empty until nothing of an earlier process is left
+}
+
 // claim makes this process the only one that starts sandboxes for the data folder. What an earlier
 // process left behind belongs to nobody then, and reap may remove it.
 func (c *core) claim(reap func(owner string) error) error {
@@ -186,11 +198,34 @@ func (c *core) claim(reap func(owner string) error) error {
 	if c.owner != "" {
 		return nil
 	}
-	if c.lock == nil {
-		if err := os.MkdirAll(c.data, 0o700); err != nil {
+	data, err := filepath.Abs(c.data)
+	if err != nil {
+		return err
+	}
+	claims.Lock()
+	mine := claims.of[data]
+	if mine == nil {
+		mine = &claim{}
+		claims.of[data] = mine
+	}
+	claims.Unlock()
+	mine.Lock()
+	defer mine.Unlock()
+	if mine.owner == "" {
+		if err := mine.take(data, reap); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(filepath.Join(c.data, "sandbox.owner"), os.O_RDWR|os.O_CREATE, 0o600)
+	}
+	c.owner = mine.owner
+	return nil
+}
+
+func (m *claim) take(data string, reap func(owner string) error) error {
+	if m.lock == nil {
+		if err := os.MkdirAll(data, 0o700); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(filepath.Join(data, "sandbox.owner"), os.O_RDWR|os.O_CREATE, 0o600)
 		if err != nil {
 			return err
 		}
@@ -198,23 +233,23 @@ func (c *core) claim(reap func(owner string) error) error {
 			f.Close()
 			return errors.New("another router works with this data folder")
 		}
-		c.lock = f
+		m.lock = f
 	}
-	b, err := io.ReadAll(io.NewSectionReader(c.lock, 0, 64))
+	b, err := io.ReadAll(io.NewSectionReader(m.lock, 0, 64))
 	if err != nil {
 		return err
 	}
 	owner := strings.TrimSpace(string(b))
 	if owner == "" {
 		owner = randomID()
-		if _, err := c.lock.WriteAt([]byte(owner), 0); err != nil {
+		if _, err := m.lock.WriteAt([]byte(owner), 0); err != nil {
 			return err
 		}
 	}
 	if err := reap(owner); err != nil { // the next run tries again
 		return err
 	}
-	c.owner = owner
+	m.owner = owner
 	return nil
 }
 
