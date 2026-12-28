@@ -1,0 +1,417 @@
+// Package forge talks to the place where code and requests live (feature 5).
+package forge
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/ports"
+)
+
+func init() {
+	config.Forges = append(config.Forges, "gitea", "github", "gitlab")
+	ports.Register("request", "builtin", New)
+}
+
+// New returns the forge of the route's target connection.
+func New(e ports.Env) (ports.Forge, error) {
+	conn := e.Config.Connections[e.Route.To.Connection]
+	token, err := config.Secret(conn.Token)
+	if err != nil {
+		return nil, err
+	}
+	web := strings.TrimRight(conn.URL, "/")
+	c, err := newClient(token, conn.CAFile)
+	if err != nil {
+		return nil, err
+	}
+	var k kind
+	switch conn.Type {
+	case "gitea":
+		c.web, c.api, c.auth, c.gitUser = web, web+"/api/v1", "token "+token, "proofmill"
+		k = gitea{c}
+	case "gitlab":
+		if web == "" {
+			web = "https://gitlab.com"
+		}
+		c.web, c.api, c.auth, c.gitUser = web, web+"/api/v4", "Bearer "+token, "oauth2"
+		k = gitlab{c}
+	case "github":
+		c.web, c.api, c.auth, c.gitUser = web, web+"/api/v3", "Bearer "+token, "x-access-token"
+		if web == "" || web == "https://github.com" {
+			c.web, c.api = "https://github.com", "https://api.github.com"
+		}
+		k = github{c}
+	default:
+		return nil, fmt.Errorf("no forge of type %s", conn.Type)
+	}
+	if c.web == "" {
+		return nil, fmt.Errorf("connection %s needs a url", e.Route.To.Connection)
+	}
+	return &Forge{client: c, kind: k, wait: time.Second}, nil
+}
+
+// kind is what differs between the products. Every rule that protects the user is in Forge.
+type kind interface {
+	Base(ctx context.Context, repo string) (string, error)
+	// find lists the requests of a branch of repo itself. Requests from forks must not appear.
+	find(ctx context.Context, repo, base, branch string) ([]request, error)
+	open(ctx context.Context, in ports.OpenIn) (request, error)
+	get(ctx context.Context, repo, id string) (request, error)
+	ci(ctx context.Context, repo string, r request) (state, log string, err error)
+	// approvals returns people with write access who approved exactly this head.
+	approvals(ctx context.Context, repo string, r request) ([]string, error)
+	// merge must let the forge itself compare the head, so that a push in between is caught.
+	merge(ctx context.Context, repo, id, head string) error
+	// path is the part of a request's address between the repo and the number.
+	path() string
+}
+
+type request struct {
+	ports.Request
+	state   string // open, merged, closed
+	body    string
+	settled bool // the forge has finished its own calculation for this head
+	raw     any
+}
+
+// Forge implements ports.Forge.
+type Forge struct {
+	*client
+	kind
+	wait time.Duration
+}
+
+var fullSHA = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// Find returns the open request of a branch, or else the newest one. A merged or closed request
+// counts too, because its ticket was already worked on.
+func (f *Forge) Find(ctx context.Context, repo, base, branch string) (ports.Request, error) {
+	list, err := f.kind.find(ctx, repo, base, branch)
+	if err != nil {
+		return ports.Request{}, err
+	}
+	if len(list) == 0 {
+		return ports.Request{}, ports.ErrNotFound
+	}
+	best := list[0]
+	for _, r := range list {
+		if r.state == "open" {
+			best = r
+			break
+		}
+	}
+	return best.Request, nil
+}
+
+const mergeFirst = "Merge first: "
+
+// Open opens the request. Titles and bodies are cut to what all forges accept.
+func (f *Forge) Open(ctx context.Context, in ports.OpenIn) (ports.Request, error) {
+	if utf8.RuneCountInString(in.Title) > 250 {
+		in.Title = string([]rune(in.Title)[:249]) + "…"
+	}
+	if len(in.DependsOn) > 0 && len(dependsOn(in.Body)) == 0 {
+		in.Body += "\n" + mergeFirst + strings.Join(in.DependsOn, ", ") + "\n"
+	}
+	in.Body = short(in.Body, 60_000)
+	r, err := f.kind.open(ctx, in)
+	for i := 0; err == nil && !fullSHA.MatchString(r.Head); i++ {
+		if i == 30 {
+			return ports.Request{}, fmt.Errorf("%s has no head commit", r.URL)
+		}
+		if err = f.pause(ctx); err == nil {
+			r, err = f.kind.get(ctx, in.Repo, r.ID)
+		}
+	}
+	return r.Request, err
+}
+
+// short keeps the start and the end of a long body. What is left is shown literally, because a cut
+// inside a code block would bring untrusted text to life.
+func short(body string, limit int) string {
+	if len(body) <= limit {
+		return body
+	}
+	last := ""
+	if d := dependsOn(body); len(d) > 0 {
+		last = "\n" + mergeFirst + strings.Join(d, ", ") + "\n"
+	}
+	half := limit/2 - 2000
+	text := strings.ToValidUTF8(body[:half]+"\n\n[cut: the text was too long]\n\n"+body[len(body)-half:], "")
+	fence := "```"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+	return fence + "text\n" + text + "\n" + fence + "\n" + last
+}
+
+// dependsOn reads the merge order from the last line of a body. Only the router writes there: text
+// from a ticket or a check is always followed by the patch hash.
+func dependsOn(body string) []string {
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(body, "\r", "")), "\n")
+	list, ok := strings.CutPrefix(lines[len(lines)-1], mergeFirst)
+	if !ok {
+		return nil
+	}
+	return strings.Split(list, ", ")
+}
+
+func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
+	r, err := f.get(ctx, repo, id)
+	if err != nil {
+		return ports.RequestState{}, err
+	}
+	s := ports.RequestState{State: r.state, Head: r.Head, Approvals: []string{}}
+	if s.CI, s.CILog, err = f.ci(ctx, repo, r); err != nil {
+		return ports.RequestState{}, err
+	}
+	s.CILog = strings.ReplaceAll(s.CILog, f.token, "[token]")
+	people, err := f.approvals(ctx, repo, r)
+	if err != nil {
+		return ports.RequestState{}, err
+	}
+	s.Approvals = append(s.Approvals, people...)
+	return s, nil
+}
+
+func (f *Forge) get(ctx context.Context, repo, id string) (request, error) {
+	if n, err := strconv.Atoi(id); err != nil || n < 1 {
+		return request{}, fmt.Errorf("%q is not the number of a request", id)
+	}
+	return f.kind.get(ctx, repo, id)
+}
+
+// Merge refuses unless the request is open, its head is the judged commit, and every request that
+// must merge first is merged.
+func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error {
+	// An empty head would tell GitLab and GitHub to merge whatever is there.
+	if !fullSHA.MatchString(expectedHead) {
+		return errors.New("merge refused: the judged head is not a full commit id")
+	}
+	r, err := f.get(ctx, repo, id)
+	if err != nil {
+		return err
+	}
+	for _, link := range dependsOn(r.body) {
+		drepo, did, err := f.locate(link)
+		if err != nil {
+			return fmt.Errorf("merge refused: %w", err)
+		}
+		d, err := f.get(ctx, drepo, did)
+		if err != nil {
+			return err
+		}
+		if d.state != "merged" {
+			return fmt.Errorf("merge refused: %s must merge first and is %s", link, d.state)
+		}
+	}
+	for i := 0; ; i++ {
+		if r.state != "open" {
+			return fmt.Errorf("merge refused: the request is %s", r.state)
+		}
+		if r.Head != expectedHead {
+			return fmt.Errorf("merge refused: the head is %s, the judged one was %s", r.Head, expectedHead)
+		}
+		if r.settled {
+			err := f.merge(ctx, repo, id, expectedHead)
+			var h *httpError
+			// 405 also means "still calculating" on Gitea. The head is compared again each time.
+			if err == nil || !errors.As(err, &h) || h.code != http.StatusMethodNotAllowed || i >= 10 {
+				return err
+			}
+		} else if i >= 60 {
+			return errors.New("merge refused: the forge did not finish its own merge check")
+		}
+		if err := f.pause(ctx); err != nil {
+			return err
+		}
+		if r, err = f.get(ctx, repo, id); err != nil {
+			return err
+		}
+	}
+}
+
+func (f *Forge) pause(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(f.wait):
+		return nil
+	}
+}
+
+// locate turns the address of a request on this forge into repo and number.
+func (f *Forge) locate(link string) (repo, id string, err error) {
+	rest, ok := strings.CutPrefix(link, f.web+"/")
+	repo, id, found := strings.Cut(rest, f.path())
+	if !ok || !found || repo == "" {
+		return "", "", fmt.Errorf("%q is no request on %s", link, f.web)
+	}
+	return repo, id, nil
+}
+
+type client struct {
+	web, api, auth, gitUser string
+	token, ca               string
+	http                    *http.Client
+}
+
+func newClient(token, caFile string) (*client, error) {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, err
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("%s contains no certificate", caFile)
+		}
+		t.TLSClientConfig = &tls.Config{RootCAs: pool}
+	}
+	return &client{token: token, ca: caFile, http: &http.Client{Transport: t, Timeout: 30 * time.Second,
+		// A redirect would turn a POST into a GET, or send the request to another host.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+func (c *client) Remote(repo string) (string, []string, []string) {
+	basic := base64.StdEncoding.EncodeToString([]byte(c.gitUser + ":" + c.token))
+	env := []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http." + c.web + "/.extraHeader",
+		"GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
+		"GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false"}
+	if c.ca != "" {
+		env = append(env, "GIT_SSL_CAINFO="+c.ca)
+	}
+	return c.web + "/" + repo + ".git", env, []string{c.token, basic}
+}
+
+type httpError struct {
+	code int
+	text string
+}
+
+func (e *httpError) Error() string { return e.text }
+
+// do sends one call. Reads are tried again when the server is busy; writes never are, because the
+// first one may have worked.
+func (c *client) do(ctx context.Context, method, path string, in, out any) error {
+	b, err := c.raw(ctx, method, path, in)
+	if err != nil || out == nil {
+		return err
+	}
+	if err := json.Unmarshal(b, out); err != nil {
+		return fmt.Errorf("%s %s: the answer is not the expected JSON: %w", method, path, err)
+	}
+	return nil
+}
+
+func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, error) {
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
+			return nil, err
+		}
+	}
+	for try := 0; ; try++ {
+		req, err := http.NewRequestWithContext(ctx, method, c.api+path, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", c.auth)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode/100 == 2 {
+			return b, nil
+		}
+		busy := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 502 && resp.StatusCode <= 504
+		if busy && method == http.MethodGet && try < 3 {
+			delay := time.Duration(1<<try) * time.Second
+			if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
+				delay = min(time.Duration(s)*time.Second, time.Minute)
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+				continue
+			}
+		}
+		text := fmt.Sprintf("%s %s: %s %s", method, path, resp.Status, message(b))
+		text = strings.ReplaceAll(text, c.token, "[token]")
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%s: %w", text, ports.ErrNotFound)
+		}
+		return nil, &httpError{resp.StatusCode, text}
+	}
+}
+
+// message is what the forge says about an error, as one short line.
+func message(b []byte) string {
+	var m struct{ Message, Error any }
+	if json.Unmarshal(b, &m) != nil {
+		return ""
+	}
+	if m.Message == nil {
+		m.Message = m.Error
+	}
+	if m.Message == nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(tail(fmt.Sprint(m.Message), 300)), " ")
+}
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		s = s[len(s)-n:]
+	}
+	return strings.ToValidUTF8(s, "")
+}
+
+// pages reads a whole list. Each forge caps the page size, so an empty page is the only safe end.
+func pages[T any](ctx context.Context, c *client, path string) ([]T, error) {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	var all []T
+	for page := 1; page <= 100; page++ {
+		var part []T
+		if err := c.do(ctx, "GET", fmt.Sprintf("%s%sper_page=100&limit=50&page=%d", path, sep, page), nil, &part); err != nil {
+			return nil, err
+		}
+		if len(part) == 0 {
+			return all, nil
+		}
+		all = append(all, part...)
+	}
+	return nil, fmt.Errorf("GET %s: more than 100 pages", path)
+}
