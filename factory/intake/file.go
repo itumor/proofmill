@@ -47,7 +47,9 @@ func newFiles(e ports.Env, conn config.Connection) (*files, error) {
 		dir = filepath.Join(e.Config.Dir, dir)
 	}
 	list, err := os.ReadDir(dir)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) { // no tickets yet, or a wrong path
+		fmt.Fprintf(os.Stderr, "the ticket folder %s does not exist\n", dir)
+	} else if err != nil {
 		return nil, fmt.Errorf("cannot read the ticket folder: %w", err)
 	}
 	f := &files{repos: e.Route.To.Repos, tickets: map[string]ticketFile{}}

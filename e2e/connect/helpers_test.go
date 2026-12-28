@@ -52,6 +52,7 @@ func short(t *testing.T) {
 	if testing.Short() {
 		t.Skip("needs Docker")
 	}
+	t.Parallel() // the package has to end within Go's limit of 10 minutes
 }
 
 func random() string { b := make([]byte, 6); rand.Read(b); return hex.EncodeToString(b) }

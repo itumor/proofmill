@@ -268,9 +268,9 @@ func TestTicketFiles(t *testing.T) {
 	if _, plan, err := p.Ticket(t.Context(), domain.Issue{Identifier: "A"}); err != nil || plan.Changes[0].Repo != "o/first" {
 		t.Error("files belong to the first repo:", plan, err)
 	}
-	e, _ = fileRoute(filepath.Join(dir, "missing"))
+	e, _ = fileRoute(filepath.Join(dir, "a.yaml"))
 	if _, err := newIntake(e); err == nil {
-		t.Error("a missing folder looks like no tickets")
+		t.Error("a folder that cannot be read looks like no tickets")
 	}
 }
 
