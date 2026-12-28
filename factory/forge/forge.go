@@ -212,8 +212,8 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 		return ports.RequestState{}, err
 	}
 	s := ports.RequestState{State: r.state, Head: r.Head, Approvals: []string{}}
-	if s.CI, s.CILog, err = f.ci(ctx, repo, r); err != nil {
-		return ports.RequestState{}, err
+	if s.CI, s.CILog, err = f.ci(ctx, repo, r); err != nil { // open or merged is known all the same
+		return ports.RequestState{State: s.State, Head: s.Head}, err
 	}
 	if s.CI == "canceled" { // nothing was proven
 		s.CI, s.CILog = "failed", "canceled before the end\n"+s.CILog

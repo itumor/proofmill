@@ -157,6 +157,14 @@ across restarts; concurrent jobs during a resume with the scheduler off.
 
 ## Second round
 
+**All three are closed** in the commit after this report. A stored repair that directly follows the head of an open
+request is pushed by the next run. When two routes list one ticket, the second one waits while the first has
+finished work, and says that a ticket belongs to one route. `open_requests` no longer needs the CI of a request.
+
+Two things stay as they are. After a run that could not read the CI, nobody repairs a red one: the clone is gone, and
+the job says so. And finished work of a development version without a stored plan is asked with an empty one, which no
+release has ever written.
+
 Router of commit `fd377bb1`. All tests of the first round pass there. Three new tests are red. A run of the whole
 file took 70 seconds. Line numbers are those of `factory/router/router.go` at that commit.
 

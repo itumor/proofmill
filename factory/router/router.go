@@ -68,7 +68,9 @@ type Router struct {
 	working int
 	last    time.Time // when the last job ended
 	blocked error     // why a job could not start
-	data    string    // the folder of the route
+	// Seen is shared by the routes of one run and says which route had a ticket first.
+	Seen *sync.Map
+	data string // the folder of the route
 
 	places  sync.Mutex
 	counted bool
@@ -283,6 +285,7 @@ type job struct {
 	settled bool           // the ledger knew the answer
 	open    bool           // the answer depends on who asks, so the ledger must not keep it
 	worked  bool           // a worker ran
+	second  bool           // another route had this ticket before, in the same run
 	place   bool           // it holds one of the places of open_requests
 	done    bool           // the finished work is not needed any more
 	stale   *box           // finished work for an earlier text of the ticket
@@ -318,8 +321,15 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
 		return "failed", err
 	}
 	j.print = ledger.Print(j.ticket, given, j.route, j.cfg.Features, j.cfg.Models, j.cfg.Limits, j.cfg.ExtraProtected)
+	if j.Seen != nil {
+		first, _ := j.Seen.LoadOrStore(j.route.From.Connection+"\x00"+j.ticket.Key, j.data)
+		j.second = first != j.data
+	}
 	ready, err := j.unpacked()
-	if err != nil {
+	if errors.Is(err, errOther) {
+		j.settled = true
+		return "waiting", err
+	} else if err != nil {
 		return "failed", err
 	}
 	missing := []string{} // repos of finished work that have no request yet
@@ -457,6 +467,9 @@ func (j *job) room(ctx context.Context) (string, error) {
 			s, err := r.forge.State(ctx, q.Repo, q.ID)
 			if errors.Is(err, ports.ErrNotFound) {
 				return true, nil
+			}
+			if s.State != "" { // the CI does not matter here, and the token may not be allowed to read it
+				err = nil
 			}
 			return s.State == "merged" || s.State == "closed", err
 		}); err != nil {
@@ -754,6 +767,8 @@ func (j *job) unpacked() (*box, error) {
 	return b, err
 }
 
+var errOther = errors.New("another route takes this ticket too, and its finished work is not delivered yet: give each ticket to one route")
+
 // inherit takes the finished work of this ticket from the folder of another route: one that is not in
 // the config any more, or one of the same tracker, when somebody gave the ticket another label. The
 // work may be on the forge already, so without it the push of the new work would fail for ever. It
@@ -765,9 +780,11 @@ func (j *job) inherit(dir string) (bool, error) {
 	}
 	best, newest := "", time.Time{}
 	for _, r := range routes {
-		other := r == j.data
+		other, used := r == j.data, false
 		for i, route := range j.cfg.Routes { // the same key in another tracker is another ticket
-			other = other || filepath.Base(r) == j.cfg.Folder(i) && route.From.Connection != j.route.From.Connection
+			if filepath.Base(r) == j.cfg.Folder(i) {
+				used, other = true, other || route.From.Connection != j.route.From.Connection
+			}
 		}
 		if other {
 			continue
@@ -787,6 +804,9 @@ func (j *job) inherit(dir string) (bool, error) {
 				return false, err
 			}
 			if info.ModTime().After(newest) && slices.ContainsFunc(b.Units, func(u boxUnit) bool { return slices.Contains(j.route.To.Repos, u.Repo) }) {
+				if used && j.second { // or two routes that list one ticket take the work from each other for ever
+					return false, errOther
+				}
 				best, newest = old, info.ModTime()
 			}
 		}
@@ -1076,6 +1096,14 @@ func (j *job) lateCI(ctx context.Context, dir string, u *boxUnit, id string) (e 
 	}
 	s, err := j.forge.State(ctx, u.Repo, id)
 	if err == nil {
+		// A repair is stored before it is pushed. It follows what is on the branch, or somebody else pushed.
+		if before, bad := patch.Git(ctx, git, []string{"GIT_DIR=" + git}, nil, "rev-parse", "--verify", "--quiet", u.Commit+"^1"); bad == nil && s.State == "open" && strings.TrimSpace(string(before)) == s.Head {
+			url, env, _ := j.forge.Remote(u.Repo)
+			if _, err := patch.Git(ctx, git, append([]string{"GIT_DIR=" + git}, env...), nil, "push", "--quiet", url, u.Commit+":refs/heads/"+j.branch()); err != nil {
+				return e, err
+			}
+			s.Head = u.Commit
+		}
 		s, err = j.waitCI(ctx, &unit{repo: u.Repo, pushed: s.Head}, id)
 	}
 	if err != nil {

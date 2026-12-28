@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -174,7 +175,7 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	if err != nil {
 		return err
 	}
-	total, bad := 0, 0
+	total, bad, seen := 0, 0, &sync.Map{}
 	one := func(i int, route config.Route) error {
 		dir := filepath.Join(data, c.Folder(i))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -188,6 +189,7 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 		if err != nil {
 			return err
 		}
+		r.Seen = seen
 		factoryjob.Active = r
 		turn, end := context.WithCancel(ctx)
 		defer end()
