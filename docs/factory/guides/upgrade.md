@@ -40,7 +40,7 @@ When a release needs another layout of the data folder, its first run copies the
 
 1. Stop the factory.
 2. If the layout did not change, start the old program. That is all.
-3. If it did change, the old program says that a newer release wrote the folder. Then, in the data folder: move `format`, `leases.json`, `requests.json` and all `route-*` away, and copy those of them back that are in `backup-<old number>`. Keep the current `audit.jsonl`, so that no record is lost. Start the old program.
+3. If it did change, do this **before** you start the old program. A release with layout 2 or later refuses the newer folder, but one from before the first release does not notice and works on with old state. In the data folder: move `format`, `leases.json`, `requests.json` and all `route-*` away, and copy those of them back that are in `backup-<old number>`. Keep the current `audit.jsonl`, so that no record is lost. Start the old program. The requests that were opened since the upgrade do not count for `open_requests` then.
 
 **With Compose:** set `PROOFMILL_IMAGE` in `.env` to the old image, then `compose up -d`. **With Helm:** `helm rollback factory`, and put the old image back into `values.yaml`.
 

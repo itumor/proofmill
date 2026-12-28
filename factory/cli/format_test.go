@@ -80,7 +80,7 @@ func TestAFailedCopyStopsTheUpgrade(t *testing.T) {
 	if err := upgrade(data); err == nil {
 		t.Error("the upgrade goes on without a copy")
 	}
-	for _, name := range []string{"format", "backup-1"} {
+	for _, name := range []string{"format", "backup-1", "backup-1.part"} { // half a copy keeps a full disk full
 		if _, err := os.Stat(filepath.Join(data, name)); err == nil {
 			t.Error("a failed upgrade left", name)
 		}

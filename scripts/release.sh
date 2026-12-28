@@ -16,9 +16,9 @@ mkdir dist
 trap 'rm -rf dist' EXIT # a failure leaves nothing behind
 date=$(git show -s --format=%cI HEAD)
 go=$(sed -n 's/^go //p' go.mod)
-export CGO_ENABLED=0 GOFLAGS=-mod=readonly GOTOOLCHAIN="go$go"
+export LC_ALL=C CGO_ENABLED=0 GOFLAGS=-mod=readonly GOTOOLCHAIN="go$go"
 chart=dist/proofmill-$version.tgz
-git archive --format=tar --mtime="$date" --prefix=proofmill/ "HEAD:deploy/helm/proofmill" >"$chart.tar"
+git -c tar.umask=0022 -c core.autocrlf=false archive --format=tar --mtime="$date" --prefix=proofmill/ "HEAD:deploy/helm/proofmill" >"$chart.tar"
 go run scripts/gzip.go <"$chart.tar" >"$chart"
 rm "$chart.tar"
 for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do

@@ -67,6 +67,7 @@ func backup(data, name string) error {
 	if err := errors.Join(os.RemoveAll(part), os.Mkdir(part, 0o700)); err != nil {
 		return err
 	}
+	defer os.RemoveAll(part) // when it fails: on a full disk no release could work next to half a copy
 	list, err := os.ReadDir(data)
 	if err != nil {
 		return err

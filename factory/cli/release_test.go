@@ -56,6 +56,12 @@ esac
 	if out, err := sh("scripts/release.sh 0.1.0", path, "REAL="+real); err != nil {
 		t.Fatal(err, out)
 	}
+	// The same bytes on a machine with another language and other settings of git, or the signature of
+	// one does not fit the build of the other.
+	if out, err := sh(`mv dist ../first && git config tar.umask 0077 && git config core.autocrlf true && scripts/release.sh 0.1.0 &&
+		cmp ../first/SHA256SUMS dist/SHA256SUMS`, path, "REAL="+real, "LC_ALL=en_US.UTF-8"); err != nil {
+		t.Error("another machine, another release:", out)
+	}
 	f, err := os.Open(filepath.Join(repo, "dist", "proofmill-0.1.0.tgz"))
 	if err != nil {
 		t.Fatal(err)
@@ -81,5 +87,24 @@ esac
 	sums, _ := os.ReadFile(filepath.Join(repo, "dist", "SHA256SUMS"))
 	if n := strings.Count(string(sums), "\n"); n != 9 { // four programs, the chart, the modules, three licence files
 		t.Errorf("%d sums:\n%s", n, sums)
+	}
+}
+
+// The quickstart starts again without internet when both images are there.
+func TestQuickstartOffline(t *testing.T) {
+	bin := t.TempDir()
+	fake := `#!/bin/sh
+case $1 in
+pull) echo "no internet" >&2; exit 1 ;;
+run) echo "the forge starts" >&2; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "../../examples/quickstart/start.sh")
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	if out, _ := cmd.CombinedOutput(); !strings.Contains(string(out), "the forge starts") {
+		t.Errorf("%s", out)
 	}
 }
