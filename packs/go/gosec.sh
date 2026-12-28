@@ -16,7 +16,7 @@ left_out() { # changed files that no package has with these arguments
 
 scan > "$findings" || exit 3
 left_out > /tmp/left || exit 0
-words=$(tr '\n' '\0' < /tmp/left | xargs -0 grep -hE '^//go:build |^// *\+build ' | sed -E 's|^// *(go:build\|\+build)||' | grep -oE '!?[A-Za-z_][A-Za-z0-9_.]*' | grep -vE '^!|^(linux|windows|darwin|ignore)$' | sort -u | paste -sd, -)
+words=$(tr '\n' '\0' < /tmp/left | xargs -0 grep -hE '^//go:build |^// *\+build ' | sed -E 's#^// *(go:build|[+]build)##' | grep -oE '!?[A-Za-z_][A-Za-z0-9_.]*' | grep -vE '^!|^(linux|windows|darwin|ignore)$' | sort -u | paste -sd, -)
 for system in linux windows darwin; do
 	[ -s /tmp/left ] || break
 	export GOOS=$system
