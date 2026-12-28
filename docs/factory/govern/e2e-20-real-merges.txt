@@ -1,0 +1,12 @@
+testing a copy with docs/factory/govern/lead.patch
+--- PASS: TestPanel (65.79s)
+--- PASS: TestUnsafe (40.43s)
+    --- PASS: TestUnsafe/sandbox (10.93s)
+    --- PASS: TestUnsafe/control:_a_safe_run_has_no_warning (28.60s)
+    --- PASS: TestUnsafe/audit (30.42s)
+    --- PASS: TestUnsafe/gates (30.98s)
+--- PASS: TestRunOverItsLimitIsStopped (79.31s)
+    --- PASS: TestRunOverItsLimitIsStopped/stopped_while_it_runs (19.17s)
+    --- PASS: TestRunOverItsLimitIsStopped/control:_below_the_limit (19.71s)
+--- PASS: TestAutonomyOnGitea (319.93s)
+ok  	github.com/sortie-ai/sortie/e2e/govern	335.135s

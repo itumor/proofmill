@@ -65,11 +65,17 @@ type Unit struct {
 	Would    *bool // the shadow decision
 	decided  int   // its record number
 	Ours     bool  // the factory merged it, or tried to
-	Failed   bool  // the forge refused the merge, so a person takes over
+	refusals int   // how often the forge refused the merge
 	Done     bool  // merged or closed
 	Merged   bool
 	Siblings int // requests of the same job, this one included
 }
+
+// A forge can refuse for a moment, for example while it computes whether a request has conflicts.
+const tries = 3
+
+// Failed says that the factory gave up and a person takes over.
+func (u *Unit) Failed() bool { return u.refusals >= tries }
 
 type Trust struct {
 	Streak    int
@@ -138,7 +144,7 @@ func Replay(recs []audit.Record, test bool) State {
 		case "merging":
 			u.Ours = true
 		case "merge_failed":
-			u.Failed = true
+			u.refusals++
 		case "outcome":
 			if !u.Done {
 				u.Done, u.Merged = true, e.Merged
@@ -155,7 +161,7 @@ func (s State) count(u *Unit, same bool) {
 	switch {
 	case u.Would == nil || u.decided < t.since:
 		return // nothing was predicted, or before the last revert
-	case u.Ours && !u.Failed && same:
+	case u.Ours && !u.Failed() && same:
 		return // the factory agrees with itself
 	case *u.Would && same:
 		t.Streak++
@@ -290,7 +296,7 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 		}
 		line = fmt.Sprintf("would merge: %t", e.Would)
 	}
-	if u.Failed || u.Level != "auto" || s.Route.Level(u.Class, s.Protected) != "auto" || slices.Contains(s.Protected, u.Class) || u.Siblings != 1 || st.CI != "passed" {
+	if u.Failed() || u.Level != "auto" || s.Route.Level(u.Class, s.Protected) != "auto" || slices.Contains(s.Protected, u.Class) || u.Siblings != 1 || st.CI != "passed" {
 		return line, nil
 	}
 	// Read again: a revert, or the decision above, may be newer than the start of this sweep.

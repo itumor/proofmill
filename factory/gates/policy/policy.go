@@ -240,3 +240,23 @@ func (f *File) Authorize(r ports.AuthRequest) ports.Decision {
 func (f *File) NeedsPerson(class string) bool {
 	return slices.Contains(f.PlanApproval, "all") || slices.Contains(f.PlanApproval, class)
 }
+
+// Unsafe is set by the start flag --unsafe. Only with it may sandbox, gates or audit be off.
+var Unsafe bool
+
+// Warning is the text that every page and report shows in unsafe mode, or "".
+func Warning(c *config.Config) string {
+	var off []string
+	for _, port := range []string{"sandbox", "gates", "audit"} {
+		if !c.Feature(port).On {
+			off = append(off, port)
+		}
+	}
+	switch {
+	case len(off) > 0:
+		return "UNSAFE MODE. Switched off: " + strings.Join(off, ", ") + "."
+	case Unsafe:
+		return "UNSAFE MODE. Nothing is switched off yet."
+	}
+	return ""
+}

@@ -40,8 +40,6 @@ var (
 	Start func(ctx context.Context, actor, role string) error
 	// Sweep is gates.Sweep.
 	Sweep func(ctx context.Context, e command.Env) ([]string, error)
-	// Unsafe is set by the start flag --unsafe.
-	Unsafe bool
 )
 
 //go:embed page.html style.css

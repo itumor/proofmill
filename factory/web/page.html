@@ -8,7 +8,7 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-{{if or .Unsafe .Off}}<p class="unsafe" role="alert">Unsafe mode.{{if .Off}} Switched off: {{.Off}}.{{else}} Nothing is switched off yet.{{end}}</p>{{end}}
+{{with .Unsafe}}<p class="unsafe" role="alert">{{.}}</p>{{end}}
 <header>
 <nav aria-label="Pages">
 <a href="/"{{if eq .Page "queue"}} aria-current="page"{{end}}>Queue</a>

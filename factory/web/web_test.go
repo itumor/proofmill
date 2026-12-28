@@ -302,7 +302,7 @@ func TestPages(t *testing.T) {
 		if regexp.MustCompile(`(?i)<script|\son\w+\s*=\s*"|tabindex="[1-9]`).MatchString(page) || !strings.Contains(page, `class="skip" href="#main"`) || !strings.Contains(page, `lang="en"`) {
 			t.Errorf("%s is not usable with a keyboard: %s", name, page)
 		}
-		if strings.Contains(page, "Unsafe mode") {
+		if strings.Contains(page, "UNSAFE") {
 			t.Errorf("%s: warning without a reason", name)
 		}
 	}
@@ -319,7 +319,7 @@ func TestPages(t *testing.T) {
 	}
 	p.s.env.Config.Features["sandbox"] = config.Feature{}
 	for _, path := range []string{"/", "/cost", "/approvals", link[1]} {
-		if _, page := p.get(c, path); !strings.Contains(page, "Unsafe mode. Switched off: sandbox.") {
+		if _, page := p.get(c, path); !strings.Contains(page, "UNSAFE MODE. Switched off: sandbox.") {
 			t.Errorf("%s hides that the sandbox is off", path)
 		}
 	}

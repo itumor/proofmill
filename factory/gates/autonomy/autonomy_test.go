@@ -262,8 +262,10 @@ func TestWhatNeverMerges(t *testing.T) {
 		w.forge.refuse = true
 		w.open("code", good, safe)
 		s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Route: w.route, Protected: w.prot}
-		if _, err := s.Sweep(t.Context()); err == nil {
-			t.Error("the refusal is silent")
+		for range tries {
+			if _, err := s.Sweep(t.Context()); err == nil {
+				t.Error("the refusal is silent")
+			}
 		}
 		if _, err := s.Sweep(t.Context()); err != nil {
 			t.Error("tried again:", err)

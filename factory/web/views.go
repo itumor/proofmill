@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/gates/autonomy"
 	"github.com/sortie-ai/sortie/factory/gates/policy"
 	"github.com/sortie-ai/sortie/factory/ports"
@@ -23,20 +22,9 @@ type row struct {
 	NoPrice                bool // a model call without a price is in it
 }
 
-// Weakened names the protecting features that are switched off.
-func Weakened(c *config.Config) []string {
-	var out []string
-	for _, port := range []string{"sandbox", "gates", "audit"} {
-		if !c.Feature(port).On {
-			out = append(out, port)
-		}
-	}
-	return out
-}
-
 func (s *server) show(v *visit, page, title string, data map[string]any) {
 	data["Title"], data["Page"], data["Who"] = title, page, v.who
-	data["Unsafe"], data["Off"] = Unsafe, strings.Join(Weakened(s.env.Config), ", ")
+	data["Unsafe"] = policy.Warning(s.env.Config)
 	var b bytes.Buffer
 	if err := s.pages.ExecuteTemplate(&b, page, data); err != nil {
 		s.fail(v.w, err)
