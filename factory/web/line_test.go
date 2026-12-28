@@ -200,7 +200,7 @@ func TestAutonomyPage(t *testing.T) {
 	}
 	vera, _, _ := p.login("vera@example.com", nil, nil)
 	_, page := p.get(vera, "/autonomy")
-	for _, want := range []string{"J-0</a></th><td>code</td>\n<td>merge</td>", "J-1</a></th><td>code</td>\n<td>leave it to a person</td>", "<td>never, a person merges</td>", "0 of 20"} {
+	for _, want := range []string{"J-0</a></th><td>code</td>\n<td>would merge</td>", "J-1</a></th><td>code</td>\n<td>would leave it to a person</td>", "<td>never, a person merges</td>", "0 of 20"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("no %q in %s", want, page)
 		}

@@ -172,11 +172,11 @@
 <td>{{if .Protected}}{{else if .Trust.Practised}}yes{{else}}not yet{{end}}</td>
 <td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>yes</b>{{else}}no, a person merges{{end}}</td></tr>
 {{end}}</tbody></table>{{end}}
-<p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}.</p>
+<p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}. So does a change that fits no class.</p>
 {{if .Units}}<table><caption>Requests that were followed</caption>
-<thead><tr><th scope="col">Job</th><th scope="col">Class</th><th scope="col">The factory alone would</th><th scope="col">What happened</th></tr></thead>
+<thead><tr><th scope="col">Job</th><th scope="col">Class</th><th scope="col">The factory alone</th><th scope="col">What happened</th></tr></thead>
 <tbody>{{range .Units}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td>{{t .Class}}</td>
-<td>{{if not .Would}}not decided yet{{else if is .Would}}merge{{else}}leave it to a person{{end}}</td>
+<td>{{if eq .Level "propose"}}always leaves it to a person{{else if not .Would}}not decided yet{{else if is .Would}}would merge{{else}}would leave it to a person{{end}}</td>
 <td>{{if .Merged}}merged{{if .Ours}} by the factory{{end}}{{else if .Done}}closed without a merge{{else if .Failed}}the forge refuses the merge{{else}}open{{end}}</td></tr>
 {{end}}</tbody></table>
 {{if .More}}<p><a href="/autonomy?page={{.More}}">Older requests</a></p>{{end}}{{end}}

@@ -130,7 +130,7 @@ func (s *server) job(v *visit) {
 	}
 	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done) })
 	s.show(v, "job", "Job "+key, map[string]any{"Job": list[i], "Lines": lines, "Stations": stations,
-		"MayRevert": known && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
+		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
 }
 
 func (s *server) approvals(v *visit) {
@@ -298,7 +298,7 @@ func (s *server) autonomy(v *visit) {
 		}
 		slices.Sort(names)
 		for _, n := range slices.Compact(names) {
-			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}]})
+			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), n == "" || n == "unclassified" || slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}]})
 		}
 		routes = append(routes, x)
 	}

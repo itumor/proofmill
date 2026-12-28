@@ -2,12 +2,15 @@ package web
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/gates/autonomy"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
 
@@ -63,5 +66,40 @@ func TestPhoneStyles(t *testing.T) {
 	_, phone, _ := strings.Cut(string(css), "@media (max-width: 48rem)")
 	if strings.Contains(phone, "nowrap; order: 3; overflow-x: auto") || !strings.Contains(string(css), ".scroll { direction: rtl;") {
 		t.Error("the menu or the chart hides its end on a phone")
+	}
+}
+
+// A class nobody could name never merges alone, so the page must not count it towards that.
+func TestUnclassifiedNeverMergesAlone(t *testing.T) {
+	p := newPanel(t)
+	c := p.s.env.Config
+	r := config.Route{Autonomy: "auto"}
+	r.To.Repos = []string{"team/app"}
+	c.Routes = []config.Route{r}
+	p.s.log.Append("x", "autonomy.opened", "J-1", autonomy.Opened{Key: autonomy.Key{Route: autonomy.RouteID(c, r), Class: "unclassified"}, Level: "propose", Repo: "team/app", ID: "1", Head: "h", Green: true})
+	p.s.log.Append("x", "job.opened", "J-1", nil)
+	vera, _, _ := p.login("vera@example.com", nil, nil)
+	_, page := p.get(vera, "/autonomy")
+	for _, want := range []string{"<td>never, a person merges</td>", "<td>unclassified</td>\n<td>always leaves it to a person</td>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("no %q in %s", want, page)
+		}
+	}
+}
+
+func TestARevertedJobIsNotReportedTwice(t *testing.T) {
+	p := newPanel(t)
+	c := p.s.env.Config
+	key := autonomy.Key{Route: autonomy.RouteID(c, config.Route{}), Class: "code"}
+	p.s.log.Append("x", "autonomy.opened", "J-1", autonomy.Opened{Key: key, Level: "auto", Repo: "team/app", ID: "1", Head: "h", Green: true})
+	p.s.log.Append("x", "job.opened", "J-1", nil)
+	p.s.log.Append("x", "autonomy.outcome", "J-1", map[string]any{"route": key.Route, "repo": "team/app", "id": "1", "head": "h", "merged": true})
+	otto, _, _ := p.login("otto@example.com", nil, nil)
+	if _, page := p.get(otto, "/job?key=J-1"); !strings.Contains(page, "Report as reverted") {
+		t.Fatal("control: a merged job has no button to report a revert")
+	}
+	p.post(otto, "/reverted", url.Values{"job": {"J-1"}})
+	if _, page := p.get(otto, "/job?key=J-1"); strings.Contains(page, "Report as reverted") {
+		t.Error("the page asks again for a revert that is reported")
 	}
 }
