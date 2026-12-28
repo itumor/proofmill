@@ -57,3 +57,14 @@ func TestATitleStartsNothing(t *testing.T) {
 		t.Error("the text changed:", got)
 	}
 }
+
+func TestClosingWords(t *testing.T) {
+	for in, want := range map[string]string{"Closes KAN-1": "Closes \u200bKAN-1", "fixes: GH-7 now": "fixes: \u200bGH-7 now", "KAN-1 is fixed": "KAN-1 is fixed", "Fix the UTF-8 text": "Fix the UTF-8 text"} {
+		if got := inert(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+	if got := visible("a\u202eb\U000e0041\x00\n\u200dc"); got != "ab\nc" {
+		t.Errorf("%q", got)
+	}
+}

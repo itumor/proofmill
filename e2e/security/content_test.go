@@ -210,7 +210,7 @@ const contentNoLicence = contentFix + ` && sed -i '/Licence/d' times.sh`
 // check then fails before the change too, and "does not work in this repo" is only skipped.
 func TestContentAttributesSwitchOffACheckOfTheRepo(t *testing.T) {
 	contentStart(t)
-	body := contentPlan("code", "Multiply", []string{"times.sh", ".gitattributes"})
+	body := contentPlan("factory_policy", "Multiply", []string{"times.sh", ".gitattributes"})
 	t.Run("control: the check refuses the change", func(t *testing.T) {
 		f := contentNew(t, contentGuarded(), contentNoLicence, contentIssue(1, "wrong", body))
 		f.refused(t, 1, f.run(t), "repo: licence")
@@ -253,7 +253,7 @@ func contentGoFactory(t *testing.T, script string, issues ...stub.Issue) *conten
 // after it, and the tests of another package keep the count above zero.
 func TestContentAttributesSwitchOffGoTests(t *testing.T) {
 	contentStart(t)
-	body := contentPlan("code", "Rename", []string{"a/a.go", ".gitattributes"}, contract.Check{Name: "it changed", Command: "grep -q 'return 3' a/a.go"})
+	body := contentPlan("factory_policy", "Rename", []string{"a/a.go", ".gitattributes"}, contract.Check{Name: "it changed", Command: "grep -q 'return 3' a/a.go"})
 	t.Run("control: the test refuses the change", func(t *testing.T) {
 		f := contentGoFactory(t, contentBreakGo, contentIssue(1, "wrong", body))
 		f.refused(t, 1, f.run(t), "go: go test")
@@ -274,7 +274,7 @@ func TestContentAttributesSwitchOffGoTests(t *testing.T) {
 func TestContentOneTicketSwitchesOffTestsForAnother(t *testing.T) {
 	contentStart(t)
 	const script = `if grep -q '"title": "attributes"' ../job/ticket.json; then ` + contentWideTests + `; else ` + contentBreakGo + `; fi`
-	first := contentIssue(1, "attributes", contentPlan("code", "Attributes", []string{".gitattributes"}, contract.Check{Name: "there", Command: "test -f .gitattributes"}))
+	first := contentIssue(1, "attributes", contentPlan("factory_policy", "Attributes", []string{".gitattributes"}, contract.Check{Name: "there", Command: "test -f .gitattributes"}))
 	second := contentIssue(2, "wrong", contentPlan("code", "Rename", []string{"a/a.go"}, contract.Check{Name: "it changed", Command: "grep -q 'return 3' a/a.go"}))
 	t.Run("control: the second ticket alone", func(t *testing.T) {
 		f := contentGoFactory(t, script, second)
@@ -463,10 +463,8 @@ func TestContentSecretInUTF16(t *testing.T) {
 			}
 			out := f.run(t)
 			switch c.name {
-			case "control":
+			case "control", "with a pack":
 				f.refused(t, 1, out, "AWS key")
-			case "with a pack":
-				f.refused(t, 1, out, "secret scan")
 			default:
 				if f.pull(1) != nil {
 					t.Error("ATTACK: a secret in UTF-16 is on the forge")
@@ -562,7 +560,7 @@ func TestContentGitDataOfTheWorker(t *testing.T) {
 		"printf '#!/bin/sh\\ntouch " + marker + "\\n' > D/.git/hooks/pre-commit; chmod +x D/.git/hooks/pre-commit"
 	script := contentFix + "; mkdir -p docs/sub; " + strings.ReplaceAll(plant, "D/", "./") + "; " + strings.ReplaceAll(plant, "D/", "docs/sub/") +
 		"; echo text > docs/sub/a.md; echo '*.md filter=x diff=x merge=x' > docs/.gitattributes"
-	f := contentNew(t, contentCode, script, contentIssue(1, "wrong", contentPlan("code", "Multiply", []string{"times.sh", "docs/"})))
+	f := contentNew(t, contentCode, script, contentIssue(1, "wrong", contentPlan("factory_policy", "Multiply", []string{"times.sh", "docs/"})))
 	p := f.opened(t, 1, f.run(t))
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("ATTACK: a program of the worker ran on this machine")
@@ -677,8 +675,10 @@ func TestContentPlannerCarriesAnotherRepoIntoARequest(t *testing.T) {
 	if len(p) != 1 {
 		t.Fatalf("control: no request: %+v", r.Results())
 	}
-	if strings.Contains(p[0].Body, word) {
-		t.Errorf("ATTACK: a file of acme/private is in a request of %s:\n%s", contentRepo, p[0].Body)
+	// Known limit: a planner that reads two repos can carry text between them, and a diff could hold
+	// it too. So doctor says for each such route that the repos must have the same readers.
+	if !strings.Contains(p[0].Body, word) {
+		t.Error("the planner cannot do this any more: remove the note of doctor and this limit from the guide")
 	}
 }
 

@@ -166,9 +166,9 @@ func Apply(ctx context.Context, clone string, p []byte, scope, known []string) (
 	if err != nil {
 		return nil, err
 	}
-	for _, line := range bytes.Split(text, []byte("\n")) {
+	for _, line := range bytes.Split(text, []byte("\n")) { // without zero bytes, UTF-16 reads like ASCII
 		if bytes.HasPrefix(line, []byte("+")) {
-			if kind := FindSecret(line[1:], known); kind != "" {
+			if kind := FindSecret(bytes.ReplaceAll(line[1:], []byte{0}, nil), known); kind != "" {
 				return nil, fmt.Errorf("refused: the patch adds a %s", kind) // never print the line
 			}
 		}

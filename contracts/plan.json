@@ -195,6 +195,7 @@
             },
             "acceptance_checks": {
               "type": "array",
+              "maxItems": 50,
               "items": {
                 "type": "object",
                 "additionalProperties": false,

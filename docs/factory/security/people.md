@@ -94,3 +94,15 @@ GOEXPERIMENT=nojsonv2 go test -count=1 -run TestAttackBrokenLog ./factory/web
 - Cookies on `http://127.0.0.1`: other ports of this machine share them. With https the `__Host-` prefix prevents it.
 - Go 1.26.2 itself, because it would have to be downloaded.
 - A hostile forge or tracker that answers with redirects, endless pages or very large bodies.
+
+## What the lead changed
+
+All tests of this file pass now.
+
+- **1, 2 (approve your own text).** An approval names title and text, so a later edit needs a new one. Whoever changed the text cannot approve it on Jira, GitHub and GitLab; a tracker that cannot name every editor gives an editor whom nobody knows, and then nobody can approve. **Stays for Gitea and Linear:** they do not say who edited, and the page of approvals says so.
+- **3, 12 (audit log).** Names of jobs are checked before anything is recorded, and wrong bytes are replaced before a record is hashed.
+- **4 (company's own gate).** The panel asks it too.
+- **5 (private authority).** It counts for the host and port of its own tracker.
+- **6, 7, 8 (overlay).** It may set prices, images and statuses only for what the base does not use.
+- **9 (trust).** It belongs to the engine, the packs, the harness and the model. Trust from before this change starts again.
+- **10 (look-alike names), 11 (repo of a check), 13 (old login provider).** Closed.

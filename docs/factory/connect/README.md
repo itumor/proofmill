@@ -80,7 +80,10 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 - **Drafts:** GitHub gets `draft: true`, GitLab the title `Draft: ...`, Gitea the title `WIP: ...`. The factory refuses to merge a draft, and so does the forge. GitHub has no drafts in private repos of its free plan; there the request is not opened and the job says why.
 - **CI of a commit** (after a merge) is `none` when its run was canceled or skipped, because often a newer push stopped it. For a request the same counts as failed.
 - **CI "none"** also means that only skipped jobs ran, or, shortly after a push, that nothing has started yet.
-- **`ca_file`** of a tracker is trusted for all connections of the process that have no `ca_file` of their own.
+- **`ca_file`** of a tracker is trusted for the host and port of that tracker only. It does not work through an HTTP proxy (`HTTPS_PROXY`): there the connection fails, so list the tracker in `NO_PROXY`.
+- **Who changed a ticket.** The factory asks Jira, GitHub and GitLab who changed title or text, and none of these people can approve the plan. Gitea and Linear do not say it. There the page of approvals says "unknown", and an approver must not approve text that they wrote.
+- **Hidden plans.** A plan inside an HTML comment, a tag or a link definition is refused.
+- **Repos of one route** share what the planner reads. Put repos with other readers into another route.
 
 ## Test with a real service
 

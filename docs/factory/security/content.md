@@ -74,3 +74,22 @@ Smallest fix: add `GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904` (th
 - **Comments of a ticket.** By reading: the ticket that the router builds has none.
 - **Kubernetes, Jira, Linear, webhooks, the lessons repo, `undo`, and packs other than Go.**
 - **Known limits**, such as code that deceives its own test runner.
+
+## What the lead changed
+
+All ten are answered. Every test of this file passes now, and the three tests of attack 1 fail again when the option `--attr-source` is taken out.
+
+| Attack | Answer |
+|---|---|
+| 1 attributes | Files of the checks are written with the attributes of an empty tree. This needs git 2.41 or later; an older git stops the job. A change of `.gitattributes` has the class `factory_policy`. |
+| 2 text after the approval | An approval names the title and the text. A change of either needs a new approval. |
+| 3 hidden plan | A plan in a comment, a tag or a link definition is refused. A model still reads the raw text of a ticket, and the page of approvals shows that raw text. |
+| 4 planner and private repos | **Stays.** `doctor` says for each route with several repos that they need the same readers. |
+| 5 UTF-16 | The scan ignores zero bytes. |
+| 6 number of checks | At most 50 checks in a plan. |
+| 7 names of checks | Evidence of a check of the plan starts with `plan:`, and the request lists the command of each. |
+| 8 invisible characters | They are removed from the title and the text of a request. |
+| 9 scope | A pattern that matches a random name is refused. |
+| 10 `.gitmodules` | Class `dependency`. |
+
+Also closed without a test on a real forge: "closes KAN-1" and "closes GH-1" in a title no longer count as a closing word.

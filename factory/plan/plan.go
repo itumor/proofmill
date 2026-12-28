@@ -74,8 +74,17 @@ var (
 	ignored = regexp.MustCompile(`((\|\||;|\n)\s*(true|:|exit\s+0|echo(\s[^;&|]*)?)|\|\s*(cat|tee|tail|head)(\s[^;&|]*)?)\s*;?\s*$`)
 )
 
+// maxChecks is also in contracts/plan.json. Every check runs up to four times.
+const maxChecks = 50
+
+// anyName is a name that no honest plan means. A pattern that matches it matches everything.
+const anyName = "Q7zx0-proofmill_9"
+
 // verify finds what the schema cannot express: checks that cannot fail and a scope without a limit.
 func verify(p contract.Plan) error {
+	if n := len(p.AcceptanceChecks); n > maxChecks {
+		return fmt.Errorf("the plan has %d checks, the limit is %d", n, maxChecks)
+	}
 	for _, c := range p.AcceptanceChecks {
 		if ignored.MatchString(c.Command) || !slices.ContainsFunc(parts.Split(c.Command, -1), func(s string) bool { return !nothing.MatchString(s) }) {
 			return fmt.Errorf("check %q proves nothing, because it cannot fail: %q", c.Name, c.Command)
@@ -84,7 +93,8 @@ func verify(p contract.Plan) error {
 	for _, c := range p.Changes {
 		for _, f := range c.Files {
 			clean := path.Clean(f)
-			if path.IsAbs(f) || clean == "." || strings.HasPrefix(clean, "..") || strings.Trim(clean, "*/?") == "" {
+			if path.IsAbs(f) || clean == "." || strings.HasPrefix(clean, "..") || strings.Trim(clean, "*/?") == "" ||
+				packs.Match(anyName, []string{clean}) || packs.Match(anyName+"/"+anyName, []string{clean}) {
 				return fmt.Errorf("the scope %q is too wide or outside the repo", f)
 			}
 		}

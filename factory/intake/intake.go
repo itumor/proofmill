@@ -76,6 +76,9 @@ var (
 	anyPlan = regexp.MustCompile("^\\s*(\\{\\w+[^}]*\\}|```+\\w*)?\\s*[\"']?proofmill-plan[\"']?\\s*:")
 	// lostLine is a line that belongs to the plan above it but is not indented with spaces.
 	lostLine = regexp.MustCompile(`^(- *(name|repo|command|files|\{)|(scope|files|changes|risk_class|acceptance_checks|expected_result) *:|[\x{85}\x{a0}\x{2000}-\x{200b}\x{202f}\x{3000}])`)
+	// hidden is text that ends inside something that a tracker does not show: a comment in HTML, an
+	// attribute of a tag, or the title of a link definition.
+	hidden   = regexp.MustCompile(`(?s)<!--([^-]|-[^-]|--[^>])*-?-?$|<[a-zA-Z/][^<>]*=\s*["'][^<>]*$|(^|\n) {0,3}\[[^\]]+\]:\s*\S+\s*["'(]([^\n]|\n[^\n])*\n?$`)
 	blockEnd = regexp.MustCompile(`\s*\{(code|noformat)\}\s*$`)
 )
 
@@ -88,6 +91,9 @@ func planInText(text string) (*planText, error) {
 	}
 	if strings.TrimRight(lines[start], " \t") != planKey {
 		return nil, fmt.Errorf("%s must stand alone at the start of its line", planKey)
+	}
+	if hidden.MatchString(strings.Join(lines[:start], "\n") + "\n") {
+		return nil, errors.New("the plan stands in a comment, a tag or a link of the ticket, where readers do not see it")
 	}
 	end := start + 1
 	// A comment may start at the left, and a tab gives an error from the YAML reader.

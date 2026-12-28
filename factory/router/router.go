@@ -10,10 +10,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	proofmill "github.com/sortie-ai/sortie"
 	"github.com/sortie-ai/sortie/factory/audit"
@@ -702,7 +704,7 @@ func (j *job) left(ctx context.Context, u *unit) (string, error) {
 
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Class: j.plan.RiskClass, Level: level, Title: j.ticket.Key + ": " + inert(oneLine(j.ticket.Title))}
+	b := box{Print: j.print, Class: j.plan.RiskClass, Level: level, Title: j.ticket.Key + ": " + inert(oneLine(visible(j.ticket.Title)))}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
@@ -916,16 +918,31 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 	}
 }
 
+// closing is a word that makes a forge close the ticket behind it, such as "fixes ABC-1".
+var closing = regexp.MustCompile(`(?i)\b(clos\w*|fix\w*|resolv\w*|implement\w*)(:?\s+)([a-z]\w*-\d)`)
+
+// visible removes characters that hide or reorder text, so that a request shows what it holds.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r >= 0xfe00 && r <= 0xfe0f || r >= 0xe0100 && r <= 0xe01ef {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // inert keeps the title of a ticket from closing issues, naming people or skipping the CI: an
 // invisible space breaks "#1", "!1", "@team", "[skip ci]" and addresses.
 func inert(s string) string {
+	s = closing.ReplaceAllString(s, "$1$2\u200b$3")
 	return strings.NewReplacer("#", "#\u200b", "!", "!\u200b", "@", "@\u200b", "[", "[\u200b", "://", ":\u200b//").Replace(s)
 }
 
 // fence shows untrusted text literally: no mention, link or image in it becomes active.
 func fence(s string) string {
+	s = visible(s)
 	f := "```"
 	for strings.Contains(s, f) {
 		f += "`"
@@ -936,8 +953,14 @@ func fence(s string) string {
 func body(t contract.Ticket, p contract.Plan, u *unit, seq int, hash string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Opened by %s.\n\n**Ticket and plan**\n\n", proofmill.Name)
-	b.WriteString(fence(fmt.Sprintf("Ticket:   %s (%s)\nScope:    %s\nFiles:    %s\nRisk:     %s\nExpected: %s\nRepairs:  %d",
-		t.Key, t.URL, oneLine(p.Scope), strings.Join(u.scope, ", "), p.RiskClass, oneLine(p.ExpectedResult), u.round)))
+	checks := ""
+	for _, k := range p.AcceptanceChecks {
+		if k.Repo == "" || k.Repo == u.repo {
+			checks += fmt.Sprintf("\nCheck:    %s = %s", oneLine(k.Name), oneLine(k.Command))
+		}
+	}
+	b.WriteString(fence(fmt.Sprintf("Ticket:   %s (%s)\nScope:    %s\nFiles:    %s\nRisk:     %s\nExpected: %s\nRepairs:  %d%s",
+		t.Key, t.URL, oneLine(p.Scope), strings.Join(u.scope, ", "), p.RiskClass, oneLine(p.ExpectedResult), u.round, checks)))
 	b.WriteString("\n**Evidence**\n\n")
 	for _, e := range u.evidence {
 		s := fmt.Sprintf("%s: %s (%s)", oneLine(e.Name), e.Result, e.Summary)

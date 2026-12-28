@@ -81,7 +81,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		if err != nil {
 			return out, contract.Usage{}, err
 		}
-		e := contract.Evidence{Name: k.Name, Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s", o.exit, was.exit, note())), Log: o.log}
+		e := contract.Evidence{Name: "plan: " + k.Name, Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s", o.exit, was.exit, note())), Log: o.log}
 		if o.exit != 0 {
 			e.Result = "failed"
 			return append(out, e), contract.Usage{}, nil

@@ -205,7 +205,14 @@ func (c *change) export(ctx context.Context, dir, name string, l listing) (strin
 	if _, err := git(ctx, c.clone, env, in.Bytes(), "update-index", "-z", "--index-info"); err != nil {
 		return to, err
 	}
-	_, err := git(ctx, c.clone, env, nil, "checkout-index", "--all", "--prefix="+to+"/")
+	// A .gitattributes of the change must not rewrite the files of the base: another line end or
+	// encoding would break a check, and a check that was broken before proves nothing. So the
+	// attributes come from an empty tree. git before 2.41 does not know the option and stops here.
+	none, err := git(ctx, c.clone, nil, nil, "hash-object", "-t", "tree", "--stdin")
+	if err != nil {
+		return to, err
+	}
+	_, err = git(ctx, c.clone, env, nil, "--attr-source="+strings.TrimSpace(string(none)), "checkout-index", "--all", "--prefix="+to+"/")
 	return to, err
 }
 

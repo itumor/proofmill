@@ -352,6 +352,7 @@ type client struct {
 
 func newClient(token, caFile string) (*client, error) {
 	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialTLSContext = nil // a tracker may have set it, and its authority is not for this connection
 	if caFile != "" {
 		pem, err := os.ReadFile(caFile)
 		if err != nil {
@@ -364,7 +365,7 @@ func newClient(token, caFile string) (*client, error) {
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("%s contains no certificate", caFile)
 		}
-		t.TLSClientConfig, t.DialTLSContext = &tls.Config{RootCAs: pool}, nil // the tracker may have set the second
+		t.TLSClientConfig = &tls.Config{RootCAs: pool}
 	}
 	return &client{token: token, ca: caFile, http: &http.Client{Transport: t, Timeout: 2 * time.Minute,
 		// A redirect would turn a POST into a GET, or send the request to another host.
