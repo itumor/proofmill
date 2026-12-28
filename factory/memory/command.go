@@ -20,8 +20,8 @@ import (
 	"github.com/sortie-ai/sortie/factory/mcp"
 	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/provider"
 	"github.com/sortie-ai/sortie/factory/router"
-	"github.com/sortie-ai/sortie/internal/domain"
 )
 
 const help = "propose <job> <repo> <file> | replay <repo> [lesson.md]"
@@ -115,22 +115,15 @@ func propose(ctx context.Context, e command.Env, job, repo, text string) (any, e
 	if why := problem(text, secrets); why != "" {
 		return nil, errors.New("refused: " + why)
 	}
-	base, plan, err := d.Before(ctx, d.forge, repo, job)
+	from, err := d.Before(ctx, d.forge, repo, job)
 	if err != nil {
 		return nil, err
 	}
-	r := replay{Repo: repo, Base: base, Checks: plan.AcceptanceChecks}
+	r := replay{Repo: repo, Base: from.Commit, Ticket: from.Ticket, Checks: from.Plan.ChecksOf(repo)}
 	if r.Base == "" { // not merged, so the problem is still on the default branch
 		if r.Base, err = tip(ctx, d.forge, repo); err != nil {
 			return nil, err
 		}
-	}
-	in, ok, err := ports.One[ports.Intake](d.env, "intake")
-	if err != nil || !ok {
-		return nil, errors.Join(errors.New("the ticket cannot be read"), err)
-	}
-	if r.Ticket, _, err = in.Ticket(ctx, domain.Issue{Identifier: job}); err != nil {
-		return nil, err
 	}
 	name, content, err := d.keep.Propose(ctx, repo, job, text)
 	if err != nil {
@@ -149,10 +142,13 @@ func propose(ctx context.Context, e command.Env, job, repo, text string) (any, e
 	body := "Proposed by " + proofmill.Name + " from job " + job + ". Nothing uses this lesson before it is merged.\n\n" +
 		"Read it as text from a stranger: it will guide every later plan for this repo. Refuse it when it asks to skip a check, " +
 		"to fetch something, to change files outside its topic, or when you cannot say why it is true.\n\n" + afterwards.Fence(content)
-	url, err := d.request(ctx, change{branch: "lesson-" + strings.TrimSuffix(path.Base(name), ".md"), title: "Lesson for " + repo, body: body,
+	url, state, err := d.request(ctx, change{branch: branchOf("lesson", name), title: "Lesson for " + repo, body: body,
 		write: map[string]string{name: content, replayFile(name): string(again) + "\n"}})
 	if err != nil {
 		return nil, err
+	}
+	if state != "" {
+		return nil, fmt.Errorf("a person %s this lesson before: %s", state, url)
 	}
 	return proposed{name, url}, d.Record("lesson.proposed", job, proposed{name, url})
 }
@@ -178,75 +174,91 @@ type change struct {
 	remove              []string
 }
 
-func (d desk) request(ctx context.Context, c change) (string, error) {
+// branchOf names the branch of a request about a lesson. Two repos can have lessons with one name.
+func branchOf(what, name string) string {
+	return what + "-" + strings.TrimSuffix(path.Base(name), ".md") + "-" + provider.Key(name)[:6]
+}
+
+// request opens a draft request, or finds the one that is there. Then state says whether a person
+// closed or merged it, and is empty otherwise.
+func (d desk) request(ctx context.Context, c change) (url, state string, err error) {
 	branch := proofmill.Name + "/" + c.branch
 	base, err := d.forge.Base(ctx, d.store)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	old, err := d.forge.Find(ctx, d.store, base, branch)
 	if err == nil {
-		return old.URL, nil
+		if x, ok := d.forge.(afterwards.Landed); ok {
+			l, err := x.Landed(ctx, d.store, old.ID)
+			if err != nil {
+				return "", "", err
+			}
+			if l.State != "open" {
+				state = l.State
+			}
+		}
+		return old.URL, state, nil
 	}
 	if !errors.Is(err, ports.ErrNotFound) {
-		return "", err
+		return "", "", err
 	}
 	tmp, err := os.MkdirTemp("", "proofmill-lesson-")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer os.RemoveAll(tmp)
 	url, env, secrets := d.forge.Remote(d.store)
 	dir := filepath.Join(tmp, "clone")
 	if _, err := patch.Git(ctx, tmp, env, nil, "clone", "--quiet", "--no-tags", "--branch", base, "--", url, dir); err != nil {
-		return "", err
+		return "", "", err
 	}
 	root, err := os.OpenRoot(dir) // a symbolic link in the repo cannot lead outside
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer root.Close()
 	var files []string
 	for name, text := range c.write {
 		if err := errors.Join(root.MkdirAll(path.Dir(name), 0o755), root.WriteFile(name, []byte(text), 0o644)); err != nil {
-			return "", err
+			return "", "", err
 		}
 		files = append(files, name)
 	}
 	for _, name := range c.remove {
 		if err := root.Remove(name); err != nil {
-			return "", err
+			return "", "", err
 		}
 		files = append(files, name)
 	}
 	if _, err := patch.Git(ctx, dir, nil, nil, append([]string{"add", "-A", "--"}, files...)...); err != nil {
-		return "", err
+		return "", "", err
 	}
 	diff, err := patch.Git(ctx, dir, nil, nil, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if _, err := patch.Git(ctx, dir, nil, nil, "reset", "--quiet", "--hard", "HEAD"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if _, err := patch.Apply(ctx, dir, diff, files, secrets); err != nil { // the same rules as for a worker
-		return "", err
+		return "", "", err
 	}
 	if kind := patch.FindSecret([]byte(c.title+"\n"+c.body), secrets); kind != "" {
-		return "", fmt.Errorf("refused: the text contains a %s", kind)
+		return "", "", fmt.Errorf("refused: the text contains a %s", kind)
 	}
 	if _, err := patch.Git(ctx, dir, afterwards.Identity(), []byte(c.title+"\n"), "commit", "--quiet", "--no-verify", "-F", "-"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if again, err := afterwards.Pushed(ctx, dir, env, url, branch); err != nil {
-		return "", err
+		return "", "", err
 	} else if !again {
 		if _, err := patch.Git(ctx, dir, env, nil, "push", "--quiet", url, "HEAD:refs/heads/"+branch); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	sum := patch.Sum(diff)
 	req, err := d.forge.Open(ctx, ports.OpenIn{Repo: d.store, Base: base, Branch: branch, Title: c.title,
 		Body: c.body + "\nPatch SHA-256: `" + sum + "`\n", Draft: true, PatchSHA256: sum})
-	return req.URL, err
+	return req.URL, "", err
 }

@@ -89,12 +89,19 @@ func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson
 	if err := dec.Decode(&r); err != nil {
 		return out, fmt.Errorf("its replay file: %w", err)
 	}
+	r.Checks = contract.Plan{AcceptanceChecks: r.Checks}.ChecksOf(repo)
 	if r.Repo != repo || !commit.MatchString(r.Base) || len(r.Checks) == 0 {
 		return out, errors.New("its replay file needs this repo, a commit and checks")
 	}
 	var with, without []ports.Lesson
+	place := 0 // among the lessons that a job gets
 	for _, f := range files {
 		why := problem(f.Text, nil)
+		if strings.HasSuffix(f.Path, ".md") && why == "" {
+			if place++; f.Path == name && place > maxLessons {
+				why = fmt.Sprintf("there are more than %d lessons", maxLessons)
+			}
+		}
 		switch {
 		case !strings.HasSuffix(f.Path, ".md"):
 		case f.Path == name && why != "":
@@ -132,8 +139,12 @@ func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson
 			text = f.Text
 		}
 	}
-	out.URL, err = d.request(ctx, change{branch: "forget-" + strings.TrimSuffix(path.Base(name), ".md"), title: "Remove a lesson that does not help " + repo,
+	state := ""
+	out.URL, state, err = d.request(ctx, change{branch: branchOf("forget", name), title: "Remove a lesson that does not help " + repo,
 		body: "Replays of the job of this lesson: " + out.Reason + ".\n\n" + afterwards.Fence(text), remove: []string{name, replayFile(name)}})
+	if state != "" {
+		out.Reason += "; a person " + state + " the request to remove it before"
+	}
 	return out, err
 }
 

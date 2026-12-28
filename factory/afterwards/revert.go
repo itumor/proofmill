@@ -39,32 +39,47 @@ type request struct{ repo, id, url string }
 
 var number = regexp.MustCompile(`^[0-9]+$`)
 
+// requestsOf returns the addresses of the requests of a job. Also a job that ended as refused can
+// have some, when the CI of the forge failed.
+func requestsOf(recs []audit.Record, key string) (urls []string, err error) {
+	for _, r := range recs {
+		if r.Job != key || !strings.HasPrefix(r.Action, "job.") {
+			continue
+		}
+		var d struct{ Result struct{ Requests []string } }
+		if err := json.Unmarshal(r.Detail, &d); err != nil {
+			return nil, fmt.Errorf("audit record %d: %w", r.Seq, err)
+		}
+		if len(d.Result.Requests) > 0 {
+			urls = d.Result.Requests
+		}
+	}
+	return urls, nil
+}
+
 // findJob reads the requests of a job from the audit log, which is the only record that outlives
 // the run.
 func findJob(c *config.Config, recs []audit.Record, key string) (job, error) {
 	j := job{key: key, route: -1}
 	var plan contract.Plan
-	var urls []string
 	for _, r := range recs {
 		if r.Job != key {
 			continue
 		}
 		var d struct {
-			Plan   contract.Plan
-			Result struct{ Requests []string }
+			Plan contract.Plan
 		}
-		ended := strings.HasPrefix(r.Action, "job.")
-		if r.Action != "plan" && !ended {
+		if r.Action != "plan" {
 			continue
 		}
 		if err := json.Unmarshal(r.Detail, &d); err != nil {
 			return j, fmt.Errorf("audit record %d: %w", r.Seq, err)
 		}
-		if !ended {
-			plan = d.Plan
-		} else if len(d.Result.Requests) > 0 { // also a refused job can have one, when its CI failed
-			urls = d.Result.Requests
-		}
+		plan = d.Plan
+	}
+	urls, err := requestsOf(recs, key)
+	if err != nil {
+		return j, err
 	}
 	if len(urls) == 0 {
 		return j, audit.Missing(recs, key, "request")

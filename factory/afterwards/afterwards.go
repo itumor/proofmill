@@ -153,31 +153,47 @@ func (s Session) distrust(key string, practised bool) error {
 	return err
 }
 
-// Before returns the commit that repo was at before the job changed it, and the job's plan. The
-// commit is empty when the job is not merged.
-func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (string, contract.Plan, error) {
+// Origin is what a job started from.
+type Origin struct {
+	Commit string // of the repo before the job changed it, empty when the job is not merged
+	Plan   contract.Plan
+	Ticket contract.Ticket // as it was then
+}
+
+// Before says what a job started from in one of its repos.
+func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (o Origin, err error) {
 	recs, err := s.log.Records()
 	if err != nil {
-		return "", contract.Plan{}, err
+		return o, err
 	}
-	var plan struct{ Plan contract.Plan }
 	for _, r := range recs {
 		if r.Job == key && r.Action == "plan" {
-			if err := json.Unmarshal(r.Detail, &plan); err != nil {
-				return "", contract.Plan{}, err
+			o = Origin{} // plan and ticket belong together
+			if err := json.Unmarshal(r.Detail, &o); err != nil {
+				return o, err
 			}
 		}
 	}
-	if len(plan.Plan.Changes) == 0 {
-		return "", plan.Plan, audit.Missing(recs, key, "plan")
+	if len(o.Plan.Changes) == 0 {
+		return o, audit.Missing(recs, key, "plan")
+	}
+	if o.Ticket.Key != key {
+		return o, fmt.Errorf("the log has no ticket for job %s, for example because its text held a secret", key)
+	}
+	if !slices.ContainsFunc(o.Plan.Changes, func(c contract.Change) bool { return c.Repo == repo }) {
+		return o, fmt.Errorf("job %s did not change %s", key, repo)
+	}
+	opened, err := requestsOf(recs, key)
+	if err != nil || len(opened) == 0 { // it never reached a request
+		return o, err
 	}
 	j, err := findJob(s.Config, recs, key)
-	if err != nil { // it never reached a request
-		return "", plan.Plan, nil
+	if err != nil {
+		return o, err
 	}
 	tmp, err := os.MkdirTemp("", "proofmill-before-")
 	if err != nil {
-		return "", plan.Plan, err
+		return o, err
 	}
 	defer os.RemoveAll(tmp)
 	for _, q := range j.requests {
@@ -186,15 +202,15 @@ func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (s
 		}
 		m, err := locate(ctx, f, key, q, tmp)
 		if errors.Is(err, ErrNotMerged) {
-			return "", plan.Plan, nil
+			return o, nil
 		}
 		if err != nil {
-			return "", plan.Plan, err
+			return o, err
 		}
-		sha, err := git(ctx, m.dir, nil, nil, "rev-parse", m.commits[len(m.commits)-1]+"^1")
-		return sha, plan.Plan, err
+		o.Commit, err = git(ctx, m.dir, nil, nil, "rev-parse", m.commits[len(m.commits)-1]+"^1")
+		return o, err
 	}
-	return "", plan.Plan, fmt.Errorf("job %s did not change %s", key, repo)
+	return o, nil // its request is in another repo so far
 }
 
 // Undo drafts a revert for every merged request of a job, last merged first.

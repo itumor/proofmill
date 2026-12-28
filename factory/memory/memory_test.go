@@ -28,6 +28,7 @@ type fake struct {
 	last    int
 	both    *[2]string // results of the acceptance check and of another one
 	opens   int
+	checks  []contract.Check // of the last plan that was judged
 }
 
 func (f *fake) Plan(_ context.Context, in ports.PlanIn) (contract.Plan, contract.Usage, error) {
@@ -43,7 +44,8 @@ func (*fake) Run(_ context.Context, r ports.Run) (ports.Outcome, error) {
 func (*fake) Worker(string) (ports.Worker, error) {
 	return ports.Worker{Image: "i", Command: []string{"x"}, Model: "m"}, nil
 }
-func (f *fake) Check(context.Context, ports.CheckIn) ([]contract.Evidence, contract.Usage, error) {
+func (f *fake) Check(_ context.Context, in ports.CheckIn) ([]contract.Evidence, contract.Usage, error) {
+	f.checks = in.Plan.AcceptanceChecks
 	if f.both != nil {
 		return []contract.Evidence{{Name: "t", Result: f.both[0]}, {Name: "other", Result: f.both[1]}}, contract.Usage{}, nil
 	}
@@ -153,7 +155,8 @@ func TestAReplayUsesNoMoreLessonsThanAJob(t *testing.T) {
 	f := &fake{verdict: func(int) string { return "passed" }}
 	d, base := fakeDesk(t, f)
 	files := lessonFiles(base, 25)
-	out, err := d.judge(t.Context(), "a/b", files[24].Path, files, t.TempDir())
+	files = append(files, ports.Lesson{Path: replayFile(files[3].Path), Text: files[25].Text})
+	out, err := d.judge(t.Context(), "a/b", files[3].Path, files, t.TempDir())
 	if f.lessons != maxLessons {
 		t.Errorf("a planner got %d lessons, want %d: %+v %v", f.lessons, maxLessons, out, err)
 	}
@@ -168,7 +171,7 @@ func TestProposeAfterAFailedRequest(t *testing.T) {
 	f := &fake{}
 	d, _ := fakeDesk(t, f)
 	c := change{branch: "lesson-x", title: "Lesson", body: "b", write: map[string]string{"lessons/a/b/x.md": "text\n"}}
-	if _, err := d.request(t.Context(), c); err == nil {
+	if _, _, err := d.request(t.Context(), c); err == nil {
 		t.Fatal("the first request should fail")
 	}
 	branch := func() string {
@@ -181,10 +184,10 @@ func TestProposeAfterAFailedRequest(t *testing.T) {
 	before := branch()
 	other := maps.Clone(c.write)
 	other["lessons/a/b/x.md"] = "another text\n"
-	if _, err := d.request(t.Context(), change{branch: c.branch, title: c.title, body: c.body, write: other}); err == nil || !strings.Contains(err.Error(), "other content") {
+	if _, _, err := d.request(t.Context(), change{branch: c.branch, title: c.title, body: c.body, write: other}); err == nil || !strings.Contains(err.Error(), "other content") {
 		t.Error("a branch with other content is used:", err)
 	}
-	if url, err := d.request(t.Context(), c); err != nil || url == "" {
+	if url, _, err := d.request(t.Context(), c); err != nil || url == "" {
 		t.Error("the retry fails:", err)
 	}
 	if before == "" || branch() != before {
@@ -209,7 +212,7 @@ func TestProposeAfterAFailedRequest(t *testing.T) {
 	run("commit", "-qm", "the lesson")
 	run("checkout", "-q", "main")
 	c.branch = "lesson-y"
-	if _, err := d.request(t.Context(), c); err == nil || !strings.Contains(err.Error(), "other content") {
+	if _, _, err := d.request(t.Context(), c); err == nil || !strings.Contains(err.Error(), "other content") {
 		t.Error("a branch with a foreign commit is used:", err)
 	}
 }
@@ -237,5 +240,91 @@ func TestLessonsStayWithTheirRepo(t *testing.T) {
 		if got != want {
 			t.Errorf("%s reads %q, want %q", repo, got, want)
 		}
+	}
+}
+
+// The people who read a lesson see its text on the forge. What they cannot see must not reach a planner.
+func TestHiddenTextIsNoLesson(t *testing.T) {
+	for name, text := range map[string]string{"zero width": "use the\u200b star", "right to left": "use \u202ethe star", "tag characters": "use the star\U000e0041\U000e0042",
+		"bell": "use\a the star", "carriage return": "good\rbad", "variation selector": "use the star\U000e0101"} {
+		if problem(text, nil) == "" {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for name, text := range map[string]string{"plain": "Use the *star*.\n\n\t- not the plus\n", "from Windows": "one\r\ntwo\r\n", "other scripts": "größer, 乘法, ضرب\n", "a sign with colour": "\u26a0\ufe0f slow\n"} {
+		if why := problem(text, nil); why != "" {
+			t.Errorf("%s: %s", name, why)
+		}
+	}
+}
+
+func TestEveryJobCanProposeALesson(t *testing.T) {
+	seen := map[string]bool{}
+	for _, job := range []string{"T-1", "factory-shop-1", "webhook_deploy_7", "MY_PROJ-12", "a.b-1"} {
+		for _, repo := range []string{"a/b", "a/c"} {
+			name, _, err := builtin{}.Propose(t.Context(), repo, job, "the same text")
+			if err == nil {
+				err = validPath(repo, name)
+			}
+			if err != nil {
+				t.Errorf("%s: %v", job, err)
+			}
+			// The branch takes only the last part of the path, and two repos must not meet in it.
+			if b := branchOf("lesson", name); seen[b] {
+				t.Errorf("%s in %s: branch %s is taken", job, repo, b)
+			} else {
+				seen[b] = true
+			}
+		}
+	}
+}
+
+// answered is a forge on which a person has answered the request already.
+type answered struct {
+	*fake
+	state string
+}
+
+func (a answered) Find(context.Context, string, string, string) (ports.Request, error) {
+	return ports.Request{ID: "3", URL: "https://forge.example/3"}, nil
+}
+func (a answered) Landed(context.Context, string, string) (ports.Landing, error) {
+	return ports.Landing{State: a.state}, nil
+}
+
+func TestAnAnsweredRequestIsNotNew(t *testing.T) {
+	d, _ := fakeDesk(t, &fake{})
+	for state, want := range map[string]string{"open": "", "closed": "closed", "merged": "merged"} {
+		d.forge = answered{&fake{}, state}
+		url, got, err := d.request(t.Context(), change{branch: "lesson-x"})
+		if err != nil || url != "https://forge.example/3" || got != want {
+			t.Errorf("%s: %q %q %v", state, url, got, err)
+		}
+	}
+}
+
+// A job over two repos has checks for each. The replay has one of them, so the check of the other
+// one cannot pass in it.
+func TestAReplayUsesTheChecksOfItsRepo(t *testing.T) {
+	f := &fake{verdict: func(lessons int) string { return map[bool]string{true: "passed", false: "failed"}[lessons > 0] }}
+	d, base := fakeDesk(t, f)
+	files := lessonFiles(base, 1)
+	r, _ := json.Marshal(replay{Repo: "a/b", Base: base, Ticket: contract.Ticket{Key: "J-1", Title: "t"},
+		Checks: []contract.Check{{Name: "t", Command: "sh t", Repo: "a/b"}, {Name: "far", Command: "sh far", Repo: "a/c"}}})
+	files[1].Text = string(r)
+	if out, err := d.judge(t.Context(), "a/b", files[0].Path, files, t.TempDir()); err != nil || out.Decision != "keep" {
+		t.Errorf("%+v %v", out, err)
+	}
+	if len(f.checks) != 1 || f.checks[0].Name != "t" {
+		t.Errorf("checks of the replay: %+v", f.checks)
+	}
+}
+
+func TestALessonBeyondTheLimitIsNotJudged(t *testing.T) {
+	f := &fake{verdict: func(int) string { return "passed" }}
+	d, base := fakeDesk(t, f)
+	files := lessonFiles(base, maxLessons+1)
+	if out, err := d.judge(t.Context(), "a/b", files[maxLessons].Path, files, t.TempDir()); err == nil || !strings.Contains(err.Error(), "more than 20 lessons") {
+		t.Errorf("%+v %v", out, err)
 	}
 }
