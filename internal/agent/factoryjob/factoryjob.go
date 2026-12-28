@@ -90,9 +90,7 @@ func (adapter) RunTurn(ctx context.Context, s domain.Session, p domain.RunTurnPa
 		agentcore.EmitSessionStarted(p.OnEvent, "", s.ID)
 		var used domain.TokenUsage
 		used, err = Active.Do(ctx, p.Issue)
-		st.usage.InputTokens += used.InputTokens
-		st.usage.OutputTokens += used.OutputTokens
-		st.usage.TotalTokens = st.usage.InputTokens + st.usage.OutputTokens
+		st.usage = agentcore.AddUsage(st.usage, used)
 		p.OnEvent(domain.AgentEvent{Type: domain.EventTokenUsage, Timestamp: time.Now().UTC(), Usage: st.usage})
 		p.OnEvent(domain.AgentEvent{Type: domain.EventToolResult, Timestamp: time.Now().UTC(), ToolName: "factory_job", ToolError: err != nil})
 		spend.MarkModelReached()
