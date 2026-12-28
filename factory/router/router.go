@@ -239,8 +239,8 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 		// print the job did not come as far as its ticket.
 		stopped := ctx.Err() != nil && audit.Limit(ctx) == nil
 		if !stopped && !j.open && j.print != "" {
-			if state == "waiting" {
-				err = r.ledger.Wait(j.res.Ticket, j.print, j.res.Reason, j.plan)
+			if state == "waiting" || j.gated {
+				err = r.ledger.Hold(j.res.Ticket, j.print, j.made, j.res.Reason, j.plan)
 			} else {
 				err = r.ledger.Save(j.res.Ticket, j.print, state, j.res.Reason, worked)
 			}
@@ -288,8 +288,11 @@ type job struct {
 	plan   contract.Plan
 	units  []*unit
 
-	kept    *contract.Plan // the plan that a person was asked about
+	kept    *contract.Plan // the plan of an earlier run for the same text
+	asked   string         // the answer that was given to it so far
+	gated   bool           // the policy or a person refused the plan, and may say something else later
 	print   string         // what the result depends on
+	made    string         // what the plan depends on
 	settled bool           // the ledger knew the answer
 	open    bool           // the answer depends on who asks, so the ledger must not keep it
 	worked  bool           // a worker ran
@@ -315,8 +318,8 @@ type unit struct {
 func (j *job) branch() string { return proofmill.Name + "/" + j.ticket.Key }
 
 func (j *job) allowed(d ports.Decision, action string) (bool, error) {
-	if j.kept != nil && (d.Wait || action == "start" && d.Allow) {
-		return d.Allow, nil // recorded when the ticket began to wait
+	if j.asked != "" && (action == "start" && d.Allow || action == "plan" && !d.Allow && d.Reason == j.asked) {
+		return d.Allow, nil // recorded when it was said for the first time
 	}
 	err := j.record("gate."+action, j.ticket.Key, d)
 	return d.Allow && err == nil, err
@@ -324,6 +327,9 @@ func (j *job) allowed(d ports.Decision, action string) (bool, error) {
 
 func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	j.print = ledger.Print(j.ticket, given, j.route, j.cfg.Features, j.cfg.Models, j.cfg.Limits, j.cfg.ExtraProtected)
+	text := j.ticket
+	text.Labels, text.Editors, text.URL = nil, nil, ""
+	j.made = ledger.Print(text, given, j.route.To.Repos)
 	if j.Seen != nil {
 		first, _ := j.Seen.LoadOrStore(j.route.From.Connection+"\x00"+j.ticket.Key, j.data)
 		j.second = first != j.data
@@ -352,10 +358,10 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		return state, errors.New(why)
 	}
 	var p contract.Plan
-	if ok, err := j.ledger.Planned(j.ticket.Key, j.print, &p); err != nil {
+	if ok, asked, err := j.ledger.Planned(j.ticket.Key, j.print, j.made, &p); err != nil {
 		return "failed", err
 	} else if ok {
-		j.kept = &p
+		j.kept, j.asked = &p, asked
 	}
 	d := j.gates.Authorize(ports.AuthRequest{Actor: j.actor, Role: j.role, Action: "start", Job: j.ticket.Key})
 	if ok, err := j.allowed(d, "start"); err != nil {
@@ -394,6 +400,11 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	defer j.leave()
 	if state, err := j.makePlan(ctx, given); state != "" {
 		return state, err
+	}
+	if j.kept == nil { // before the question, because an answer may come after a crash
+		if err := j.ledger.Hold(j.ticket.Key, j.print, j.made, "", j.plan); err != nil {
+			return "failed", err
+		}
 	}
 	class := j.plan.RiskClass
 	level := j.route.Level(class, j.cfg.Protected())
@@ -440,10 +451,12 @@ func (j *job) approved(ctx context.Context, t contract.Ticket) (string, error) {
 	}
 	if ok, err := j.allowed(d, "plan"); err != nil {
 		return "failed", err
-	} else if d.Wait {
-		j.settled = j.kept != nil // the ticket waited before, so nothing is new
-		return "waiting", errors.New(d.Reason)
 	} else if !ok {
+		j.gated = true
+		j.settled = d.Reason == j.asked // nothing is new
+		if d.Wait {
+			return "waiting", errors.New(d.Reason)
+		}
 		return "refused", errors.New(d.Reason)
 	}
 	return "", nil
