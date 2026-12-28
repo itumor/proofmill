@@ -46,7 +46,7 @@ routes:
 - `statuses` are the names in your workflow. The factory reads tickets in `todo` and moves them to `review` when the request is open. The workflow must allow that step for the account, or the job says so.
 - `query` is JQL that is added to the project, the labels and the status.
 - The ticket `APP-12` becomes the branch `proofmill/APP-12`, so Jira links the request by itself when it is connected to the forge.
-- Two Jira servers with the same project key need separate repos.
+- Two Jira servers with the same project key need a factory with its own data folder each, because a job is named after its ticket.
 
 ## 3. Check it and start
 
@@ -57,6 +57,7 @@ proofmill doctor && proofmill run
 ## 4. Know this
 
 - The author of a ticket is the account that created it, not the reporter. Whoever changed the title or the description later counts as an author too, and cannot approve the plan.
-- A ticket with more changes than Jira returns at once cannot be approved, because the factory cannot see everybody who wrote it. Make a new ticket in that case.
+- On Jira Cloud a person has no name in the API, only an account id. Write that id into `also` of the [policy file](../govern/README.md). It is the end of the address of the person's profile.
+- A ticket with more changes than Jira returns at once (100 in the cloud) cannot be approved, because the factory cannot see everybody who wrote it. Make a new ticket in that case.
 - No webhook is needed. The factory asks Jira at each run.
 - The parts for Jira are tested against the public description of its API and not yet against a real server.

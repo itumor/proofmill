@@ -54,11 +54,15 @@ The adapter keeps issue links whose type name equals "Blocks" and whose inward s
 
 The comparison is exact and against a compile-time constant. Rename that link type in Jira and every blocker silently vanishes from the adapter's view, after which blocked issues dispatch as though nothing were blocking them. There is no error and no warning. When an operator reports that Sortie started work on a blocked issue, check the configured name of their link type first, and check which side of the link their instance puts the blocking issue on before changing the extraction.
 
+## Reading the state of known issues
+
+A search by id differs from the search for candidates in one parameter. Data Center validates a query by default and refuses all of it when one id no longer exists, so that read sends `validateQuery=false`; the candidate search keeps validation, because there a misspelt status must stay an error. The Cloud search has no such parameter. It is also not consistent right after a write, so the read by id names the issues in `reconcileIssues`.
+
 ## Bodies differ by version, and one of them can lose text
 
 On Cloud, descriptions and comment bodies are Atlassian Document Format node trees, and the adapter flattens them to text. Skip the flattening and raw JSON travels straight into an agent prompt.
 
-The flattener emits only `text` nodes and appends a newline after block-level ones. A node that carries its content somewhere other than a `text` child (mentions, inline cards, emoji, and whatever Atlassian adds next) contributes nothing and reports nothing. Content loss here is silent and it lands in a prompt, so if an agent seems to be missing part of a description, compare the flattened output against the rendered issue before looking anywhere else.
+The flattener emits `text` nodes, a newline for `hardBreak`, the `text` attribute of mentions, emoji and status lozenges, and the address of inline and block cards, and it appends a newline after block-level nodes. A node that carries its content anywhere else (whatever Atlassian adds next) contributes nothing and reports nothing. Content loss here is silent and it lands in a prompt, so if an agent seems to be missing part of a description, compare the flattened output against the rendered issue before looking anywhere else.
 
 On Server the same fields are plain strings carrying wiki markup, passed through verbatim with no translation, so agents see the raw markup tokens rather than clean prose. That is deliberate: translating a markup dialect is not the adapter's job, and the rendered-HTML expansion is not requested.
 

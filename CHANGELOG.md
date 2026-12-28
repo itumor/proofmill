@@ -25,6 +25,11 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - One binary, one image, a Compose file and a Helm chart.
 - A quickstart without an account or a key, guides for GitHub, GitLab, Jira and closed networks, a signed release build that gives the same bytes twice, and a copy of the data folder before each change of its layout.
 
+### Fixed
+
+- GitHub: the tracker now works with Enterprise Server 3.19 and 3.20, which do not list the API version it asked for, and a deleted issue no longer hides the state of the others.
+- Jira: line breaks made with Shift+Enter, mentions, emoji, status lozenges and pasted links stay in the text of a Cloud issue. A deleted issue no longer makes Data Center refuse the state of the others, and the state of a Cloud issue is current right after a transition.
+
 ## [1.33.0] - 2026-12-17
 
 ### Added

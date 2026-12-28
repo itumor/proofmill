@@ -13,7 +13,7 @@ a crash the same ticket takes its lease back at once, and other tickets wait at 
 The ledger (`tickets/` in the data folder of a route) remembers two things:
 
 - **Answers.** A ticket that was refused, or whose worker failed three times, is not tried again before
-  the ticket or the config changes. A forge or tracker that does not answer does not count as a try.
+  the text of the ticket or the config changes. A label does not count. A forge or tracker that does not answer does not count as a try.
 - **Finished work that has no request yet.** After a crash the next run delivers it, without a new run of
   the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
   commit follows the old one on the same branch. A ticket whose request is already open gets no second one.
