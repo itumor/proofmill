@@ -91,7 +91,7 @@ func (r deeper) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evi
 			found := newLines(renamed(was.out["findings"], moved), o.out["findings"])
 			open := newLines(nil, o.out["skipped"])
 			switch {
-			case o.exit != 0 && was.exit != 0 && o.step == 0: // later steps do not run the repo's files, so it is not its fault
+			case o.exit != 0 && was.exit != 0 && o.step == 0 && o.exit != packs.Broken: // later steps do not run the repo's files
 				e.Result, e.Summary = "skipped", fmt.Sprintf("does not work in this repo: exit code %d, before the change %d", o.exit, was.exit)
 			case o.exit != 0:
 				e.Result, e.Summary = "failed", fmt.Sprintf("exit code %d, before the change 0", o.exit)

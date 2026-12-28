@@ -40,20 +40,21 @@ approved contains word if {
 
 kept := {[chart, id] | some [chart, id, _] in all_new}
 
-still(chart, id) if [chart, id] in kept
+still(chart, id, _) if [chart, id] in kept
 
-# A chart that moved as a whole keeps its objects: they are now in one that the base did not have.
-still(chart, id) if {
+# A chart that moved as a whole keeps its objects: the same ones are now in one that the base did not have.
+still(chart, id, d) if {
 	not chart in charts("/out/")
-	some [other, id2, _] in all_new
+	some [other, id2, d2] in all_new
 	id2 == id
+	d2 == d
 	not other in charts("/base/")
 }
 
 deny contains msg if {
 	some [chart, id, d] in old
 	d.kind in keeps_data
-	not still(chart, id)
+	not still(chart, id, d)
 	not id in approved
 	msg := sprintf("%s is gone after the change, so its data would be deleted. If that is wanted, a plan of class data_deletion names it in its scope", [id])
 }

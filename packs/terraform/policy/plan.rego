@@ -14,7 +14,7 @@ planned(part) := {[root, r.address, r] |
 	a != "delete"
 }
 
-key(file) := regex.replace(file, `^.*/|\.json$`, "")
+key(file) := regex.replace(regex.replace(file, `^.*/(un)?plan(ned)?-`, "plan-"), `\.json$`, "")
 
 roots(part) := {key(f.path) |
 	some f in input
@@ -35,21 +35,31 @@ approved contains word if {
 	some word in split(regex.replace(f.contents.scope, "[\\s`,;]+", " "), " ")
 }
 
+# A root without a value for a variable has no plan. A person sees it as skipped.
+unplanned contains key(f.path) if {
+	some f in input
+	contains(f.path, "/out/unplanned-")
+}
+
+still(root, _, _) if root in unplanned
+
 kept := {[root, address] | some [root, address, _] in new}
 
-still(root, address) if [root, address] in kept
+still(root, address, _) if [root, address] in kept
 
-# A root that moved as a whole keeps its resources: they are now in one that the base did not have.
-still(root, address) if {
+# A root that moved as a whole keeps its resources: they are now, with the same values, in one that
+# the base did not have.
+still(root, address, r) if {
 	not root in roots("/out/")
-	some [other, address2, _] in new
+	some [other, address2, r2] in new
 	address2 == address
+	r2.change.after == r.change.after
 	not other in roots("/base/")
 }
 
 deny contains msg if {
-	some [root, address, _] in old
-	not still(root, address)
+	some [root, address, r] in old
+	not still(root, address, r)
 	not address in approved
 	msg := sprintf("%s: %s is in the plan of the base and gone after the change, so it would be deleted. If that is wanted, a plan of class data_deletion names this address in its scope", [name(root), address])
 }

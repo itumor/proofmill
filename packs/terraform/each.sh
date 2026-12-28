@@ -42,6 +42,7 @@ one() { # folder, variant
 		cat /tmp/log
 		if grep -q 'No value for required variable' /tmp/log; then
 			echo "$1: a required variable has no value, so there is no plan" >> "$out/skipped"
+			echo '{}' > "$out/unplanned-$key.json"
 		else
 			broken "$1" "the plan failed"
 		fi

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/ports"
@@ -86,26 +87,33 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			return append(out, e), contract.Usage{}, nil
 		}
 		if real++; was.exit == 0 {
-			// It passed before, so ask whether it can fail at all: an empty folder has nothing that works.
-			none, err := r.before("none\x00"+in.Image+"\x00"+k.Command, func() (outcome, error) {
-				empty, err := os.MkdirTemp(dir, "empty-")
+			// It passed before, so ask whether it can fail at all: in an empty folder, and with
+			// nonsense in every file, because some test runners are happy without any test.
+			can := false
+			for _, text := range []string{"", nonsense} {
+				none, err := r.before(c.baseID+"\x00"+text+"\x00"+in.Image+"\x00"+k.Command, func() (outcome, error) {
+					tree, err := c.broken(ctx, dir, text)
+					if err != nil {
+						return outcome{}, err
+					}
+					return r.run(ctx, in, tree, cmd)
+				})
 				if err != nil {
-					return outcome{}, err
+					return out, contract.Usage{}, err
 				}
-				return r.run(ctx, in, empty, cmd)
-			})
-			if err != nil {
-				return out, contract.Usage{}, err
+				if can = none.exit != 0; can {
+					break
+				}
 			}
-			if none.exit == 0 {
+			if !can {
 				real--
-				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change and in an empty folder"
+				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"
 			}
 		}
 		out = append(out, e)
 	}
 	if real == 0 {
-		return append(out, failed("acceptance checks", "no check of the plan can fail; every one passes in an empty folder")), contract.Usage{}, nil
+		return append(out, failed("acceptance checks", "no check of the plan can fail; every one passes in an empty folder and with nonsense in every file")), contract.Usage{}, nil
 	}
 
 	for _, p := range list {
@@ -149,7 +157,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			}
 			if o.exit != 0 {
 				e.Result = "failed"
-				if old && (k.Passed == "" || o.passed > first) {
+				if old && (k.Passed == "" || o.passed >= first) {
 					e.Result = "skipped"
 				}
 			}
@@ -159,4 +167,30 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		}
 	}
 	return out, contract.Usage{}, nil
+}
+
+const nonsense = ")]}> this is no code <{[(\n"
+
+// broken makes a tree in which nothing works: empty, or the base with text in place of every file.
+func (c *change) broken(ctx context.Context, dir, text string) (string, error) {
+	to, err := os.MkdirTemp(dir, "broken-")
+	if err != nil || text == "" {
+		return to, err
+	}
+	if to, err = c.export(ctx, to, "tree", c.base); err != nil {
+		return to, err
+	}
+	root, err := os.OpenRoot(to) // no symbolic link of the repo leads out of it
+	if err != nil {
+		return to, err
+	}
+	defer root.Close()
+	for f, line := range c.base {
+		if strings.HasPrefix(line, "100") { // a file, not a link or a submodule
+			if err := root.WriteFile(f, []byte(text), 0o600); err != nil {
+				return to, err
+			}
+		}
+	}
+	return to, nil
 }

@@ -102,3 +102,11 @@ func TestStricter(t *testing.T) {
 		}
 	}
 }
+
+func TestZeroBytesHideNothing(t *testing.T) {
+	line := "k\x00i\x00n\x00d\x00:\x00 \x00S\x00e\x00c\x00r\x00e\x00t\x00"
+	p := "diff --git a/x.yaml b/x.yaml\n--- /dev/null\n+++ b/x.yaml\n@@ -0,0 +1 @@\n+" + line + "\n"
+	if got, why := OfPatch([]string{"x.yaml"}, []byte(p)); got != "secrets" {
+		t.Errorf("class %q (%s)", got, why)
+	}
+}

@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
@@ -100,7 +101,7 @@ func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v ve
 			return v, used, err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "change.diff"), diff, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "change.diff"), bytes.ReplaceAll(diff, []byte{0}, nil), 0o600); err != nil {
 		return v, used, err
 	}
 	used, err = ask.Do(ctx, ask.Question{Sandbox: in.Sandbox, Worker: w, Role: r.role(), Ticket: in.Ticket, Dir: dir,

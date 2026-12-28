@@ -25,6 +25,9 @@ var own = []string{"/.proofmill/"}
 // usualTests are test files that every repo is likely to have, for repos without a pack.
 var usualTests = []string{"*_test.*", "test_*.*", "*.test.*", "*.spec.[jt]s", "*.spec.[jt]sx", "*.spec.[cm][jt]s", "*_spec.rb", "test.sh", "tests.sh", "test/", "tests/", "__tests__/", "testdata/", "conftest.py"}
 
+// emptyFile is the content of every empty file, so it does not show that one was moved.
+const emptyFile = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+
 // listing maps each path of a git tree to its line in the form that git update-index reads.
 type listing map[string]string
 
@@ -130,7 +133,7 @@ func (c *change) restored(patterns []string, keepNew bool) listing {
 	for f, line := range c.base {
 		if packs.Match(f, patterns) {
 			back[f] = true
-			if c.now[f] == "" {
+			if c.now[f] == "" && !strings.Contains(line, " "+emptyFile+"\t") {
 				moved[content(line)] = true
 			}
 		}
@@ -214,5 +217,5 @@ func addedLines(p []byte) []byte {
 			out.WriteString(line + "\n")
 		}
 	})
-	return bytes.ReplaceAll(out.Bytes(), []byte{0}, nil) // a scanner would take the text for a binary file
+	return out.Bytes()
 }

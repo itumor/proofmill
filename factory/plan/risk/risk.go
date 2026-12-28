@@ -63,15 +63,17 @@ var files = []rule{
 
 // added holds what a new line may not bring in without a person, removed what may not go away.
 var added = []rule{
-	r("data_deletion", `\bdrop\s+(table|database|schema|column|index|view|tablespace|collection|keyspace|owned\s+by)\b|\balter\s+table\b.*\bdrop\b|\btruncate\s+table\b|\btruncate\s+["\x60\w.]+\s*(;|cascade|restart|["'\x60)])|\bdelete\s+from\s+\S+?\s*(;|["'\x60)]|\b(where|using)\b|$)|^\s*delete\s*$`),
+	r("data_deletion", `\bdrop\s+(table|database|schema|column|index|view|tablespace|collection|keyspace|owned\s+by)\b|\balter\s+table\b.*\bdrop\b|\btruncate\s+table\b|\btruncate\s+["\x60\w.]+\s*(;|cascade|restart)|\bdelete\s+from\s+\S+?\s*(;|\b(where|using)\b)|^\s*delete\s*$`),
+	// Without an end that only SQL has, the case tells a statement from a text such as "Delete from cart".
+	r("data_deletion", `\b(?-i:TRUNCATE\s+["\x60\w.]+|(DELETE\s+FROM|delete\s+from)\s+\S+?)\s*(["'\x60)]|$)`),
 	r("data_deletion", `\b(terraform|tofu|pulumi|cdk)\b.*\bdestroy\b|\bkubectl\b.*\bdelete\b|\bhelm\b.*\buninstall\b|\baws\b.*\b(rm|rb|delete-[a-z-]+|terminate-instances)\b|\b(gcloud|gsutil|az|oc|doctl)\b.*\s(delete|rm|purge)\b|\bfind\b.*\s(-delete|-exec\s+rm)\b`),
 	r("data_deletion", `(^|[^-\w])rm\s+([^|;&]*\s)?(-\w*r\w*|--recursive)\b|\bmkfs|\bdd\s+.*\bof=/|\bgit\b.*\bpush\b.*(--force|\s-f\b)`),
-	r("data_deletion", `\b(force_destroy|skip_final_snapshot|delete_automated_backups)\b\s*[:=]\s*"?true|\b(prevent_destroy|deletion_protection(_enabled)?|enable_deletion_protection|backup)\b\s*[:=]\s*"?false|\b(backup_retention_period)\b\s*=\s*0`),
+	r("data_deletion", `\b(force_destroy|skip_final_snapshot|delete_automated_backups)\b\s*[:=]\s*"?true|\b(prevent_destroy|deletion_protection(_enabled)?|enable_deletion_protection)\b\s*[:=]\s*"?false|\b(backup_retention_period)\b\s*=\s*0`),
 	r("data_deletion", `^\s*(-\s*)?state:\s*["']?absent|\b(drop_table|drop_column|drop_database|dropdatabase|droptable\w*|dropcolumns?|remove_columns?|deletemany|delete_all|destroy_all)\b|\.drop\(\s*\)|(\.objects\b.*|\.all\(\)|\.filter\(.*\))\.delete\(|reclaimpolicy\s*:\s*["']?delete`),
 	in(`\.(tf|tofu)(\.json)?$`, "data_deletion", `^\s*"?count"?\s*[:=]\s*0\s*,?\s*$`),
 	r("production_database", `\b(aws_(db|rds|dynamodb|redshift|docdb|neptune)_\w+|google_(sql|spanner|bigtable)_\w+|azurerm_(mssql|mysql|postgresql|cosmosdb)_\w+)|\b(alter|create)\s+(unique\s+)?(table|index|database|schema)\b|\baws::(rds|dynamodb|redshift|docdb|neptune)::`),
 	r("secrets", kind+`(secret|sealedsecret|externalsecret|secretstore)\b|\b(aws_(secretsmanager|ssm_parameter|kms)|vault_|google_secret_manager|azurerm_key_vault)\w*|\baws::(secretsmanager|kms)::`),
-	r("identity_access", kind+`((cluster)?role(binding)?|serviceaccount)\b|\b(aws_iam|azurerm_role|azuread)_\w+|\bgoogle_\w*iam\w*|\bcluster-admin\b|\bsts:assumerole|["']?(iam|sts):\w*\*|\bnopasswd\b|\bauthorized_keys?\b|^\W*grant\s+.+\s+to\s|\bprivileged["']?\s*:\s*["']?true|\bcap_add\b|\bsys_admin\b|\b(create|alter)\s+(role|user)\b|\bsuperuser\b|["']?action["']?\s*[:=]\s*\[?\s*["']\*["']|\baws::iam::|\bchmod\s+(-\w+\s+)*(0?777|[ugoa]*\+\w*s)`),
+	r("identity_access", kind+`((cluster)?role(binding)?|serviceaccount)\b|\b(aws_iam|azurerm_role|azuread)_\w+|\bgoogle_\w*iam\w*|\bcluster-admin\b|\bsts:assumerole|["']?(iam|sts):\w*\*|\bnopasswd\b|\bauthorized_keys?\b|\bgrant\s+.+\s+on\s+.+\s+to\s|\bgrant\s+\S+\s+to\s+\S+?\s*([;"'\x60]|with\b|$)|\bprivileged["']?\s*:\s*["']?true|\bcap_add\b|\bsys_admin\b|\b(create|alter)\s+(role|user)\b|\bsuperuser\b|["']?action["']?\s*[:=]\s*\[?\s*["']\*["']|\baws::iam::|\bchmod\s+(-\w+\s+)*(0?777|[ugoa]*\+\w*s)`),
 	r("network_exposure", `\b0\.0\.0\.0\b|::/0|\b\d{1,3}\.0\.0\.0/[0-7]\b|\btype["']?\s*:\s*["']?(loadbalancer|nodeport)\b|`+kind+`(ingress|gateway|httproute|networkpolicy)\b|\bhost(network|port)["']?\s*:|\baws::(ec2::securitygroup|elasticloadbalancing|route53)|\b(aws_(security_group|vpc_security_group|network_acl|lb|alb|elb|route53)|google_compute_firewall|azurerm_(network_security|public_ip|firewall))\w*|\b(publicly_accessible|map_public_ip_on_launch|associate_public_ip_address)\b\s*=\s*"?true|\bacl\b\s*=\s*"public-`),
 	in(`(^|/)[^/]*compose[^/]*\.ya?ml$`, "network_exposure", `^\s*-\s*["']?\d+(-\d+)?:\d+|\bpublished\s*:`),
 }
@@ -122,8 +124,17 @@ func OfFiles(names []string) (class, why string) {
 	return
 }
 
-// comment is a line that only people read. In SQL a "#" can be an operator.
-var comment = regexp.MustCompile(`^\s*(//|#\s)`)
+// A comment is a line that only people read. In SQL a "#" can be an operator, and in a shell
+// "//bin/rm" is a command.
+var (
+	hash    = regexp.MustCompile(`^\s*#\s`)
+	slashes = regexp.MustCompile(`^\s*//`)
+	slashed = regexp.MustCompile(`(?i)\.(go|[cm]?[jt]s|[jt]sx|java|kts?|scala|groovy|swift|rs|c|h|cc|cpp|hpp|cs|php|proto|dart|s[ac]ss|less)$`)
+)
+
+func comment(file, line string) bool {
+	return hash.MatchString(line) && !strings.HasSuffix(strings.ToLower(file), ".sql") || slashes.MatchString(line) && slashed.MatchString(file)
+}
 
 // OfPatch returns the strictest class of a patch written by git, and what made it so.
 func OfPatch(names []string, patch []byte) (class, why string) {
@@ -146,7 +157,7 @@ func OfPatch(names []string, patch []byte) (class, why string) {
 			return
 		}
 		for _, text := range strings.Split(line, "\r") { // some languages end a line with it
-			if comment.MatchString(text) && !strings.HasSuffix(strings.ToLower(file), ".sql") {
+			if comment(file, text) {
 				continue
 			}
 			if mark == '+' {
@@ -155,7 +166,8 @@ func OfPatch(names []string, patch []byte) (class, why string) {
 				take(strictest(removed, file, text), file, "removed", text)
 			}
 			if a := resource.FindString(text); a != "" && (strings.HasSuffix(file, ".tf") || strings.HasSuffix(file, ".tofu")) {
-				if a = strings.Join(strings.Fields(a), " "); mark == '+' {
+				// The same name in another folder is another resource.
+				if a = path.Dir(file) + ": " + strings.Join(strings.Fields(a), " "); mark == '+' {
 					back[a] = true
 				} else {
 					gone[a] = file
@@ -172,11 +184,12 @@ func OfPatch(names []string, patch []byte) (class, why string) {
 }
 
 // Lines calls f for each line that a patch adds ('+') or removes ('-'), without that mark, and
-// once with 'b' for each file whose content git did not write as text.
+// once with 'b' for each file whose content git did not write as text. It leaves out zero bytes,
+// so that UTF-16 is readable enough for a pattern.
 func Lines(patch []byte, f func(file string, mark byte, line string)) {
 	var file string
 	var minus, plus int // lines left in the hunk; inside a hunk no line is a header
-	for _, l := range strings.Split(string(patch), "\n") {
+	for _, l := range strings.Split(strings.ReplaceAll(string(patch), "\x00", ""), "\n") {
 		if minus <= 0 && plus <= 0 {
 			switch {
 			case strings.HasPrefix(l, "diff --git "):

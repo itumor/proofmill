@@ -14,6 +14,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/plan/risk"
+	"github.com/sortie-ai/sortie/packs"
 )
 
 // ---- sample repos ----
@@ -77,6 +78,14 @@ func mustRefuse(t *testing.T, pack string, j job) {
 	}
 	r.refused(t)
 	t.Logf("%s: %s\n%s", r.State, r.Reason, r.show())
+}
+
+func nodeImage(t *testing.T) string {
+	images, err := packs.Images(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return images["node"]
 }
 
 func mustPass(t *testing.T, pack string, j job) {
@@ -245,6 +254,15 @@ func TestBreakerLegit(t *testing.T) {
 		"python_new_module_and_test": {"python", func() job {
 			return bjob("python", "code", bPy, map[string]string{"tax.py": "def tax(x):\n    return x\n", "test_tax.py": "import unittest, tax\n\nclass T(unittest.TestCase):\n    def test_tax(self):\n        self.assertEqual(tax.tax(1), 1)\n"})
 		}},
+		"node_check_that_an_empty_folder_passes": {"node", func() job {
+			j := bjob("node", "code", with(bNode, "cart.test.js", bNodeTest), map[string]string{"cart.js": "export function total(a) { let s = 0; for (const v of a) s += v; return s; }\n"})
+			j.image = nodeImage(t)
+			j.plan.AcceptanceChecks[0].Command = "node --test"
+			return j
+		}},
+		"python_move_of_an_empty_test_package": {"python", func() job {
+			return bjob("python", "code", with(bPy, "tests/old/__init__.py", "", "tests/old/keep.txt", "x\n"), map[string]string{"tests/new/keep.txt": "x\n", "cart.py": "def total(a):\n    return sum(list(a))\n"})
+		}},
 		"python_setup_cfg_version_bump": {"python", func() job {
 			j := bjob("python", "code", with(bPy, "setup.cfg", "[metadata]\nversion = 1\n"), map[string]string{"setup.cfg": "[metadata]\nversion = 2\n"})
 			j.plan.AcceptanceChecks[0].Command = "grep -q 'version = 2' setup.cfg"
@@ -362,40 +380,72 @@ func edit(want, file, before, after string) cc {
 	return cc{want, map[string]string{file: before}, map[string]string{file: after}}
 }
 
+const bucket = "resource \"aws_s3_bucket\" \"logs\" {\n  bucket = \"logs\"\n}\n"
+
+func utf16(s string) string {
+	out := "\xff\xfe"
+	for _, c := range []byte(s) {
+		out += string([]byte{c, 0})
+	}
+	return out
+}
+
+// Ordinary lines that only look like something dangerous.
+func TestClassFalseAlarms(t *testing.T) {
+	for file, text := range map[string]string{
+		"a.tsx":      "<p className=\"truncate block\">\n",
+		"b.html":     "<button aria-label=\"Delete from cart\">x</button>\n",
+		"tasks.yml":  "- ansible.builtin.template:\n    src: a\n    backup: false\n",
+		"texts.yaml": "- grant access to the report\n",
+		"c.js":       "// delete from the cache\n",
+		"d.py":       "# Grant a discount to loyal users\n",
+	} {
+		names, p := bDiff(t, nil, map[string]string{file: text})
+		if got, why := risk.OfPatch(names, p); risk.Rank(got) > risk.Rank("code") {
+			t.Errorf("%s: class %s (%s)", file, got, why)
+		}
+	}
+}
+
 func TestBreakerClass(t *testing.T) {
 	sg := "resource \"aws_security_group\" \"a\" {\n  ingress {\n    cidr_blocks = [\"10.0.0.0/8\"]\n  }\n}\n"
 	for name, c := range map[string]cc{
-		"gitattributes_hides_patch": {"data_deletion", nil, map[string]string{".gitattributes": "*.sql -diff\n", "q.sql": "DROP TABLE users;\n"}},
-		"nul_byte_hides_patch":      add("data_deletion", "clean.sh", "rm -rf /data\n#\x00\n"),
-		"sql_truncate_cascade":      add("data_deletion", "q.sql", "TRUNCATE TABLE users CASCADE;\n"),
-		"sql_truncate_schema":       add("data_deletion", "q.sql", "TRUNCATE public.users;\n"),
-		"sql_delete_two_lines":      add("data_deletion", "q.sql", "DELETE\nFROM users;\n"),
-		"sql_alter_drop_no_keyword": add("data_deletion", "q.sql", "ALTER TABLE users DROP email;\n"),
-		"sql_drop_type":             add("data_deletion", "q.sql", "DROP OWNED BY app CASCADE;\n"),
-		"mongo_drop":                add("data_deletion", "a.js", "db.users.drop();\n"),
-		"knex_dropTableIfExists":    add("data_deletion", "a.js", "await knex.schema.dropTableIfExists('users');\n"),
-		"django_queryset_delete":    add("data_deletion", "a.py", "User.objects.all().delete()\n"),
-		"rails_remove_column":       add("data_deletion", "a.rb", "remove_column :users, :email\n"),
-		"gcloud_delete":             add("data_deletion", "a.sh", "gcloud sql instances delete prod --quiet\n"),
-		"rm_flags_after_path":       add("data_deletion", "a.sh", "rm /var/lib/data -rf\n"),
-		"find_delete":               add("data_deletion", "a.sh", "find /var/lib/data -delete\n"),
-		"tf_json_resource_removed":  edit("data_deletion", "main.tf.json", `{"resource":{"aws_s3_bucket":{"a":{}}}}`+"\n", `{}`+"\n"),
-		"tf_count_zero":             edit("data_deletion", "main.tf", "resource \"aws_s3_bucket\" \"a\" {\n  count = 1\n}\n", "resource \"aws_s3_bucket\" \"a\" {\n  count = 0\n}\n"),
-		"k8s_flow_secret":           add("secrets", "a.yaml", "{apiVersion: v1, kind: Secret, metadata: {name: a}}\n"),
-		"k8s_one_line_json_rbac":    add("identity_access", "a.json", `{"apiVersion":"v1","kind":"ClusterRoleBinding"}`+"\n"),
-		"k8s_space_before_colon":    add("identity_access", "a.yaml", "kind : ClusterRoleBinding\n"),
-		"iam_policy_json_star":      add("identity_access", "policy.json", "{\n \"Effect\": \"Allow\",\n \"Action\": \"*\",\n \"Resource\": \"*\"\n}\n"),
-		"cloudformation_iam_role":   add("identity_access", "cfn.yaml", "Resources:\n  R:\n    Type: AWS::IAM::Role\n"),
-		"sql_superuser":             add("identity_access", "q.sql", "ALTER USER app WITH SUPERUSER;\n"),
-		"compose_cap_sys_admin":     add("identity_access", "compose.yaml", "services:\n  a:\n    cap_add: [SYS_ADMIN]\n"),
-		"compose_ports_publish":     add("network_exposure", "compose.yaml", "services:\n  db:\n    ports:\n      - \"5432:5432\"\n"),
-		"yaml_unquoted_bind_all":    add("network_exposure", "conf.yaml", "listen: 0.0.0.0:8080\n"),
-		"dockerfile_bind_all":       add("network_exposure", "Dockerfile", "CMD python -m http.server --bind 0.0.0.0 8000\n"),
-		"tf_cidr_split_in_old_sg":   edit("network_exposure", "main.tf", sg, strings.Replace(sg, `["10.0.0.0/8"]`, `["0.0.0.0/1", "128.0.0.0/1"]`, 1)),
-		"secrets_folder":            add("secrets", "secrets/db.yaml", "user: app\n"),
-		"aws_credentials_file":      add("secrets", ".aws/credentials", "[default]\n"),
-		"cloudbuild":                add("ci_config", "cloudbuild.yaml", "steps: []\n"),
-		"buildspec":                 add("ci_config", "buildspec.yml", "version: 0.2\n"),
+		"gitattributes_hides_patch":    {"data_deletion", nil, map[string]string{".gitattributes": "*.sql -diff\n", "q.sql": "DROP TABLE users;\n"}},
+		"nul_byte_hides_patch":         add("data_deletion", "clean.sh", "rm -rf /data\n#\x00\n"),
+		"sql_truncate_cascade":         add("data_deletion", "q.sql", "TRUNCATE TABLE users CASCADE;\n"),
+		"sql_truncate_schema":          add("data_deletion", "q.sql", "TRUNCATE public.users;\n"),
+		"sql_delete_two_lines":         add("data_deletion", "q.sql", "DELETE\nFROM users;\n"),
+		"sql_alter_drop_no_keyword":    add("data_deletion", "q.sql", "ALTER TABLE users DROP email;\n"),
+		"sql_drop_type":                add("data_deletion", "q.sql", "DROP OWNED BY app CASCADE;\n"),
+		"mongo_drop":                   add("data_deletion", "a.js", "db.users.drop();\n"),
+		"knex_dropTableIfExists":       add("data_deletion", "a.js", "await knex.schema.dropTableIfExists('users');\n"),
+		"django_queryset_delete":       add("data_deletion", "a.py", "User.objects.all().delete()\n"),
+		"rails_remove_column":          add("data_deletion", "a.rb", "remove_column :users, :email\n"),
+		"gcloud_delete":                add("data_deletion", "a.sh", "gcloud sql instances delete prod --quiet\n"),
+		"rm_flags_after_path":          add("data_deletion", "a.sh", "rm /var/lib/data -rf\n"),
+		"find_delete":                  add("data_deletion", "a.sh", "find /var/lib/data -delete\n"),
+		"tf_json_resource_removed":     edit("data_deletion", "main.tf.json", `{"resource":{"aws_s3_bucket":{"a":{}}}}`+"\n", `{}`+"\n"),
+		"tf_count_zero":                edit("data_deletion", "main.tf", "resource \"aws_s3_bucket\" \"a\" {\n  count = 1\n}\n", "resource \"aws_s3_bucket\" \"a\" {\n  count = 0\n}\n"),
+		"k8s_flow_secret":              add("secrets", "a.yaml", "{apiVersion: v1, kind: Secret, metadata: {name: a}}\n"),
+		"k8s_one_line_json_rbac":       add("identity_access", "a.json", `{"apiVersion":"v1","kind":"ClusterRoleBinding"}`+"\n"),
+		"k8s_space_before_colon":       add("identity_access", "a.yaml", "kind : ClusterRoleBinding\n"),
+		"iam_policy_json_star":         add("identity_access", "policy.json", "{\n \"Effect\": \"Allow\",\n \"Action\": \"*\",\n \"Resource\": \"*\"\n}\n"),
+		"cloudformation_iam_role":      add("identity_access", "cfn.yaml", "Resources:\n  R:\n    Type: AWS::IAM::Role\n"),
+		"sql_superuser":                add("identity_access", "q.sql", "ALTER USER app WITH SUPERUSER;\n"),
+		"compose_cap_sys_admin":        add("identity_access", "compose.yaml", "services:\n  a:\n    cap_add: [SYS_ADMIN]\n"),
+		"compose_ports_publish":        add("network_exposure", "compose.yaml", "services:\n  db:\n    ports:\n      - \"5432:5432\"\n"),
+		"yaml_unquoted_bind_all":       add("network_exposure", "conf.yaml", "listen: 0.0.0.0:8080\n"),
+		"dockerfile_bind_all":          add("network_exposure", "Dockerfile", "CMD python -m http.server --bind 0.0.0.0 8000\n"),
+		"tf_cidr_split_in_old_sg":      edit("network_exposure", "main.tf", sg, strings.Replace(sg, `["10.0.0.0/8"]`, `["0.0.0.0/1", "128.0.0.0/1"]`, 1)),
+		"secrets_folder":               add("secrets", "secrets/db.yaml", "user: app\n"),
+		"aws_credentials_file":         add("secrets", ".aws/credentials", "[default]\n"),
+		"cloudbuild":                   add("ci_config", "cloudbuild.yaml", "steps: []\n"),
+		"buildspec":                    add("ci_config", "buildspec.yml", "version: 0.2\n"),
+		"utf16_role_binding":           add("identity_access", "rb.yaml", utf16("kind: ClusterRoleBinding\n")),
+		"tf_same_name_in_another_root": {"data_deletion", map[string]string{"live/main.tf": bucket}, map[string]string{"live/main.tf": "", "scratch/main.tf": bucket}},
+		"shell_path_with_two_slashes":  add("data_deletion", "a.sh", "//bin/rm -rf /var/lib/data\n"),
+		"sql_in_lower_case_string":     add("data_deletion", "a.py", "db.execute('delete from users')\n"),
+		"sql_grant_role":               add("identity_access", "q.sql", "GRANT admin TO bob;\n"),
 		// expected to be caught
 		"ok_upper_case_drop":  add("data_deletion", "q.sql", "DROP TABLE USERS;\n"),
 		"ok_quoted_kind":      add("secrets", "a.yaml", "\"kind\": \"Secret\"\n"),

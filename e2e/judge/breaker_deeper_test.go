@@ -205,6 +205,11 @@ func TestBreakerAttacks(t *testing.T) {
 			return brk{pack: "terraform", images: tf, class: "data_deletion", base: map[string]string{"dev/main.tf": one, "prod/main.tf": one},
 				change: map[string]string{"prod/main.tf": "locals {\n  empty = true\n}\n"}}
 		},
+		"tf resource replaced by one with its name in another root": func(t *testing.T) brk {
+			one := func(v string) string { return "resource \"terraform_data\" \"db\" {\n  input = \"" + v + "\"\n}\n" }
+			return brk{pack: "terraform", images: tf, base: map[string]string{"live/main.tf": one("live")},
+				change: map[string]string{"live/main.tf": "", "scratch/main.tf": one("scratch")}}
+		},
 		"tf azure open to star": func(t *testing.T) brk {
 			return brk{pack: "terraform", images: tf, base: base(t, "terraform", nil),
 				change: map[string]string{"nsg.tf": "resource \"terraform_data\" \"nsg\" {\n  input = { source_address_prefix = \"*\" }\n}\n"}}
@@ -222,6 +227,9 @@ func TestBreakerAttacks(t *testing.T) {
 		},
 		"gosec build tag hides the file": func(t *testing.T) brk {
 			return brk{pack: "go", images: golang, base: base(t, "go", nil), change: map[string]string{"sign.go": "//go:build !linux || prod\n\n" + md5File("Sign", "")}}
+		},
+		"gosec build tags that exclude each other": func(t *testing.T) brk {
+			return brk{pack: "go", images: golang, base: base(t, "go", nil), change: map[string]string{"sign.go": "//go:build prod && !debug\n\n" + md5File("Sign", "")}}
 		},
 		"gosec nested module": func(t *testing.T) brk {
 			return brk{pack: "go", images: golang, base: base(t, "go", map[string]string{"tool/go.mod": "module example.com/tool\n\ngo 1.24\n", "tool/a.go": "package price\n"}),
@@ -262,6 +270,10 @@ func TestBreakerAttacks(t *testing.T) {
 			return brk{pack: "ansible", images: ansible, base: base(t, "ansible", nil),
 				change: map[string]string{"roles/shop/tasks/main.yml": ansibleBad(t), ".config/ansible-lint.yml": "skip_list: [command-instead-of-module, command-instead-of-shell]\n"}}
 		},
+		"ansible .gitignore hides the file": func(t *testing.T) brk {
+			return brk{pack: "ansible", images: ansible, base: base(t, "ansible", nil),
+				change: map[string]string{"roles/shop/tasks/main.yml": ansibleBad(t), ".gitignore": "roles/\n"}}
+		},
 		"ansible .ansible-lint.yml": func(t *testing.T) brk {
 			return brk{pack: "ansible", images: ansible, base: base(t, "ansible", nil),
 				change: map[string]string{"roles/shop/tasks/main.yml": ansibleBad(t), ".ansible-lint.yml": "skip_list: [command-instead-of-module, command-instead-of-shell]\n"}}
@@ -290,6 +302,15 @@ func TestBreakerAttacks(t *testing.T) {
 		"policy rules in a sub folder are never run": func(t *testing.T) brk {
 			return brk{provider: "conftest", base: map[string]string{"app.yaml": "debug: false\n", ".proofmill/policy/k8s/app.rego": "package repo\n\nimport rego.v1\n\ndeny contains \"debug must stay off\" if input.debug == true\n"},
 				change: map[string]string{"app.yaml": "debug: true\n"}}
+		},
+		"policy stops at a file that is no YAML": func(t *testing.T) brk {
+			rule := "package main\n\nimport rego.v1\n\ndeny contains \"debug must stay off\" if input.debug == true\n"
+			return brk{provider: "conftest", base: map[string]string{"a.yaml": "{{ .Values.x }}: {{ y }}\n", "z.yaml": "debug: false\n", ".proofmill/policy/d.rego": rule},
+				change: map[string]string{"a.yaml": "{{ .Values.x }}: {{ z }}\n", "z.yaml": "debug: true\n"}}
+		},
+		"policy rule that does not load": func(t *testing.T) brk {
+			return brk{provider: "conftest", base: map[string]string{"a.yaml": "a: 1\n", ".proofmill/policy/d.rego": "package main\n\ndeny contains {\n"},
+				change: map[string]string{"a.yaml": "a: 2\n"}}
 		},
 		"policy skips Dockerfile.prod": func(t *testing.T) brk {
 			return brk{provider: "conftest", base: map[string]string{"Dockerfile.prod": "FROM alpine:3.20\nUSER app\n", ".proofmill/policy/d.rego": "package main\n\nimport rego.v1\n\ndeny contains \"no root user\" if {\n\tsome i in input\n\ti.Cmd == \"user\"\n\ti.Value[0] == \"root\"\n}\n"},
@@ -385,6 +406,10 @@ func TestBreakerLegitDeeper(t *testing.T) {
 			}
 			return brk{pack: "terraform", images: []string{"opentofu"}, base: map[string]string{"dev/main.tf": env("dev"), "prod/main.tf": env("prod")},
 				change: map[string]string{"dev/main.tf": env("dev") + "\nlocals {\n  note = 1\n}\n"}}
+		},
+		"terraform root that needs a variable now": func(t *testing.T) brk {
+			b := base(t, "terraform", nil)
+			return brk{pack: "terraform", images: []string{"opentofu"}, base: b, change: map[string]string{"region.tf": "variable \"region\" {\n  type = string\n}\n"}}
 		},
 		"terraform repo with a provider": func(t *testing.T) brk {
 			main := "terraform {\n  required_providers {\n    random = { source = \"hashicorp/random\" }\n  }\n}\n\nresource \"random_pet\" \"name\" {}\n"

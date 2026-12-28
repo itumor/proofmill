@@ -131,7 +131,8 @@ func JSON(b []byte, v any) error {
 }
 
 // unique refuses an object that names a field twice. Go would take the last one, also when only
-// the case differs, so that {"verdict":"reject","Verdict":"approve"} would approve.
+// the case differs, so that {"verdict":"reject","Verdict":"approve"} would approve. A few letters
+// outside ASCII count as one inside it, and no field of ours has any.
 func unique(d *json.Decoder) error {
 	t, err := d.Token()
 	if err != nil {
@@ -149,8 +150,8 @@ func unique(d *json.Decoder) error {
 				return err
 			}
 			name := strings.ToLower(key.(string))
-			if seen[name] {
-				return fmt.Errorf("the field %q is there twice", name)
+			if seen[name] || strings.ContainsFunc(name, func(r rune) bool { return r > 0x7f }) {
+				return fmt.Errorf("the field %q is there twice or has a letter outside ASCII", name)
 			}
 			seen[name] = true
 		}

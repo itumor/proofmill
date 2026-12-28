@@ -47,11 +47,17 @@ type Test struct {
 // line and without line numbers, to .proofmill-run/out/findings; only those that the base does
 // not have count. What a check could not look at goes to .proofmill-run/out/skipped, and a person
 // sees it. The steps after the first see only .proofmill-run.
+//
+// A first step that fails in the base as well does not fit the repo and is skipped, unless it ends
+// with Broken: then the check itself does not work.
 type Check struct {
 	Name  string   `yaml:"name"`
 	When  []string `yaml:"when"`
 	Steps []Step   `yaml:"steps"`
 }
+
+// Broken is the exit code of a check whose own rules cannot be used.
+const Broken = 4
 
 type Step struct {
 	Image string `yaml:"image"`

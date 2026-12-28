@@ -23,7 +23,7 @@ Some rules are careful on purpose. A StatefulSet or a volume claim that moves to
 
 ## Checks in a plan
 
-A check has to be able to fail. If a check passes before the change, it also runs in an empty folder. If it passes there too, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true`, `sh test.sh || true`, `sh test.sh | sort`, `test -d .`.
+A check has to be able to fail. If a check passes before the change, it also runs in an empty folder and with nonsense in every file. If it passes there too, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true`, `sh test.sh || true`, `sh test.sh | sort`, `test -d .`.
 
 ## Evidence that says "skipped"
 
@@ -72,6 +72,9 @@ New tests run in a second pass, so they cannot replace the old ones. A test file
 - The code under test runs in the same sandbox as its test runner. Code written to deceive can print a false result or replace an assert function. The review and the person who merges are there for that.
 - Test helpers are put back only in folders with a usual name, such as `testutil/`. Add others to `restore` in `.proofmill/checks.yaml`. A change below `vendor/` is class `dependency`.
 - Findings are compared without line numbers. One finding can take the place of an equal one in the same file.
+- A file that moves and changes at the same time counts as new: its old findings count again, and a moved test that also changed stands beside the original.
+- A comment inside `/* */` is read like code, so a comment that says `DROP TABLE` gives the class `data_deletion`.
+- A Go file that needs another processor, or tags that exclude each other, is `skipped`.
 - A chart is rendered with one release name. A template that behaves differently for another one is not seen.
 - A page that loads a file from another host is a finding, because the sandbox has no network and nobody reviewed that file.
 - A page is watched for one second, and at most 100 pages are opened, changed ones first.
@@ -99,7 +102,7 @@ Put scripts for checks below `.proofmill/`, where a worker cannot change them.
 
 Patterns: `*.js` is a file name anywhere, `docs/` a folder anywhere, `/docs/` only at the root.
 
-A step fails with an exit code other than 0. A finding is a line in `.proofmill-run/out/findings`, without a line number; only lines that the base does not produce count. Begin it with `file: ` if it belongs to a file, so that a renamed file keeps its old findings. What a check could not look at goes to `out/skipped`. Beside `out/` there are `base/` (output of the base), `pack/`, `change.diff`, `added.txt` (new lines), `files0` (changed files, each with a NUL at its end) and `approved.json` (the plan). Steps after the first see only `.proofmill-run`.
+A step fails with an exit code other than 0. If the first step fails in the base as well, the check is `skipped`; exit code 4 means that the check itself is broken, and that always fails. A finding is a line in `.proofmill-run/out/findings`, without a line number; only lines that the base does not produce count. Begin it with `file: ` if it belongs to a file, so that a renamed file keeps its old findings. What a check could not look at goes to `out/skipped`. Beside `out/` there are `base/` (output of the base), `pack/`, `change.diff`, `added.txt` (new lines), `files0` (changed files, each with a NUL at its end) and `approved.json` (the plan). Steps after the first see only `.proofmill-run`.
 
 ## Packs
 

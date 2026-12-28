@@ -1,5 +1,5 @@
 # Findings of gosec without line numbers. A changed file that a build constraint leaves out on
-# Linux is scanned with the tags and systems that take it in.
+# Linux is scanned with the tags and systems that take it in. If none does, it goes to "skipped".
 export GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false CGO_ENABLED=0
 findings=.proofmill-run/out/findings
 
@@ -16,16 +16,19 @@ left_out() { # changed files that no package has with these arguments
 
 scan > "$findings" || exit 3
 left_out > /tmp/left || exit 0
-words=$(tr '\n' '\0' < /tmp/left | xargs -0 grep -hE '^//go:build |^// *\+build ' | sed -E 's|^// *(go:build\|\+build)||' | grep -oE '[A-Za-z_][A-Za-z0-9_.]*' | sort -u | paste -sd, -)
+words=$(tr '\n' '\0' < /tmp/left | xargs -0 grep -hE '^//go:build |^// *\+build ' | sed -E 's|^// *(go:build\|\+build)||' | grep -oE '!?[A-Za-z_][A-Za-z0-9_.]*' | grep -vE '^!|^(linux|windows|darwin|ignore)$' | sort -u | paste -sd, -)
 for system in linux windows darwin; do
-	left_out > /tmp/before || exit 0
+	[ -s /tmp/left ] || break
 	export GOOS=$system
 	left_out -tags "$words" > /tmp/after
-	grep -vxFf /tmp/after /tmp/before | sed 's|^\./||' > /tmp/now # files that this round takes in
+	grep -vxFf /tmp/after /tmp/left | sed 's|^\./||' > /tmp/now # files that this round takes in
 	if [ -s /tmp/now ]; then
 		scan -tags "$words" > /tmp/more || exit 3
 		awk -F: 'NR == FNR { want[$0]; next } $1 in want' /tmp/now /tmp/more >> "$findings"
 	fi
-	unset GOOS
+	grep -xFf /tmp/after /tmp/left > /tmp/rest
+	mv /tmp/rest /tmp/left
 done
+unset GOOS
+sed 's|^\./||; s/$/: no build that was tried has this file/' /tmp/left > .proofmill-run/out/skipped
 exit 0

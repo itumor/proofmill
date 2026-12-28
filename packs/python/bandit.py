@@ -2,6 +2,8 @@
 import json, os, pathlib, subprocess, sys
 
 def is_python(name):
+    if not os.path.isfile(name):
+        return False
     if name.lower().endswith((".py", ".pyw")):
         return True
     with open(name, "rb") as f:
