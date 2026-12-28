@@ -2,6 +2,8 @@ package provider
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,5 +51,29 @@ esac`
 				}
 			}
 		})
+	}
+}
+
+// The example of the guide is the first thing that people copy.
+func TestTheExampleOfTheGuide(t *testing.T) {
+	_, code, _ := strings.Cut(guide, "```sh\n")
+	code, _, ok := strings.Cut(code, "```\n")
+	dir := t.TempDir()
+	if !ok || os.WriteFile(filepath.Join(dir, "check"), []byte(code), 0o700) != nil {
+		t.Fatal("the guide has no example")
+	}
+	p, err := Parse(dir, "./check", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(t.Context(), p, "deeper_checks", io.Discard); err != nil {
+		t.Error(err)
+	}
+	for added, want := range map[string]string{`x = "a" # FIXME`: "failed", `x = "a"`: "passed"} {
+		var out json.RawMessage
+		in := map[string]any{"source_archive": "/none", "patch": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-y # FIXME\n+" + added + "\n", "packs": []string{}, "checks_ref": sampleCommit}
+		if _, err := p.Job(t.Context(), "deeper_checks", 0, in, &out); err != nil || !strings.Contains(string(out), `"result":"`+want+`"`) {
+			t.Errorf("%s: want %s, got %s %v", added, want, out, err)
+		}
 	}
 }
