@@ -4,16 +4,26 @@ package provider
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/ports"
 )
 
 // ErrRetry is returned when the provider exits with 10.
@@ -30,20 +40,184 @@ type request struct {
 	Settings       map[string]any `json:"settings,omitempty"`
 }
 
-// Call runs one verb. Both documents are validated against the port's contract. The provider
-// gets PATH and HOME only, so the router's credentials do not reach it.
+// Program is an external provider: a command, and the only variables it may see.
+type Program struct {
+	Argv     []string
+	Env      []string       // NAME=value, from the config's `env` block
+	Settings map[string]any // the feature's block, without `env`
+	Dir      string         // working folder; empty: the one of the router
+	Timeout  time.Duration  // of one call
+	Total    time.Duration  // of one job: start, status until it ends
+	Poll     time.Duration
+	secrets  []string
+}
+
+// New reads the command and the settings of a configured provider "exec:<command>".
+//
+//	provider: exec:./my-check --fast    a path with a slash is relative to the config file
+//	env: { SCANNER_TOKEN: env:MY_TOKEN } what the program may see, as secret references
+//	call_timeout_s: 30
+//	timeout_s: 600
+func New(e ports.Env) (*Program, error) {
+	if e.Settings["env"] != nil {
+		n := 0
+		for _, name := range (config.Feature{Settings: e.Settings}).Names() {
+			if strings.HasPrefix(name, "exec:") {
+				n++
+			}
+		}
+		if n > 1 {
+			return nil, errors.New("env would reach every external provider of this feature, so only one is allowed with it")
+		}
+	}
+	return Parse(e.Config.Dir, strings.TrimPrefix(e.Name, "exec:"), e.Settings)
+}
+
+// Parse makes a program from its command line and settings.
+func Parse(dir, command string, settings map[string]any) (*Program, error) {
+	p := &Program{Argv: strings.Fields(command), Dir: dir, Settings: map[string]any{}, Timeout: 30 * time.Second, Total: 10 * time.Minute, Poll: time.Second}
+	if len(p.Argv) == 0 {
+		return nil, errors.New("exec: needs a command")
+	}
+	for i, a := range p.Argv { // also "python3 ./check.py"
+		if strings.HasPrefix(a, "./") || strings.HasPrefix(a, "../") {
+			p.Argv[i] = filepath.Join(dir, a)
+		}
+	}
+	for k, v := range settings {
+		if k != "env" {
+			p.Settings[k] = v
+		}
+	}
+	for key, to := range map[string]*time.Duration{"call_timeout_s": &p.Timeout, "timeout_s": &p.Total} {
+		if v, ok := settings[key]; ok {
+			n, ok := v.(float64)
+			if !ok || n <= 0 || n > 24*3600 {
+				return nil, fmt.Errorf("%s must be a number of seconds", key)
+			}
+			*to = time.Duration(n * float64(time.Second))
+		}
+	}
+	grants, ok := settings["env"].(map[string]any)
+	if !ok && settings["env"] != nil {
+		return nil, errors.New("env must map a variable to a secret reference")
+	}
+	for _, name := range slices.Sorted(maps.Keys(grants)) {
+		ref, _ := grants[name].(string)
+		if !validName.MatchString(name) || slices.Contains([]string{"PATH", "HOME"}, name) || strings.HasPrefix(name, "LD_") || strings.HasPrefix(name, "DYLD_") {
+			return nil, fmt.Errorf("env: %q cannot be set", name)
+		}
+		v, err := config.Secret(ref)
+		if err != nil {
+			return nil, fmt.Errorf("env %s: %w", name, err)
+		}
+		p.Env = append(p.Env, name+"="+v)
+		p.secrets = append(p.secrets, v)
+	}
+	return p, nil
+}
+
+var validName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// Key makes an idempotency key from what the call is about.
+func Key(parts ...any) string {
+	b, _ := json.Marshal(parts)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:16])
+}
+
+// Call runs one verb and tries again, with the same key, while the program asks for it.
+func (p *Program) Call(ctx context.Context, port, verb, key string, in, out any) error {
+	wait := 500 * time.Millisecond
+	for try := 1; ; try++ {
+		err := p.once(ctx, port, verb, key, in, out)
+		if !errors.Is(err, ErrRetry) || try == 5 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+			wait *= 2
+		}
+	}
+}
+
+// Job runs start, then status until the work ends. A timeout or a stopped job ends with cancel.
+// done gets the last status document; its state is returned too.
+func (p *Program) Job(ctx context.Context, port string, total time.Duration, in, done any) (string, error) {
+	if total <= 0 || total > p.Total {
+		total = p.Total
+	}
+	ctx, stop := context.WithTimeout(ctx, total)
+	defer stop()
+	key := Key(port, in, time.Now().UnixNano()) // a new job each time, the same key for each retry of it
+	var h struct {
+		Handle string `json:"handle"`
+	}
+	if err := p.Call(ctx, port, "start", key, in, &h); err != nil {
+		return "", err
+	}
+	for wait := p.Poll / 10; ; wait = min(wait*2, p.Poll) {
+		var raw json.RawMessage
+		err := p.Call(ctx, port, "status", key, h, &raw)
+		var s struct {
+			State string `json:"state"`
+			Error string `json:"error"`
+		}
+		if err == nil {
+			err = json.Unmarshal(raw, &s)
+		}
+		if err == nil && s.State == "running" {
+			select {
+			case <-time.After(wait):
+				continue
+			case <-ctx.Done():
+				err = fmt.Errorf("provider %s: %w", p.Argv[0], ctx.Err())
+			}
+		}
+		if err != nil {
+			late, stop := context.WithTimeout(context.WithoutCancel(ctx), p.Timeout)
+			defer stop()
+			var ignored json.RawMessage
+			if e := p.Call(late, port, "cancel", key, h, &ignored); e != nil {
+				err = fmt.Errorf("%w; and it could not be cancelled: %w", err, e)
+			}
+			return "", err
+		}
+		if s.State == "cancelled" {
+			return s.State, fmt.Errorf("provider %s cancelled the work: %s", p.Argv[0], s.Error)
+		}
+		return s.State, json.Unmarshal(raw, done)
+	}
+}
+
+// Call runs one verb of a program without settings or grants.
 func Call(ctx context.Context, argv []string, port, verb, key string, timeout time.Duration, in, out any) error {
+	return (&Program{Argv: argv, Timeout: timeout}).once(ctx, port, verb, key, in, out)
+}
+
+// once validates both documents against the port's contract. The program gets PATH, an empty HOME
+// and its grants, so no login of the router reaches it by a variable or by a default path.
+func (p *Program) once(ctx context.Context, port, verb, key string, in, out any) error {
+	argv, timeout := p.Argv, p.Timeout
 	if err := contract.Validate(port, verb+".in", in); err != nil {
 		return fmt.Errorf("refusing to send: %w", err)
 	}
-	body, err := json.Marshal(request{"proofmill/" + port + "/v1", verb, key, timeout.Milliseconds(), in, nil})
+	body, err := json.Marshal(request{"proofmill/" + port + "/v1", verb, key, timeout.Milliseconds(), in, p.Settings})
 	if err != nil {
 		return err
 	}
+	home, err := os.MkdirTemp("", "proofmill-provider-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(home)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:len(argv):len(argv)], verb)...)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	cmd.Dir = p.Dir
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}, p.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // so that a timeout also stops its children
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
@@ -58,14 +232,16 @@ func Call(ctx context.Context, argv []string, port, verb, key string, timeout ti
 	case errors.As(err, &exit) && exit.ExitCode() == 10:
 		return ErrRetry
 	case err != nil:
-		return fmt.Errorf("provider %s %s failed: %w: %s", argv[0], verb, err, stderr.String())
+		return fmt.Errorf("provider %s %s failed: %w: %s", argv[0], verb, err, p.clean(stderr.String()))
 	case stdout.Cut:
 		return fmt.Errorf("provider %s %s wrote more than %d bytes", argv[0], verb, maxOutput)
 	}
 	var resp struct {
-		Output json.RawMessage `json:"output"`
+		Output  json.RawMessage `json:"output"`
+		Message string          `json:"message"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&resp); err != nil || resp.Output == nil {
 		return fmt.Errorf("provider %s %s did not write a valid response", argv[0], verb)
 	}
@@ -75,7 +251,21 @@ func Call(ctx context.Context, argv []string, port, verb, key string, timeout ti
 	if err := contract.Validate(port, verb+".out", resp.Output); err != nil {
 		return fmt.Errorf("provider %s %s broke the contract: %w", argv[0], verb, err)
 	}
+	if p.clean(string(resp.Output)) != string(resp.Output) {
+		return fmt.Errorf("provider %s %s wrote one of its secrets", argv[0], verb)
+	}
+	if out == nil {
+		return nil
+	}
 	return json.Unmarshal(resp.Output, out)
+}
+
+// clean removes the granted secrets from text that ends up in a log.
+func (p *Program) clean(s string) string {
+	for _, v := range p.secrets {
+		s = strings.ReplaceAll(s, v, "[secret]")
+	}
+	return s
 }
 
 // Tail is a writer that keeps the last Max bytes.
@@ -101,3 +291,22 @@ func (t *Tail) trim() {
 
 func (t *Tail) Bytes() []byte  { t.trim(); return t.buf }
 func (t *Tail) String() string { return string(t.Bytes()) }
+
+func lookPath(p *Program) (string, error) {
+	if strings.Contains(p.Argv[0], "/") {
+		_, err := os.Stat(p.Argv[0])
+		return p.Argv[0], err
+	}
+	return exec.LookPath(p.Argv[0])
+}
+
+// remote is the git address of a repo with the credential as a header, never in the address.
+func remote(g gitRemote, repo string) (string, []string, []string) {
+	basic := base64.StdEncoding.EncodeToString([]byte("proofmill:" + g.token))
+	env := []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http." + g.url + "/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
+		"GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false"}
+	if g.ca != "" {
+		env = append(env, "GIT_SSL_CAINFO="+g.ca)
+	}
+	return g.url + "/" + repo + ".git", env, []string{g.token, basic}
+}
