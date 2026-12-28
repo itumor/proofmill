@@ -101,3 +101,25 @@ A route in which no job works for five minutes ends with an error. Otherwise one
 
 ## D17. One lock for each data folder and process
 Planner, worker and reviewer each have a sandbox provider. They share the lock on the data folder, and a second process is refused. The lock uses `flock`, so the router runs on Linux and macOS and not on Windows.
+
+## D18. What the attackers changed
+Three fresh attackers played a hostile ticket author, a hostile repo, a hostile worker, a hostile approver and a hostile provider. 23 attacks worked, all on content, people and providers; 17 on the sandbox did not. `docs/factory/security` has each one with its answer. The answers that change how the factory behaves:
+- **An approval names the text of the ticket**, not only the plan. A later edit needs a new approval, and whoever edited cannot approve on Jira, GitHub and GitLab.
+- **Checks run on files without the git attributes of the change.** So git 2.41 or later is needed.
+- **Trust belongs to engine, packs, harness and model.** Another writer starts at zero.
+- **A private certificate authority counts for one server.**
+- **`.gitattributes` is factory policy**, because it can hide a change from the person who reviews it.
+
+Two limits stay, because no code can close them: Gitea and Linear do not say who edited a ticket, and a planner that reads two repos can carry words between them. The panel and `doctor` say so.
+
+## D19. Finished work follows a changed route
+The folder of a route is named after what the route connects. When that changes, a ticket looks for its finished work in folders that no route uses any more. It must share a repo with the new route. Wrong work cannot be delivered by this: the plan and the config are compared again, and the old commits only serve to recognise the branch.
+
+## D20. The data folder has a layout number
+The first run of a release with another layout copies the folder before it goes on, and an older release refuses a newer folder. There is no code that changes a folder back; the upgrade guide says which files to move.
+
+## D21. Sortie's own pages stay, out of the way
+Its README, policies, release files, install scripts and GitHub workflows are in `docs/sortie`, `scripts/sortie` and `.github/sortie-workflows`. In their old places, strangers would take them for ours, an install script would install another program, and GitHub would run workflows that post to somebody else's channels.
+
+## D22. A release is signed with an SSH key
+`ssh-keygen -Y` signs and checks a file, and everybody has it. The build gives the same bytes twice, so anybody can compare a release with the source. No signing service and no account are needed.
