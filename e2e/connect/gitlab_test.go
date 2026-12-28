@@ -229,13 +229,12 @@ func TestGitLab(t *testing.T) {
 		t.Parallel()
 		path, id := project(t, "merge")
 		f := asForge(t, "gitlab", s.url, bot.token, ca)
+		made := map[string]bool{} // GitLab's own list of branches can lag
 		commit := func(branch, file string) {
 			t.Helper()
-			var b []any
-			s.must(t, "GET", id+"/repository/branches?search="+branch, nil, &b)
 			in := m{"branch": branch, "commit_message": "x", "actions": []any{m{"action": "create", "file_path": file, "content": "x"}}}
-			if len(b) == 0 {
-				in["start_branch"] = "main"
+			if !made[branch] {
+				in["start_branch"], made[branch] = "main", true
 			}
 			s.must(t, "POST", id+"/repository/commits", in, nil)
 		}
