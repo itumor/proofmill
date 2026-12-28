@@ -173,7 +173,7 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	}
 	total, bad := 0, 0
 	one := func(i int, route config.Route) error {
-		dir := filepath.Join(data, fmt.Sprintf("route-%d", i+1))
+		dir := filepath.Join(data, c.Folder(i))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
@@ -217,6 +217,9 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 		}
 		if stuck {
 			return fmt.Errorf("the tracker held tickets back, and no job worked for %s; the next run tries them again", idle)
+		}
+		if err := r.Blocked(); err != nil && ctx.Err() == nil {
+			return fmt.Errorf("a job could not start, and the next run tries again: %w", err)
 		}
 		if code == 1 {
 			return errors.New("the orchestrator could not start")

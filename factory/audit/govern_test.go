@@ -272,3 +272,25 @@ func TestWrongBytes(t *testing.T) {
 		t.Error(n, what, err)
 	}
 }
+
+// A power cut can leave a part of a line. The next record replaces it, and nothing else is lost.
+func TestCutLastLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	log, _ := Open(path)
+	log.Append("a", "one", "", nil)
+	log.Append("a", "two", "", nil)
+	whole, _ := os.ReadFile(path)
+	for cut := 1; cut < 60; cut += 7 {
+		os.WriteFile(path, whole[:len(whole)-cut], 0o600)
+		again, err := Open(path)
+		if err != nil {
+			t.Fatal(cut, err)
+		}
+		if r, err := again.Append("a", "three", "", nil); err != nil || r.Seq != 2 {
+			t.Error(cut, r.Seq, err)
+		}
+		if _, what, err := Verify(path, 0, ""); what != "" || err != nil {
+			t.Error(cut, what, err)
+		}
+	}
+}

@@ -25,8 +25,9 @@ not write to the same repo: the second ticket would be taken for the first one.
 When `limits.open_requests` requests of a route wait for a merge (default 10), further tickets of the route
 wait too, before they cost anything. The next run after a merge takes them.
 
-Change the labels, the connections or the repos of a route only when no ticket of it is between push and
-request: its data folder is named after them, so finished work of the old route is not found again.
+You can change the labels, the connections or the repos of a route at any time. Its data folder is named
+after them, and a ticket that comes back finds its finished work in the folder of the old route, as long as
+one repo is in both. If no repo is in both, the ticket starts from the beginning.
 
 One run at a time works with a data folder. A second one ends at once with an error. The lock and the
 leases work on one machine, so do not share the data folder between machines.

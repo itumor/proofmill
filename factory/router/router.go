@@ -66,6 +66,8 @@ type Router struct {
 	results []Result
 	working int
 	last    time.Time // when the last job ended
+	blocked error     // why a job could not start
+	data    string    // the folder of the route
 
 	places  sync.Mutex
 	counted bool
@@ -74,7 +76,7 @@ type Router struct {
 
 // New makes the providers of one route. data is a private folder of the route.
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
-	r := &Router{cfg: c, route: route, log: log, actor: actor, role: role}
+	r := &Router{cfg: c, route: route, log: log, actor: actor, role: role, data: data}
 	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
 	var err error
 	if r.ledger, err = ledger.Open(data); err != nil {
@@ -174,10 +176,20 @@ func (r *Router) Results() []Result {
 func (r *Router) Verify(ctx context.Context) error {
 	for _, repo := range r.route.To.Repos {
 		if _, err := r.forge.Base(ctx, repo); err != nil {
+			r.mu.Lock()
+			r.blocked = err
+			r.mu.Unlock()
 			return err
 		}
 	}
 	return nil
+}
+
+// Blocked returns why a job of this run could not even start, or nil. Such a job has no result.
+func (r *Router) Blocked() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.blocked
 }
 
 // Do runs one job. An error means that there is no request.
@@ -644,6 +656,9 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 type box struct {
 	Print, Class, Level, Title string
 	Units                      []boxUnit
+	// Old names for each repo the commits of earlier texts of the ticket. One of them may be on the
+	// branch, and it is not known which: a push may fail or be cut off.
+	Old map[string][]string
 }
 
 type boxUnit struct {
@@ -662,13 +677,50 @@ func (j *job) unpacked() (*box, error) {
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "job.json"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		if ok, err := j.inherit(dir); err != nil || !ok {
+			return nil, err
+		}
+		return j.unpacked()
 	}
 	b := &box{}
 	if err == nil {
 		err = json.Unmarshal(raw, b)
 	}
 	return b, err
+}
+
+// inherit takes the finished work of this ticket from the folder of a route that is not in the config
+// any more. A route gets another folder when somebody changes its labels, its repos or the name of a
+// connection. The work may be on the forge already, so without it the push of the new work would fail
+// for ever. It stays where it is until the ticket comes back, and it must share a repo with this route.
+func (j *job) inherit(dir string) (bool, error) {
+	root := filepath.Dir(j.data)
+	routes, err := filepath.Glob(filepath.Join(root, "route-*"))
+	if err != nil {
+		return false, err
+	}
+	for _, r := range routes {
+		used := false
+		for i := range j.cfg.Routes {
+			used = used || filepath.Base(r) == j.cfg.Folder(i)
+		}
+		if used || r == j.data {
+			continue
+		}
+		for _, end := range []string{"", ".new"} { // the second one is complete, but not in its place yet
+			old := filepath.Join(r, "tickets", filepath.Base(dir)+end)
+			var b box
+			if raw, err := os.ReadFile(filepath.Join(old, "job.json")); errors.Is(err, fs.ErrNotExist) {
+				continue
+			} else if err = errors.Join(err, json.Unmarshal(raw, &b)); err != nil {
+				return false, err
+			}
+			if slices.ContainsFunc(b.Units, func(u boxUnit) bool { return slices.Contains(j.route.To.Repos, u.Repo) }) {
+				return true, errors.Join(os.RemoveAll(dir), os.Rename(old, dir))
+			}
+		}
+	}
+	return false, nil
 }
 
 // begun reports whether a request of b is open already.
@@ -683,23 +735,44 @@ func (j *job) begun(ctx context.Context, b *box) (bool, error) {
 	return false, nil
 }
 
-// left returns the commit that an earlier text of the ticket left on the branch of u, or "". The new
-// commit then follows it, so the push needs no force.
-func (j *job) left(ctx context.Context, u *unit) (string, error) {
-	if j.stale == nil {
-		return "", nil
+// push brings a unit to the forge. The branch may still hold a commit for an earlier text of the
+// ticket. Then the new commit follows it: the files stay those that the checks saw, and no push needs
+// force. Somebody else's commit makes the push fail.
+func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
+	u, ref := &b.Units[i], "refs/heads/"+j.branch()
+	url, env, _ := j.forge.Remote(u.Repo)
+	git := filepath.Join(dir, u.Git)
+	env = append([]string{"GIT_DIR=" + git}, env...)
+	out, err := patch.Git(ctx, git, env, nil, "ls-remote", url, ref)
+	if err != nil {
+		return err
 	}
-	i := slices.IndexFunc(j.stale.Units, func(b boxUnit) bool { return b.Repo == u.repo })
-	if i < 0 || j.stale.Units[i].Commit == "" {
-		return "", nil
+	if there, _, _ := strings.Cut(string(out), "\t"); slices.Contains(b.Old[u.Repo], there) {
+		if _, err := patch.Git(ctx, git, env, nil, "fetch", "--quiet", "--depth", "1", url, ref); err != nil {
+			return err
+		}
+		made, err := patch.Git(ctx, git, append(env, identity...), []byte(b.Title+"\n"), "commit-tree", "-F", "-", "-p", u.Commit+"^1", "-p", there, u.Commit+"^{tree}")
+		if err != nil {
+			return err
+		}
+		b.Old[u.Repo] = append(b.Old[u.Repo], u.Commit)
+		u.Commit = strings.TrimSpace(string(made))
+		if err := ledger.Replace(filepath.Join(dir, "job.json"), b); err != nil { // a crash after the push must know it
+			return err
+		}
+		if len(j.units) > 0 { // a repair for the CI builds on it
+			const kept = "refs/heads/delivered"
+			if _, err := patch.Git(ctx, git, env, nil, "update-ref", kept, u.Commit); err != nil {
+				return err
+			}
+			if _, err := patch.Git(ctx, j.units[i].clone, nil, nil, "fetch", "--quiet", "--depth", "1", git, kept); err != nil {
+				return err
+			}
+			j.units[i].pushed = u.Commit
+		}
 	}
-	old, ref := j.stale.Units[i].Commit, "refs/heads/"+j.branch()
-	there, err := patch.Git(ctx, u.clone, u.env, nil, "ls-remote", u.url, ref)
-	if err != nil || !strings.HasPrefix(string(there), old) { // nothing is there, or not ours
-		return "", err
-	}
-	_, err = patch.Git(ctx, u.clone, u.env, nil, "fetch", "--quiet", "--depth", "1", u.url, ref)
-	return old, err
+	_, err = patch.Git(ctx, git, env, nil, "push", "--quiet", url, u.Commit+":"+ref) // the same commit again changes nothing
+	return err
 }
 
 // publish commits every repo, stores the result and delivers it.
@@ -722,13 +795,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 		if err != nil {
 			return "failed", err
 		}
-		parents := []string{strings.TrimSpace(string(base))}
-		if old, err := j.left(ctx, u); err != nil {
-			return "failed", err
-		} else if old != "" {
-			parents = append(parents, old)
-		}
-		if err := j.commit(ctx, u, b.Title, parents...); err != nil {
+		if err := j.commit(ctx, u, b.Title, strings.TrimSpace(string(base))); err != nil {
 			return "failed", err
 		}
 		name := fmt.Sprintf("%d.git", i)
@@ -736,6 +803,14 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 			return "failed", err
 		}
 		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, Commit: u.pushed, Text: text, Patch: u.patch, Evidence: u.evidence})
+	}
+	if j.stale != nil {
+		if b.Old = j.stale.Old; b.Old == nil {
+			b.Old = map[string][]string{}
+		}
+		for _, u := range j.stale.Units {
+			b.Old[u.Repo] = append(b.Old[u.Repo], u.Commit)
+		}
 	}
 	if err := ledger.Replace(filepath.Join(dir, "job.json"), b); err != nil {
 		return "failed", err
@@ -758,10 +833,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 		} else if !errors.Is(err, ports.ErrNotFound) {
 			return "failed", err
 		}
-		url, env, _ := j.forge.Remote(u.Repo)
-		git := filepath.Join(dir, u.Git)
-		// The same commit again changes nothing. Somebody else's commit makes the push fail.
-		if _, err := patch.Git(ctx, git, append([]string{"GIT_DIR=" + git}, env...), nil, "push", "--quiet", url, u.Commit+":refs/heads/"+j.branch()); err != nil {
+		if err := j.push(ctx, dir, b, i); err != nil {
 			return "failed", err
 		}
 	}
@@ -784,6 +856,11 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 	for i := range b.Units {
 		u := &b.Units[i]
 		if len(j.units) == 0 { // a later run delivers: the clone for a repair is gone, so a person merges
+			if failed, err := j.lateCI(ctx, dir, u, opened[i].ID); err != nil {
+				return "failed", err
+			} else if failed {
+				return "refused", errors.Join(fmt.Errorf("the CI of %s fails, and after a restart nobody repairs it", j.res.Requests), os.RemoveAll(dir))
+			}
 			u.Evidence = append(u.Evidence, contract.Evidence{Name: "CI of the forge", Result: "skipped", Summary: "nobody waited for it after a restart"})
 			continue
 		}
@@ -812,20 +889,17 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 	return "opened", nil
 }
 
+var identity = []string{"GIT_AUTHOR_NAME=" + proofmill.Name, "GIT_AUTHOR_EMAIL=proofmill@localhost",
+	"GIT_COMMITTER_NAME=" + proofmill.Name, "GIT_COMMITTER_EMAIL=proofmill@localhost"}
+
 // commit makes a commit of the staged patch, which is the one that was judged. HEAD of the clone
 // stays the base, so checks and tests of the next round still come from there.
-func (j *job) commit(ctx context.Context, u *unit, title string, parents ...string) error {
-	id := []string{"GIT_AUTHOR_NAME=" + proofmill.Name, "GIT_AUTHOR_EMAIL=proofmill@localhost",
-		"GIT_COMMITTER_NAME=" + proofmill.Name, "GIT_COMMITTER_EMAIL=proofmill@localhost"}
+func (j *job) commit(ctx context.Context, u *unit, title, parent string) error {
 	tree, err := patch.Git(ctx, u.clone, nil, nil, "write-tree")
 	if err != nil {
 		return err
 	}
-	args := []string{"commit-tree", "-F", "-"}
-	for _, p := range parents {
-		args = append(args, "-p", p)
-	}
-	made, err := patch.Git(ctx, u.clone, id, []byte(title+"\n"), append(args, strings.TrimSpace(string(tree)))...)
+	made, err := patch.Git(ctx, u.clone, identity, []byte(title+"\n"), "commit-tree", "-F", "-", "-p", parent, strings.TrimSpace(string(tree)))
 	u.pushed = strings.TrimSpace(string(made))
 	return err
 }
@@ -843,12 +917,11 @@ func (j *job) ci(ctx context.Context, u *unit, id, title string) (string, error)
 	if !j.cfg.Feature("tests").On {
 		return "", nil
 	}
-	// Without a CI file in the repo there is nothing to wait for.
 	list, err := patch.Git(ctx, u.clone, nil, nil, "ls-files", "-z")
 	if err != nil {
 		return "failed", err
 	}
-	if !slices.ContainsFunc(strings.Split(string(list), "\x00"), func(f string) bool { return risk.OfFile(f) == "ci_config" }) {
+	if !hasCI(list) {
 		return "", nil
 	}
 	for {
@@ -896,6 +969,36 @@ func (j *job) ci(ctx context.Context, u *unit, id, title string) (string, error)
 	}
 }
 
+// hasCI reads a list of files. Without a CI file in the repo there is nothing to wait for.
+func hasCI(list []byte) bool {
+	return slices.ContainsFunc(strings.Split(string(list), "\x00"), func(f string) bool { return risk.OfFile(f) == "ci_config" })
+}
+
+// lateCI reports whether the CI of a request fails that an earlier run opened. That run may also have
+// pushed a repair, so the newest commit counts.
+func (j *job) lateCI(ctx context.Context, dir string, u *boxUnit, id string) (bool, error) {
+	if !j.cfg.Feature("tests").On {
+		return false, nil
+	}
+	git := filepath.Join(dir, u.Git)
+	list, err := patch.Git(ctx, git, []string{"GIT_DIR=" + git}, nil, "ls-tree", "-r", "-z", "--name-only", u.Commit)
+	if err != nil || !hasCI(list) {
+		return false, err
+	}
+	s, err := j.forge.State(ctx, u.Repo, id)
+	if err == nil {
+		s, err = j.waitCI(ctx, &unit{repo: u.Repo, pushed: s.Head}, id)
+	}
+	detail := map[string]any{"repo": u.Repo, "head": s.Head, "ci": s.CI}
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, err
+		}
+		detail["error"] = err.Error() // a person can still read the CI there
+	}
+	return s.CI == "failed", j.record("ci", j.ticket.Key, detail)
+}
+
 func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestState, error) {
 	for begin := time.Now(); ; {
 		s, err := j.forge.State(ctx, u.repo, id)
@@ -907,7 +1010,12 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 		switch {
 		case !old && (s.CI == "passed" || s.CI == "failed"):
 			return s, nil
-		case s.CI == "none" && waited > ciBegin, waited > ciEnd:
+		case s.CI == "none" && waited > ciBegin:
+			return s, nil
+		case waited > ciEnd:
+			if old {
+				s.CI = "pending" // the result belongs to another commit
+			}
 			return s, nil
 		}
 		select {

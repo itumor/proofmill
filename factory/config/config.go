@@ -4,6 +4,8 @@ package config
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -133,6 +135,26 @@ var protected = []string{"data_deletion", "identity_access", "network_exposure",
 
 // Protected returns the built-in protected classes plus those the overlay adds.
 func (c *Config) Protected() []string { return append(slices.Clone(protected), c.ExtraProtected...) }
+
+// Folder names the data of route i after what the route connects, so that another route before it in
+// the file does not take its finished work, approvals and open requests away.
+func (c *Config) Folder(i int) string {
+	id := func(r Route) string {
+		b, _ := json.Marshal([]any{r.From, r.To.Connection, r.To.Repos})
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:6])
+	}
+	name, same := id(c.Routes[i]), 0
+	for _, r := range c.Routes[:i] {
+		if id(r) == name {
+			same++
+		}
+	}
+	if same > 0 {
+		name = fmt.Sprintf("%s-%d", name, same+1)
+	}
+	return "route-" + name
+}
 
 // Feature applies defaults: what is built is on, what is not built is off, and the three
 // features that protect everything else are always on.

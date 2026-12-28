@@ -1,5 +1,7 @@
 # Hand-back: Run
 
+> **Since then, by the lead:** both patches are applied and their files are gone. The item that `failed`, finished work after a change of the route, is fixed and has its proofs (`TestCrashAndOtherPeople`). A repeated `autonomy.opened` counts once. A cut last line of the audit log heals at the next record (`TestCutLastLine`).
+
 Branch `claude/ws-run-fcc7a6`. Features 3, 4, 13 and 14, the model proxy and the outbound proxy.
 
 ## 1. Commit

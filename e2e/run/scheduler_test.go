@@ -480,6 +480,38 @@ func TestCrashAndOtherPeople(t *testing.T) {
 			t.Errorf("%d requests, %d rounds: %v %s", len(p), x.rounds(t), err, out)
 		}
 	})
+	// Somebody changes the route between the crash and the next run. The branch is on the forge already.
+	for name, change := range map[string]func(string, string) string{
+		"other labels": func(s, _ string) string {
+			return strings.Replace(s, "connection: tickets, labels: [factory]", "connection: tickets", 1)
+		},
+		"another name of a connection": func(s, _ string) string {
+			return strings.ReplaceAll(strings.ReplaceAll(s, "connection: forge", "connection: home"), "\n  forge:", "\n  home:")
+		},
+		"one more repo": func(s, more string) string {
+			return strings.Replace(s, "] }\nfeatures:", ", factory/"+more+"] }\nfeatures:", 1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			front, reached := held(t, f, "/pulls", false)
+			repo, more := f.repo(t, 1), f.repo(t, 1)
+			x := newFactory(t, f, front, repo, repair, "", "")
+			x.ticket(t, 1, ticket(1, "wrong result"))
+			x.killAt(t, reached)
+			file := filepath.Join(x.dir, "factory.yaml")
+			text, _ := os.ReadFile(file)
+			next := change(string(text), more)
+			if next == string(text) {
+				t.Fatal("the config did not change:", next)
+			}
+			os.WriteFile(file, []byte(next), 0o600)
+			out, err := x.run(t)
+			if _, p := f.seen(t, repo); err != nil || len(p) != 1 {
+				t.Errorf("%d requests: %v %s", len(p), err, out)
+			}
+		})
+	}
 	t.Run("a commit of a person stays", func(t *testing.T) {
 		t.Parallel()
 		front, reached := held(t, f, "/pulls", false)

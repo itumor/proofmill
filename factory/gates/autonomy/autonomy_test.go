@@ -431,3 +431,24 @@ func TestTestRevertsDoNotCount(t *testing.T) {
 		t.Error("control: a real exercise does not count")
 	}
 }
+
+// A kill after "autonomy.opened" and before "job.opened" makes the next run write the first again.
+func TestOpenedTwiceIsOneRequest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	log, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"1", "1", "2"} { // the last one is a second request of the same job
+		if _, err := log.Append("x", "autonomy.opened", "T-1", map[string]any{"route": "r", "class": "code", "repo": "a", "id": id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recs, err := audit.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := Replay(recs, true); len(s.Units) != 2 || s.Units[0].Siblings != 2 {
+		t.Errorf("%d requests, %+v", len(s.Units), s.Units[0])
+	}
+}

@@ -115,6 +115,10 @@ func Replay(recs []audit.Record, test bool) State {
 			if json.Unmarshal(r.Detail, &u.Opened) != nil || (u.Test && !test) {
 				continue
 			}
+			// A run that was killed right after this record writes it again when it starts anew.
+			if slices.ContainsFunc(s.Units, func(o *Unit) bool { return o.Job == u.Job && o.Key == u.Key && o.Repo == u.Repo && o.ID == u.ID }) {
+				continue
+			}
 			for _, o := range s.Units {
 				if o.Job == u.Job {
 					o.Siblings++

@@ -98,7 +98,7 @@ func (s Session) Watch(ctx context.Context, name string, jobs int) (context.Cont
 // RouteEnv is what the providers of a route get.
 func (s Session) RouteEnv(route int) ports.Env {
 	return ports.Env{Config: s.Config, Route: s.Config.Routes[route], Record: s.Record,
-		Data: filepath.Join(s.Data, fmt.Sprintf("route-%d", route+1))}
+		Data: filepath.Join(s.Data, s.Config.Folder(route))}
 }
 
 // Allowed asks the gates. These commands open requests, so they need the right to start work.

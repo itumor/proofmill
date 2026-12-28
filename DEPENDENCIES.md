@@ -11,7 +11,7 @@
 | jsonschema (Python) | 4.26.0, already on this machine | MIT | `contracts/check.py` only | Second, independent check of the contracts |
 | PyYAML (Python) | already on this machine | MIT | `contracts/check.py` only | Reads the example config |
 
-Programs called at run time: `git`, `docker`. Test images: `gitea/gitea:1.24-rootless`, `alpine:3.25`, `gitlab/gitlab-ce` 19.6.4 (only with `PROOFMILL_E2E_GITLAB=1`), `otel/opentelemetry-collector:0.142.0`, and Argo CD v3.6.1 in a kind cluster (only with `PROOFMILL_LEARN_KIND=1`).
+Programs called at run time: `git` 2.41 or later, and `docker` 28 or later or `kubectl`. Harnesses, each a separate program in its own local image: OpenCode 1.19.6 (MIT), Codex CLI 0.180.0 (Apache-2.0); a user can add Claude Code after accepting its commercial terms. For tests only: kind and Helm (Apache-2.0), gVisor 20261228 (Apache-2.0). Test images: `gitea/gitea:1.24-rootless`, `alpine:3.25`, `gitlab/gitlab-ce` 19.6.4 (only with `PROOFMILL_E2E_GITLAB=1`), `otel/opentelemetry-collector:0.142.0`, and Argo CD v3.6.1 in a kind cluster (only with `PROOFMILL_LEARN_KIND=1`).
 
 ## Programs of the packs
 
