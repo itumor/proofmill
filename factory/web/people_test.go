@@ -6,9 +6,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sortie-ai/sortie/e2e/govern/op"
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
@@ -157,5 +160,45 @@ func TestNoPageIsADeadEnd(t *testing.T) {
 	p.writePolicy("2", "people: []\n")
 	if status, page := p.get(c, "/"); status != http.StatusForbidden || !strings.Contains(page, `action="/logout"`) {
 		t.Errorf("a removed person cannot change the account: %d %s", status, page)
+	}
+}
+
+func TestSessionEnds(t *testing.T) {
+	p := newPanel(t)
+	c, _, _ := p.login("otto@example.com", nil, nil)
+	age := func(left time.Duration) {
+		p.s.mu.Lock()
+		defer p.s.mu.Unlock()
+		for k, v := range p.s.sessions {
+			v.expires = time.Now().Add(left)
+			p.s.sessions[k] = v
+		}
+	}
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	age(time.Minute)
+	if status, _ := p.get(c, "/"); status != http.StatusOK {
+		t.Fatal("control: a session with a minute left:", status)
+	}
+	age(-time.Second)
+	if status, _ := p.get(c, "/"); status != http.StatusSeeOther {
+		t.Error("an old session still reads:", status)
+	}
+	if status, _ := p.post(c, "/start", url.Values{}); status != http.StatusUnauthorized || len(p.started) > 0 {
+		t.Error("an old session still starts jobs:", status)
+	}
+}
+
+// Another claim gives the same text another meaning, so a login from before must not go on.
+func TestAnotherClaimEndsTheSession(t *testing.T) {
+	p := newPanel(t)
+	c, _, _ := p.login("vera@example.com", nil, nil)
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	p.writePolicy("2", people)
+	if status, _ := p.get(c, "/"); status != http.StatusOK {
+		t.Fatal("control: the same login in a new version:", status)
+	}
+	os.WriteFile(filepath.Join(p.dir, "policy.yaml"), []byte("version: 3\nlogin: { issuer: '"+p.op.URL+"', client_id: "+op.Client+", claim: sub }\n"+people), 0o600)
+	if status, _ := p.get(c, "/"); status != http.StatusSeeOther {
+		t.Error("a login by mail address goes on after the claim became sub:", status)
 	}
 }

@@ -73,6 +73,7 @@ type server struct {
 type session struct {
 	id      string // value of the login claim
 	issuer  string
+	claim   string
 	expires time.Time
 }
 
@@ -209,7 +210,7 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 			return
 		}
 		ses, ok := s.session(r)
-		if !ok || ses.issuer != p.Login.Issuer { // the policy file may name another provider since
+		if !ok || ses.issuer != p.Login.Issuer || ses.claim != p.Login.Claim { // the policy file may name another provider or claim since
 			if r.Method == "GET" {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 			} else {

@@ -144,7 +144,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[sid] = session{id, p.Login.Issuer, time.Now().Add(sessionAge)}
+	s.sessions[sid] = session{id, p.Login.Issuer, p.Login.Claim, time.Now().Add(sessionAge)}
 	s.mu.Unlock()
 	http.SetCookie(w, s.cookie("session", sid, sessionAge))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
