@@ -1,15 +1,15 @@
-// Package intake connects trackers (feature 1).
 package intake
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -19,44 +19,24 @@ import (
 	"github.com/sortie-ai/sortie/internal/domain"
 )
 
-func init() {
-	config.Trackers = append(config.Trackers, "file")
-	ports.Register("intake", "builtin", newIntake)
-}
-
-func newIntake(e ports.Env) (ports.Intake, error) {
-	conn := e.Config.Connections[e.Route.From.Connection]
-	switch conn.Type {
-	case "file":
-		return newFiles(e, conn)
-	}
-	return nil, fmt.Errorf("no tracker of type %s", conn.Type)
-}
-
 // ticketFile is the format of one file in a connection of type file.
 type ticketFile struct {
-	Key    string   `yaml:"key"`
-	Title  string   `yaml:"title"`
-	Body   string   `yaml:"body"`
-	Author string   `yaml:"author"`
-	Labels []string `yaml:"labels"`
-	Plan   *struct {
-		Scope            string           `yaml:"scope"`
-		Files            []string         `yaml:"files"`
-		RiskClass        string           `yaml:"risk_class"`
-		AcceptanceChecks []contract.Check `yaml:"acceptance_checks"`
-		ExpectedResult   string           `yaml:"expected_result"`
-	} `yaml:"plan"`
+	Key    string    `yaml:"key"`
+	Title  string    `yaml:"title"`
+	Body   string    `yaml:"body"`
+	Author string    `yaml:"author"`
+	Labels []string  `yaml:"labels"`
+	Plan   *planText `yaml:"plan"`
+	// Schedule makes a new ticket every period.
+	Schedule *schedule `yaml:"schedule"`
 
 	file string
 }
 
 type files struct {
-	repo    string
+	repos   []string
 	tickets map[string]ticketFile
 }
-
-var validKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 func newFiles(e ports.Env, conn config.Connection) (*files, error) {
 	dir := conn.Path
@@ -67,9 +47,15 @@ func newFiles(e ports.Env, conn config.Connection) (*files, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &files{repo: e.Route.To.Repos[0], tickets: map[string]ticketFile{}}
+	f := &files{repos: e.Route.To.Repos, tickets: map[string]ticketFile{}}
 	for _, name := range list {
 		t, err := readTicket(name)
+		if err == nil && t.Schedule != nil {
+			var due bool
+			if due, err = t.next(name); err == nil && !due {
+				continue
+			}
+		}
 		if err == nil && f.tickets[t.Key].Key != "" {
 			err = fmt.Errorf("ticket %s exists twice", t.Key)
 		}
@@ -128,9 +114,36 @@ func (f *files) Ticket(_ context.Context, issue domain.Issue) (contract.Ticket, 
 		return contract.Ticket{}, nil, fmt.Errorf("no ticket %s", issue.Identifier)
 	}
 	out := contract.Ticket{Key: t.Key, Title: t.Title, Body: t.Body, Author: t.Author, URL: "file:" + t.file, Labels: t.Labels}
-	if t.Plan == nil {
-		return out, nil, nil
+	p, err := t.Plan.plan(f.repos)
+	return out, p, err
+}
+
+// schedule repeats a ticket. Times are UTC, and weeks start on Monday.
+type schedule struct {
+	Every time.Duration `yaml:"every"` // for example 24h
+	At    time.Duration `yaml:"at"`    // offset in the period, for example 3h
+}
+
+var now = time.Now
+
+// next turns a scheduled ticket into the one of the current period. Its key holds the time, so that
+// polling again finds the same ticket. Missed periods are not made up. The first ticket comes at
+// the first time after the file was written.
+func (t *ticketFile) next(file string) (due bool, err error) {
+	s := t.Schedule
+	if s.Every < time.Minute || s.At < 0 || s.At >= s.Every {
+		return false, errors.New("a schedule needs every (at least 1m) and an at below every")
 	}
-	return out, &contract.Plan{Scope: t.Plan.Scope, Changes: []contract.Change{{Repo: f.repo, Files: t.Plan.Files}},
-		RiskClass: t.Plan.RiskClass, AcceptanceChecks: t.Plan.AcceptanceChecks, ExpectedResult: t.Plan.ExpectedResult}, nil
+	info, err := os.Stat(file)
+	if err != nil {
+		return false, err
+	}
+	at := now().UTC().Add(-s.At).Truncate(s.Every).Add(s.At)
+	if !at.After(info.ModTime()) {
+		return false, nil
+	}
+	if t.Key += at.Format("-20060102-1504"); !validKey.MatchString(t.Key) {
+		return false, fmt.Errorf("the key %s of a scheduled ticket is too long", t.Key)
+	}
+	return true, nil
 }
