@@ -27,8 +27,8 @@ type factory struct {
 	f   *forge
 }
 
-// hang ends a test that will never end. A busy machine needs a minute for a job.
-const hang = 3 * time.Minute
+// hang ends a test that will never end. A job with three models needed three minutes on a very busy machine.
+const hang = 6 * time.Minute
 
 // ticket i asks for the repair of program i.
 func ticket(i int, title string, files ...string) string {
@@ -109,6 +109,14 @@ func (x *factory) run(t testing.TB, flags ...string) (string, error) {
 	limit := time.AfterFunc(hang, func() { cmd.Process.Kill() })
 	defer limit.Stop()
 	err := cmd.Wait()
+	if !limit.Stop() { // it was killed: the audit log says how far it came
+		fmt.Fprintln(out, "KILLED after", hang)
+		logs, _ := filepath.Glob(filepath.Join(x.dir, "data", "audit*"))
+		for _, l := range logs {
+			b, _ := os.ReadFile(l)
+			fmt.Fprintf(out, "%s:\n%s\n", l, b)
+		}
+	}
 	return out.String(), err
 }
 
