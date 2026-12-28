@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/config"
@@ -61,5 +62,20 @@ func TestOpenRequestsAreLimited(t *testing.T) {
 		if waits := strings.HasPrefix(c.want, "waiting"); waits != (planner.calls == 0) {
 			t.Errorf("%s: %d plans", name, planner.calls)
 		}
+	}
+}
+
+func TestIdleCountsOnlyWithoutAJob(t *testing.T) {
+	r, start := &Router{}, time.Now().Add(-time.Hour)
+	if r.Idle(start) < time.Hour {
+		t.Error("no job yet, and not idle")
+	}
+	r.busy(1)
+	if r.Idle(start) != 0 {
+		t.Error("idle while a job works")
+	}
+	r.busy(-1)
+	if d := r.Idle(start); d > time.Minute {
+		t.Error("the last job does not count:", d)
 	}
 }

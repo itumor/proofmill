@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/sortie-ai/sortie/factory/all"
 )
@@ -38,5 +39,23 @@ func TestOneBadRouteDoesNotStopTheOthers(t *testing.T) {
 	err := run(context.Background(), []string{"--config", file, "--data", filepath.Join(dir, "data"), "run"}, engine)
 	if started != 1 || err == nil || !strings.Contains(err.Error(), "route 1:") || strings.Contains(err.Error(), "route 2:") {
 		t.Errorf("%d routes started: %v", started, err)
+	}
+}
+
+func TestARouteWithoutWorkEnds(t *testing.T) {
+	old := idle
+	idle = 200 * time.Millisecond
+	defer func() { idle = old }()
+	t.Setenv("PROOFMILL_TEST_FORGE", "not-a-real-value")
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "tickets"), 0o700)
+	file := filepath.Join(dir, "factory.yaml")
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := func(ctx context.Context, _ []string, _, _ io.Writer) int { <-ctx.Done(); return 0 }
+	err := run(t.Context(), []string{"--config", file, "--data", filepath.Join(dir, "data"), "run"}, engine)
+	if err == nil || !strings.Contains(err.Error(), "route 2: the tracker held tickets back") {
+		t.Error(err)
 	}
 }

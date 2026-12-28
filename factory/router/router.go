@@ -62,6 +62,8 @@ type Router struct {
 
 	mu      sync.Mutex
 	results []Result
+	working int
+	last    time.Time // when the last job ended
 
 	places  sync.Mutex
 	counted bool
@@ -179,6 +181,8 @@ func (r *Router) Verify(ctx context.Context) error {
 // Do runs one job. An error means that there is no request.
 func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
 	j := &job{Router: r, res: Result{Ticket: issue.Identifier, Warning: policy.Warning(r.cfg)}}
+	r.busy(1)
+	defer r.busy(-1)
 	defer func() {
 		if j.tmp != "" {
 			os.RemoveAll(j.tmp)
@@ -224,6 +228,25 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 		return used, errors.New(j.res.Reason)
 	}
 	return used, nil
+}
+
+func (r *Router) busy(n int) {
+	r.mu.Lock()
+	r.working, r.last = r.working+n, time.Now()
+	r.mu.Unlock()
+}
+
+// Idle says how long no job has worked. Before the first job it counts from start.
+func (r *Router) Idle(start time.Time) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.working > 0 {
+		return 0
+	}
+	if r.last.After(start) {
+		start = r.last
+	}
+	return time.Since(start)
 }
 
 type job struct {
