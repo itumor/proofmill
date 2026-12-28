@@ -259,13 +259,35 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	if err := contract.Validate(port, verb+".out", resp.Output); err != nil {
 		return fmt.Errorf("provider %s %s broke the contract: %w", argv[0], verb, err)
 	}
-	if p.clean(string(resp.Output)) != string(resp.Output) {
+	var answer any
+	if err := json.Unmarshal(resp.Output, &answer); err != nil {
+		return err
+	}
+	if p.leaks(answer) {
 		return fmt.Errorf("provider %s %s wrote one of its secrets", argv[0], verb)
 	}
 	if out == nil {
 		return nil
 	}
 	return json.Unmarshal(resp.Output, out)
+}
+
+// leaks looks at decoded text, so an escape such as \u0061 hides nothing. It finds accidents: a
+// program that wants to pass a secret on can always encode it.
+func (p *Program) leaks(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return p.clean(v) != v
+	case []any:
+		return slices.ContainsFunc(v, p.leaks)
+	case map[string]any:
+		for k, x := range v {
+			if p.leaks(k) || p.leaks(x) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // clean removes the granted secrets from text that ends up in a log.
