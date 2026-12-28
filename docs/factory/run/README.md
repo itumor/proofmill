@@ -51,7 +51,8 @@ leases work on one machine, so do not share the data folder between machines.
 A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). It runs as user 65532
 without capabilities, with a read-only system, without mounts of the host, and with limits for memory,
 processor and time (ten minutes for each round). `/work` and `/tmp` are in memory and hold 512 MB each
-(1 GB for the checks); no setting changes that. Its only way out is a proxy of its own. The sandbox has no off switch.
+(1 GB for the checks); no setting changes that. Its only way out is a proxy of its own. Only the start
+flag `--unsafe` allows you to switch the sandbox off.
 
 When the router is killed, its Docker workers lose the model and the network at once, but the container
 runs on until the next `proofmill run` removes it. In Kubernetes a pod also has its own time limit.

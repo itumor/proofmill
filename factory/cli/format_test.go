@@ -65,3 +65,25 @@ func TestASecondUpgradeCopiesAgain(t *testing.T) {
 		}
 	}
 }
+
+func TestAFailedCopyStopsTheUpgrade(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	data := t.TempDir()
+	secret := filepath.Join(data, "route-1", "work")
+	os.Mkdir(filepath.Dir(secret), 0o700)
+	os.WriteFile(secret, []byte("work"), 0o000)
+	if err := upgrade(data); err == nil {
+		t.Error("the upgrade goes on without a copy")
+	}
+	for _, name := range []string{"format", "backup-1"} {
+		if _, err := os.Stat(filepath.Join(data, name)); err == nil {
+			t.Error("a failed upgrade left", name)
+		}
+	}
+	os.Chmod(secret, 0o600)
+	if err := upgrade(data); err != nil {
+		t.Error("the next try:", err)
+	}
+}
