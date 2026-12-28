@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -169,12 +170,13 @@ func scoreCommand(ctx context.Context, e command.Env, args []string) error {
 	return nil
 }
 
-// packsCommand prints the images, because the router never pulls.
+// packsCommand prints the images, because the router never pulls. "settings" prints them as a part of
+// factory.yaml without digests: an image that was saved to a file and loaded again has lost its digest.
 func packsCommand(_ context.Context, e command.Env, args []string) error {
-	if len(args) != 1 || args[0] != "images" {
-		return errors.New("usage: packs images")
+	if len(args) != 1 || args[0] != "images" && args[0] != "settings" {
+		return errors.New("usage: packs images | packs settings")
 	}
-	need := map[string]bool{}
+	need, settings := map[string]bool{}, map[string]map[string]string{}
 	for _, route := range e.Config.Routes {
 		list, err := packs.Load(e.Config.Dir, route.Pack)
 		if err != nil {
@@ -207,6 +209,10 @@ func packsCommand(_ context.Context, e command.Env, args []string) error {
 			for _, p := range list {
 				for _, name := range get(p) {
 					if ref, ok := images[name]; ok {
+						if settings[port] == nil {
+							settings[port] = map[string]string{}
+						}
+						settings[port][name], _, _ = strings.Cut(ref, "@")
 						name = ref
 					}
 					if name != "" {
@@ -215,6 +221,16 @@ func packsCommand(_ context.Context, e command.Env, args []string) error {
 				}
 			}
 		}
+	}
+	if args[0] == "settings" {
+		fmt.Println("features:")
+		for _, port := range slices.Sorted(maps.Keys(settings)) {
+			fmt.Printf("  %s:\n    on: true\n    images:\n", port)
+			for _, name := range slices.Sorted(maps.Keys(settings[port])) {
+				fmt.Printf("      %s: %q\n", name, settings[port][name])
+			}
+		}
+		return nil
 	}
 	names := make([]string, 0, len(need))
 	for n := range need {

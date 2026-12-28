@@ -10,21 +10,31 @@ On a machine with internet, build and collect them:
 make -C deploy image harness
 ```
 
+Get the images of the checks, in the folder of your `factory.yaml`. Each is pulled by its digest, so you get exactly the tested one, and then gets a plain name, because a saved image loses its digest:
+
 ```bash
-proofmill packs images | grep -v ^proofmill/ | xargs -n1 docker pull
+proofmill packs images | grep -v ^proofmill/ | while read -r i; do docker pull "$i" && docker tag "$i" "${i%@*}"; done
 ```
 
 ```bash
-docker save proofmill:latest proofmill-opencode:1.19.6 $(proofmill packs images | grep -v ^proofmill/) | gzip > proofmill-images.tar.gz
+docker save proofmill:latest proofmill-opencode:1.19.6 $(proofmill packs images | sed 's/@.*//') | gzip > proofmill-images.tar.gz
 ```
 
-Carry the file over, and load it on the machine of the factory or push the images to your own registry:
+Images whose name starts with `proofmill/` are [built on your machine](../judge/README.md#settings); do that before you save. `packs images` lists only what the packs of your routes need.
+
+Print the settings with the plain names, and put them into `factory.yaml`:
+
+```bash
+proofmill packs settings
+```
+
+Carry the file over and load it on the machine of the factory:
 
 ```bash
 docker load < proofmill-images.tar.gz
 ```
 
-`proofmill packs images` lists only the packs of the `factory.yaml` in this folder, so you do not carry what you do not use. If your registry gives images other names, set them in `features.tests.images`, `features.deeper_checks.images`, `features.model_choice.images` and `features.sandbox.proxy_image`.
+If you push the images to a registry of your own instead, write its names there. The images of the harnesses are in `features.model_choice.images`, and that of the proxy is `features.sandbox.proxy_image`.
 
 ## 2. Point it at your servers
 
