@@ -74,7 +74,7 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 
 | | GitHub | GitLab | Gitea |
 |---|---|---|---|
-| Token needs | a classic token with the scope `repo`, or one of a GitHub App with contents, pull requests, issues: write and checks, commit statuses: read. Fine-grained tokens cannot read checks | role Developer, or Maintainer to merge into a protected branch; scope `api` | write access |
+| Token needs | a classic token with the scope `repo`, or one of a GitHub App with contents, pull requests, issues: write and checks, commit statuses: read. Fine-grained tokens cannot read checks | role Developer, or Maintainer to merge into a protected branch; scope `api` | an account that may write to the repo; scopes `write:repository`, `write:issue`, `read:user` |
 | Approvals that count | of this head, by people with write access | of this head, by Developer and above; one from the first seconds after opening may not count | of this head, official, not stale, and the person can still write |
 | CI | check runs and commit statuses | head pipeline or that of the merged result, with the logs of failed jobs | commit statuses |
 

@@ -17,6 +17,8 @@ import (
 	"github.com/sortie-ai/sortie/factory/gates/policy"
 	"github.com/sortie-ai/sortie/factory/intake"
 	"github.com/sortie-ai/sortie/factory/ports"
+	_ "github.com/sortie-ai/sortie/internal/scm/gitea"
+	_ "github.com/sortie-ai/sortie/internal/scm/gitlab"
 )
 
 // place is one project on a real server that has the tickets and the code.
@@ -63,6 +65,7 @@ login: { issuer: "http://127.0.0.1:1", client_id: x }
 plan_approval: [code]
 people:
   - { id: paul@example.com, role: approver }
+  - { id: ann@example.com, also: [ann, factory, root] } # whoever writes the tickets of these tests
 `
 
 func (f *factory) records(t *testing.T) []audit.Record {
@@ -115,6 +118,7 @@ func planning(t *testing.T, conn func() m, token, repo string) *factory {
 	stub := m{"harness": "stub", "provider": "stub", "model": "s"}
 	f.config["models"] = m{"planner": stub, "writer": stub}
 	f.config["features"].(m)["gates"] = m{"on": true, "policy": "policy.yaml"}
+	f.config["features"].(m)["sandbox"].(m)["proxy_image"] = worker // doctor asks for the image, and the stub calls no model
 	if err := os.WriteFile(filepath.Join(f.dir, "policy.yaml"), []byte(policyFile), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +130,9 @@ func planning(t *testing.T, conn func() m, token, repo string) *factory {
 func lifecycle(t *testing.T, p place) {
 	name := func(n int) string { return jobName(p.repo, n) }
 	f := planning(t, p.conn, p.token, p.repo)
+	// Tickets and code in one connection, as in the guides. Then the tickets need no path.
+	delete(f.config["connections"].(m), "out")
+	f.config["routes"].([]any)[0].(m)["to"].(m)["connection"] = "in"
 	run := func(why string) string {
 		t.Helper()
 		out, _ := f.run(t, "run") // a refused ticket makes the exit code 1
@@ -296,7 +303,7 @@ func (s *server) writer(t *testing.T, repo string) (token string) {
 	s.must(t, "PUT", "/repos/"+repo+"/collaborators/"+name, m{"permission": "write"}, nil)
 	as := &server{api: s.api, client: s.client, auth: "Basic " + base64.StdEncoding.EncodeToString([]byte(name+":"+password))}
 	var made struct{ SHA1 string }
-	as.must(t, "POST", "/users/"+name+"/tokens", m{"name": "factory", "scopes": []string{"write:repository", "write:issue"}}, &made)
+	as.must(t, "POST", "/users/"+name+"/tokens", m{"name": "factory", "scopes": []string{"write:repository", "write:issue", "read:user"}}, &made)
 	return made.SHA1
 }
 
