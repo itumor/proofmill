@@ -2772,3 +2772,25 @@ func TestFetchCandidateIssueByIDEquivalence(t *testing.T) {
 		}
 	}
 }
+
+// GitHub answers 410 for an issue that somebody deleted. It must not hide the state of the others.
+func TestFetchIssueStatesByIDs_DeletedOmitted(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/issues/1") {
+			w.Write([]byte(issueJSON(1, "backlog"))) //nolint:errcheck // test helper
+			return
+		}
+		w.WriteHeader(http.StatusGone)
+	}))
+	defer srv.Close()
+
+	result, err := mustAdapter(t, validConfig(srv.URL)).FetchIssueStatesByIDs(context.Background(), []string{"1", "999"})
+	if err != nil {
+		t.Fatalf("FetchIssueStatesByIDs: %v", err)
+	}
+	if _, gone := result["999"]; len(result) != 1 || gone {
+		t.Errorf("result = %v, want issue 1 only", result)
+	}
+}

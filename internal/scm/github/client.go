@@ -14,6 +14,10 @@ import (
 func newGitHubClient(baseURL, token, userAgent string) *httpkit.Client {
 	trimmedBaseURL := strings.TrimRight(baseURL, "/")
 	authorization := "Bearer " + token
+	version := "2026-03-10"
+	if strings.HasSuffix(trimmedBaseURL, "/api/v3") { // an Enterprise Server refuses versions newer than itself
+		version = "2022-11-28"
+	}
 
 	return httpkit.NewClient(httpkit.ClientOptions{
 		BaseURL: trimmedBaseURL,
@@ -21,7 +25,7 @@ func newGitHubClient(baseURL, token, userAgent string) *httpkit.Client {
 		Authorize: func(req *http.Request) {
 			req.Header.Set("Authorization", authorization)
 			req.Header.Set("Accept", "application/vnd.github+json")
-			req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
+			req.Header.Set("X-GitHub-Api-Version", version)
 			req.Header.Set("User-Agent", userAgent)
 		},
 		ClassifyError:     classifyHTTPError,
