@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proofmill/request/v1",
+  "description": "Open and follow pull or merge requests. Only the router calls this port, after its patch checks pass.",
+  "x-feature": 5,
+  "x-verbs": [
+    "open",
+    "state",
+    "merge"
+  ],
+  "$defs": {
+    "open.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection",
+        "repo",
+        "base",
+        "branch",
+        "title",
+        "body",
+        "patch_sha256",
+        "evidence"
+      ],
+      "properties": {
+        "connection": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "body": {
+          "type": "string"
+        },
+        "patch_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "result",
+              "summary"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "result": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "skipped"
+                ]
+              },
+              "summary": {
+                "type": "string"
+              },
+              "log": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "depends_on": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "open.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "url",
+        "head"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$"
+        }
+      }
+    },
+    "state.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection",
+        "repo",
+        "id"
+      ],
+      "properties": {
+        "connection": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "state.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "head",
+        "ci",
+        "approvals"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "open",
+            "merged",
+            "closed"
+          ]
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$"
+        },
+        "ci": {
+          "enum": [
+            "none",
+            "pending",
+            "passed",
+            "failed"
+          ]
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "ci_log": {
+          "type": "string"
+        }
+      }
+    },
+    "merge.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connection",
+        "repo",
+        "id",
+        "expected_head"
+      ],
+      "properties": {
+        "connection": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected_head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$"
+        }
+      }
+    },
+    "merge.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "merged"
+      ],
+      "properties": {
+        "merged": {
+          "type": "boolean"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

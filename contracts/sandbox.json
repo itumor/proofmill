@@ -1,0 +1,310 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proofmill/sandbox/v1",
+  "description": "Run one worker in one disposable sandbox. Input has no field for a credential; the result is a patch and evidence.",
+  "x-feature": 4,
+  "x-verbs": [
+    "start",
+    "status",
+    "cancel"
+  ],
+  "$defs": {
+    "start.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "source_archive",
+        "plan",
+        "command",
+        "limits"
+      ],
+      "properties": {
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_archive": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plan": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scope",
+            "changes",
+            "risk_class",
+            "acceptance_checks",
+            "expected_result"
+          ],
+          "properties": {
+            "scope": {
+              "type": "string",
+              "minLength": 1
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "repo",
+                  "files"
+                ],
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
+                }
+              },
+              "minItems": 1
+            },
+            "risk_class": {
+              "enum": [
+                "docs",
+                "code",
+                "dependency",
+                "data_deletion",
+                "identity_access",
+                "network_exposure",
+                "secrets",
+                "production_database",
+                "factory_policy",
+                "ci_config"
+              ]
+            },
+            "acceptance_checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "command"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "command": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "minItems": 1
+            },
+            "expected_result": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cpu",
+            "memory_mb",
+            "timeout_s",
+            "usd"
+          ],
+          "properties": {
+            "cpu": {
+              "type": "number",
+              "minimum": 0
+            },
+            "memory_mb": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "timeout_s": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "usd": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "model_proxy_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allow_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "runtime": {
+          "enum": [
+            "default",
+            "gvisor"
+          ]
+        },
+        "feedback": {
+          "type": "string"
+        }
+      }
+    },
+    "start.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "status.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "status.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "patch": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "result",
+              "summary"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "result": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "skipped"
+                ]
+              },
+              "summary": {
+                "type": "string"
+              },
+              "log": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "input_tokens",
+            "output_tokens",
+            "usd",
+            "measured"
+          ],
+          "properties": {
+            "input_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "output_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "usd": {
+              "type": "number",
+              "minimum": 0
+            },
+            "measured": {
+              "type": "boolean"
+            }
+          }
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "cancel.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "handle"
+      ],
+      "properties": {
+        "handle": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "cancel.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proofmill/memory/v1",
+  "description": "Lessons as reviewed files in git. A lesson is only proposed here; a person's merge makes it active.",
+  "x-feature": 10,
+  "x-verbs": [
+    "recall",
+    "propose",
+    "judge"
+  ],
+  "$defs": {
+    "recall.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "ticket"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ticket": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "title",
+            "body",
+            "author",
+            "url"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "body": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string",
+              "minLength": 1
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1
+            },
+            "labels": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "comments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "author",
+                  "body"
+                ],
+                "properties": {
+                  "author": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "body": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "recall.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lessons"
+      ],
+      "properties": {
+        "lessons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "text"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "propose.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "job",
+        "text"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "propose.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "content"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "judge.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "with",
+        "without"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "with": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          },
+          "minItems": 3
+        },
+        "without": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          },
+          "minItems": 3
+        }
+      }
+    },
+    "judge.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision",
+        "reason"
+      ],
+      "properties": {
+        "decision": {
+          "enum": [
+            "keep",
+            "remove"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,78 @@
+package patch
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// repo makes a clean clone and a second folder with the worker's version of the same files.
+func repo(t *testing.T) (clone, tree string) {
+	t.Helper()
+	tmp := t.TempDir()
+	clone, tree = filepath.Join(tmp, "clone"), filepath.Join(tmp, "result")
+	for _, d := range []string{clone, tree} {
+		os.Mkdir(d, 0o700)
+		os.WriteFile(filepath.Join(d, "a.txt"), []byte("one\n"), 0o600)
+	}
+	id := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@localhost", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@localhost"}
+	for _, a := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-qm", "x"}} {
+		if _, err := Git(context.Background(), clone, id, nil, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return
+}
+
+func TestApply(t *testing.T) {
+	const own = "router-credential-0001"
+	write := func(name, text string) func(string) {
+		return func(d string) {
+			os.MkdirAll(filepath.Dir(filepath.Join(d, name)), 0o700)
+			os.WriteFile(filepath.Join(d, name), []byte(text), 0o600)
+		}
+	}
+	for name, c := range map[string]struct {
+		change func(string)
+		want   string
+	}{
+		"good (control)":  {write("a.txt", "two\n"), ""},
+		"new file":        {write("src/n.txt", "+++ b/x\n"), ""},
+		"nothing":         {func(string) {}, "changed nothing"},
+		"outside":         {write("b.txt", "x"), "outside the plan"},
+		"delete outside":  {func(d string) { os.Rename(filepath.Join(d, "a.txt"), filepath.Join(d, "b.txt")) }, "outside the plan"},
+		"fake AWS key":    {write("a.txt", "id "+"AKIA"+"FAKEFAKEFAKEFAKE\n"), "AWS key"},
+		"after plus":      {write("a.txt", "++ gh"+"p_"+strings.Repeat("Fake", 9)+"\n"), "GitHub token"},
+		"in binary":       {write("a.txt", "\x00\x01 gl"+"pat-"+strings.Repeat("fake", 5)), "GitLab token"},
+		"router's secret": {write("a.txt", own), "credential of the router"},
+		"symlink":         {func(d string) { os.Remove(d + "/a.txt"); os.Symlink("/etc/passwd", d+"/a.txt") }, "symbolic link"},
+		"too big":         {write("a.txt", strings.Repeat("0123456789\n", 200_000)), "limit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clone, tree := repo(t)
+			c.change(tree)
+			p, err := Diff(context.Background(), clone, tree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = Apply(context.Background(), clone, p, []string{"a.txt", "src/"}, []string{own})
+			if (c.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %v", err)
+			}
+			if err != nil && strings.Contains(err.Error(), own) {
+				t.Fatal("the message repeats the secret")
+			}
+		})
+	}
+}
+
+func TestClass(t *testing.T) {
+	for f, want := range map[string]string{".github/workflows/ci.yml": "ci_config", ".gitlab-ci.yml": "ci_config",
+		"x/factory.yaml": "factory_policy", "docs/workflows.md": ""} {
+		if got := Class([]string{"a.go", f}); got != want {
+			t.Errorf("%s: %q", f, got)
+		}
+	}
+}

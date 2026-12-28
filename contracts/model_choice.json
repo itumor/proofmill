@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proofmill/model_choice/v1",
+  "description": "Choose harness and model for a role, and price usage. The answer names a key reference, never a key.",
+  "x-feature": 13,
+  "x-verbs": [
+    "resolve",
+    "price"
+  ],
+  "$defs": {
+    "resolve.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "job"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "resolve.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "harness",
+        "provider",
+        "model"
+      ],
+      "properties": {
+        "harness": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api": {
+          "enum": [
+            "anthropic-messages",
+            "openai-chat",
+            "openai-responses",
+            "bedrock",
+            "vertex"
+          ]
+        }
+      }
+    },
+    "price.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "input_tokens",
+        "output_tokens"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "price.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "usd",
+        "known"
+      ],
+      "properties": {
+        "usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "known": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

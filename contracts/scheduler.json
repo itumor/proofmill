@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proofmill/scheduler/v1",
+  "description": "Pick work and hold leases. One writer per repo area. A lease that is not renewed expires.",
+  "x-feature": 3,
+  "x-verbs": [
+    "pick",
+    "acquire",
+    "renew",
+    "release"
+  ],
+  "$defs": {
+    "pick.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "queued",
+        "running",
+        "parallel"
+      ],
+      "properties": {
+        "queued": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "job",
+              "areas"
+            ],
+            "properties": {
+              "job": {
+                "type": "string",
+                "minLength": 1
+              },
+              "areas": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        "running": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "job",
+              "areas"
+            ],
+            "properties": {
+              "job": {
+                "type": "string",
+                "minLength": 1
+              },
+              "areas": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "parallel": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "pick.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start"
+      ],
+      "properties": {
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "acquire.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "area",
+        "job",
+        "ttl_s"
+      ],
+      "properties": {
+        "area": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ttl_s": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "acquire.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "granted"
+      ],
+      "properties": {
+        "granted": {
+          "type": "boolean"
+        },
+        "lease": {
+          "type": "string",
+          "minLength": 1
+        },
+        "held_by": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "renew.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lease",
+        "ttl_s"
+      ],
+      "properties": {
+        "lease": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ttl_s": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "renew.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "granted"
+      ],
+      "properties": {
+        "granted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "release.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lease"
+      ],
+      "properties": {
+        "lease": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "release.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "released"
+      ],
+      "properties": {
+        "released": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

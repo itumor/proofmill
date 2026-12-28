@@ -1,0 +1,22 @@
+version: 1
+connections:
+  work-jira: { type: jira, flavor: data-center, url: https://jira.example.com, token: env:JIRA_TOKEN }
+  gh:        { type: github, token: env:GITHUB_TOKEN }
+  gl:        { type: gitlab, url: https://gitlab.example.com, ca_file: /etc/ssl/company.pem, token: env:GITLAB_TOKEN }
+routes:
+  - from: { connection: work-jira, query: 'project = APP AND labels = factory' }
+    to:   { connection: gl, repos: [team/app, team/app-deploy], order: [team/app, team/app-deploy] }
+    pack: [node, helm]
+    autonomy: propose
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    pack: [node]
+    autonomy: shadow
+features:
+  sandbox:       { on: true, provider: docker }
+  review_agent:  { on: true, provider: builtin, model: reviewer }
+  deeper_checks: { on: true, provider: [conftest, 'exec:./my-check'] }
+models:
+  writer:   { harness: claude-code, provider: bedrock, model: example-writer }
+  reviewer: { harness: codex, provider: openai-compatible, url: http://llm.local/v1, model: example-reviewer }
+limits: { parallel: 4, open_requests: 10, repair_rounds: 2, usd_per_run: 5, usd_per_day: 20 }

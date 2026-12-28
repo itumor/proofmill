@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proofmill/after_merge/v1",
+  "description": "Watch what happens after a merge and draft a revert when it breaks.",
+  "x-feature": 9,
+  "x-verbs": [
+    "watch",
+    "draft_revert"
+  ],
+  "$defs": {
+    "watch.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "commit",
+        "targets"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "pipeline",
+                  "http",
+                  "argocd",
+                  "terraform_state"
+                ]
+              },
+              "ref": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "watch.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "signals"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "pending",
+            "healthy",
+            "broken"
+          ]
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "ok",
+              "detail"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "draft_revert.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo",
+        "commit",
+        "reason",
+        "infrastructure"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "infrastructure": {
+          "type": "boolean"
+        }
+      }
+    },
+    "draft_revert.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "body",
+        "patch",
+        "needs_new_plan",
+        "needs_person"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1
+        },
+        "patch": {
+          "type": "string"
+        },
+        "needs_new_plan": {
+          "type": "boolean"
+        },
+        "needs_person": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

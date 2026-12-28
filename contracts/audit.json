@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proofmill/audit/v1",
+  "description": "Append-only record with a hash chain. verify compares against a checkpoint stored outside the database.",
+  "x-feature": 12,
+  "x-verbs": [
+    "append",
+    "checkpoint",
+    "verify",
+    "export"
+  ],
+  "$defs": {
+    "append.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "actor",
+        "action",
+        "job",
+        "detail"
+      ],
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "actor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "object"
+        }
+      }
+    },
+    "append.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "checkpoint.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "checkpoint.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "verify.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "hash"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "verify.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valid"
+      ],
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "first_bad_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "problem": {
+          "enum": [
+            "changed",
+            "removed",
+            "truncated"
+          ]
+        }
+      }
+    },
+    "export.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_seq",
+        "limit"
+      ],
+      "properties": {
+        "from_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "export.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "records",
+        "next_seq"
+      ],
+      "properties": {
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "next_seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

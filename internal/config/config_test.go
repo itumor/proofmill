@@ -1,0 +1,94 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const good = `version: 1
+connections:
+  tickets: { type: file, path: ./tickets }
+  forge: { type: gitea, url: http://127.0.0.1:1, token: env:PROOFMILL_TEST }
+routes:
+  - from: { connection: tickets }
+    to: { connection: forge, repos: [a/b] }
+features:
+  sandbox: { on: true, provider: docker, image: alpine, command: [sh, work.sh] }
+`
+
+func load(t *testing.T, text string) (*Config, error) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "factory.yaml")
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Load(p)
+}
+
+func TestGoodConfig(t *testing.T) {
+	c, err := load(t, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.Problems(); len(p) != 0 {
+		t.Fatal(p)
+	}
+	if !c.Feature("sandbox").On { // YAML 1.1 would read the key `on` as true
+		t.Fatal("the key on was lost")
+	}
+	if c.Feature("review_agent").On {
+		t.Fatal("a feature that is not built must be off")
+	}
+}
+
+func TestExampleParses(t *testing.T) {
+	if _, err := Load("../../examples/factory.yaml"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSchemaRefuses(t *testing.T) {
+	for name, text := range map[string]string{
+		"literal token":   strings.Replace(good, "env:PROOFMILL_TEST", "abcdef", 1),
+		"unknown feature": good + "  teleport: { on: true }\n",
+		"yes as boolean":  strings.Replace(good, "on: true", "on: yes", 1),
+	} {
+		if _, err := load(t, text); err == nil {
+			t.Errorf("accepted: %s", name)
+		}
+	}
+}
+
+func TestProblems(t *testing.T) {
+	for want, text := range map[string]string{
+		"cannot be switched off":   good + "  audit: { on: false }\n",
+		"does not have yet":        good + "  review_agent: { on: true }\n",
+		"is not defined":           strings.Replace(good, "from: { connection: tickets }", "from: { connection: nope }", 1),
+		"does not speak the API":   good + "models:\n  w: { harness: claude-code, provider: openai-compatible, model: m }\n",
+		"always stays at propose":  strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: { default: propose, secrets: auto }", 1),
+		"asks for shadow or auto":  strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: auto", 1),
+		"does not list the same":   strings.Replace(good, "repos: [a/b]", "repos: [a/b], order: [a/c]", 1),
+		"needs an image and a com": strings.Replace(good, "image: alpine, ", "", 1),
+	} {
+		c, err := load(t, text)
+		if err != nil {
+			t.Errorf("%s: %v", want, err)
+			continue
+		}
+		if got := strings.Join(c.Problems(), "\n"); !strings.Contains(got, want) {
+			t.Errorf("want %q in %q", want, got)
+		}
+	}
+}
+
+func TestProtectedClassNeverRises(t *testing.T) {
+	c := &Config{ExtraProtected: []string{"billing"}}
+	r := Route{Autonomy: "auto"}
+	for class, want := range map[string]string{"code": "auto", "secrets": "propose", "ci_config": "propose", "billing": "propose"} {
+		if got := r.Level(class, c.Protected()); got != want {
+			t.Errorf("%s: %s", class, got)
+		}
+	}
+}

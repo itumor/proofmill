@@ -1,0 +1,171 @@
+// Package patch turns a worker's files into a patch and decides whether it may leave the router.
+package patch
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	MaxFiles = 100
+	MaxBytes = 1 << 20
+)
+
+// Git runs git in dir without any configuration, hook or credential of this machine.
+func Git(ctx context.Context, dir string, env []string, stdin []byte, args ...string) ([]byte, error) {
+	args = append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+		"-c", "protocol.ext.allow=never", "-c", "gc.auto=0"}, args...)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LC_ALL=C",
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}, env...)
+	cmd.Stdin = bytes.NewReader(stdin)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("git: %w: %s", err, strings.TrimSpace(errb.String()))
+	}
+	return out.Bytes(), nil
+}
+
+// Diff compares the files in tree with HEAD of clone. The router computes it, not the worker.
+func Diff(ctx context.Context, clone, tree string) ([]byte, error) {
+	index := filepath.Join(tree, "..", "index")
+	env := []string{"GIT_DIR=" + filepath.Join(clone, ".git"), "GIT_WORK_TREE=" + tree, "GIT_INDEX_FILE=" + index}
+	if _, err := Git(ctx, tree, env, nil, "read-tree", "HEAD"); err != nil {
+		return nil, err
+	}
+	if _, err := Git(ctx, tree, env, nil, "add", "-A"); err != nil {
+		return nil, err
+	}
+	return Git(ctx, tree, env, nil, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD")
+}
+
+func Sum(p []byte) string {
+	h := sha256.Sum256(p)
+	return hex.EncodeToString(h[:])
+}
+
+var secrets = map[string]*regexp.Regexp{
+	"AWS key":            regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`),
+	"GitHub token":       regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})`),
+	"GitLab token":       regexp.MustCompile(`\bgl[a-z]{2,5}-[A-Za-z0-9_-]{20,}`),
+	"Slack token":        regexp.MustCompile(`\bxox[abeprs]-[A-Za-z0-9-]{10,}`),
+	"model provider key": regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{24,}`),
+	"Google key":         regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`),
+	"private key":        regexp.MustCompile(`-----BEGIN ([A-Z]+ )*PRIVATE KEY-----`),
+	"signed token":       regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
+	"assigned secret":    regexp.MustCompile(`(?i)(password|passwd|secret|token|api_?key)["']?\s*(:=|[:=])\s*["'][^"'\s$<{]{16,}["']`),
+}
+
+// FindSecret names the kind of secret found in b, or returns "". known holds the router's own secrets.
+// ponytail: fixed patterns. A scanner such as gitleaks belongs in the deeper_checks port.
+func FindSecret(b []byte, known []string) string {
+	for _, k := range known {
+		if k != "" && bytes.Contains(b, []byte(k)) {
+			return "credential of the router"
+		}
+	}
+	for kind, re := range secrets {
+		if re.Match(b) {
+			return kind
+		}
+	}
+	return ""
+}
+
+// inScope accepts an exact path, a folder written with a trailing slash, or a path.Match pattern.
+func inScope(file string, scope []string) bool {
+	for _, s := range scope {
+		if s == file || (len(s) > 1 && strings.HasSuffix(s, "/") && strings.HasPrefix(file, s)) {
+			return true
+		}
+		if ok, _ := path.Match(s, file); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// classes derives protected classes from paths, so that a plan cannot call a CI change "docs".
+var classes = []struct {
+	class string
+	match *regexp.Regexp
+}{
+	{"ci_config", regexp.MustCompile(`(?i)^(\.github/(workflows|actions)/|\.gitea/|\.forgejo/|\.circleci/|\.gitlab-ci|\.gitlab/ci|jenkinsfile|azure-pipelines|atlantis\.yaml)`)},
+	{"factory_policy", regexp.MustCompile(`(?i)(^|/)(factory\.ya?ml|\.proofmill/|codeowners$)`)},
+}
+
+// Class returns the protected class of the first file that has one, or "".
+func Class(files []string) string {
+	for _, f := range files {
+		for _, c := range classes {
+			if c.match.MatchString(f) {
+				return c.class
+			}
+		}
+	}
+	return ""
+}
+
+// Apply stages p on the clean clone and checks the result, not the text of the patch.
+// It returns the changed files. An error means refused.
+func Apply(ctx context.Context, clone string, p []byte, scope, known []string) ([]string, error) {
+	if len(p) == 0 {
+		return nil, fmt.Errorf("refused: the worker changed nothing")
+	}
+	if len(p) > MaxBytes {
+		return nil, fmt.Errorf("refused: the patch has %d bytes, the limit is %d", len(p), MaxBytes)
+	}
+	if _, err := Git(ctx, clone, nil, p, "apply", "--index", "--binary", "--whitespace=nowarn", "-"); err != nil {
+		return nil, fmt.Errorf("refused: %w", err)
+	}
+	raw, err := Git(ctx, clone, nil, nil, "diff", "--cached", "--raw", "-z", "--no-renames", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		file, modes := fields[i+1], strings.Fields(fields[i])
+		if len(modes) < 5 {
+			return nil, fmt.Errorf("refused: cannot read the change list")
+		}
+		if m := modes[1]; m == "120000" || m == "160000" {
+			return nil, fmt.Errorf("refused: %q is a symbolic link or a submodule", file)
+		}
+		if !inScope(file, scope) {
+			return nil, fmt.Errorf("refused: %q is outside the plan", file)
+		}
+		if kind := FindSecret([]byte(file), known); kind != "" {
+			return nil, fmt.Errorf("refused: a file name contains a %s", kind)
+		}
+		files = append(files, file)
+	}
+	if len(files) > MaxFiles {
+		return nil, fmt.Errorf("refused: %d files changed, the limit is %d", len(files), MaxFiles)
+	}
+	text, err := Git(ctx, clone, nil, nil, "diff", "--cached", "--text", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range bytes.Split(text, []byte("\n")) {
+		if bytes.HasPrefix(line, []byte("+")) {
+			if kind := FindSecret(line[1:], known); kind != "" {
+				return nil, fmt.Errorf("refused: the patch adds a %s", kind) // never print the line
+			}
+		}
+	}
+	slices.Sort(files)
+	return files, nil
+}

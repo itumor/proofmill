@@ -1,0 +1,60 @@
+"""Checks contracts/*.json and factory.schema.json, with controls that must be rejected.
+
+Run: python3 contracts/check.py   (needs jsonschema and pyyaml)
+"""
+import copy, json, pathlib, re
+import yaml
+from jsonschema import Draft202012Validator as V
+
+class Yaml12(yaml.SafeLoader):
+    """PyYAML follows YAML 1.1, where the key `on` means true. YAML 1.2 only has true and false."""
+Yaml12.yaml_implicit_resolvers = {c: [(tag, rx) for tag, rx in r if tag != "tag:yaml.org,2002:bool"] for c, r in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+Yaml12.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile("^(true|false)$"), list("tf"))
+
+here = pathlib.Path(__file__).resolve().parent
+load = lambda p: json.loads(p.read_text())
+contracts = {p.stem: load(p) for p in here.glob("*.json")}
+ports = {k: v for k, v in contracts.items() if k != "envelope"}
+config = load(here.parent / "factory.schema.json")
+example = yaml.load((here.parent / "examples/factory.yaml").read_text(), Loader=Yaml12)
+
+def ok(schema, doc): return V(schema).is_valid(doc)
+def side(port, name): return {**ports[port]["$defs"][name]}
+def changed(path, value):
+    doc = copy.deepcopy(example); node = doc
+    for key in path[:-1]: node = node[key]
+    node[path[-1]] = value
+    return doc
+
+for doc in [*contracts.values(), config]:
+    V.check_schema(doc)
+for name, doc in ports.items():
+    assert set(doc["$defs"]) == {f"{v}.{d}" for v in doc["x-verbs"] for d in ("in", "out")}, name
+assert sorted(p["x-feature"] for p in ports.values()) == list(range(1, 14))
+assert set(config["properties"]["features"]["properties"]) == set(ports)
+
+assert ok(config, example), list(V(config).iter_errors(example))
+rejected = {
+    "literal secret": changed(["connections", "gh", "token"], "ghp_FAKEFAKEFAKE"),
+    "unknown autonomy level": changed(["routes", 0, "autonomy"], "yolo"),
+    "unknown feature": changed(["features", "teleport"], {"on": True}),
+    "missing token": changed(["connections", "gh"], {"type": "github"}),
+    "zero parallel": changed(["limits", "parallel"], 0),
+}
+for why, doc in rejected.items():
+    assert not ok(config, doc), f"accepted: {why}"
+
+plan = {"scope": "s", "changes": [{"repo": "a/b", "files": ["x.go"]}], "risk_class": "code",
+        "acceptance_checks": [{"name": "unit", "command": "go test ./..."}], "expected_result": "green"}
+plan_schema = side("plan", "status.out")["properties"]["plan"]
+assert ok(plan_schema, plan)
+assert not ok(plan_schema, {**plan, "acceptance_checks": []}), "accepted: plan without checks"
+
+review = {"ticket": {"key": "1", "title": "t", "body": "", "author": "a", "url": "u"}, "diff": "d", "model_role": "reviewer", "writer_model": "w"}
+assert ok(side("review_agent", "start.in"), review)
+assert not ok(side("review_agent", "start.in"), {**review, "writer_reasoning": "trust me"}), "accepted: writer's reasoning"
+
+run = {"image": "i", "source_archive": "s.tar", "plan": plan, "command": ["true"], "limits": {"cpu": 1, "memory_mb": 512, "timeout_s": 60, "usd": 1}}
+assert ok(side("sandbox", "start.in"), run)
+assert not ok(side("sandbox", "start.in"), {**run, "env": {"GITHUB_TOKEN": "x"}}), "accepted: credential in sandbox input"
+print(f"ok: {len(ports)} ports, {len(rejected) + 3} controls rejected")

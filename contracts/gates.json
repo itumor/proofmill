@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "proofmill/gates/v1",
+  "description": "Decide whether an actor may do an action. Default is deny.",
+  "x-feature": 11,
+  "x-verbs": [
+    "authorize"
+  ],
+  "$defs": {
+    "authorize.in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor",
+        "role",
+        "action"
+      ],
+      "properties": {
+        "actor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "enum": [
+            "viewer",
+            "operator",
+            "approver",
+            "admin"
+          ]
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requester": {
+          "type": "string",
+          "minLength": 1
+        },
+        "risk_class": {
+          "enum": [
+            "docs",
+            "code",
+            "dependency",
+            "data_deletion",
+            "identity_access",
+            "network_exposure",
+            "secrets",
+            "production_database",
+            "factory_policy",
+            "ci_config"
+          ]
+        }
+      }
+    },
+    "authorize.out": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allow",
+        "reason",
+        "policy_version"
+      ],
+      "properties": {
+        "allow": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "policy_version": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

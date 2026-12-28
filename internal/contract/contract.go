@@ -1,0 +1,128 @@
+// Package contract holds the Go form of contracts/*.json and validates documents against them.
+package contract
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"proofmill"
+)
+
+type Ticket struct {
+	Key    string   `json:"key"`
+	Title  string   `json:"title"`
+	Body   string   `json:"body"`
+	Author string   `json:"author"`
+	URL    string   `json:"url"`
+	Labels []string `json:"labels,omitempty"`
+}
+
+type Change struct {
+	Repo  string   `json:"repo"`
+	Files []string `json:"files"`
+}
+
+type Check struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
+}
+
+type Plan struct {
+	Scope            string   `json:"scope"`
+	Changes          []Change `json:"changes"`
+	RiskClass        string   `json:"risk_class"`
+	AcceptanceChecks []Check  `json:"acceptance_checks"`
+	ExpectedResult   string   `json:"expected_result"`
+}
+
+type Evidence struct {
+	Name    string `json:"name"`
+	Result  string `json:"result"` // passed, failed, skipped
+	Summary string `json:"summary"`
+	Log     string `json:"log,omitempty"`
+}
+
+type Limits struct {
+	CPU      float64 `json:"cpu"`
+	MemoryMB int     `json:"memory_mb"`
+	TimeoutS int     `json:"timeout_s"`
+	USD      float64 `json:"usd"`
+}
+
+var (
+	mu       sync.Mutex
+	compiled = map[string]*jsonschema.Schema{}
+)
+
+// Validate checks v against contracts/<port>.json at $defs/<def>, for example ("plan", "status.out").
+func Validate(port, def string, v any) error {
+	return validate(port, "/$defs/"+def, v)
+}
+
+// ValidatePlan refuses, among others, a plan without acceptance checks.
+func ValidatePlan(p Plan) error {
+	return validate("plan", "/$defs/status.out/properties/plan", p)
+}
+
+func validate(port, pointer string, v any) error {
+	raw, err := proofmill.Contracts.ReadFile("contracts/" + port + ".json")
+	if err != nil {
+		return fmt.Errorf("no contract for port %q", port)
+	}
+	return ValidateJSON(port, raw, pointer, v)
+}
+
+// ValidateJSON checks v against one part of a schema. name identifies the schema in the cache.
+func ValidateJSON(name string, schema []byte, pointer string, v any) error {
+	s, err := compile(name, schema, pointer)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if err := s.Validate(doc); err != nil {
+		lines := strings.Split(err.Error(), "\n")
+		if len(lines) > 1 {
+			lines = lines[1:] // the first line only repeats the schema address
+		}
+		for i := range lines {
+			lines[i] = strings.TrimPrefix(strings.TrimSpace(lines[i]), "- ")
+		}
+		return fmt.Errorf("%s: %s", name, strings.Join(lines, "; "))
+	}
+	return nil
+}
+
+func compile(name string, schema []byte, pointer string) (*jsonschema.Schema, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	id := "mem:///" + name + ".json"
+	if s := compiled[id+pointer]; s != nil {
+		return s, nil
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
+	if err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource(id, doc); err != nil {
+		return nil, err
+	}
+	s, err := c.Compile(id + "#" + pointer)
+	if err != nil {
+		return nil, err
+	}
+	compiled[id+pointer] = s
+	return s, nil
+}

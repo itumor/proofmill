@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Provider call envelope",
+  "description": "`<command> <verb>` reads one request on stdin and writes one response on stdout. Exit 0: success. Exit 10: try again. Any other exit: failure.",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract",
+        "verb",
+        "idempotency_key",
+        "timeout_ms",
+        "input"
+      ],
+      "properties": {
+        "contract": {
+          "type": "string",
+          "pattern": "^proofmill/[a-z_]+/v1$"
+        },
+        "verb": {
+          "type": "string",
+          "minLength": 1
+        },
+        "idempotency_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "input": {
+          "type": "object"
+        },
+        "settings": {
+          "type": "object"
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "output"
+      ],
+      "properties": {
+        "output": {
+          "type": "object"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

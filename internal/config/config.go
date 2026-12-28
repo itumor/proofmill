@@ -1,0 +1,275 @@
+// Package config loads factory.yaml, validates it and finds the mistakes a schema cannot express.
+package config
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"proofmill"
+	"proofmill/internal/contract"
+)
+
+type Connection struct {
+	Type   string `json:"type"`
+	Flavor string `json:"flavor"`
+	URL    string `json:"url"`
+	Token  string `json:"token"` // a reference, never the secret itself
+	CAFile string `json:"ca_file"`
+	Path   string `json:"path"`
+}
+
+type Route struct {
+	From struct {
+		Connection string   `json:"connection"`
+		Query      string   `json:"query"`
+		Labels     []string `json:"labels"`
+	} `json:"from"`
+	To struct {
+		Connection string   `json:"connection"`
+		Repos      []string `json:"repos"`
+		Order      []string `json:"order"`
+	} `json:"to"`
+	Pack     []string `json:"pack"`
+	Engine   string   `json:"engine"`
+	Autonomy any      `json:"autonomy"` // a level, or a map of change class to level
+}
+
+// Level returns the autonomy for one change class. Protected classes never rise above propose.
+func (r Route) Level(class string, protected []string) string {
+	level := "propose"
+	switch a := r.Autonomy.(type) {
+	case string:
+		level = a
+	case map[string]any:
+		level, _ = a["default"].(string)
+		if s, ok := a[class].(string); ok {
+			level = s
+		}
+	}
+	if level != "observe" && slices.Contains(protected, class) {
+		return "propose"
+	}
+	return level
+}
+
+type Feature struct {
+	On       bool     `json:"on"`
+	Provider any      `json:"provider"`
+	Image    string   `json:"image"`   // sandbox only
+	Command  []string `json:"command"` // sandbox only: the worker started by the stub harness
+}
+
+// Name returns the first configured provider, or "builtin".
+func (f Feature) Name() string {
+	switch p := f.Provider.(type) {
+	case string:
+		return p
+	case []any:
+		s, _ := p[0].(string)
+		return s
+	}
+	return "builtin"
+}
+
+type Model struct {
+	Harness  string `json:"harness"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	URL      string `json:"url"`
+	Key      string `json:"key"`
+}
+
+type Config struct {
+	Connections    map[string]Connection `json:"connections"`
+	Routes         []Route               `json:"routes"`
+	Features       map[string]Feature    `json:"features"`
+	Models         map[string]Model      `json:"models"`
+	Limits         map[string]float64    `json:"limits"`
+	ExtraProtected []string              `json:"extra_protected_classes"`
+	Dir            string                `json:"-"` // folder of the file, base for relative paths
+}
+
+// Ports lists features 1 to 13 in order. Built says which providers exist in this version.
+var Ports = []string{"intake", "plan", "scheduler", "sandbox", "request", "tests", "review_agent",
+	"deeper_checks", "after_merge", "memory", "gates", "audit", "model_choice"}
+
+var Built = map[string][]string{
+	"intake":  {"builtin"},
+	"plan":    {"builtin"},
+	"sandbox": {"docker"},
+	"request": {"builtin"},
+	"tests":   {"builtin"},
+	"gates":   {"builtin"},
+	"audit":   {"builtin"},
+}
+
+var alwaysOn = []string{"sandbox", "gates", "audit"}
+
+var protected = []string{"data_deletion", "identity_access", "network_exposure", "secrets",
+	"production_database", "factory_policy", "ci_config"}
+
+// Protected returns the built-in protected classes plus those the overlay adds.
+func (c *Config) Protected() []string { return append(slices.Clone(protected), c.ExtraProtected...) }
+
+// Feature applies defaults: what is built is on, what is not built is off.
+func (c *Config) Feature(port string) Feature {
+	f, ok := c.Features[port]
+	if !ok {
+		f.On = Built[port] != nil
+	}
+	if port == "sandbox" && f.Provider == nil {
+		f.Provider = "docker"
+	}
+	return f
+}
+
+// Load reads and validates the file. It resolves no secret and opens no connection.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var doc any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("%s is not valid YAML: %w", path, err)
+	}
+	if err := contract.ValidateJSON("factory.yaml", proofmill.ConfigSchema, "", doc); err != nil {
+		return nil, err
+	}
+	js, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	c := &Config{}
+	if err := json.Unmarshal(js, c); err != nil {
+		return nil, err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	c.Dir = filepath.Dir(abs)
+	return c, nil
+}
+
+// speaks says which model servers a harness can talk to.
+var speaks = map[string][]string{
+	"claude-code": {"anthropic", "bedrock", "vertex"},
+	"codex":       {"openai", "openai-compatible"},
+	"opencode":    {"anthropic", "bedrock", "vertex", "openai", "openai-compatible"},
+	"stub":        {"stub"},
+}
+
+// Problems returns one sentence for each mistake that needs no network to find.
+func (c *Config) Problems() []string {
+	var out []string
+	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
+	for i, r := range c.Routes {
+		n := i + 1
+		for _, name := range []string{r.From.Connection, r.To.Connection} {
+			if _, ok := c.Connections[name]; !ok {
+				add("Route %d uses connection %q, which is not defined.", n, name)
+			}
+		}
+		if from, ok := c.Connections[r.From.Connection]; ok && from.Type != "file" {
+			add("Route %d reads from %s, which this version cannot do yet; only type file works.", n, from.Type)
+		}
+		if to, ok := c.Connections[r.To.Connection]; ok && to.Type != "gitea" {
+			add("Route %d writes to %s, which this version cannot do yet; only type gitea works.", n, to.Type)
+		}
+		if len(r.To.Repos) > 1 {
+			add("Route %d names several repos, which this version cannot do yet.", n)
+		}
+		if len(r.To.Order) > 0 && !sameSet(r.To.Order, r.To.Repos) {
+			add("Route %d has an order that does not list the same repos as repos.", n)
+		}
+		if strings.HasPrefix(r.Engine, "exec:") {
+			add("Route %d uses an external engine, which this version cannot do yet.", n)
+		}
+		levels := []any{r.Autonomy}
+		if m, ok := r.Autonomy.(map[string]any); ok {
+			levels = nil
+			for class, l := range m {
+				levels = append(levels, l)
+				if slices.Contains(c.Protected(), class) && l != "propose" && l != "observe" {
+					add("Route %d sets %s to %v, but this class always stays at propose.", n, class, l)
+				}
+			}
+		}
+		if slices.Contains(levels, any("auto")) || slices.Contains(levels, any("shadow")) {
+			add("Route %d asks for shadow or auto, which this version cannot do yet.", n)
+		}
+	}
+	for _, port := range Ports {
+		f := c.Feature(port)
+		if !f.On {
+			if slices.Contains(alwaysOn, port) {
+				add("Feature %s cannot be switched off.", port)
+			}
+			continue
+		}
+		if !slices.Contains(Built[port], f.Name()) {
+			add("Feature %s is on with provider %q, which this version does not have yet.", port, f.Name())
+		}
+	}
+	if f := c.Feature("sandbox"); f.Image == "" || len(f.Command) == 0 {
+		add("Feature sandbox needs an image and a command, because no agent harness is built yet.")
+	}
+	for role, m := range c.Models {
+		if !slices.Contains(speaks[m.Harness], m.Provider) {
+			add("Model %s cannot work: %s does not speak the API of %s.", role, m.Harness, m.Provider)
+		}
+	}
+	return out
+}
+
+func sameSet(a, b []string) bool {
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
+}
+
+// Secret resolves env:NAME, file:/path or exec:command. Errors never contain the value.
+func Secret(ref string) (string, error) {
+	kind, rest, _ := strings.Cut(ref, ":")
+	var v string
+	switch kind {
+	case "env":
+		v = os.Getenv(rest)
+	case "file":
+		b, err := os.ReadFile(rest)
+		if err != nil {
+			return "", fmt.Errorf("cannot read secret %s", ref)
+		}
+		v = string(b)
+	case "exec":
+		argv := strings.Fields(rest)
+		if len(argv) == 0 {
+			return "", fmt.Errorf("secret %s has no command", ref)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		b, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+		if err != nil {
+			return "", fmt.Errorf("secret command %s failed", argv[0])
+		}
+		v = string(bytes.TrimSpace(b))
+	default:
+		return "", fmt.Errorf("secret reference must start with env:, file: or exec:")
+	}
+	if v = strings.TrimSpace(v); v == "" {
+		return "", fmt.Errorf("secret %s is empty or not set", ref)
+	}
+	return v, nil
+}
