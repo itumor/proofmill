@@ -74,6 +74,7 @@ type kind interface {
 	find(ctx context.Context, repo, base, branch string) ([]request, error)
 	open(ctx context.Context, in ports.OpenIn) (request, error)
 	get(ctx context.Context, repo, id string) (request, error)
+	// ci needs r.Head only, except on GitLab. Besides the four states it can say "canceled".
 	ci(ctx context.Context, repo string, r request) (state, log string, err error)
 	// approvals returns people with write access who approved exactly this head.
 	approvals(ctx context.Context, repo string, r request) ([]string, error)
@@ -87,6 +88,7 @@ type request struct {
 	ports.Request
 	state   string // open, merged, closed
 	body    string
+	draft   bool
 	settled bool // the forge has finished its own calculation for this head
 	raw     any
 }
@@ -124,8 +126,8 @@ const mergeFirst = "Merge first: "
 
 // Open opens the request. Titles and bodies are cut to what all forges accept.
 func (f *Forge) Open(ctx context.Context, in ports.OpenIn) (ports.Request, error) {
-	if utf8.RuneCountInString(in.Title) > 250 {
-		in.Title = string([]rune(in.Title)[:249]) + "…"
+	if utf8.RuneCountInString(in.Title) > 240 {
+		in.Title = string([]rune(in.Title)[:239]) + "…"
 	}
 	if len(in.DependsOn) > 0 && len(dependsOn(in.Body)) == 0 {
 		in.Body += "\n" + mergeFirst + strings.Join(in.DependsOn, ", ") + "\n"
@@ -202,6 +204,9 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 	if s.CI, s.CILog, err = f.ci(ctx, repo, r); err != nil {
 		return ports.RequestState{}, err
 	}
+	if s.CI == "canceled" { // nothing was proven
+		s.CI, s.CILog = "failed", "canceled before the end\n"+s.CILog
+	}
 	s.CILog = f.clean(s.CILog)
 	people, err := f.approvals(ctx, repo, r)
 	if err != nil {
@@ -209,6 +214,26 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 	}
 	s.Approvals = append(s.Approvals, people...)
 	return s, nil
+}
+
+// CommitCI returns the CI result of a commit, for example on main after a merge, and an address to
+// look at. A canceled run is "none": often a newer push stopped it, and nobody may be blamed for it.
+func (f *Forge) CommitCI(ctx context.Context, repo, commit string) (state, link string, err error) {
+	if !fullSHA.MatchString(commit) {
+		return "", "", fmt.Errorf("%q is not a full commit id", commit)
+	}
+	link = f.web + "/" + repo + "/commit/" + commit
+	r := request{Request: ports.Request{Head: commit}}
+	if g, ok := f.kind.(gitlab); ok {
+		if r, link, err = g.commit(ctx, repo, commit); err != nil {
+			return "", "", err
+		}
+	}
+	state, _, err = f.ci(ctx, repo, r)
+	if state == "canceled" {
+		state = "none"
+	}
+	return state, link, err
 }
 
 func (f *Forge) get(ctx context.Context, repo, id string) (request, error) {
@@ -245,6 +270,9 @@ func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error 
 	for i := 0; ; i++ {
 		if r.state != "open" {
 			return fmt.Errorf("merge refused: the request is %s", r.state)
+		}
+		if r.draft {
+			return errors.New("merge refused: the request is a draft")
 		}
 		if r.Head != expectedHead {
 			return fmt.Errorf("merge refused: the head is %s, the judged one was %s", r.Head, expectedHead)

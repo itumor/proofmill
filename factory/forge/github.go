@@ -18,6 +18,7 @@ type githubPull struct {
 	URL       string `json:"html_url"`
 	Body      string `json:"body"`
 	State     string `json:"state"`
+	Draft     bool   `json:"draft"`
 	MergedAt  string `json:"merged_at"`
 	Mergeable *bool  `json:"mergeable"` // null while GitHub calculates
 	Head      struct {
@@ -29,7 +30,7 @@ type githubPull struct {
 }
 
 func (p githubPull) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, settled: p.Mergeable != nil}
+	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: p.Mergeable != nil}
 	if p.MergedAt != "" {
 		r.state = "merged"
 	}
@@ -76,7 +77,7 @@ func (g github) find(ctx context.Context, repo, base, branch string) ([]request,
 func (g github) open(ctx context.Context, in ports.OpenIn) (request, error) {
 	var p githubPull
 	err := g.do(ctx, "POST", "/repos/"+in.Repo+"/pulls",
-		map[string]string{"base": in.Base, "head": in.Branch, "title": in.Title, "body": in.Body}, &p)
+		map[string]any{"base": in.Base, "head": in.Branch, "title": in.Title, "body": in.Body, "draft": in.Draft}, &p)
 	return p.request(), err
 }
 
@@ -89,7 +90,7 @@ func (g github) get(ctx context.Context, repo, id string) (request, error) {
 // ci joins check runs (Actions and apps) with the older commit statuses.
 func (g github) ci(ctx context.Context, repo string, r request) (string, string, error) {
 	commit := "/repos/" + repo + "/commits/" + r.Head
-	log, pending, passed := "", false, false
+	log, pending, canceled, passed := "", false, false, false
 	for page := 1; ; page++ {
 		var runs struct {
 			CheckRuns []struct {
@@ -106,6 +107,8 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 				pending = true
 			case c.Conclusion == "success":
 				passed = true
+			case c.Conclusion == "cancelled":
+				canceled = true
 			case c.Conclusion != "neutral" && c.Conclusion != "skipped":
 				log += fmt.Sprintf("%s: %s %s %s\n", c.Name, c.Conclusion, c.Output.Title, tail(g.clean(c.Output.Summary), 4<<10))
 			}
@@ -136,7 +139,7 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 			}
 		}
 	}
-	return verdict(log, pending, passed), tail(log, 16<<10), nil
+	return verdict(log, pending, canceled, passed), tail(log, 16<<10), nil
 }
 
 func (g github) approvals(ctx context.Context, repo string, r request) ([]string, error) {

@@ -15,23 +15,27 @@ import (
 type gitlab struct{ *client }
 
 type mergeRequest struct {
-	IID          int    `json:"iid"`
-	URL          string `json:"web_url"`
-	Description  string `json:"description"`
-	State        string `json:"state"` // opened, closed, merged, locked
-	SHA          string `json:"sha"`
-	MergeStatus  string `json:"detailed_merge_status"`
-	Source       int    `json:"source_project_id"`
-	Target       int    `json:"target_project_id"`
-	HeadPipeline *struct {
-		ID     int    `json:"id"`
-		SHA    string `json:"sha"`
-		Status string `json:"status"`
-	} `json:"head_pipeline"`
+	IID          int       `json:"iid"`
+	URL          string    `json:"web_url"`
+	Description  string    `json:"description"`
+	State        string    `json:"state"` // opened, closed, merged, locked
+	SHA          string    `json:"sha"`
+	Draft        bool      `json:"draft"`
+	MergeStatus  string    `json:"detailed_merge_status"`
+	Source       int       `json:"source_project_id"`
+	Target       int       `json:"target_project_id"`
+	HeadPipeline *pipeline `json:"head_pipeline"`
+}
+
+type pipeline struct {
+	ID     int    `json:"id"`
+	SHA    string `json:"sha"`
+	Status string `json:"status"`
+	URL    string `json:"web_url"`
 }
 
 func (m mergeRequest) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, raw: m,
+	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, draft: m.Draft, raw: m,
 		settled: !slices.Contains([]string{"preparing", "unchecked", "checking", "approvals_syncing"}, m.MergeStatus)}
 	if m.State == "opened" || m.State == "locked" { // locked: a merge is running
 		r.state = "open"
@@ -84,6 +88,9 @@ func (g gitlab) find(ctx context.Context, repo, base, branch string) ([]request,
 
 func (g gitlab) open(ctx context.Context, in ports.OpenIn) (request, error) {
 	var m mergeRequest
+	if in.Draft {
+		in.Title = "Draft: " + in.Title
+	}
 	err := g.do(ctx, "POST", project(in.Repo)+"/merge_requests", map[string]any{"source_branch": in.Branch, "target_branch": in.Base,
 		"title": in.Title, "description": in.Body, "remove_source_branch": true}, &m)
 	return m.request(), err
@@ -93,6 +100,19 @@ func (g gitlab) get(ctx context.Context, repo, id string) (request, error) {
 	var m mergeRequest
 	err := g.do(ctx, "GET", project(repo)+"/merge_requests/"+id, nil, &m)
 	return m.request(), err
+}
+
+// commit returns the newest pipeline of a commit in the form that ci reads.
+func (g gitlab) commit(ctx context.Context, repo, sha string) (request, string, error) {
+	var c struct {
+		Last *pipeline `json:"last_pipeline"`
+	}
+	err := g.do(ctx, "GET", project(repo)+"/repository/commits/"+sha, nil, &c)
+	link := g.web + "/" + repo + "/-/commit/" + sha
+	if c.Last != nil && c.Last.URL != "" {
+		link = c.Last.URL
+	}
+	return request{Request: ports.Request{Head: sha}, settled: true, raw: mergeRequest{HeadPipeline: c.Last}}, link, err
 }
 
 func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string, error) {
@@ -117,7 +137,9 @@ func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string,
 	switch p.Status {
 	case "success":
 		return "passed", "", nil
-	case "failed", "canceled", "skipped": // nothing was proven
+	case "canceled", "skipped":
+		return "canceled", "pipeline " + p.Status + "\n", nil
+	case "failed":
 	default:
 		return "pending", "", nil
 	}

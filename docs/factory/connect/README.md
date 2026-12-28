@@ -75,5 +75,7 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 - **Merge** works only for an open request whose head is the judged commit. The factory compares it, and the forge compares it again in the merge call.
 - **Several repos:** requests open in the order of `order`. Each names the earlier ones in the line `Merge first: ...` below the patch hash, and the factory refuses to merge out of order. Text below that line does no harm. Whoever removes the line, or merges by hand on the forge, removes the order.
 - **Redirects are refused.** Use the final address of the server and the current name of a repo.
+- **Drafts:** GitHub gets `draft: true`, GitLab the title `Draft: ...`, Gitea the title `WIP: ...`. The factory refuses to merge a draft, and so does the forge. GitHub has no drafts in private repos of its free plan; there the request is not opened and the job says why.
+- **CI of a commit** (after a merge) is `none` when its run was canceled or skipped, because often a newer push stopped it. For a request the same counts as failed.
 - **CI "none"** also means that only skipped jobs ran, or, shortly after a push, that nothing has started yet.
 - **`ca_file`** of a tracker is trusted for all connections of the process that have no `ca_file` of their own.

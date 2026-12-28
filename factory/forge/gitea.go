@@ -18,6 +18,7 @@ type giteaPull struct {
 	URL    string `json:"html_url"`
 	Body   string `json:"body"`
 	State  string `json:"state"`
+	Draft  bool   `json:"draft"`
 	Merged bool   `json:"merged"`
 	Head   struct {
 		SHA string `json:"sha"`
@@ -25,7 +26,7 @@ type giteaPull struct {
 }
 
 func (p giteaPull) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, settled: true}
+	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: true}
 	if p.Merged {
 		r.state = "merged"
 	}
@@ -68,6 +69,9 @@ func (g gitea) find(ctx context.Context, repo, base, branch string) ([]request, 
 
 func (g gitea) open(ctx context.Context, in ports.OpenIn) (request, error) {
 	var p giteaPull
+	if in.Draft {
+		in.Title = "WIP: " + in.Title
+	}
 	err := g.do(ctx, "POST", "/repos/"+in.Repo+"/pulls",
 		map[string]string{"base": in.Base, "head": in.Branch, "title": in.Title, "body": in.Body}, &p)
 	return p.request(), err
@@ -106,16 +110,18 @@ func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, 
 			break
 		}
 	}
-	return verdict(log, pending, passed), tail(log, 16<<10), nil
+	return verdict(log, pending, false, passed), tail(log, 16<<10), nil
 }
 
 // verdict sums up jobs. Skipped ones prove nothing.
-func verdict(failures string, pending, passed bool) string {
+func verdict(failures string, pending, canceled, passed bool) string {
 	switch {
 	case failures != "":
 		return "failed"
 	case pending:
 		return "pending"
+	case canceled:
+		return "canceled"
 	case passed:
 		return "passed"
 	}

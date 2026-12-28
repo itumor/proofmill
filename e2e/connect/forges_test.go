@@ -43,7 +43,7 @@ func fileFactory(t *testing.T, out m, token, ticket string, repos []string, scri
 	return f
 }
 
-func asForge(t *testing.T, typ, url, token, ca string) ports.Forge {
+func asForge(t *testing.T, typ, url, token, ca string) *forge.Forge {
 	t.Helper()
 	name := "PROOFMILL_CONNECT_" + strings.ToUpper(random())
 	os.Setenv(name, token)
@@ -54,7 +54,7 @@ func asForge(t *testing.T, typ, url, token, ca string) ports.Forge {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f
+	return f.(*forge.Forge)
 }
 
 // Feature 5: what the router refuses never reaches the forge. The last case is the control.
@@ -174,6 +174,27 @@ func TestGiteaStateAndMerge(t *testing.T) {
 	s.must(t, "DELETE", "/repos/"+repo+"/collaborators/writer", nil, nil)
 	if st := state(); len(st.Approvals) != 0 {
 		t.Error("the approver may not write any more:", st.Approvals)
+	}
+
+	if ci, link, err := f.CommitCI(t.Context(), repo, r.Head); err != nil || ci != "failed" {
+		t.Error(ci, link, err)
+	}
+
+	// Gitea itself must refuse a draft too. The control is the merge below.
+	s.must(t, "POST", "/repos/"+repo+"/branches", m{"new_branch_name": "d", "old_branch_name": "main"}, nil)
+	push("d", "YQ==")
+	d, err := f.Open(t.Context(), ports.OpenIn{Repo: repo, Base: "main", Branch: "d", Title: "Revert", Draft: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Merge(t.Context(), repo, d.ID, d.Head); err == nil || !strings.Contains(err.Error(), "draft") {
+		t.Error("a draft:", err)
+	}
+	if c := s.call(t, "POST", "/repos/"+repo+"/pulls/"+d.ID+"/merge", m{"Do": "merge", "head_commit_id": d.Head}, nil); c != 405 {
+		t.Error("Gitea on a draft:", c)
+	}
+	if st, err := f.State(t.Context(), repo, d.ID); err != nil || st.State != "open" {
+		t.Error("the draft is not open any more:", st, err)
 	}
 
 	push("b", "Yg==") // after the checks

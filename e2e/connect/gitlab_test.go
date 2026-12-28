@@ -113,7 +113,9 @@ type mr struct {
 
 // Feature 15: whole jobs against GitLab CE with a private CA, a custom port and nested groups.
 func TestGitLab(t *testing.T) {
-	short(t)
+	if os.Getenv("PROOFMILL_E2E_GITLAB") != "1" {
+		t.Skip("GitLab CE needs about 4 GB of memory: set PROOFMILL_E2E_GITLAB=1 to run this test")
+	}
 	s, ca := startGitLab(t)
 
 	var top, sub, deep struct {
@@ -274,6 +276,30 @@ func TestGitLab(t *testing.T) {
 		}
 		s.must(t, "POST", id+"/statuses/"+r.Head, m{"state": "failed", "name": "ci", "ref": "b"}, nil)
 		eventually(t, "a failed pipeline", func() bool { return state().CI == "failed" })
+
+		if ci, link, err := f.CommitCI(t.Context(), path, r.Head); err != nil || ci != "failed" || !strings.Contains(link, "/pipelines/") {
+			t.Error(ci, link, err)
+		}
+
+		// GitLab itself must refuse a draft too. The control is the merge below.
+		commit("d", "draft")
+		d, err := f.Open(t.Context(), ports.OpenIn{Repo: path, Base: "main", Branch: "d", Title: "Revert", Draft: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the end of GitLab's check of the draft", func() bool {
+			st, err := f.State(t.Context(), path, d.ID)
+			return err == nil && st.CI != "pending"
+		})
+		if err := f.Merge(t.Context(), path, d.ID, d.Head); err == nil || !strings.Contains(err.Error(), "draft") {
+			t.Error("a draft:", err)
+		}
+		if c := s.call(t, "PUT", id+"/merge_requests/"+d.ID+"/merge", m{"sha": d.Head}, nil); c != 405 && c != 422 {
+			t.Error("GitLab on a draft:", c)
+		}
+		if st, err := f.State(t.Context(), path, d.ID); err != nil || st.State != "open" {
+			t.Error("the draft is not open any more:", st, err)
+		}
 
 		commit("b", "two")
 		eventually(t, "the new head", func() bool { return state().Head != r.Head })

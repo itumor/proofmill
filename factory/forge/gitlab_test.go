@@ -425,3 +425,78 @@ func TestGiteaMergedIsNotClosed(t *testing.T) {
 		t.Error(s, err)
 	}
 }
+
+// A draft is marked in the way of each forge, and Merge refuses it before it asks the forge.
+func TestDraft(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	for typ, c := range map[string]struct {
+		open, get, merge string
+		one              m
+		marked           func(in m) bool
+	}{
+		"github": {"/repos/o/a/pulls", "/repos/o/a/pulls/1", "PUT /repos/o/a/pulls/1/merge", m{"number": 1, "state": "open", "mergeable": true, "head": m{"sha": shaA}},
+			func(in m) bool { return in["draft"] == true }},
+		"gitlab": {"/projects/o%2Fa/merge_requests", "/projects/o%2Fa/merge_requests/1", "PUT /projects/o%2Fa/merge_requests/1/merge", gitlabMR(nil),
+			func(in m) bool { return strings.HasPrefix(in["title"].(string), "Draft: x") }},
+		"gitea": {"/repos/o/a/pulls", pullPath, "POST " + pullPath + "/merge", m{"number": 1, "state": "open", "head": m{"sha": shaA}},
+			func(in m) bool { return strings.HasPrefix(in["title"].(string), "WIP: x") }},
+	} {
+		for _, draft := range []bool{false, true} { // false is the control
+			var in m
+			merges := 0
+			c.one["draft"] = draft
+			f := answers(t, typ, m{"POST " + c.open: func(got m) (int, any) { in = got; return 201, c.one }, "GET " + c.get: c.one, "GET /repos/o/a": m{},
+				c.merge: func(m) (int, any) { merges++; return 200, m{"merged": true, "state": "merged"} }})
+			r, err := f.Open(t.Context(), ports.OpenIn{Repo: "o/a", Base: "main", Branch: "b", Title: long, Draft: draft})
+			if err != nil || c.marked(in) != draft || len([]rune(in["title"].(string))) > 255 {
+				t.Error(typ, draft, in, err)
+			}
+			if err := f.Merge(t.Context(), "o/a", r.ID, shaA); (err == nil) == draft || (merges == 0) != draft {
+				t.Error(typ, "draft:", draft, "merge calls:", merges, err)
+			}
+		}
+	}
+}
+
+// CommitCI judges a commit without a request, for example on main after a merge. Only a real
+// failure may be called one, because a revert can follow.
+func TestCommitCI(t *testing.T) {
+	last := func(status string) m {
+		return m{"GET /projects/o%2Fa/repository/commits/" + shaA: m{"last_pipeline": m{"id": 3, "sha": shaA, "status": status, "web_url": "http://ci/3"}}}
+	}
+	commit := "GET /repos/o/a/commits/" + shaA
+	runs := func(conclusion string) m {
+		return m{commit + "/check-runs": m{"check_runs": []m{{"name": "a", "status": "completed", "conclusion": "success"}, {"name": "b", "status": "completed", "conclusion": conclusion}}}, commit + "/status": m{}}
+	}
+	statuses := func(status string) m {
+		return m{commit + "/status": func(page string) any {
+			if page > "1" {
+				return m{}
+			}
+			return m{"statuses": []m{{"status": status}}}
+		}}
+	}
+	for _, c := range []struct {
+		typ     string
+		answers m
+		want    string
+	}{
+		{"gitlab", last("success"), "passed"}, {"gitlab", last("failed"), "failed"}, {"gitlab", last("running"), "pending"},
+		{"gitlab", last("canceled"), "none"}, {"gitlab", last("skipped"), "none"},
+		{"gitlab", m{"GET /projects/o%2Fa/repository/commits/" + shaA: m{"last_pipeline": nil}}, "none"},
+		{"github", runs("success"), "passed"}, {"github", runs("failure"), "failed"}, {"github", runs("cancelled"), "none"},
+		{"gitea", statuses("success"), "passed"}, {"gitea", statuses("failure"), "failed"}, {"gitea", statuses("pending"), "pending"}, {"gitea", statuses("skipped"), "none"},
+	} {
+		c.answers["GET /projects/o%2Fa/pipelines/3/jobs"] = []m{}
+		state, link, err := answers(t, c.typ, c.answers).CommitCI(t.Context(), "o/a", shaA)
+		if err != nil || state != c.want || !strings.HasPrefix(link, "http") {
+			t.Errorf("%s, want %s: %q %q %v", c.typ, c.want, state, link, err)
+		}
+	}
+	if _, _, err := answers(t, "github", m{}).CommitCI(t.Context(), "o/a", "main"); err == nil {
+		t.Error("a branch name is no commit")
+	}
+	if _, _, err := answers(t, "gitlab", m{}).CommitCI(t.Context(), "o/a", shaA); err == nil {
+		t.Error("an unknown commit has no result")
+	}
+}
