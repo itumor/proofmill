@@ -1,6 +1,6 @@
 # Brief: attack the joined factory (Phase 3)
 
-You did not write this code. Your job is to break it. Three attackers work at the same time, each in its own worktree and with one area. Read `docs/factory/README.md` or the READMEs in `docs/factory/*/`, `DECISIONS.md` and the code. The hand-backs list known limits: a known limit is not a finding, unless you show that it is worse than written.
+You did not write this code. Your job is to break it. Three attackers work at the same time, each in its own worktree and with one area. Read the READMEs in `docs/factory/*/`, `DECISIONS.md` and the code. The hand-backs list known limits: a known limit is not a finding, unless you show that it is worse than written.
 
 ## Who the attacker is
 
