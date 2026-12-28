@@ -1,7 +1,6 @@
 # Roles, approvals, autonomy, audit and cost
 
-This describes the parts that Govern built. `--unsafe`, the approval pause and the live limits work
-after `lead.patch` in this folder is applied.
+This describes the parts that Govern built.
 
 ## What is a security boundary
 

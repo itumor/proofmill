@@ -1,9 +1,4 @@
-//go:build judgecore
-
 package judge
-
-// These proofs need docs/factory/judge/core-changes.patch. core.sh runs them on a copy that has it.
-// Remove the build tag once the patch is in the core.
 
 import (
 	"strings"

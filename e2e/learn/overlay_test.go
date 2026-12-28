@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// overlayBinary builds the program with the overlay loader. The loader belongs in the core, so until
-// it is there the test adds it to a copy of the source.
+// overlayBinary builds the program.
 func overlayBinary(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs("../..")
@@ -25,13 +24,6 @@ func overlayBinary(t *testing.T) string {
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
-	}
-	if _, err := os.Stat(filepath.Join(root, "factory/config/overlay.go")); err != nil {
-		copied := t.TempDir()
-		sh("git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - | tar -xf - -C '" + copied + "'")
-		patch := filepath.Join(root, "docs/factory/learn/overlay-loader.patch")
-		root = copied
-		sh("GIT_CEILING_DIRECTORIES=\"$(dirname \"$PWD\")\" git apply '" + patch + "'")
 	}
 	sh("go build -o '" + bin + "' ./cmd/sortie && go test ./factory/config")
 	return bin

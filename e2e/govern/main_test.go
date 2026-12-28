@@ -25,23 +25,14 @@ import (
 const (
 	giteaImage = "gitea/gitea:1.24-rootless"
 	worker     = "alpine:3.25"
-	patchFile  = "docs/factory/govern/lead.patch"
 )
 
-// TestMain runs the tests in this tree when the lead's part is in it. Until then it runs them in
-// a copy with lead.patch applied, so the exact change that the hand-back asks for is what is tested.
+// TestMain builds the program once for all tests.
 func TestMain(m *testing.M) {
 	flag.Parse()
 	if testing.Short() {
 		fmt.Println("skipped: needs Docker")
 		return
-	}
-	cli, err := os.ReadFile("../../factory/cli/cli.go")
-	if err != nil {
-		panic(err)
-	}
-	if !bytes.Contains(cli, []byte(`"unsafe"`)) {
-		os.Exit(inCopy())
 	}
 	bin = filepath.Join(must(os.MkdirTemp("", "proofmill-govern-")), "proofmill")
 	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/sortie").CombinedOutput(); err != nil {
@@ -61,26 +52,6 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
-}
-
-func inCopy() int {
-	dir := must(os.MkdirTemp("", "proofmill-govern-tree-"))
-	defer os.RemoveAll(dir)
-	sh := `git ls-files -z -co --exclude-standard | xargs -0 tar -cf - | tar -xf - -C "$1" && cd "$1" && git apply ` + patchFile + ` && go test -c -o govern.test ./e2e/govern`
-	c := exec.Command("sh", "-c", sh, "sh", dir)
-	c.Dir = "../.."
-	if out, err := c.CombinedOutput(); err != nil {
-		fmt.Printf("the copy with %s does not build: %v: %s\n", patchFile, err, out)
-		return 1
-	}
-	fmt.Println("testing a copy with", patchFile)
-	c = exec.Command(filepath.Join(dir, "govern.test"), os.Args[1:]...)
-	c.Dir = filepath.Join(dir, "e2e", "govern")
-	c.Stdout, c.Stderr = os.Stdout, os.Stderr
-	if c.Run() != nil {
-		return 1
-	}
-	return 0
 }
 
 var bin string

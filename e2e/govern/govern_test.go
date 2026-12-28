@@ -365,7 +365,6 @@ func TestAutonomyOnGitea(t *testing.T) {
 		diff := fmt.Sprintf("diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n@@ -0,0 +1 @@\n+%s\n", name, name, name, text)
 		o := ports.Opened{Job: job, Repo: full, Class: "code", Level: route.Level("code", c.Protected()),
 			Request: ports.Request{ID: id, Head: p.Head.SHA}, Evidence: []contract.Evidence{{Name: "patch", Result: "passed"}, {Name: "unit test", Result: "passed"}}}
-		// By name, so that this file also compiles before lead.patch adds the field.
 		reflect.ValueOf(&o).Elem().FieldByName("Patch").SetBytes([]byte(diff))
 		if _, err := gate.Opened(t.Context(), o); err != nil {
 			t.Fatal(err)
