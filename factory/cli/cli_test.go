@@ -145,3 +145,22 @@ func TestDoctorNamesASwitchedOffSandbox(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// "run --config other.yaml" must not run the config of this folder, and a typo must not run at all.
+func TestFlagsBehindACommandCount(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_FORGE", "not-a-real-value")
+	t.Chdir(t.TempDir())
+	os.WriteFile("other.yaml", []byte(text), 0o600)
+	for _, cmd := range []string{"doctor", "run"} {
+		err := run(t.Context(), []string{cmd, "--config", "missing.yaml"}, nil)
+		if err == nil || !strings.Contains(err.Error(), "missing.yaml") {
+			t.Errorf("%s with another config: %v", cmd, err)
+		}
+		if err := run(t.Context(), []string{"--config", "other.yaml", cmd, "now"}, nil); err == nil || !strings.Contains(err.Error(), `does not know "now"`) {
+			t.Errorf("%s with an extra word: %v", cmd, err)
+		}
+	}
+	if err := run(t.Context(), []string{"doctor", "--config", "other.yaml", "--offline"}, nil); err != nil {
+		t.Error("control:", err)
+	}
+}

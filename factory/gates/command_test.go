@@ -20,3 +20,14 @@ func TestCommandsAskForTheRole(t *testing.T) {
 		}
 	}
 }
+
+// "autonomy --dry-run" must not merge.
+func TestAutonomyRefusesWhatItDoesNotKnow(t *testing.T) {
+	c := &config.Config{Dir: t.TempDir(), Features: map[string]config.Feature{"gates": {On: true}, "audit": {On: true}}}
+	for _, name := range []string{"autonomy", "audit-otlp"} {
+		err := command.All[name].Run(t.Context(), command.Env{Config: c, Data: t.TempDir(), Actor: "x", Role: "operator"}, []string{"--dry-run"})
+		if err == nil || !strings.Contains(err.Error(), `does not know "--dry-run"`) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

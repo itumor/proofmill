@@ -21,7 +21,10 @@ func init() {
 
 // mirror sends each record once. It remembers the last one, so it also notices when the local log
 // was cut or rewritten since the last copy.
-func mirror(ctx context.Context, e command.Env, _ []string) error {
+func mirror(ctx context.Context, e command.Env, args []string) error {
+	if err := command.None(args); err != nil {
+		return err
+	}
 	f := e.Config.Feature("audit")
 	var name string
 	for _, n := range f.Names() {

@@ -122,7 +122,10 @@ func may(e command.Env, action string) error {
 	return nil
 }
 
-func sweep(ctx context.Context, e command.Env, _ []string) error {
+func sweep(ctx context.Context, e command.Env, args []string) error {
+	if err := command.None(args); err != nil {
+		return err
+	}
 	if err := may(e, "start"); err != nil {
 		return err
 	}

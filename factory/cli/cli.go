@@ -68,9 +68,11 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	fs.Parse(args)
 	cmd, verb := fs.Arg(0), fs.Arg(1)
-	if cmd == "audit" && fs.NArg() > 2 { // people paste what checkpoint printed behind the command
-		if fs.Parse(fs.Args()[2:]); fs.NArg() > 0 {
-			return fmt.Errorf("audit %s does not know %q", verb, fs.Arg(0))
+	// Flags may stand behind these commands too. Ignored, "run --config other.yaml" would run another config.
+	if words := map[string]int{"doctor": 1, "run": 1, "audit": 2}[cmd]; words > 0 && fs.NArg() > words {
+		name := strings.Join(fs.Args()[:words], " ")
+		if fs.Parse(fs.Args()[words:]); fs.NArg() > 0 {
+			return fmt.Errorf("%s does not know %q", name, fs.Arg(0))
 		}
 	}
 
