@@ -57,6 +57,7 @@ type Issue struct {
 	Labels              []string
 	State               string
 	IsPull              bool
+	Editors             []string // people who changed the text
 }
 
 func NewGitHub(t testing.TB) *GitHub {
@@ -156,6 +157,10 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(code int, text string) { reply(code, map[string]string{"message": text}) }
 
+	if r.URL.Path == "/api/graphql" && r.Header.Get("Authorization") == "Bearer "+g.Token {
+		g.edits(r, reply)
+		return
+	}
 	path, isAPI := strings.CutPrefix(r.URL.Path, "/api/v3")
 	if !isAPI {
 		user, pass, _ := r.BasicAuth()
@@ -288,6 +293,31 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		fail(404, "Not Found")
 	}
+}
+
+// edits answers the one GraphQL question of the factory: who changed an issue.
+func (g *GitHub) edits(r *http.Request, reply func(int, any)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var in struct {
+		Query     string
+		Variables struct {
+			Owner, Name string
+			Number      int
+		}
+	}
+	json.NewDecoder(r.Body).Decode(&in)
+	g.Calls = append(g.Calls, "POST /graphql")
+	nodes := []any{}
+	for _, i := range g.Issues[in.Variables.Owner+"/"+in.Variables.Name] {
+		for _, e := range i.Editors {
+			if i.Number == in.Variables.Number {
+				nodes = append(nodes, map[string]any{"editor": map[string]any{"login": e}})
+			}
+		}
+	}
+	list := func(n []any) any { return map[string]any{"totalCount": len(n), "nodes": n} }
+	reply(200, map[string]any{"data": map[string]any{"repository": map[string]any{"issue": map[string]any{"userContentEdits": list(nodes), "timelineItems": list([]any{})}}}})
 }
 
 func (g *GitHub) issue(repo string, i Issue) map[string]any {

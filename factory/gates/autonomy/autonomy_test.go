@@ -41,6 +41,7 @@ type world struct {
 	t     *testing.T
 	log   *audit.Log
 	forge *fake
+	conf  *config.Config
 	route config.Route
 	prot  []string
 	test  bool
@@ -52,7 +53,7 @@ func newWorld(t *testing.T, level any) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &world{t: t, log: log, forge: &fake{state: map[string]*ports.RequestState{}}, route: config.Route{Autonomy: level}, prot: (&config.Config{}).Protected()}
+	return &world{t: t, log: log, conf: &config.Config{}, forge: &fake{state: map[string]*ports.RequestState{}}, route: config.Route{Autonomy: level}, prot: (&config.Config{}).Protected()}
 }
 
 func (w *world) record(action, job string, d any) error {
@@ -74,7 +75,7 @@ func (w *world) open(class string, ev []contract.Evidence, diffs ...string) stri
 		}
 		w.forge.state[id] = &ports.RequestState{State: "open", Head: "h" + id, CI: "passed"}
 		o := ports.Opened{Job: "J-" + fmt.Sprint(w.n), Repo: "team/app", Request: ports.Request{ID: id, Head: "h" + id}, Evidence: ev}
-		if _, err := Open(w.record, RouteID(w.route), class, w.route.Level(class, w.prot), w.prot, o, []byte(diff)); err != nil {
+		if _, err := Open(w.record, RouteID(w.conf, w.route), class, w.route.Level(class, w.prot), w.prot, o, []byte(diff)); err != nil {
 			w.t.Fatal(err)
 		}
 	}
@@ -86,7 +87,7 @@ func (w *world) open(class string, ev []contract.Evidence, diffs ...string) stri
 
 func (w *world) sweep() {
 	w.t.Helper()
-	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Route: w.route, Protected: w.prot, Test: w.test}
+	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Test: w.test}
 	if _, err := s.Sweep(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
@@ -249,7 +250,7 @@ func TestWhatNeverMerges(t *testing.T) {
 		w.practise()
 		w.forge.state["x"] = &ports.RequestState{State: "open", Head: "hx", CI: "passed"}
 		o := ports.Opened{Job: "J-x", Repo: "team/app", Request: ports.Request{ID: "x", Head: "hx"}, Evidence: good}
-		Open(w.record, RouteID(w.route), "code", "auto", w.prot, o, []byte(safe))
+		Open(w.record, RouteID(w.conf, w.route), "code", "auto", w.prot, o, []byte(safe))
 		if w.merges("x") {
 			t.Error("merged")
 		}
@@ -261,7 +262,7 @@ func TestWhatNeverMerges(t *testing.T) {
 		w.practise()
 		w.forge.refuse = true
 		w.open("code", good, safe)
-		s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Route: w.route, Protected: w.prot}
+		s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot}
 		for range tries {
 			if _, err := s.Sweep(t.Context()); err == nil {
 				t.Error("the refusal is silent")
@@ -283,7 +284,7 @@ func TestReplayedTestData(t *testing.T) {
 	}{{Needed - 1, true, false}, {Needed, true, true}, {Needed, false, false}} {
 		w := newWorld(t, "auto")
 		w.test = c.test
-		key := Key{RouteID(w.route), "code"}
+		key := Key{RouteID(w.conf, w.route), "code"}
 		for i := range c.n {
 			job, id := fmt.Sprint("TEST-", i), fmt.Sprint("t", i)
 			w.record("autonomy.opened", job, Opened{Key: key, Level: "shadow", Repo: "r", ID: id, Head: "h", Green: true, Test: true})
@@ -343,7 +344,7 @@ func TestDetect(t *testing.T) {
 
 func (w *world) trust() Trust {
 	recs, _ := w.log.Records()
-	return Replay(recs, false).Trust[Key{RouteID(w.route), "code"}]
+	return Replay(recs, false).Trust[Key{RouteID(w.conf, w.route), "code"}]
 }
 
 func (w *world) revert(job string, d any) {
@@ -401,7 +402,7 @@ func TestRevertDuringSweep(t *testing.T) {
 		w.practise()
 		id := w.open("code", good, safe)
 		reads := 0
-		s := Sweeper{Record: w.record, Forge: w.forge, Route: w.route, Protected: w.prot, Read: func() ([]audit.Record, error) {
+		s := Sweeper{Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Read: func() ([]audit.Record, error) {
 			if reads++; reads == 2 && late {
 				w.revert("J-2", revert{})
 			}

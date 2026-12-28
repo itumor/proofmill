@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -89,8 +90,10 @@ func (l *Log) append(actor, action, job string, detail any) (Record, error) {
 		return Record{}, err
 	}
 	next := func() (Record, []byte, error) {
+		// A wrong byte would read back as another character, and the whole log would count as changed.
+		valid := func(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
 		r := Record{Seq: l.last.Seq + 1, Prev: l.last.Hash, At: time.Now().UTC().Format(time.RFC3339Nano),
-			Actor: actor, Action: action, Job: job, Detail: d}
+			Actor: valid(actor), Action: valid(action), Job: valid(job), Detail: d}
 		r.Hash = r.sum()
 		line, err := json.Marshal(r)
 		return r, append(line, '\n'), err

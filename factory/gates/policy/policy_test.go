@@ -2,8 +2,10 @@ package policy
 
 import (
 	"encoding/json"
+	"github.com/sortie-ai/sortie/factory/contract"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sortie-ai/sortie/factory/audit"
@@ -128,5 +130,26 @@ func TestLoginOf(t *testing.T) {
 		if _, ok := f.LoginOf(c.id); ok != c.want {
 			t.Errorf("%+v: %t", c, ok)
 		}
+	}
+}
+
+// Whoever wrote a part of the ticket has asked for it.
+func TestEditorsCannotApprove(t *testing.T) {
+	f := &File{People: []Person{{ID: "ann@x", Role: "operator", Also: []string{"ann"}}, {ID: "bob@x", Role: "approver", Also: []string{"bob"}}, {ID: "cy@x", Role: "approver"}}}
+	want := func(body string, editors ...string) Wanted {
+		return Want(contract.Ticket{Key: "T-1", Title: "t", Body: body, Author: "ann", Editors: editors}, contract.Plan{RiskClass: "code"})
+	}
+	for _, c := range []struct {
+		editors []string
+		actor   string
+		allow   bool
+	}{{nil, "bob@x", true}, {[]string{"bob"}, "bob@x", false}, {[]string{"ann", "bob"}, "cy@x", true}, {[]string{"a stranger"}, "cy@x", false}} {
+		if d := f.MayApprove(want("x", c.editors...), c.actor, "approver"); d.Allow != c.allow {
+			t.Errorf("%v %s: %+v", c.editors, c.actor, d)
+		}
+	}
+	long := strings.Repeat("x", shown)
+	if want("a").Hash() == want("b").Hash() || want(long+"a").Hash() == want(long+"b").Hash() {
+		t.Error("an approval survives a change of the text")
 	}
 }

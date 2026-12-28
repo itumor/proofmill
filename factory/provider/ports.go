@@ -546,18 +546,18 @@ func (g *gates) Authorize(r ports.AuthRequest) ports.Decision {
 	return x
 }
 
-func (g *gates) Approved(ctx context.Context, job, requester string, p contract.Plan) (ports.Decision, error) {
-	d, err := g.inner.Approved(ctx, job, requester, p)
+func (g *gates) Approved(ctx context.Context, t contract.Ticket, p contract.Plan) (ports.Decision, error) {
+	d, err := g.inner.Approved(ctx, t, p)
 	if err != nil || !d.Allow {
 		return d, err
 	}
 	g.mu.Lock()
-	r, ok := g.last[job]
+	r, ok := g.last[t.Key]
 	g.mu.Unlock()
 	if !ok {
 		return ports.Decision{Reason: "nobody started this job", Policy: d.Policy}, nil
 	}
-	r.Action, r.Requester, r.Class = "plan", requester, p.RiskClass
+	r.Action, r.Requester, r.Class = "plan", t.Author, p.RiskClass
 	x := g.ask(ctx, r)
 	x.Policy = d.Policy + "+" + x.Policy
 	return x, nil

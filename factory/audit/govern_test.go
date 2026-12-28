@@ -256,3 +256,19 @@ func TestOTLP(t *testing.T) {
 		t.Error("sent twice:", n, err)
 	}
 }
+
+// A byte that is no UTF-8 comes from outside, for example as the name of a job. The encoder of Go 1.26
+// (GOEXPERIMENT=nojsonv2 with a later one) wrote it so that the line read back as changed.
+func TestWrongBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	log, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := log.Append("a\xff", "b\xff", "c\xff", map[string]string{"d": "e\xff"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, what, err := Verify(path, 0, ""); what != "" || err != nil {
+		t.Error(n, what, err)
+	}
+}

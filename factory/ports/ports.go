@@ -143,8 +143,8 @@ type Lesson struct{ Path, Text string }
 // Gates decides who may do what, and what happens to an open request (feature 11).
 type Gates interface {
 	Authorize(r AuthRequest) Decision
-	// Approved says whether work may start on this plan. Wait means that a person has to decide.
-	Approved(ctx context.Context, job, requester string, p contract.Plan) (Decision, error)
+	// Approved says whether work may start on this plan of this ticket. Wait means that a person has to decide.
+	Approved(ctx context.Context, t contract.Ticket, p contract.Plan) (Decision, error)
 	// Opened records or makes the merge decision. level comes from the config and is already
 	// lowered for protected classes.
 	Opened(ctx context.Context, o Opened) (Decision, error)

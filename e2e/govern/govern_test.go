@@ -391,11 +391,11 @@ func TestAutonomyOnGitea(t *testing.T) {
 	history := func(n int) {
 		for i := range n {
 			job, id := fmt.Sprintf("TEST-%d", i), fmt.Sprintf("t%d", i)
-			record("autonomy.opened", job, map[string]any{"route": autonomy.RouteID(route), "class": "code", "level": "shadow",
+			record("autonomy.opened", job, map[string]any{"route": autonomy.RouteID(&config.Config{}, route), "class": "code", "level": "shadow",
 				"repo": full, "id": id, "head": "h", "green": true, "test": true})
 			record("job.opened", job, nil)
-			record("autonomy.decision", job, map[string]any{"route": autonomy.RouteID(route), "repo": full, "id": id, "would_merge": true, "test": true})
-			record("autonomy.outcome", job, map[string]any{"route": autonomy.RouteID(route), "repo": full, "id": id, "merged": true, "head": "h", "test": true})
+			record("autonomy.decision", job, map[string]any{"route": autonomy.RouteID(&config.Config{}, route), "repo": full, "id": id, "would_merge": true, "test": true})
+			record("autonomy.outcome", job, map[string]any{"route": autonomy.RouteID(&config.Config{}, route), "repo": full, "id": id, "merged": true, "head": "h", "test": true})
 		}
 		record("autonomy.revert", "TEST-0", map[string]bool{"practised": true, "test": true})
 	}

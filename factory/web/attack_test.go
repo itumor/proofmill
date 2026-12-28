@@ -22,7 +22,7 @@ func TestAttackBrokenLog(t *testing.T) {
 		_, err := audit.Open(audit.File(p.dir)) // what every command does first
 		return code, err
 	}
-	if code, _ := p.post(vera, "/start", url.Values{"job": {"\ufffd"}}); code != 403 {
+	if code, _ := p.post(vera, "/start", url.Values{"job": {"\ufffd"}}); code != 400 { // refused before anything is recorded
 		t.Error(code)
 	}
 	if code, err := state(); code != 200 || err != nil {

@@ -2,6 +2,7 @@ package intake
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -117,7 +118,7 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 		return nil, fmt.Errorf("connection %s needs a url", t.name)
 	}
 	if conn.CAFile != "" {
-		if err := trustCA(conn.CAFile); err != nil {
+		if err := trustCA(conn.CAFile, t.endpoint); err != nil {
 			return nil, err
 		}
 	}
@@ -270,6 +271,9 @@ func (t *tracker) Ticket(ctx context.Context, issue domain.Issue) (contract.Tick
 	if out.Author, err = t.author(ctx, issue); err != nil {
 		return out, nil, fmt.Errorf("cannot read who wrote %s: %w", out.Key, err)
 	}
+	if out.Editors, err = t.editors(ctx, issue, out.Author); err != nil {
+		return out, nil, fmt.Errorf("cannot read who changed %s: %w", out.Key, err)
+	}
 	text, err := planInText(issue.Description)
 	if err != nil {
 		return out, nil, err
@@ -281,7 +285,6 @@ func (t *tracker) Ticket(ctx context.Context, issue domain.Issue) (contract.Tick
 // author reads who created the issue, which Sortie does not report. The rule that nobody approves
 // their own request needs it, so an unknown author is an error.
 func (t *tracker) author(ctx context.Context, issue domain.Issue) (string, error) {
-	type person struct{ Login, Username, Name, Email, AccountID string }
 	var a struct {
 		User, Author *person
 		Fields       struct{ Creator *person } // the reporter can be edited, the creator cannot
@@ -290,13 +293,10 @@ func (t *tracker) author(ctx context.Context, issue domain.Issue) (string, error
 		}
 		Errors []struct{ Message string }
 	}
-	auth, method, address, body := "Bearer "+t.token, "GET", "", []byte(nil)
+	auth, method, address, body := t.auth(), "GET", "", []byte(nil)
 	id := url.PathEscape(issue.Identifier)
 	switch t.conn.Type {
 	case "jira":
-		if strings.Contains(t.token, ":") {
-			auth = "Basic " + base64.StdEncoding.EncodeToString([]byte(t.token))
-		}
 		address = t.endpoint + "/rest/api/" + t.jiraVersion() + "/issue/" + id + "?fields=creator"
 	case "github":
 		address = t.endpoint + "/repos/" + t.project + "/issues/" + id
@@ -324,13 +324,142 @@ func (t *tracker) author(ctx context.Context, issue domain.Issue) (string, error
 		if p == nil {
 			continue
 		}
-		for _, name := range []string{p.Login, p.Username, p.AccountID, p.Email, p.Name} {
-			if name != "" {
-				return name, nil
-			}
+		if name := p.String(); name != "" {
+			return name, nil
 		}
 	}
 	return "", fmt.Errorf("the tracker names no author")
+}
+
+type person struct{ Login, Username, Name, Email, AccountID string }
+
+func (p person) String() string {
+	return cmp.Or(p.Login, p.Username, p.AccountID, p.Email, p.Name)
+}
+
+func (t *tracker) auth() string {
+	if t.conn.Type == "jira" && strings.Contains(t.token, ":") {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(t.token))
+	}
+	return "Bearer " + t.token
+}
+
+// somebody stands for an editor whom the tracker does not name. The policy file does not know them,
+// so nobody can approve the plan of such a ticket.
+const somebody = "somebody whom the tracker does not name"
+
+// editors returns who changed title or text after the author wrote them. Whoever did that has
+// written a part of the request, and must not approve it.
+// ponytail: Gitea and Linear are not asked. Gitea's API does not say it, and the query for Linear
+// needs a real server to test it on. The README says what that means.
+func (t *tracker) editors(ctx context.Context, issue domain.Issue, author string) ([]string, error) {
+	const most = 100 // of one page; a ticket with more changes counts as changed by somebody
+	id, who := url.PathEscape(issue.Identifier), []string{}
+	read := func(method, address string, body []byte, out any) error {
+		b, err := fetch(ctx, method, address, t.auth(), body)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(b, out)
+	}
+	add := func(p *person) {
+		name := somebody // also for an account that is gone
+		if p != nil {
+			name = cmp.Or(p.String(), somebody)
+		}
+		if name != author && !slices.Contains(who, name) {
+			who = append(who, name)
+		}
+	}
+	switch t.conn.Type {
+	default:
+		return nil, nil // nobody can say
+	case "jira":
+		var a struct {
+			Changelog *struct {
+				Total     int
+				Histories []struct {
+					Author *person
+					Items  []struct{ Field string }
+				}
+			}
+		}
+		if err := read("GET", t.endpoint+"/rest/api/"+t.jiraVersion()+"/issue/"+id+"?fields=creator&expand=changelog", nil, &a); err != nil {
+			return nil, err
+		}
+		if a.Changelog == nil || a.Changelog.Total > len(a.Changelog.Histories) {
+			add(nil)
+			return who, nil
+		}
+		for _, h := range a.Changelog.Histories {
+			for _, i := range h.Items {
+				if i.Field == "summary" || i.Field == "description" {
+					add(h.Author)
+				}
+			}
+		}
+	case "gitlab":
+		var notes []struct {
+			System bool
+			Body   string
+			Author *person
+		}
+		if err := read("GET", fmt.Sprintf("%s/api/v4/projects/%s/issues/%s/notes?per_page=%d", t.endpoint, url.PathEscape(t.project), id, most), nil, &notes); err != nil {
+			return nil, err
+		}
+		if len(notes) == most {
+			add(nil)
+		}
+		for _, n := range notes {
+			if n.System && (strings.HasPrefix(n.Body, "changed the description") || strings.HasPrefix(n.Body, "changed title")) {
+				add(n.Author)
+			}
+		}
+	case "github":
+		type edits struct {
+			TotalCount int
+			Nodes      []struct{ Editor, Actor *person }
+		}
+		var a struct {
+			Data struct {
+				Repository *struct {
+					Issue *struct{ UserContentEdits, TimelineItems edits }
+				}
+			}
+			Errors []struct{ Message string }
+		}
+		owner, name, _ := strings.Cut(t.project, "/")
+		number, err := strconv.Atoi(issue.Identifier)
+		if err != nil {
+			return nil, err
+		}
+		body, _ := json.Marshal(map[string]any{"variables": map[string]any{"owner": owner, "name": name, "number": number, "most": most},
+			"query": `query($owner: String!, $name: String!, $number: Int!, $most: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) {
+				userContentEdits(first: $most) { totalCount nodes { editor { login } } }
+				timelineItems(first: $most, itemTypes: RENAMED_TITLE_EVENT) { totalCount nodes { ... on RenamedTitleEvent { actor { login } } } } } } }`})
+		if err := read("POST", strings.TrimSuffix(t.endpoint, "/v3")+"/graphql", body, &a); err != nil {
+			return nil, err
+		}
+		if len(a.Errors) > 0 {
+			return nil, errors.New(a.Errors[0].Message)
+		}
+		if a.Data.Repository == nil || a.Data.Repository.Issue == nil {
+			return nil, errors.New("the tracker does not show the ticket")
+		}
+		i := a.Data.Repository.Issue
+		for _, e := range []edits{i.UserContentEdits, i.TimelineItems} {
+			if e.TotalCount > len(e.Nodes) {
+				add(nil)
+			}
+			for _, n := range e.Nodes {
+				if n.Editor == nil {
+					n.Editor = n.Actor
+				}
+				add(n.Editor)
+			}
+		}
+	}
+	return who, nil
 }
 
 // fetch reads once, or again while the tracker is busy. The orchestrator starts a job only once, so

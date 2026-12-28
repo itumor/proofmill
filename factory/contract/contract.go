@@ -21,6 +21,9 @@ type Ticket struct {
 	Author string   `json:"author"`
 	URL    string   `json:"url"`
 	Labels []string `json:"labels,omitempty"`
+
+	// Editors changed the text after the author. Only the gates need them.
+	Editors []string `json:"-"`
 }
 
 type Change struct {

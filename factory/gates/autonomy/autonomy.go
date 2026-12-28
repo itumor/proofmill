@@ -25,9 +25,11 @@ type Key struct {
 	Class string `json:"class"`
 }
 
-// RouteID names a route by what it connects. A route that reads or writes elsewhere starts again.
-func RouteID(r config.Route) string {
-	b, _ := json.Marshal([]any{r.From, r.To.Connection, r.To.Repos})
+// RouteID names a route by what it connects and by who writes. A route that reads or writes
+// elsewhere starts again, and so does one with another engine, pack or model.
+func RouteID(c *config.Config, r config.Route) string {
+	w := c.Models["writer"]
+	b, _ := json.Marshal([]any{r.From, r.To.Connection, r.To.Repos, r.Engine, r.Pack, w.Harness, w.Provider, w.Model})
 	return string(b)
 }
 
@@ -238,6 +240,7 @@ type Sweeper struct {
 	Read      func() ([]audit.Record, error)
 	Record    Record
 	Forge     ports.Forge
+	Config    *config.Config
 	Route     config.Route
 	Protected []string
 	Test      bool // count test data; only for tests
@@ -252,7 +255,7 @@ func (s Sweeper) Sweep(ctx context.Context) ([]string, error) {
 	var did []string
 	var errs []error
 	for _, u := range Replay(recs, s.Test).Units {
-		if u.Route != RouteID(s.Route) || u.Done || !u.Ready {
+		if u.Route != RouteID(s.Config, s.Route) || u.Done || !u.Ready {
 			continue
 		}
 		line, err := s.one(ctx, u)

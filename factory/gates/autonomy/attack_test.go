@@ -1,6 +1,10 @@
 package autonomy
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/sortie-ai/sortie/factory/config"
+)
 
 // The writer earned the trust, and then somebody else writes. The author of an external engine gets
 // requests merged alone from the first day on.
@@ -17,6 +21,25 @@ func TestAttackTrustOfAnotherWriter(t *testing.T) {
 	w.route.Engine = "exec:./other-factory"
 	if id := w.open("code", good, safe); w.merges(id) {
 		t.Error("ATTACK: the first request of a new external engine merged alone, with the trust that another writer earned")
+	}
+}
+
+// The same holds for another pack or another model.
+func TestAnotherPackOrModelStartsAgain(t *testing.T) {
+	for _, change := range []func(*world){
+		func(w *world) { w.route.Pack = []string{"go"} },
+		func(w *world) { w.conf.Models = map[string]config.Model{"writer": {Model: "other"}} },
+	} {
+		w := newWorld(t, "auto")
+		w.agree(Needed)
+		w.practise()
+		if id := w.open("code", good, safe); !w.merges(id) {
+			t.Fatal("control: the trust was not earned")
+		}
+		change(w)
+		if id := w.open("code", good, safe); w.merges(id) {
+			t.Error("another writer has the trust of the first one")
+		}
 	}
 }
 

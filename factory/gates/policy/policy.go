@@ -55,7 +55,15 @@ var allowed = map[string][]string{
 
 func builtin() *File { return &File{ID: "builtin-1"} }
 
-func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+// fold makes one name of its spellings. Letters outside ASCII stay as they are, because some of them
+// turn into ASCII ones and then name somebody else.
+func fold(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.ContainsFunc(s, func(r rune) bool { return r > 127 }) {
+		return s
+	}
+	return strings.ToLower(s)
+}
 
 // Load reads the file that features.gates.policy names.
 func Load(c *config.Config) (*File, error) {
@@ -236,7 +244,7 @@ func (f *File) Authorize(r ports.AuthRequest) ports.Decision {
 			}
 			actor, requester = fold(a.ID), fold(q.ID)
 		}
-		if actor == requester {
+		if strings.EqualFold(actor, requester) { // without a list of people any likeness counts
 			return f.decide(false, "the requester cannot approve the same job")
 		}
 	}

@@ -18,6 +18,7 @@ import (
 type Item struct {
 	Key, Title, Body, Author, Status string
 	Labels                           []string
+	Editors                          []string // people who changed the description
 }
 
 // Tracker is a Jira or Linear with one project.
@@ -158,6 +159,13 @@ func (s *Tracker) jira(w http.ResponseWriter, r *http.Request, path string, clou
 		i := s.issue(n)
 		if cloud {
 			adf(i)
+		}
+		if q.Get("expand") == "changelog" {
+			all := []any{map[string]any{"author": map[string]any{"name": "robot", "accountId": "robot"}, "items": []any{map[string]any{"field": "status"}}}}
+			for _, e := range s.Items[n].Editors {
+				all = append(all, map[string]any{"author": map[string]any{"name": e}, "items": []any{map[string]any{"field": "description"}}})
+			}
+			i["changelog"] = map[string]any{"startAt": 0, "maxResults": len(all), "total": len(all), "histories": all}
 		}
 		reply(w, 200, i)
 	case "GET transitions":

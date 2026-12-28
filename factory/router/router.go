@@ -135,7 +135,7 @@ type noGates struct{}
 var open = ports.Decision{Allow: true, Reason: "gates are off", Policy: "unsafe"}
 
 func (noGates) Authorize(ports.AuthRequest) ports.Decision { return open }
-func (noGates) Approved(context.Context, string, string, contract.Plan) (ports.Decision, error) {
+func (noGates) Approved(context.Context, contract.Ticket, contract.Plan) (ports.Decision, error) {
 	return open, nil
 }
 func (noGates) Opened(context.Context, ports.Opened) (ports.Decision, error) {
@@ -352,7 +352,7 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
 	if level == "observe" {
 		return "planned", errors.New("autonomy is observe, so the job ends with the plan")
 	}
-	if d, err = j.gates.Approved(ctx, j.ticket.Key, j.ticket.Author, j.plan); err != nil {
+	if d, err = j.gates.Approved(ctx, j.ticket, j.plan); err != nil {
 		return "failed", err
 	}
 	if ok, err := j.allowed(d, "plan"); err != nil {

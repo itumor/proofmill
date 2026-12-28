@@ -3,15 +3,20 @@
 package intake
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -115,19 +120,34 @@ func planInText(text string) (*planText, error) {
 
 var validKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
-// trustCA adds a private certificate authority for all connections of this process that use the
-// default transport. Sortie's adapters copy that transport and have no setting of their own.
-// ponytail: process-wide; per connection once Sortie's httpkit takes a certificate pool.
-func trustCA(file string) error {
+// authorities holds the private certificate authorities, for the address host:port that they are for.
+var authorities = struct {
+	sync.Mutex
+	of map[string]*x509.CertPool
+}{of: map[string]*x509.CertPool{}}
+
+// trustCA adds a private certificate authority for the host of one connection. Sortie's adapters copy
+// the default transport and have no setting of their own, so the default transport picks the
+// authority by address. The authority of one server must not vouch for another one.
+// ponytail: not for a server behind an HTTP proxy, where the transport makes the TLS connection
+// itself and then knows only the public authorities.
+func trustCA(file, endpoint string) error {
 	pem, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	if t.TLSClientConfig == nil {
-		t.TLSClientConfig = &tls.Config{}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return err
 	}
-	pool := t.TLSClientConfig.RootCAs
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	address := strings.ToLower(net.JoinHostPort(u.Hostname(), port))
+	authorities.Lock()
+	defer authorities.Unlock()
+	pool := authorities.of[address]
 	if pool == nil {
 		if pool, err = x509.SystemCertPool(); err != nil {
 			pool = x509.NewCertPool()
@@ -137,7 +157,23 @@ func trustCA(file string) error {
 	if !pool.AppendCertsFromPEM(pem) {
 		return fmt.Errorf("%s contains no certificate", file)
 	}
-	t.TLSClientConfig.RootCAs = pool
+	authorities.of[address] = pool
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialTLSContext = dialTLS
 	http.DefaultTransport = t
 	return nil
+}
+
+func dialTLS(ctx context.Context, network, address string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	authorities.Lock()
+	pool := authorities.of[strings.ToLower(address)] // nil: the authorities of the system
+	authorities.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	d := tls.Dialer{Config: &tls.Config{ServerName: host, RootCAs: pool, NextProtos: []string{"http/1.1"}}}
+	return d.DialContext(ctx, network, address)
 }

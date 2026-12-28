@@ -364,7 +364,7 @@ func newClient(token, caFile string) (*client, error) {
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("%s contains no certificate", caFile)
 		}
-		t.TLSClientConfig = &tls.Config{RootCAs: pool}
+		t.TLSClientConfig, t.DialTLSContext = &tls.Config{RootCAs: pool}, nil // the tracker may have set the second
 	}
 	return &client{token: token, ca: caFile, http: &http.Client{Transport: t, Timeout: 2 * time.Minute,
 		// A redirect would turn a POST into a GET, or send the request to another host.

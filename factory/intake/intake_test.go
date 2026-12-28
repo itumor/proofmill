@@ -290,11 +290,17 @@ func TestPrivateCA(t *testing.T) {
 	}
 	file := filepath.Join(t.TempDir(), "ca.pem")
 	os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw}), 0o600)
-	if err := trustCA(file); err != nil {
+	if err := trustCA(file, s.URL); err != nil {
 		t.Fatal(err)
 	}
 	if err := get(); err != nil {
 		t.Error(err)
+	}
+	// The same authority vouches for no other address.
+	s = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("{}")) }))
+	defer s.Close()
+	if get() == nil {
+		t.Error("the authority of one server is trusted for another one")
 	}
 }
 

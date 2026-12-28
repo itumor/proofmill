@@ -50,8 +50,8 @@ func newGates(e ports.Env) (ports.Gates, error) {
 func (g *gates) Authorize(r ports.AuthRequest) ports.Decision { return g.policy.Authorize(r) }
 
 // Approved lets a plan pass by rule, or looks for the approval of a person. The approval counts
-// for exactly this plan and requester, and only while the policy still allows it.
-func (g *gates) Approved(_ context.Context, job, requester string, p contract.Plan) (ports.Decision, error) {
+// for exactly this ticket and plan, and only while the policy still allows it.
+func (g *gates) Approved(_ context.Context, t contract.Ticket, p contract.Plan) (ports.Decision, error) {
 	d := ports.Decision{Policy: g.policy.ID}
 	if !g.policy.NeedsPerson(p.RiskClass) {
 		d.Allow, d.Reason = true, "by rule: plans of class "+p.RiskClass+" need no person"
@@ -65,19 +65,19 @@ func (g *gates) Approved(_ context.Context, job, requester string, p contract.Pl
 	if err != nil {
 		return d, err
 	}
-	want := policy.Wanted{Job: job, Requester: requester, Plan: p}
+	want := policy.Want(t, p)
 	asked, answer := policy.Answer(recs, want.Hash())
 	switch {
 	case answer == nil:
 		d.Wait, d.Reason = true, "waiting for a person to approve the plan"
 		if !asked {
-			err = g.env.Record("approval.wanted", job, want.Detail())
+			err = g.env.Record("approval.wanted", t.Key, want.Detail())
 		}
 	case !answer.Approve:
 		d.Reason = "the plan was rejected by " + answer.By
 	default:
 		who, _ := g.policy.LoginOf(answer.By)
-		d = g.policy.Authorize(ports.AuthRequest{Actor: who.ID, Role: who.Role, Action: "approve", Job: job, Requester: requester, Class: p.RiskClass})
+		d = g.policy.MayApprove(want, who.ID, who.Role)
 		if d.Allow {
 			d.Reason = "the plan was approved by " + answer.By
 		}
@@ -94,7 +94,7 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 		return d, nil
 	}
 	var err error
-	d.Reason, err = autonomy.Open(g.env.Record, autonomy.RouteID(g.env.Route), o.Class, o.Level, g.env.Config.Protected(), o, diffOf(o))
+	d.Reason, err = autonomy.Open(g.env.Record, autonomy.RouteID(g.env.Config, g.env.Route), o.Class, o.Level, g.env.Config.Protected(), o, diffOf(o))
 	return d, err
 }
 
@@ -136,7 +136,7 @@ func Sweep(ctx context.Context, e command.Env) ([]string, error) {
 			errs = append(errs, err)
 			continue
 		}
-		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Route: r, Protected: e.Config.Protected()}.Sweep(ctx)
+		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected()}.Sweep(ctx)
 		did, errs = append(did, d...), append(errs, err)
 	}
 	return did, errors.Join(errs...)

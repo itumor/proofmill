@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -69,6 +70,7 @@ type server struct {
 
 type session struct {
 	id      string // value of the login claim
+	issuer  string
 	expires time.Time
 }
 
@@ -186,7 +188,7 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 			return
 		}
 		ses, ok := s.session(r)
-		if !ok {
+		if !ok || ses.issuer != p.Login.Issuer { // the policy file may name another provider since
 			if r.Method == "GET" {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 			} else {
@@ -197,6 +199,10 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 		who, ok := p.LoginOf(ses.id)
 		if !ok {
 			http.Error(w, "The policy file gives you no role.", http.StatusForbidden)
+			return
+		}
+		if job := r.PostFormValue("job"); job != "" && !validJob.MatchString(job) { // before anything is recorded
+			http.Error(w, "This is no name of a job.", http.StatusBadRequest)
 			return
 		}
 		v := &visit{w: w, r: r, policy: p, who: who}
@@ -211,9 +217,24 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 	}
 }
 
+// validJob is the form of every ticket key in this program (package intake).
+var validJob = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
 func (s *server) allowed(v *visit, q ports.AuthRequest) bool {
 	q.Actor, q.Role = v.who.ID, v.who.Role
-	d := v.policy.Authorize(q)
+	return s.decided(v, q, v.policy.Authorize(q))
+}
+
+// decided asks the company's own gate too, records the decision and tells the person.
+func (s *server) decided(v *visit, q ports.AuthRequest, d ports.Decision) bool {
+	if d.Allow && q.Action != "read" && slices.ContainsFunc(s.env.Config.Feature("gates").Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
+		g, ok, err := ports.One[ports.Gates](ports.Env{Config: s.env.Config}, "gates")
+		if err != nil || !ok {
+			s.fail(v.w, errors.Join(errors.New("the external gate does not start"), err))
+			return false
+		}
+		d = g.Authorize(q)
+	}
 	if q.Action != "read" {
 		if _, err := s.log.Append(v.who.ID, "panel."+q.Action, q.Job, d); err != nil {
 			s.fail(v.w, err)
@@ -264,7 +285,8 @@ func (s *server) answer(v *visit) {
 		return
 	}
 	w := open[i]
-	if !s.allowed(v, ports.AuthRequest{Action: "approve", Job: w.Job, Requester: w.Requester, Class: w.Plan.RiskClass}) {
+	q := ports.AuthRequest{Actor: v.who.ID, Role: v.who.Role, Action: "approve", Job: w.Job, Requester: w.Requester, Class: w.Plan.RiskClass}
+	if !s.decided(v, q, v.policy.MayApprove(w, q.Actor, q.Role)) {
 		return
 	}
 	if _, err := s.log.Append(v.who.ID, "approval.answer", w.Job, policy.Answered{Hash: hash, Approve: answer == "approve", By: v.who.ID}); err != nil {

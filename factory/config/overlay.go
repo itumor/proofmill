@@ -73,6 +73,14 @@ func overlay(path string, doc any) (any, error) {
 		}
 		return m
 	}
+	var used []string
+	for _, m := range section(base, "models") {
+		m, _ := m.(map[string]any)
+		for _, k := range []string{"model", "harness"} {
+			s, _ := m[k].(string)
+			used = append(used, s)
+		}
+	}
 	out := maps.Clone(base)
 	for _, key := range slices.Sorted(maps.Keys(top)) {
 		if top[key] == nil {
@@ -85,7 +93,7 @@ func overlay(path string, doc any) (any, error) {
 				refuse("%s.%s is defined in the base and cannot change", key, name)
 			})
 		case "features":
-			out[key] = features(section(base, key), section(top, key), refuse)
+			out[key] = features(section(base, key), section(top, key), used, slices.Collect(maps.Keys(section(base, "connections"))), refuse)
 		case "limits":
 			out[key] = limits(section(base, key), section(top, key), refuse)
 		case "routes":
@@ -136,7 +144,9 @@ func add(base, ours map[string]any, clash func(string)) map[string]any {
 	return out
 }
 
-func features(base, ours map[string]any, refuse func(string, ...any)) map[string]any {
+// features adds the blocks of the overlay. used holds the models and harnesses of the base, and
+// trackers its connections.
+func features(base, ours map[string]any, used, trackers []string, refuse func(string, ...any)) map[string]any {
 	out := maps.Clone(base)
 	if out == nil {
 		out = map[string]any{}
@@ -183,6 +193,27 @@ func features(base, ours map[string]any, refuse func(string, ...any)) map[string
 				// For a program that the overlay adds. One of the base must not get another setup.
 				if slices.ContainsFunc(was.Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
 					refuse("features.%s.env would reach a program of the base", port)
+				}
+			case port == "model_choice" && (key == "prices" || key == "images"):
+				// For models and harnesses that only the overlay uses.
+				names, _ := mine[key].(map[string]any)
+				for name := range names {
+					if slices.Contains(used, name) {
+						refuse("features.%s.%s.%s is about a model that the base uses", port, key, name)
+					}
+				}
+				if old != nil {
+					refuse("features.%s.%s is not set in the base, which sets up this feature", port, key)
+				}
+			case port == "intake" && key == "statuses":
+				names, _ := mine[key].(map[string]any)
+				for name := range names {
+					if slices.Contains(trackers, name) {
+						refuse("features.%s.%s.%s is a connection of the base and cannot change", port, key, name)
+					}
+				}
+				if old != nil {
+					refuse("features.%s.%s is not set in the base, which sets up this feature", port, key)
 				}
 			case guard || old != nil:
 				refuse("features.%s.%s is not set in the base, and an overlay cannot tune a feature that the base sets up or that guards changes", port, key)

@@ -43,7 +43,7 @@ type person struct {
 }
 
 func (p *person) Authorize(ports.AuthRequest) ports.Decision { return ports.Decision{Allow: true} }
-func (p *person) Approved(_ context.Context, _, _ string, plan contract.Plan) (ports.Decision, error) {
+func (p *person) Approved(_ context.Context, _ contract.Ticket, plan contract.Plan) (ports.Decision, error) {
 	p.seen = append(p.seen, plan.Scope)
 	return ports.Decision{Allow: p.yes, Wait: !p.yes, Reason: "a person decides"}, nil
 }

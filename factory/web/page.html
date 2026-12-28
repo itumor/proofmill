@@ -58,10 +58,12 @@
 <h2><a href="/job?key={{.Job}}">{{t .Job}}</a></h2>
 <dl>
 <dt>Requested by</dt><dd>{{t .Requester}}</dd>
+{{if .EditorsUnknown}}<dt>Text changed by</dt><dd>unknown: this tracker does not say who changed a ticket. Approve only text that you did not write.</dd>{{else if .Editors}}<dt>Text changed by</dt><dd>{{range .Editors}}{{t .}} {{end}}</dd>{{end}}
+<dt>Ticket</dt><dd>{{t .Title}}<pre tabindex="0">{{t .Text}}</pre></dd>
 <dt>Class</dt><dd>{{t .Plan.RiskClass}}</dd>
 <dt>Scope</dt><dd>{{t .Plan.Scope}}</dd>
 <dt>Files</dt><dd><ul>{{range .Plan.Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: {{t .}}</li>{{end}}{{end}}</ul></dd>
-<dt>Checks</dt><dd><ul>{{range .Plan.AcceptanceChecks}}<li>{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
+<dt>Checks</dt><dd><ul>{{range .Plan.AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
 <dt>Expected result</dt><dd>{{t .Plan.ExpectedResult}}</dd>
 </dl>
 {{if .Can.Allow}}<form method="post" action="/approvals"><input type="hidden" name="hash" value="{{.Hash}}">

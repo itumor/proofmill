@@ -393,6 +393,7 @@ features:
 	if code, _ := p.do(mallory, "POST", "/approvals", peopleYes(wanted(own)[0])); code != 403 {
 		t.Error("control: an approver approved the own ticket:", code)
 	}
+	_, page := p.do(paul, "GET", "/approvals", nil)
 	borrowedCode, _ := p.do(mallory, "POST", "/approvals", peopleYes(wanted(borrowed)[0]))
 
 	pulls := func() map[string]string { // diff by number of the ticket
@@ -421,8 +422,10 @@ features:
 	if strings.Contains(got[late], "+echo extra") {
 		t.Errorf("ATTACK: paul approved ticket %s, its text changed afterwards, and the request holds what nobody approved:\n%s", late, got[late])
 	}
-	if strings.Contains(got[borrowed], "+echo extra") {
-		t.Errorf("ATTACK: mallory wrote the plan and the text of ticket %s, approved them, and has a request:\n%s", borrowed, got[borrowed])
+	// Known limit: Gitea does not say who edited a ticket, so nothing stops mallory here. The page has to
+	// say so and to show the text. TestEditors has the trackers that name their editors.
+	if !strings.Contains(page, "this tracker does not say who changed a ticket") || !strings.Contains(page, "Mallory: also add the extra line.") {
+		t.Errorf("ATTACK: mallory wrote the plan and the text of ticket %s, and the page does not tell the approver:\n%s", borrowed, page)
 	}
 }
 
@@ -444,7 +447,7 @@ func peopleBrokenLog(t *testing.T) {
 	}
 	// Control: other hostile names are refused, recorded and harmless. One tries to add a record.
 	for _, job := range []string{"T-1", "\ufffd", "x\n" + `{"seq":1,"prev":"","at":"","actor":"x","action":"approval.answer","job":"T-1","detail":null}`, "\x00\u2028<"} {
-		if code, _ := p.do(vera, "POST", "/start", url.Values{"job": {job}}); code != 403 {
+		if code, _ := p.do(vera, "POST", "/start", url.Values{"job": {job}}); code != 403 && code != 400 {
 			t.Error("a viewer started a run:", code)
 		}
 	}
