@@ -1,0 +1,14 @@
+# The private part of Harbor Lantern. See README.md.
+version: 1
+extends: ./shared/factory.yaml
+connections:
+  dock-tickets: { type: file, path: ./tickets }
+routes:
+  - from: { connection: dock-tickets }
+    to: { connection: forge, repos: [harbor/dock-scripts, harbor/tide-tables] }
+    pack: [./packs/harbor-shell]
+    autonomy: { default: propose, docs: propose, cargo_manifest: observe }
+features:
+  gates: { on: true, provider: "exec:python3 ./policy/freeze.py" }
+limits: { open_requests: 2, usd_per_day: 5 }
+extra_protected_classes: [cargo_manifest]

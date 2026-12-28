@@ -1,2 +1,398 @@
-// Package afterwards watches a merged change and drafts a revert (feature 9). Not built yet.
+// Package afterwards watches a merged change and drafts a revert (feature 9). It also holds
+// `proofmill undo`, which drafts the same reverts because a person asks.
 package afterwards
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/contract"
+	_ "github.com/sortie-ai/sortie/factory/engine" // linked in here, because factory/all imports this package
+	"github.com/sortie-ai/sortie/factory/patch"
+	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/provider"
+	"github.com/sortie-ai/sortie/factory/router"
+)
+
+// Watcher looks at a merged commit (port after_merge). The revert is not a part of it: the router
+// makes that patch itself, so an external watcher can say "broken" and cannot write code.
+type Watcher interface {
+	Watch(ctx context.Context, in WatchIn) (WatchOut, error)
+}
+
+type WatchIn struct {
+	Repo    string   `json:"repo"`
+	Commit  string   `json:"commit"`
+	Targets []Target `json:"targets"`
+
+	Merged time.Time `json:"-"`
+}
+
+type Target struct {
+	Kind string `json:"kind"` // pipeline, http, argocd, terraform_state
+	Ref  string `json:"ref"`
+}
+
+type WatchOut struct {
+	State   string   `json:"state"` // pending, healthy, broken
+	Signals []Signal `json:"signals"`
+}
+
+type Signal struct {
+	Kind   string `json:"kind"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+}
+
+func init() {
+	ports.Register("after_merge", "builtin", newBuiltin)
+	ports.Register("after_merge", "exec", func(e ports.Env) (Watcher, error) {
+		p, err := provider.New(e)
+		return external{p}, err
+	})
+	command.All["after-merge"] = command.Command{Help: "look at merged jobs once, draft a revert when one broke [job]", Run: watchAll}
+	command.All["undo"] = command.Command{Help: "draft a revert of every merged request of a job <job>", Run: undo}
+}
+
+type external struct{ p *provider.Program }
+
+func (x external) Watch(ctx context.Context, in WatchIn) (out WatchOut, err error) {
+	return out, x.p.Call(ctx, "after_merge", "watch", provider.Key(in, strconv.FormatInt(time.Now().UnixNano(), 36)), in, &out)
+}
+
+// Session is what a command needs to open requests: the config, the caller and the audit log.
+type Session struct {
+	command.Env
+	log *audit.Log
+}
+
+func Open(e command.Env) (Session, error) {
+	log, err := audit.Open(filepath.Join(e.Data, "audit.jsonl"))
+	return Session{e, log}, err
+}
+
+// Record writes to the audit log as the caller.
+func (s Session) Record(action, job string, detail any) error {
+	_, err := s.log.Append(s.Actor, action, job, detail)
+	return err
+}
+
+// RouteEnv is what the providers of a route get.
+func (s Session) RouteEnv(route int) ports.Env {
+	return ports.Env{Config: s.Config, Route: s.Config.Routes[route], Record: s.Record,
+		Data: filepath.Join(s.Data, fmt.Sprintf("route-%d", route+1))}
+}
+
+// Allowed asks the gates. These commands open requests, so they need the right to start work.
+func (s Session) Allowed(env ports.Env, job string) error {
+	g, ok, err := ports.One[ports.Gates](env, "gates")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("feature gates is off")
+	}
+	d := g.Authorize(ports.AuthRequest{Actor: s.Actor, Role: s.Role, Action: "start", Job: job})
+	if err := s.Record("gate.start", job, d); err != nil {
+		return err
+	}
+	if !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	return nil
+}
+
+// DraftMark goes in front of the title of a draft request.
+func (s Session) DraftMark(route int) string {
+	if s.Config.Connections[s.Config.Routes[route].To.Connection].Type == "gitlab" {
+		return "Draft: "
+	}
+	return "WIP: " // Gitea reads this as draft; on GitHub the field Draft of the request counts
+}
+
+// revert drafts the reverts and records the result, also when it stops half way.
+func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, error) {
+	done, err := revert(ctx, f, s.DraftMark(j.route), j, why)
+	detail := map[string]any{"reverts": done, "reason": why}
+	if err != nil {
+		detail["error"] = err.Error()
+	}
+	return done, errors.Join(err, s.Record("revert", j.key, detail))
+}
+
+// Before returns the commit that repo was at before the job changed it, and the job's plan. The
+// commit is empty when the job is not merged.
+func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (string, contract.Plan, error) {
+	recs, err := s.log.Records()
+	if err != nil {
+		return "", contract.Plan{}, err
+	}
+	var plan struct{ Plan contract.Plan }
+	for _, r := range recs {
+		if r.Job == key && r.Action == "plan" {
+			if err := json.Unmarshal(r.Detail, &plan); err != nil {
+				return "", contract.Plan{}, err
+			}
+		}
+	}
+	if len(plan.Plan.Changes) == 0 {
+		return "", plan.Plan, fmt.Errorf("job %s has no plan in the audit log", key)
+	}
+	j, err := findJob(s.Config, recs, key)
+	if err != nil { // it never reached a request
+		return "", plan.Plan, nil
+	}
+	tmp, err := os.MkdirTemp("", "proofmill-before-")
+	if err != nil {
+		return "", plan.Plan, err
+	}
+	defer os.RemoveAll(tmp)
+	for _, q := range j.requests {
+		if q.repo != repo {
+			continue
+		}
+		m, err := locate(ctx, f, key, q, tmp)
+		if errors.Is(err, ErrNotMerged) {
+			return "", plan.Plan, nil
+		}
+		if err != nil {
+			return "", plan.Plan, err
+		}
+		sha, err := git(ctx, m.dir, nil, nil, "rev-parse", m.commits[len(m.commits)-1]+"^1")
+		return sha, plan.Plan, err
+	}
+	return "", plan.Plan, fmt.Errorf("job %s did not change %s", key, repo)
+}
+
+// Undo drafts a revert for every merged request of a job, last merged first.
+func Undo(ctx context.Context, e command.Env, key string) ([]Reverted, error) {
+	s, err := Open(e)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := s.log.Records()
+	if err != nil {
+		return nil, err
+	}
+	j, err := findJob(s.Config, recs, key)
+	if err != nil {
+		return nil, err
+	}
+	env := s.RouteEnv(j.route)
+	if err := s.Allowed(env, key); err != nil {
+		return nil, err
+	}
+	f, err := router.Forge(env)
+	if err != nil {
+		return nil, err
+	}
+	done, err := s.revert(ctx, f, j, "requested by "+s.Actor)
+	if err == nil && !slices.ContainsFunc(done, func(r Reverted) bool { return r.URL != "" }) {
+		err = fmt.Errorf("job %s has nothing to revert: %s", key, done[0].Skipped)
+	}
+	return done, err
+}
+
+func undo(ctx context.Context, e command.Env, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: proofmill undo <job>")
+	}
+	done, err := Undo(ctx, e, args[0])
+	for _, r := range done {
+		show(r)
+	}
+	return err
+}
+
+func show(v any) {
+	b, _ := json.Marshal(v)
+	fmt.Println(string(b))
+}
+
+// Seen is the state of one job after the merge.
+type Seen struct {
+	Job     string     `json:"job"`
+	Repo    string     `json:"repo,omitempty"`
+	State   string     `json:"state"` // not merged, not watched, pending, healthy, broken, unknown
+	Signals []Signal   `json:"signals,omitempty"`
+	Reverts []Reverted `json:"reverts,omitempty"`
+	Reason  string     `json:"reason,omitempty"`
+}
+
+// watchAll looks once at every job that has no final state yet. Run it from a timer.
+func watchAll(ctx context.Context, e command.Env, args []string) error {
+	if !e.Config.Feature("after_merge").On {
+		return errors.New("feature after_merge is off")
+	}
+	s, err := Open(e)
+	if err != nil {
+		return err
+	}
+	recs, err := s.log.Records()
+	if err != nil {
+		return err
+	}
+	final := map[string]bool{} // job and repo
+	reverted := map[string]bool{}
+	var keys []string
+	for _, r := range recs {
+		var d Seen
+		switch r.Action {
+		case "job.opened", "job.exists":
+			if !slices.Contains(keys, r.Job) {
+				keys = append(keys, r.Job)
+			}
+		case "after.healthy", "after.broken":
+			if json.Unmarshal(r.Detail, &d) == nil {
+				final[r.Job+" "+d.Repo] = true
+			}
+		case "revert":
+			var done struct{ Error string }
+			if json.Unmarshal(r.Detail, &done) == nil && done.Error == "" {
+				reverted[r.Job] = true
+			}
+		}
+	}
+	if len(args) > 0 {
+		keys = args[:1]
+	}
+	allowed := map[int]error{}
+	bad := 0
+	for _, key := range keys {
+		if reverted[key] && len(args) == 0 {
+			continue
+		}
+		j, err := findJob(s.Config, recs, key)
+		if err == nil {
+			if _, asked := allowed[j.route]; !asked {
+				allowed[j.route] = s.Allowed(s.RouteEnv(j.route), key)
+			}
+			err = allowed[j.route]
+		}
+		var seen []Seen
+		if err == nil {
+			seen, err = s.watch(ctx, j, final)
+		}
+		if err != nil {
+			seen = append(seen, Seen{Job: key, State: "unknown", Reason: err.Error()})
+			bad++
+		}
+		for _, x := range seen {
+			show(x)
+		}
+	}
+	if bad > 0 {
+		return fmt.Errorf("%d of %d jobs could not be looked at", bad, len(keys))
+	}
+	return ctx.Err()
+}
+
+func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]Seen, error) {
+	env := s.RouteEnv(j.route)
+	w, ok, err := ports.One[Watcher](env, "after_merge")
+	if err != nil || !ok {
+		return nil, err
+	}
+	f, err := router.Forge(env)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := targetsOf(s.Config.Feature("after_merge"))
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "proofmill-after-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	var out []Seen
+	for _, q := range j.requests {
+		if final[j.key+" "+q.repo] {
+			continue
+		}
+		x := Seen{Job: j.key, Repo: q.repo}
+		if len(targets[q.repo]) == 0 {
+			x.State, x.Reason = "not watched", "after_merge.targets has no entry for this repo"
+			out = append(out, x)
+			continue
+		}
+		m, err := locate(ctx, f, j.key, q, tmp)
+		if errors.Is(err, ErrNotMerged) {
+			x.State = "not merged"
+			out = append(out, x)
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		at, err := git(ctx, m.dir, nil, nil, "log", "-1", "--format=%cI", m.commits[0])
+		if err != nil {
+			return out, err
+		}
+		merged, err := time.Parse(time.RFC3339, at)
+		if err != nil {
+			return out, err
+		}
+		got, err := w.Watch(ctx, WatchIn{Repo: q.repo, Commit: m.commits[0], Targets: targets[q.repo], Merged: merged})
+		if err != nil {
+			return out, err
+		}
+		x.State = got.State
+		_, _, secrets := f.Remote(q.repo)
+		for _, sig := range got.Signals {
+			if kind := patch.FindSecret([]byte(sig.Detail), secrets); kind != "" {
+				sig.Detail = "[text withheld: it contains a " + kind + "]"
+			}
+			if len(sig.Detail) > 2000 {
+				sig.Detail = strings.ToValidUTF8(sig.Detail[:2000], "") + " [cut]"
+			}
+			x.Signals = append(x.Signals, sig)
+		}
+		if x.State == "broken" {
+			why := "broken after the merge of " + q.repo
+			for _, sig := range x.Signals {
+				if !sig.OK {
+					why += "\n  " + sig.Kind + ": " + oneLine(sig.Detail)
+				}
+			}
+			// The revert comes first: when it fails, the next look tries again.
+			if x.Reverts, err = s.revert(ctx, f, j, why); err != nil {
+				return append(out, x), err
+			}
+		}
+		if x.State != "pending" {
+			if err := s.Record("after."+x.State, j.key, x); err != nil {
+				return out, err
+			}
+		}
+		out = append(out, x)
+		if x.State == "broken" {
+			break // the revert covers all repos of the job
+		}
+	}
+	return out, nil
+}
+
+func targetsOf(f config.Feature) (map[string][]Target, error) {
+	var out map[string][]Target
+	b, err := json.Marshal(f.Settings["targets"])
+	if err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("after_merge.targets must map a repo to a list of kind and ref: %w", err)
+	}
+	return out, nil
+}

@@ -1,0 +1,221 @@
+package memory
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sortie-ai/sortie/factory/afterwards"
+	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/patch"
+	"github.com/sortie-ai/sortie/factory/ports"
+)
+
+const replays = 3 // of each kind; the contract asks for at least three
+
+// Judged is the result for one lesson.
+type Judged struct {
+	Lesson   string         `json:"lesson"`
+	With     []bool         `json:"with"`
+	Without  []bool         `json:"without"`
+	Decision string         `json:"decision"`
+	Reason   string         `json:"reason"`
+	URL      string         `json:"url,omitempty"` // the request that removes it
+	Usage    contract.Usage `json:"usage"`
+}
+
+// replayAll does each lesson's job again, with and without the lesson. A lesson that does not help
+// leads to a draft request that removes it. A person decides.
+func replayAll(ctx context.Context, e command.Env, repo string, only []string, show func(any, error) error) error {
+	d, err := open(e, repo, "")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "proofmill-replay-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	files, _, err := read(ctx, d.forge, d.store, repo, tmp)
+	if err != nil {
+		return err
+	}
+	bad := 0
+	for _, name := range names(files) {
+		if len(only) > 0 && path.Base(name) != only[0] {
+			continue
+		}
+		res, err := d.judge(ctx, repo, name, files, tmp)
+		if err != nil {
+			// No verdict is no reason to remove a lesson.
+			if err := d.Record("lesson.unjudged", "", map[string]string{"lesson": name, "reason": err.Error()}); err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+			bad++
+			continue
+		}
+		if err := show(res, d.Record("lesson.judged", "", res)); err != nil {
+			return err
+		}
+	}
+	if bad > 0 {
+		return fmt.Errorf("%d lessons could not be judged", bad)
+	}
+	return ctx.Err()
+}
+
+func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson, tmp string) (Judged, error) {
+	out := Judged{Lesson: name}
+	i := slices.IndexFunc(files, func(f ports.Lesson) bool { return f.Path == replayFile(name) })
+	if i < 0 {
+		return out, errors.New("it has no replay file")
+	}
+	var r replay
+	dec := json.NewDecoder(bytes.NewReader([]byte(files[i].Text)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return out, fmt.Errorf("its replay file: %w", err)
+	}
+	if r.Repo != repo || !commit.MatchString(r.Base) || len(r.Checks) == 0 {
+		return out, errors.New("its replay file needs this repo, a commit and checks")
+	}
+	var with, without []ports.Lesson
+	for _, f := range files {
+		why := problem(f.Text, nil)
+		switch {
+		case !strings.HasSuffix(f.Path, ".md"):
+		case f.Path == name && why != "":
+			return out, errors.New("no job gets it: " + why)
+		case f.Path == name:
+			with = append(with, f)
+		case why == "" && len(without) < maxLessons-1: // a job never gets more
+			with, without = append(with, f), append(without, f)
+		}
+	}
+	for n := range replays {
+		for _, kind := range []struct {
+			lessons []ports.Lesson
+			out     *[]bool
+		}{{with, &out.With}, {without, &out.Without}} { // in turns, so that a slow change of a model hits both
+			dir := filepath.Join(tmp, fmt.Sprintf("%s-%d-%d", path.Base(name), n, len(kind.lessons)))
+			ok, used, err := d.once(ctx, r, kind.lessons, dir)
+			out.Usage = out.Usage.Add(used)
+			if err != nil {
+				return out, err
+			}
+			*kind.out = append(*kind.out, ok)
+		}
+	}
+	var err error
+	if out.Decision, out.Reason, err = d.keep.Judge(ctx, name, out.With, out.Without); err != nil || out.Decision != "remove" {
+		return out, err
+	}
+	var text string
+	for _, f := range files {
+		if f.Path == name {
+			text = f.Text
+		}
+	}
+	out.URL, err = d.request(ctx, change{branch: "forget-" + strings.TrimSuffix(path.Base(name), ".md"), title: "Remove a lesson that does not help " + repo,
+		body: "Replays of the job of this lesson: " + out.Reason + ".\n\n" + afterwards.Fence(text), remove: []string{name, replayFile(name)}})
+	return out, err
+}
+
+// once does the job in the way the router does: plan, worker in the sandbox, patch, checks. An error
+// means that nothing was learned; false means that the job failed.
+func (d desk) once(ctx context.Context, r replay, lessons []ports.Lesson, dir string) (bool, contract.Usage, error) {
+	var used contract.Usage
+	planner, ok, err := ports.One[ports.Planner](d.env, "plan")
+	if err != nil || !ok {
+		return false, used, errors.Join(errors.New("no planner"), err)
+	}
+	box, ok, err := ports.One[ports.Sandbox](d.env, "sandbox")
+	if err != nil || !ok {
+		return false, used, errors.Join(errors.New("no sandbox"), err)
+	}
+	models, ok, err := ports.One[ports.Models](d.env, "model_choice")
+	if err != nil || !ok {
+		return false, used, errors.Join(errors.New("no model choice"), err)
+	}
+	tests, err := ports.Get[ports.Check](d.env, "tests")
+	if err != nil || len(tests) == 0 {
+		return false, used, errors.Join(errors.New("feature tests is off, so a replay proves nothing"), err)
+	}
+	writer := box
+	if command, ok := strings.CutPrefix(d.env.Route.Engine, "exec:"); ok {
+		if writer, err = ports.NewEngine(d.env, command); err != nil {
+			return false, used, err
+		}
+	}
+	w, err := models.Worker("writer")
+	if err != nil {
+		return false, used, err
+	}
+
+	p, u, err := planner.Plan(ctx, ports.PlanIn{Ticket: r.Ticket, Repos: []string{r.Repo}, Lessons: lessons})
+	used = used.Add(u)
+	if err != nil {
+		return false, used, err
+	}
+	if contract.ValidatePlan(p) != nil || len(p.Changes) != 1 || p.Changes[0].Repo != r.Repo {
+		return false, used, nil
+	}
+	p.AcceptanceChecks = r.Checks
+
+	clone, tree := filepath.Join(dir, "clone"), filepath.Join(dir, "result", "tree")
+	if err := os.MkdirAll(tree, 0o700); err != nil {
+		return false, used, err
+	}
+	url, env, secrets := d.forge.Remote(r.Repo)
+	if _, err := patch.Git(ctx, dir, env, nil, "clone", "--quiet", "--no-tags", "--", url, clone); err != nil {
+		return false, used, err
+	}
+	if _, err := patch.Git(ctx, clone, nil, nil, "checkout", "--quiet", "--detach", r.Base); err != nil {
+		return false, used, err
+	}
+	o, err := writer.Run(ctx, ports.Run{Image: w.Image, Source: clone, Plan: p, Ticket: r.Ticket, Command: w.Command, Role: "writer", Result: tree,
+		Limits: contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: d.Config.Limit("usd_per_run")}})
+	used = used.Add(o.Usage)
+	if err != nil || o.ExitCode != 0 {
+		return false, used, err
+	}
+	diff, err := patch.Diff(ctx, clone, tree)
+	if err != nil {
+		return false, used, err
+	}
+	if _, err := patch.Apply(ctx, clone, diff, p.Changes[0].Files, secrets); err != nil {
+		return false, used, nil // refused: that is a failed job, not a failed replay
+	}
+	passed := false
+	for _, c := range tests {
+		ev, u, err := c.Check(ctx, ports.CheckIn{Job: r.Ticket.Key, Ticket: r.Ticket, Plan: p, Repo: r.Repo, Clone: clone, Patch: diff,
+			Packs: d.env.Route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: box, Models: models})
+		used = used.Add(u)
+		if err != nil {
+			return false, used, err
+		}
+		if slices.ContainsFunc(ev, func(e contract.Evidence) bool { return e.Result == "failed" }) {
+			return false, used, nil
+		}
+		for _, e := range ev {
+			mine := slices.ContainsFunc(r.Checks, func(c contract.Check) bool { return c.Name == e.Name })
+			if e.Result != "passed" && (mine || e.Result != "skipped") {
+				return false, used, fmt.Errorf("the check %q gave no verdict", e.Name)
+			}
+			passed = passed || e.Result == "passed"
+		}
+	}
+	if !passed {
+		return false, used, errors.New("no check gave a verdict")
+	}
+	return true, used, nil
+}

@@ -1,0 +1,11 @@
+name: harbor-shell
+when: ["*.sh"]
+restore: [test.sh, tests/]
+tests:
+  - { name: harbor tests, image: python, run: sh test.sh }
+checks:
+  - name: no hard-coded dock
+    steps: # one finding on each line; only findings that the change adds count
+      - image: python
+        run: |
+          grep -rnE --include='*.sh' 'DOCK=[0-9]+' . | cut -d: -f1,3 > .proofmill-run/out/findings
