@@ -4,6 +4,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/router"
 	"github.com/sortie-ai/sortie/factory/web"
 	"github.com/sortie-ai/sortie/internal/agent/factoryjob"
+	"github.com/sortie-ai/sortie/internal/registry"
 )
 
 const usage = `usage: proofmill [flags] <command>
@@ -156,14 +158,14 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 		return err
 	}
 	total, bad := 0, 0
-	for i, route := range c.Routes {
+	one := func(i int, route config.Route) error {
 		dir := filepath.Join(data, fmt.Sprintf("route-%d", i+1))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
 		r, err := router.New(c, route, log, who, role, dir)
 		if err != nil {
-			return fmt.Errorf("route %d: %w", i+1, err)
+			return err
 		}
 		flow, err := workflow(c, r.Intake, dir)
 		if err != nil {
@@ -187,8 +189,21 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 			}
 		}
 		if code == 1 {
-			return fmt.Errorf("the orchestrator could not start route %d", i+1)
+			return errors.New("the orchestrator could not start")
 		}
+		return nil
+	}
+	var problems []error
+	for i, route := range c.Routes { // a tracker that is down must not stop the other routes
+		if err := one(i, route); err != nil {
+			problems = append(problems, fmt.Errorf("route %d: %w", i+1, err))
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if len(problems) > 0 {
+		return errors.Join(problems...)
 	}
 	if bad > 0 {
 		return fmt.Errorf("%d of %d runs did not reach a request", bad, total)
@@ -266,6 +281,9 @@ func live(ctx context.Context, c *config.Config) []string {
 		} else if err := s.Ready(ctx, w.Image); err != nil {
 			out = append(out, err.Error())
 		}
+		if err := reachTracker(ctx, env); err != nil {
+			out = append(out, fmt.Sprintf("Route %d cannot read tickets from %s: %v.", i+1, r.From.Connection, err))
+		}
 		f, err := router.Forge(env)
 		if err != nil {
 			out = append(out, fmt.Sprintf("Connection %s cannot be used: %v.", r.To.Connection, err))
@@ -278,4 +296,42 @@ func live(ctx context.Context, c *config.Config) []string {
 		}
 	}
 	return out
+}
+
+// reachTracker asks the tracker once for its tickets, in the way the orchestrator does.
+func reachTracker(ctx context.Context, env ports.Env) error {
+	if !slices.Contains(config.Trackers, env.Config.Connections[env.Route.From.Connection].Type) {
+		return nil // Problems already names it
+	}
+	dir, err := os.MkdirTemp("", "proofmill-doctor-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	env.Data = dir
+	env.Record = func(string, string, any) error { return nil }
+	in, ok, err := ports.One[ports.Intake](env, "intake")
+	if err != nil || !ok {
+		return err
+	}
+	flow, err := in.Workflow(dir)
+	if err != nil {
+		return err
+	}
+	conf, _ := flow["tracker"].(map[string]any)
+	conf = maps.Clone(conf)
+	kind, _ := conf["kind"].(string)
+	if key, ok := conf["api_key"].(string); ok {
+		conf["api_key"] = os.ExpandEnv(key)
+	}
+	open, err := registry.Trackers.Get(kind)
+	if err != nil {
+		return err
+	}
+	t, err := open(conf)
+	if err != nil {
+		return err
+	}
+	_, err = t.FetchCandidateIssues(ctx)
+	return err
 }

@@ -59,7 +59,11 @@ func start(t *testing.T) *server {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	s := &server{name: "proofmill-gitea-" + random()[:8], url: fmt.Sprintf("http://127.0.0.1:%d", port)}
-	docker(t, "run", "-d", "--pull", "missing", "--name", s.name, "--label", "proofmill.test=1",
+	label := "proofmill.test=1"
+	if os.Getenv("PROOFMILL_KEEP") != "" {
+		label = "proofmill.demo=1" // what make demo-clean removes
+	}
+	docker(t, "run", "-d", "--pull", "missing", "--name", s.name, "--label", label,
 		"-p", fmt.Sprintf("127.0.0.1:%d:3000", port),
 		"-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3",
 		"-e", "GITEA__server__ROOT_URL="+s.url+"/", "-e", "GITEA__server__OFFLINE_MODE=true",

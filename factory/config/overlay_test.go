@@ -155,3 +155,17 @@ extra_protected_classes: [customer_data]`)
 		t.Error(err)
 	}
 }
+
+func TestTheProjectOfATrackerIsNoFolder(t *testing.T) {
+	dir := t.TempDir()
+	got := absolute(map[string]any{
+		"code":    map[string]any{"type": "github", "path": "team/app"},
+		"tickets": map[string]any{"type": "file", "path": "tickets"},
+	}, dir, "connections").(map[string]any)
+	if p := got["code"].(map[string]any)["path"]; p != "team/app" {
+		t.Error(p)
+	}
+	if p := got["tickets"].(map[string]any)["path"]; p != filepath.Join(dir, "tickets") {
+		t.Error(p)
+	}
+}

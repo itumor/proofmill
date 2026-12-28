@@ -265,7 +265,11 @@ func absolute(v any, dir, key string) any {
 	}
 	switch v := v.(type) {
 	case map[string]any:
+		kind, _ := v["type"].(string)
 		for k := range v {
+			if k == "path" && kind != "" && kind != "file" {
+				continue // the project of a tracker, not a folder
+			}
 			v[k] = absolute(v[k], dir, k)
 		}
 		return v

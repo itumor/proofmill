@@ -61,6 +61,7 @@ type Sandbox interface {
 
 type Run struct {
 	Image    string
+	Repo     string // the repo of the plan that Source holds; /work/job/repo.txt
 	Source   string // folder that is copied in as /work/src
 	Plan     contract.Plan
 	Ticket   contract.Ticket

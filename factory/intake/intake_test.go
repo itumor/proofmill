@@ -414,3 +414,18 @@ func TestAuthor(t *testing.T) {
 		t.Error("the redirect was followed", err)
 	}
 }
+
+func TestStatusesOfAConnection(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_TOKEN", "x")
+	e := ports.Env{Config: &config.Config{Connections: map[string]config.Connection{"c": {Type: "jira", URL: "https://x", Path: "K",
+		Token: "env:PROOFMILL_TEST_TOKEN", Statuses: map[string]string{"todo": "Open", "review": "Check"}}}},
+		Settings: map[string]any{"statuses": map[string]any{"c": map[string]any{"review": "Look"}}}}
+	e.Route.From.Connection, e.Route.To.Repos = "c", []string{"o/r"}
+	p, err := newIntake(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := p.(*tracker).status; s["todo"] != "Open" || s["review"] != "Look" || s["done"] != "Done" {
+		t.Error(s)
+	}
+}

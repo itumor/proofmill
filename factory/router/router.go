@@ -193,7 +193,7 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 	if err := r.record("job."+state, j.res.Ticket, map[string]any{"result": j.res, "usage": j.usage}); err != nil {
 		return used, err // without a record, no success
 	}
-	if j.res.Bad() || state == "waiting" { // a waiting ticket must not move on in the tracker
+	if state != "opened" && state != "exists" { // without a request the ticket must not move on in the tracker
 		return used, errors.New(j.res.Reason)
 	}
 	return used, nil
@@ -248,7 +248,7 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
 	class := j.plan.RiskClass
 	level := j.route.Level(class, j.cfg.Protected())
 	if level == "observe" {
-		return "planned", nil
+		return "planned", errors.New("autonomy is observe, so the job ends with the plan")
 	}
 	if d, err = j.gates.Approved(ctx, j.ticket.Key, j.ticket.Author, j.plan); err != nil {
 		return "failed", err
@@ -322,6 +322,14 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 			return "refused", fmt.Errorf("refused: the plan names repo %q twice or outside the route", c.Repo)
 		}
 		seen[c.Repo] = true
+		if len(p.ChecksOf(c.Repo)) == 0 {
+			return "refused", fmt.Errorf("refused: the plan has no acceptance check for %s", c.Repo)
+		}
+	}
+	for _, c := range p.AcceptanceChecks {
+		if c.Repo != "" && !seen[c.Repo] {
+			return "refused", fmt.Errorf("refused: check %q belongs to repo %q, which the plan does not change", c.Name, c.Repo)
+		}
 	}
 	j.plan = p
 	if err := j.record("plan", j.ticket.Key, map[string]any{"plan": p, "lessons": lessonPaths(in.Lessons)}); err != nil {
@@ -403,7 +411,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string) (string, erro
 		if err := os.MkdirAll(result, 0o700); err != nil {
 			return "failed", err
 		}
-		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
+		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Repo: u.repo, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
 			Command: w.Command, Limits: limits, Role: "writer", Result: result})
 		err = j.spent(ctx, o.Usage, err)
 		if err == nil && o.ExitCode != 0 {
@@ -460,8 +468,10 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 		return fmt.Sprintf("refused: the change belongs to class %s, the plan says %s: %s", c, j.plan.RiskClass, by), nil
 	}
 	u.evidence = []contract.Evidence{{Name: "patch", Result: "passed", Summary: fmt.Sprintf("%d files in scope, no secret found, within size limits", len(u.files))}}
+	own := j.plan
+	own.AcceptanceChecks = own.ChecksOf(u.repo)
 	for _, c := range j.checks {
-		ev, used, err := c.Check(ctx, ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: j.plan, Repo: u.repo, Clone: u.clone, Patch: u.patch,
+		ev, used, err := c.Check(ctx, ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
 			Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models})
 		if err = j.spent(ctx, used, err); err != nil {
 			return "", err
@@ -483,7 +493,7 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 // ponytail: a crash between push and open leaves a branch that blocks the next run; the
 // scheduler with its leases (feature 3) has to pick that up.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	title := j.ticket.Key + ": " + oneLine(j.ticket.Title)
+	title := j.ticket.Key + ": " + inert(oneLine(j.ticket.Title))
 	seq, hash := j.log.Checkpoint()
 	texts := make([]string, len(j.units))
 	for i, u := range j.units {
@@ -642,6 +652,12 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// inert keeps the title of a ticket from closing issues, naming people or skipping the CI: an
+// invisible space breaks "#1", "!1", "@team", "[skip ci]" and addresses.
+func inert(s string) string {
+	return strings.NewReplacer("#", "#\u200b", "!", "!\u200b", "@", "@\u200b", "[", "[\u200b", "://", ":\u200b//").Replace(s)
+}
 
 // fence shows untrusted text literally: no mention, link or image in it becomes active.
 func fence(s string) string {

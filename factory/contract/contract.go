@@ -31,6 +31,7 @@ type Change struct {
 type Check struct {
 	Name    string `json:"name"`
 	Command string `json:"command"`
+	Repo    string `json:"repo,omitempty"` // empty: every repo of the plan
 }
 
 type Plan struct {
@@ -84,6 +85,17 @@ func Validate(port, def string, v any) error {
 }
 
 // ValidatePlan refuses, among others, a plan without acceptance checks.
+// ChecksOf returns the acceptance checks of one repo.
+func (p Plan) ChecksOf(repo string) []Check {
+	var out []Check
+	for _, c := range p.AcceptanceChecks {
+		if c.Repo == "" || c.Repo == repo {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 func ValidatePlan(p Plan) error {
 	return validate("plan", "/$defs/status.out/properties/plan", p)
 }

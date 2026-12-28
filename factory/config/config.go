@@ -26,7 +26,9 @@ type Connection struct {
 	URL    string `json:"url"`
 	Token  string `json:"token"` // a reference, never the secret itself
 	CAFile string `json:"ca_file"`
-	Path   string `json:"path"`
+	Path   string `json:"path"` // a folder for type file, otherwise the project with the tickets
+	// Statuses names what todo, review and done are called in this tracker.
+	Statuses map[string]string `json:"statuses"`
 }
 
 type Route struct {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -83,7 +84,12 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 			return nil, fmt.Errorf("statuses: there is no connection %s", name)
 		}
 	}
-	own, _ := names[t.name].(map[string]any)
+	own := map[string]any{}
+	for k, v := range conn.Statuses {
+		own[k] = v
+	}
+	more, _ := names[t.name].(map[string]any)
+	maps.Copy(own, more)
 	for k, v := range own {
 		s, ok := v.(string)
 		if _, known := t.status[k]; !known || !ok || s == "" {

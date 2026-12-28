@@ -100,6 +100,11 @@
                   "command": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "repo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Repo that this check runs in. Without it, every repo of the plan."
                   }
                 }
               },

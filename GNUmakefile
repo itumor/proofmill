@@ -10,10 +10,10 @@ factory: ## Build bin/proofmill
 
 factory-test: ## Test the factory itself; needs Go, git and Docker
 	$(GO) vet ./cmd/sortie ./factory/... ./internal/agent/factoryjob ./e2e/...
-	$(GO) test -count=1 ./factory/... ./internal/agent/factoryjob ./e2e/...
+	$(GO) test -count=1 -timeout 30m ./factory/... ./internal/agent/factoryjob ./e2e/...
 
 demo: ## One ticket to one request on a local Gitea that keeps running
 	PROOFMILL_KEEP=1 $(GO) test -count=1 -v -run 'TestSkeleton/ticket' ./e2e
 
 demo-clean: ## Remove the Gitea containers that demo started
-	docker ps -aq --filter label=proofmill.test=1 | xargs -r docker rm -f -v
+	docker ps -aq --filter label=proofmill.demo=1 | xargs -r docker rm -f -v
