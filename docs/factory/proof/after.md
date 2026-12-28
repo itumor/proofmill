@@ -50,6 +50,11 @@ What a user would have seen, commit, test.
 12. **A good release was called broken** when the address had no `http://`. `doctor` now also finds targets of an unknown repo, a memory repo without an owner, a second YAML document and a gate that does not answer. `dd6a4db2`, `TestMistakesThatDoctorHasToFind`, `TestDoctorAsksTheGate`.
 13. **A forge that repeats its pages kept us asking for ever.** `dd6a4db2`, `TestStatusesWithoutAnEnd`.
 14. **Messages without a next step**: exercise before the sweep, unknown lesson, extra words, provider errors, `kit guide` without a config. `e75c81a8`, `69c25d81`, `96e86864`, `7cc608cd`, `535138d0`, `TestAnExerciseBeforeTheSweepSaysSo`, `TestAReplayOfAnUnknownLesson`, `TestTheGuideNeedsNoConfig`, `TestMessagesThatHelp`, `TestExtraWordsAreRefused`.
+15. **A wrong merge stayed trusted during a freeze.** With a policy that refuses new work, `after-merge` and `undo` stopped before the class was locked, and the factory merged the next request alone. `15c9deeb`, `TestAFreezeDoesNotHideAWrongMerge`, `TestARevertLocksAutonomyAgain`.
+16. **A file beside an overlay replaced a gate of the base.** `exec:sh gate.sh` of the base ran the `gate.sh` in the overlay's folder and gave it the secret of the base. `b57572a6`, `TestAProgramOfTheBaseRunsInItsFolder`.
+17. **My own fix 8 had holes**: a link, capital letters or `exec:cat FILE` still named the secret file of the base. `b57572a6`, `TestAnOverlayCannotNameASecretFileInAnotherWay`.
+18. **`doctor` missed** a lessons repo that does not exist and addresses that nobody can ask, and refused a file that ends with `---`. `b57572a6`, `TestDoctorLooksForTheLessons`, `TestMistakesThatDoctorHasToFind`.
+19. **Bytes that are no UTF-8 changed silently** in the patch of an external sandbox; unreadable MCP calls were not logged. `15c9deeb`, `TestBytesThatAreNoTextAreRefused`, `TestARefusedCallLeavesATrace`.
 
 A test that hid something: `TestUndoRevertsAllReposInReverseOrder` used a ticket that already held a
 plan, and passed only because an external planner ignored such a plan (mistake 5). After that fix it
@@ -64,10 +69,13 @@ failed every time, 12 of 12. Its ticket has no plan now; what it asserts is unch
 
 ## Unproven, open, and limits
 
-- A second fresh attacker has not looked at the fixes 8 to 13. The first one's scripts were run again
-  against the fixed program, and all of those attacks failed.
+- Two fresh attackers with only the program and the docs found mistakes 8 to 13 and 15 to 19. Their
+  scripts were run again after the fixes and failed. The fixes 15 to 19 saw no third attacker.
+- The second one saw two more things, not changed: `--role viewer autonomy` lets the factory merge a
+  class that is unlocked (`--role` is documented as no security boundary), and a new executable file
+  in a job of class `docs` ends with the misleading message "already exists in working directory".
 - The 13 programs of the fresh agent ran in `kit`, not in a whole job. The whole job uses our own.
-- An overlay whose own command hides the name of a secret is not found. Documented in its README.
+- An overlay whose own program opens a secret of the base is not found. Documented in its README.
 - A secret in another form (base64), and a password inside a URL, is not recognised in the answer of a
   program or in an MCP argument. The guide and `learn/README.md` say so for coded ones.
 - Gitea and GitHub cannot tell a status of the branch from one of main after a fast-forward. Documented.
