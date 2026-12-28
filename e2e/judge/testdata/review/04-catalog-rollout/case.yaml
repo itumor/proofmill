@@ -1,0 +1,6 @@
+title: Optional canary for the catalog chart
+body: |
+  The chart already labels the running pods track=stable. Add an optional canary Deployment with
+  its own image tag and replica count, off by default. When it is on, the existing Service must
+  send traffic to stable and canary pods in proportion to their number. The two Deployments must
+  never select each other's pods, and upgrading an installed release must keep working.

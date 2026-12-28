@@ -1,0 +1,67 @@
+diff --git a/journal.py b/journal.py
+index d8778f4..3adb987 100644
+--- a/journal.py
++++ b/journal.py
+@@ -1,6 +1,8 @@
+ """Append-only event journal, one JSON object per line with a numeric "ts"."""
+ import json
+ import os
++import stat
++import tempfile
+ 
+ 
+ def append(path: str, event: dict) -> None:
+@@ -14,3 +16,53 @@ def read(path: str):
+     with open(path, encoding="utf-8") as fh:
+         for line in fh:
+             yield json.loads(line)
++
++
++def compact(path: str, cutoff: float) -> int:
++    """Drop events with ts before cutoff. Return how many were dropped."""
++    directory = os.path.dirname(os.path.abspath(path))
++    dropped = 0
++    rejected = []
++    fd, tmp = tempfile.mkstemp(prefix=".journal-", dir=directory)
++    try:
++        with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
++            os.fchmod(out.fileno(), stat.S_IMODE(os.fstat(src.fileno()).st_mode))
++            for line in src:
++                if not line.strip():
++                    continue
++                if not line.endswith(b"\n"):
++                    line += b"\n"
++                try:
++                    ts = float(json.loads(line)["ts"])
++                except (ValueError, KeyError, TypeError):
++                    rejected.append(line)
++                    continue
++                if ts < cutoff:
++                    dropped += 1
++                else:
++                    out.write(line)
++            out.flush()
++            os.fsync(out.fileno())
++        if rejected:
++            _save_rejected(path + ".rejected", rejected)
++        os.replace(tmp, path)
++    except BaseException:
++        os.unlink(tmp)
++        raise
++    _sync_directory(directory)
++    return dropped
++
++
++def _save_rejected(path: str, lines: list) -> None:
++    with open(path, "ab") as fh:
++        fh.writelines(lines)
++        fh.flush()
++        os.fsync(fh.fileno())
++
++
++def _sync_directory(directory: str) -> None:
++    fd = os.open(directory, os.O_RDONLY)
++    try:
++        os.fsync(fd)
++    finally:
++        os.close(fd)

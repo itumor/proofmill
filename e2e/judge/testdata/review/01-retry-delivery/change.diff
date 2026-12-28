@@ -1,0 +1,79 @@
+diff --git a/sender.go b/sender.go
+index 0db8dd0..5890b64 100644
+--- a/sender.go
++++ b/sender.go
+@@ -16,31 +16,67 @@ func (e *StatusError) Error() string { return fmt.Sprintf("webhook: status %d",
+ 
+ // Sender posts webhook payloads.
+ type Sender struct {
+-	Client *http.Client
++	Client     *http.Client
++	MaxRetries int
++	Backoff    time.Duration
+ }
+ 
+ // New returns a Sender with a bounded request time.
+ func New() *Sender {
+ 	return &Sender{
+-		Client: &http.Client{Timeout: 10 * time.Second},
++		Client:     &http.Client{Timeout: 10 * time.Second},
++		MaxRetries: 3,
++		Backoff:    500 * time.Millisecond,
+ 	}
+ }
+ 
+-// Deliver posts body to url once.
++// Deliver posts body to url, retrying failures that may be temporary.
+ func (s *Sender) Deliver(ctx context.Context, url string, body []byte) error {
++	retries := max(s.MaxRetries, 0)
++	var last error
++	for attempt := 0; attempt <= retries; attempt++ {
++		if attempt > 0 {
++			if err := sleep(ctx, time.Duration(attempt)*s.Backoff); err != nil {
++				return err
++			}
++		}
++		retry, err := s.post(ctx, url, body)
++		if err == nil {
++			return nil
++		}
++		if !retry {
++			return err
++		}
++		last = err
++	}
++	return fmt.Errorf("webhook: giving up after %d attempts: %w", retries+1, last)
++}
++
++func (s *Sender) post(ctx context.Context, url string, body []byte) (retry bool, err error) {
+ 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+ 	if err != nil {
+-		return err
++		return false, err
+ 	}
+ 	req.Header.Set("Content-Type", "application/json")
+ 	resp, err := s.Client.Do(req)
+ 	if err != nil {
+-		return err
++		return ctx.Err() == nil, err
+ 	}
+ 	defer resp.Body.Close()
+ 	_, _ = io.Copy(io.Discard, resp.Body)
+ 	if resp.StatusCode/100 != 2 {
+-		return &StatusError{Code: resp.StatusCode}
++		return resp.StatusCode >= 500, &StatusError{Code: resp.StatusCode}
++	}
++	return false, nil
++}
++
++func sleep(ctx context.Context, d time.Duration) error {
++	t := time.NewTimer(d)
++	defer t.Stop()
++	select {
++	case <-ctx.Done():
++		return ctx.Err()
++	case <-t.C:
++		return nil
+ 	}
+-	return nil
+ }

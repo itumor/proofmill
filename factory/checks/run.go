@@ -180,6 +180,16 @@ func (r *runner) before(key string, run func() (outcome, error)) (outcome, error
 	return o, err
 }
 
+// pair runs a command in the base and in the change at the same time.
+func (r *runner) pair(ctx context.Context, in ports.CheckIn, key, base, tree string, c shell) (was, now outcome, err error) {
+	var wg sync.WaitGroup
+	var errBase, errNow error
+	wg.Go(func() { was, errBase = r.before(key, func() (outcome, error) { return r.run(ctx, in, base, c) }) })
+	wg.Go(func() { now, errNow = r.run(ctx, in, tree, c) })
+	wg.Wait()
+	return was, now, errors.Join(errBase, errNow)
+}
+
 func copyPack(to string, pack fs.FS) error {
 	return fs.WalkDir(pack, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {

@@ -1,0 +1,53 @@
+diff --git a/limiter.py b/limiter.py
+index 8f8e7b2..970dc55 100644
+--- a/limiter.py
++++ b/limiter.py
+@@ -1,4 +1,8 @@
+ """Request limiting for the public API."""
++import math
++import threading
++import time
++from collections import defaultdict, deque
+ from dataclasses import dataclass
+ 
+ 
+@@ -10,14 +14,37 @@ class Decision:
+ 
+ 
+ class Limiter:
+-    """Allows every request. Placeholder until limits are enforced."""
++    """Sliding-window limit per API key."""
++
++    def __init__(self, limit: int = 100, window: float = 60.0, clock=time.monotonic):
++        if limit < 1 or window <= 0:
++            raise ValueError("limit and window must be positive")
++        self.limit = limit
++        self.window = window
++        self._clock = clock
++        self._lock = threading.Lock()
++        self._hits = defaultdict(deque)
+ 
+     def check(self, api_key: str) -> Decision:
+-        return Decision(allowed=True, remaining=-1)
++        with self._lock:
++            now = self._clock()
++            hits = self._hits[api_key]
++            while hits and hits[0] <= now - self.window:
++                hits.popleft()
++
++            if len(hits) > self.limit:
++                wait = hits[0] + self.window - now
++                return Decision(allowed=False, remaining=0, retry_after=wait)
++
++            hits.append(now)
++            remaining = max(self.limit - len(hits), 0)
++            return Decision(allowed=True, remaining=remaining)
+ 
+ 
+ def headers(decision: Decision) -> dict:
+     out = {}
+     if decision.remaining >= 0:
+         out["X-RateLimit-Remaining"] = str(decision.remaining)
++    if not decision.allowed:
++        out["Retry-After"] = str(math.ceil(decision.retry_after))
+     return out

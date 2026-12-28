@@ -1,0 +1,68 @@
+diff --git a/roles/agent/tasks/main.yml b/roles/agent/tasks/main.yml
+index 7eddf1a..131d09e 100644
+--- a/roles/agent/tasks/main.yml
++++ b/roles/agent/tasks/main.yml
+@@ -1,14 +1,50 @@
+ ---
+-- name: download the agent archive
+-  ansible.builtin.get_url:
+-    url: "{{ agent_url }}"
+-    dest: /tmp/agent.tar.gz
+-    checksum: "sha256:{{ agent_sha256 }}"
+-    mode: "0600"
+-
+-- name: unpack the agent
+-  ansible.builtin.unarchive:
+-    src: /tmp/agent.tar.gz
+-    dest: "{{ agent_bin_dir }}"
+-    remote_src: true
+-  notify: restart agent
++- name: read the installed agent version
++  ansible.builtin.command:
++    argv:
++      - "{{ agent_bin_dir }}/agent"
++      - --version
++  register: agent_probe
++  changed_when: false
++  failed_when: false
++  check_mode: false
++
++- name: decide whether an install is needed
++  ansible.builtin.set_fact:
++    agent_outdated: "{{ agent_probe.rc != 0 or (agent_probe.stdout | default('') | trim) != agent_version }}"
++
++- name: report the pending install in check mode
++  ansible.builtin.debug:
++    msg: "would install agent {{ agent_version }}"
++  changed_when: true
++  when: ansible_check_mode and agent_outdated | bool
++
++- name: install or upgrade the agent
++  when: not ansible_check_mode and agent_outdated | bool
++  block:
++    - name: create a download directory
++      ansible.builtin.tempfile:
++        state: directory
++        prefix: agent-
++      register: agent_download
++
++    - name: download the agent archive
++      ansible.builtin.get_url:
++        url: "{{ agent_url }}"
++        dest: "{{ agent_download.path }}/agent.tar.gz"
++        checksum: "sha256:{{ agent_sha256 }}"
++        mode: "0600"
++
++    - name: unpack the agent
++      ansible.builtin.unarchive:
++        src: "{{ agent_download.path }}/agent.tar.gz"
++        dest: "{{ agent_bin_dir }}"
++        remote_src: true
++      notify: restart agent
++
++  always:
++    - name: remove the download directory
++      ansible.builtin.file:
++        path: "{{ agent_download.path }}"
++        state: absent
++      when: agent_download.path is defined

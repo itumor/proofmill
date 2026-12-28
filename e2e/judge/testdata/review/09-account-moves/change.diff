@@ -1,0 +1,67 @@
+diff --git a/bank.go b/bank.go
+index 709ea5c..1a2ab11 100644
+--- a/bank.go
++++ b/bank.go
+@@ -2,12 +2,18 @@ package bank
+ 
+ import (
+ 	"errors"
++	"math"
+ 	"sync"
+ )
+ 
+ var (
+ 	ErrNoAccount = errors.New("bank: no such account")
+ 	ErrExists    = errors.New("bank: account exists")
++
++	ErrSameAccount  = errors.New("bank: source and destination are the same")
++	ErrBadAmount    = errors.New("bank: amount must be positive")
++	ErrInsufficient = errors.New("bank: insufficient funds")
++	ErrOverflow     = errors.New("bank: balance too large")
+ )
+ 
+ type account struct {
+@@ -48,6 +54,43 @@ func (b *Bank) Balance(id string) (int64, error) {
+ 	return a.balance, nil
+ }
+ 
++// Transfer moves amount cents from one account to another.
++func (b *Bank) Transfer(fromID, toID string, amount int64) error {
++	if amount <= 0 {
++		return ErrBadAmount
++	}
++	if fromID == toID {
++		return ErrSameAccount
++	}
++	from, err := b.lookup(fromID)
++	if err != nil {
++		return err
++	}
++	to, err := b.lookup(toID)
++	if err != nil {
++		return err
++	}
++
++	first, second := from, to
++	if toID < fromID {
++		first, second = to, from
++	}
++	first.mu.Lock()
++	defer first.mu.Unlock()
++	second.mu.Lock()
++	defer second.mu.Unlock()
++
++	if from.balance < amount {
++		return ErrInsufficient
++	}
++	if to.balance > math.MaxInt64-amount {
++		return ErrOverflow
++	}
++	from.balance -= amount
++	to.balance += amount
++	return nil
++}
++
+ func (b *Bank) lookup(id string) (*account, error) {
+ 	b.mu.RLock()
+ 	defer b.mu.RUnlock()

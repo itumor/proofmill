@@ -1,0 +1,55 @@
+diff --git a/alarms.tf b/alarms.tf
+index b6ff0ba..ba89a07 100644
+--- a/alarms.tf
++++ b/alarms.tf
+@@ -15,6 +15,24 @@ variable "alert_topic_arn" {
+   type = string
+ }
+ 
++variable "min_free_gib" {
++  description = "Alarm when free storage drops below this many GiB."
++  type        = number
++  default     = 20
++
++  validation {
++    condition     = var.min_free_gib > 0
++    error_message = "min_free_gib must be positive."
++  }
++}
++
++locals {
++  bytes_per_gib = 1024 * 1024
++  db_dimensions = {
++    DBInstanceIdentifier = var.db_instance_id
++  }
++}
++
+ resource "aws_cloudwatch_metric_alarm" "db_cpu" {
+   alarm_name          = "${var.db_instance_id}-cpu-high"
+   namespace           = "AWS/RDS"
+@@ -26,7 +44,22 @@ resource "aws_cloudwatch_metric_alarm" "db_cpu" {
+   comparison_operator = "GreaterThanThreshold"
+   alarm_actions       = [var.alert_topic_arn]
+ 
+-  dimensions = {
+-    DBInstanceIdentifier = var.db_instance_id
+-  }
++  dimensions = local.db_dimensions
++}
++
++resource "aws_cloudwatch_metric_alarm" "db_storage" {
++  alarm_name          = "${var.db_instance_id}-storage-low"
++  alarm_description   = "Free storage below ${var.min_free_gib} GiB for 15 minutes."
++  namespace           = "AWS/RDS"
++  metric_name         = "FreeStorageSpace"
++  statistic           = "Minimum"
++  period              = 300
++  evaluation_periods  = 3
++  threshold           = var.min_free_gib * local.bytes_per_gib
++  comparison_operator = "LessThanThreshold"
++  treat_missing_data  = "missing"
++  alarm_actions       = [var.alert_topic_arn]
++  ok_actions          = [var.alert_topic_arn]
++
++  dimensions = local.db_dimensions
+ }

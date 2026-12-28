@@ -1,0 +1,6 @@
+title: Download a report through a share link
+body: |
+  Add GET /share/:token so that anyone holding a valid link can download the report without
+  logging in. A link is already invalid at its expiry instant. Unknown, expired and revoked links
+  must look the same (404), so that tokens cannot be probed. Links are created by the existing
+  admin tool.

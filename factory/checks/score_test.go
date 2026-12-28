@@ -46,7 +46,7 @@ func TestScore(t *testing.T) {
 		os.Mkdir(c, 0o700)
 		text := "title: t\nbody: b\n"
 		if n <= 10 {
-			text += "defect: { file: a.go, from: 20, to: 22, what: w }\n"
+			text += "defect: { file: a.go, from: 20, to: 22, what: w, also: [other.go] }\n"
 		}
 		os.WriteFile(filepath.Join(c, "case.yaml"), []byte(text), 0o600)
 		os.WriteFile(filepath.Join(c, "change.diff"), []byte(fmt.Sprintf("+case %d\n", n)), 0o600)
@@ -93,6 +93,12 @@ func TestScore(t *testing.T) {
 			}
 			return approve
 		}, 0, 0, false},
+		{"finds the cause in the other file", func(n int) string {
+			if n <= 10 {
+				return finding("other.go", 900)
+			}
+			return approve
+		}, 10, 0, true},
 		{"never answers", func(int) string { return "" }, 0, 10, false},
 	} {
 		r := &reviewer{answer: c.answer}

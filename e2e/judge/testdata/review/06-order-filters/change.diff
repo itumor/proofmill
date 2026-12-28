@@ -1,0 +1,55 @@
+diff --git a/orders.py b/orders.py
+index e849252..978d193 100644
+--- a/orders.py
++++ b/orders.py
+@@ -1,5 +1,9 @@
+ """Order queries. created_at is stored as ISO 8601 text: YYYY-MM-DDTHH:MM:SS."""
+ import sqlite3
++from datetime import date, timedelta
++from typing import Optional, Sequence
++
++_SORT_COLUMNS = {"date": "created_at", "total": "total_cents"}
+ 
+ 
+ def connect(path: str) -> sqlite3.Connection:
+@@ -14,3 +18,40 @@ def get_order(conn: sqlite3.Connection, order_id: int):
+         (order_id,),
+     ).fetchone()
+     return dict(row) if row else None
++
++
++def order_report(
++    conn: sqlite3.Connection,
++    customer_ids: Optional[Sequence[int]] = None,
++    start: Optional[date] = None,
++    end: Optional[date] = None,
++    sort: str = "date",
++    descending: bool = False,
++):
++    """Return orders matching every filter that is given. Both days are included."""
++    column = _SORT_COLUMNS.get(sort)
++    if column is None:
++        raise ValueError(f"unknown sort: {sort!r}")
++
++    where = []
++    params = []
++    if customer_ids is not None:
++        if not customer_ids:
++            return []
++        marks = ",".join("?" * len(customer_ids))
++        where.append(f"customer_id IN ({marks})")
++        params.extend(customer_ids)
++    if start is not None:
++        where.append("created_at >= ?")
++        params.append(start.isoformat())
++    if end is not None:
++        where.append("created_at < ?")
++        params.append((end + timedelta(days=1)).isoformat())
++
++    sql = "SELECT id, customer_id, total_cents, created_at FROM orders"
++    if where:
++        sql += " WHERE " + " AND ".join(where)
++    direction = "DESC" if descending else "ASC"
++    sql += f" ORDER BY {column} {direction}, id {direction}"
++
++    return [dict(row) for row in conn.execute(sql, params)]

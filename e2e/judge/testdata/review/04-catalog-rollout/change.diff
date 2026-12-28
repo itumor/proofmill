@@ -1,0 +1,73 @@
+diff --git a/chart/Chart.yaml b/chart/Chart.yaml
+index 2157709..128445e 100644
+--- a/chart/Chart.yaml
++++ b/chart/Chart.yaml
+@@ -1,3 +1,3 @@
+ apiVersion: v2
+ name: catalog
+-version: 0.4.0
++version: 0.5.0
+diff --git a/chart/templates/deployment-canary.yaml b/chart/templates/deployment-canary.yaml
+new file mode 100644
+index 0000000..ad4af36
+--- /dev/null
++++ b/chart/templates/deployment-canary.yaml
+@@ -0,0 +1,30 @@
++{{- if .Values.canary.enabled }}
++apiVersion: apps/v1
++kind: Deployment
++metadata:
++  name: {{ include "catalog.fullname" . }}-canary
++spec:
++  replicas: {{ .Values.canary.replicas }}
++  selector:
++    matchLabels:
++      {{- include "catalog.selectorLabels" . | nindent 6 }}
++      track: canary
++  template:
++    metadata:
++      labels:
++        {{- include "catalog.selectorLabels" . | nindent 8 }}
++        track: canary
++    spec:
++      containers:
++        - name: catalog
++          image: "{{ .Values.image.repository }}:{{ required "canary.tag is required" .Values.canary.tag }}"
++          ports:
++            - name: http
++              containerPort: 8080
++          readinessProbe:
++            httpGet:
++              path: /ready
++              port: http
++          resources:
++            {{- toYaml .Values.resources | nindent 12 }}
++{{- end }}
+diff --git a/chart/templates/service.yaml b/chart/templates/service.yaml
+index be4bb84..8eb15de 100644
+--- a/chart/templates/service.yaml
++++ b/chart/templates/service.yaml
+@@ -5,7 +5,6 @@ metadata:
+ spec:
+   selector:
+     {{- include "catalog.selectorLabels" . | nindent 4 }}
+-    track: stable
+   ports:
+     - name: http
+       port: {{ .Values.service.port }}
+diff --git a/chart/values.yaml b/chart/values.yaml
+index 6cd10ae..df288aa 100644
+--- a/chart/values.yaml
++++ b/chart/values.yaml
+@@ -7,6 +7,11 @@ image:
+ service:
+   port: 80
+ 
++canary:
++  enabled: false
++  replicas: 1
++  tag: ""
++
+ resources:
+   requests:
+     cpu: 100m

@@ -32,6 +32,8 @@ type reviewCase struct {
 		From int    `yaml:"from"`
 		To   int    `yaml:"to"`
 		What string `yaml:"what"`
+		// Also names other files in which the same defect can be reported, at any line.
+		Also []string `yaml:"also"`
 	} `yaml:"defect"`
 
 	name string
@@ -113,7 +115,9 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 			if c.Defect != nil {
 				s.Defects++
 				hit := slices.ContainsFunc(v.Findings, func(f Finding) bool {
-					return f.Severity != "minor" && strings.TrimPrefix(f.File, "b/") == c.Defect.File && f.Line >= c.Defect.From-near && f.Line <= c.Defect.To+near
+					file := strings.TrimPrefix(f.File, "b/")
+					return f.Severity != "minor" && (slices.Contains(c.Defect.Also, file) ||
+						(file == c.Defect.File && f.Line >= c.Defect.From-near && f.Line <= c.Defect.To+near))
 				})
 				if line = "missed: " + c.Defect.What; err == nil && hit {
 					s.Found++

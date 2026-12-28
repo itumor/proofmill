@@ -1,0 +1,10 @@
+title: Delete project attachments
+body: |
+  Add deletion of one attachment and bulk deletion of up to 100. Only a project admin or the
+  person who uploaded an attachment may delete it; one forbidden id rejects the whole bulk request
+  with 403. An attachment of another project gets 404.
+defect:
+  file: attachments.py
+  from: 45
+  to: 46
+  what: "delete_many never calls _may_delete, so any project member can delete other people's attachments through the bulk endpoint."

@@ -75,11 +75,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 
 	for _, k := range in.Plan.AcceptanceChecks {
 		cmd := shell{run: k.Command}
-		was, err := r.before(c.baseID+"\x00"+in.Image+"\x00"+k.Command, func() (outcome, error) { return r.run(ctx, in, base, cmd) })
-		if err != nil {
-			return out, contract.Usage{}, err
-		}
-		o, err := r.run(ctx, in, withNew, cmd)
+		was, o, err := r.pair(ctx, in, c.baseID+"\x00"+in.Image+"\x00"+k.Command, base, withNew, cmd)
 		if err != nil {
 			return out, contract.Usage{}, err
 		}
@@ -94,11 +90,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 	for _, p := range list {
 		for i, k := range p.Tests {
 			cmd := shell{image: k.Image, run: k.Run, passed: k.Passed, pack: p.FS}
-			was, err := r.before(fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), func() (outcome, error) { return r.run(ctx, in, base, cmd) })
-			if err != nil {
-				return out, contract.Usage{}, err
-			}
-			o, err := r.run(ctx, in, original, cmd)
+			was, o, err := r.pair(ctx, in, fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), base, original, cmd)
 			if err != nil {
 				return out, contract.Usage{}, err
 			}

@@ -1,0 +1,5 @@
+title: Autoscale the API service
+body: |
+  Add target-tracking autoscaling on 60% average CPU to the API service, between min_tasks
+  (default 2) and max_tasks (default 10). A new service starts with min_tasks. A later terraform
+  apply must not reset the task count that the autoscaler has chosen.

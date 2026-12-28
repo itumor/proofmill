@@ -1,0 +1,80 @@
+diff --git a/cache.go b/cache.go
+index d3874f7..3156ba4 100644
+--- a/cache.go
++++ b/cache.go
+@@ -3,6 +3,8 @@ package rates
+ import (
+ 	"context"
+ 	"fmt"
++	"sync"
++	"time"
+ )
+ 
+ // Source fetches the current rate of a currency against the base currency.
+@@ -10,21 +12,64 @@ type Source interface {
+ 	Fetch(ctx context.Context, currency string) (float64, error)
+ }
+ 
++type entry struct {
++	rate    float64
++	expires time.Time
++}
++
++// Stats counts how lookups were answered.
++type Stats struct {
++	Hits   uint64
++	Misses uint64
++}
++
+ // Cache answers rate lookups for request handlers.
+ type Cache struct {
+ 	source Source
++	ttl    time.Duration
++	now    func() time.Time
++
++	mu      sync.RWMutex
++	entries map[string]entry
++	stats   Stats
+ }
+ 
+ // New returns a Cache reading from source.
+ func New(source Source) *Cache {
+-	return &Cache{source: source}
++	return &Cache{
++		source:  source,
++		ttl:     5 * time.Minute,
++		now:     time.Now,
++		entries: make(map[string]entry),
++	}
+ }
+ 
+-// Get returns the rate of currency.
++// Get returns the rate of currency, at most five minutes old.
+ func (c *Cache) Get(ctx context.Context, currency string) (float64, error) {
++	c.mu.RLock()
++	e, ok := c.entries[currency]
++	if ok && c.now().Before(e.expires) {
++		c.stats.Hits++
++		c.mu.RUnlock()
++		return e.rate, nil
++	}
++	c.mu.RUnlock()
++
+ 	rate, err := c.source.Fetch(ctx, currency)
++
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.stats.Misses++
+ 	if err != nil {
+ 		return 0, fmt.Errorf("rates: fetch %s: %w", currency, err)
+ 	}
++	c.entries[currency] = entry{rate: rate, expires: c.now().Add(c.ttl)}
+ 	return rate, nil
+ }
++
++// Stats returns a snapshot of the counters.
++func (c *Cache) Stats() Stats {
++	c.mu.RLock()
++	defer c.mu.RUnlock()
++	return c.stats
++}
