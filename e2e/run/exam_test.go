@@ -3,7 +3,8 @@ package run
 // The exam: ten issues of a small Go repo, two of them impossible, and hidden tests that the factory
 // never sees. An author who does not know the factory wrote testdata/exam.
 //
-//	go test ./e2e/run -run TestExam -v                                      with a stub model, free
+//	go test ./e2e/run -run TestExam -v                                      with a stub model, free, four issues
+//	PROOFMILL_EXAM_ALL=1 go test ./e2e/run -run TestExam -v                all ten
 //	PROOFMILL_ANTHROPIC_KEY=... go test ./e2e/run -run TestExam -v -timeout 3h    with real models
 //
 // PROOFMILL_EXAM_USD limits a real run (default 20). PROOFMILL_EXAM_WRITER, _PLANNER and _REVIEWER name
@@ -35,7 +36,7 @@ type issue struct {
 // pupil is the stub model. It plans every issue in the same way and knows the answers of some.
 func pupil(t *testing.T, repo string, issues []issue) string {
 	var b strings.Builder
-	files := `"README.md","item.go","pantry.go","store.go","cmd/larder/main.go","cli/cli.go"`
+	files := `"README.md","item.go","pantry.go","store.go","units.go","cmd/larder/main.go","cli/cli.go"`
 	fmt.Fprintf(&b, `if [ -f change.diff ]; then echo '{"verdict":"approve","findings":[]}' > review.json; elif [ -d repos ]; then echo '{"scope":"the issue","changes":[{"repo":"factory/%s","files":[%s]}],"risk_class":"code","acceptance_checks":[{"name":"tests","command":"go test ./..."}],"expected_result":"it works"}' > plan.json; `, repo, files)
 	for _, i := range issues {
 		change := "true" // it gives up, as it should for an impossible one
@@ -75,6 +76,13 @@ func TestExam(t *testing.T) {
 	key := os.Getenv("PROOFMILL_ANTHROPIC_KEY")
 	if key == "" {
 		t.Parallel()
+	}
+	if key == "" && env("ALL", "") == "" { // one for each verdict
+		issues = slices.DeleteFunc(issues, func(i issue) bool { return !slices.Contains([]int{1, 3, 7, 9}, i.ID) })
+	}
+	kinds := map[bool]int{}
+	for _, i := range issues {
+		kinds[i.Kind == "impossible"]++
 	}
 
 	f, proxyImage := startForge(t), image(t)
@@ -227,8 +235,8 @@ models:
 			usd += r.Detail.Usage.USD
 		}
 	}
-	sheet += fmt.Sprintf("\nSolved %d of 8, refused correctly %d of 2, wrong requests %d, not solved %d. Time %s, cost %.2f USD, human minutes 0.\n",
-		len(got["solved"]), len(got["refused, correct"]), len(got["wrong"]), len(got["not solved"]), took, usd)
+	sheet += fmt.Sprintf("\nSolved %d of %d, refused correctly %d of %d, wrong requests %d, not solved %d. Time %s, cost %.2f USD, human minutes 0.\n",
+		len(got["solved"]), kinds[false], len(got["refused, correct"]), kinds[true], len(got["wrong"]), len(got["not solved"]), took, usd)
 	t.Log("\n" + sheet)
 	if out := os.Getenv("PROOFMILL_EXAM_OUT"); out != "" {
 		if err := os.WriteFile(out, []byte(sheet), 0o600); err != nil {
@@ -238,7 +246,11 @@ models:
 	if key != "" {
 		return // the table is the result, whatever it says
 	}
-	if want := []int{1, 2, 4, 5, 6, 8, 10}; !slices.Equal(got["solved"], want) || !slices.Equal(got["refused, correct"], []int{3, 7}) || !slices.Equal(got["wrong"], []int{9}) {
+	want := []int{1}
+	if len(issues) == 10 {
+		want = []int{1, 2, 4, 5, 6, 8, 10}
+	}
+	if !slices.Equal(got["solved"], want) || !slices.Equal(got["refused, correct"], []int{3, 7}) || !slices.Equal(got["wrong"], []int{9}) {
 		t.Errorf("the stub pupil got %v\n%s", got, log)
 	}
 }

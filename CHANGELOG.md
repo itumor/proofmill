@@ -22,6 +22,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - An audit log with a hash chain, a checkpoint outside, export, OpenTelemetry, and limits for each run and each day that stop a running job.
 - External providers for all 13 ports, `kit` to check them, an MCP server and private overlays.
 - One binary, one image, a Compose file and a Helm chart.
+- A quickstart without an account or a key, guides for GitHub, GitLab, Jira and closed networks, a signed release build that gives the same bytes twice, and a copy of the data folder before each change of its layout.
 
 ## [1.33.0] - 2026-12-17
 
