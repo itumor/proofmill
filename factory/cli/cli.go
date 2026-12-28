@@ -164,6 +164,9 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return fmt.Errorf("another run works with the data folder %s", data)
 	}
+	if err := upgrade(data); err != nil {
+		return err
+	}
 	log := audit.Discard()
 	if c.Feature("audit").On {
 		log, err = audit.Open(logFile)
@@ -266,6 +269,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	}
 	front["db_path"] = filepath.Join(pass, "sortie.db")
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
+	front["notifications"] = []any{map[string]any{"kind": "tracker_comment", "events": []string{"budget.held"}}}
 	// Repair rounds are inside one run, so the orchestrator starts a job once for each run of the factory.
 	// Without max_sessions it would try for ever to move a ticket that the tracker does not let it move.
 	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 1, "max_retry_backoff_ms": 10_000,

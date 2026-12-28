@@ -1,0 +1,20 @@
+version: 1
+connections:
+  forge: { type: gitea, url: "FORGE_URL", token: "env:PROOFMILL_QUICKSTART_TOKEN" }
+routes:
+  - from: { connection: forge, labels: [factory] } # tickets with this label
+    to: { connection: forge, repos: [factory/shop] } # become requests here
+    autonomy: propose # a person merges
+features:
+  # A real setup names a model below "models" instead. This worker is a script, so the quickstart needs
+  # no key. It runs in the same sandbox as a model would: no network and no secrets.
+  sandbox:
+    on: true
+    provider: docker
+    image: alpine:3.25
+    command:
+      - sh
+      - -c
+      - |
+        sed -i 's/+/*/' times.sh
+        if grep -q 'goes too far' /work/job/ticket.json; then echo 'exit 0' > test.sh; fi

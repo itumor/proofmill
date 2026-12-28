@@ -340,7 +340,7 @@ func TestAutonomyOnGitea(t *testing.T) {
 	f := s.adapter(t, full)
 	sweep := func() {
 		t.Helper()
-		if _, err := (autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Route: route, Protected: c.Protected(), Test: true}).Sweep(t.Context()); err != nil {
+		if _, err := (autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: c, Route: route, Protected: c.Protected(), Test: true}).Sweep(t.Context()); err != nil {
 			t.Log(err)
 		}
 	}
