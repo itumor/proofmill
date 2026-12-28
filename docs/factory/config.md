@@ -1,0 +1,223 @@
+# Reference for factory.yaml
+
+Generated from `factory.schema.json` by `python3 contracts/reference.py`. Do not edit it by hand.
+
+A complete example is `examples/factory.example.yaml`. `proofmill doctor` checks a file and explains each problem in one sentence. `<name>` stands for a name that you choose.
+
+## version
+
+Version of this file format. Always 1.
+
+## connections
+
+The trackers and forges that the router talks to. Each has a name of your choice.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `<name>.type` | `jira`, `github`, `gitlab`, `gitea`, `linear`, `file` | **required** | What is on the other side. `file` reads tickets from YAML files in a folder. |
+| `<name>.flavor` | `cloud`, `data-center` |  | Only for Jira, where it is required: Jira Cloud or your own Data Center server. |
+| `<name>.url` | text |  | Address of the server, with port and subfolder if there are any. Needed for Jira, Gitea and every server of your own. Without it GitHub, GitLab and Linear mean the public service. |
+| `<name>.token` | text |  | The credential for this connection. Only the router sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
+| `<name>.ca_file` | text |  | File with the certificate authority of a server with a private certificate, relative to this file. For a tracker it is trusted in the whole router process. |
+| `<name>.path` | text |  | Where the tickets are: the project key in Jira, the team key in Linear, `owner/repo` on GitHub, GitLab and Gitea, a folder for `file`. When tracker and forge are one connection, the first repo of the route is the default. |
+| `<name>.statuses` | entries |  | Your own names for `todo`, `review` and `done`. In Jira and Linear they are statuses, on GitHub, GitLab and Gitea labels. |
+
+## routes
+
+Which tickets go to which repos.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `from` | entries | **required** | Where the tickets of this route come from. |
+| `from.connection` | text | **required** | Name of a connection to a tracker. |
+| `from.query` | text |  | An additional filter in the tracker's own language: JQL for Jira, search terms for GitHub, URL parameters for GitLab, an `IssueFilter` as JSON for Linear. |
+| `from.labels` | list of text |  | A ticket needs all of these labels. On GitHub, GitLab and Gitea the first one means "to do". |
+| `to` | entries | **required** | Where the requests of this route go. |
+| `to.connection` | text | **required** | Name of a connection to a forge. |
+| `to.repos` | list of text | **required** | The repos that a job of this route may change, as `owner/name`. The plan picks from this list. |
+| `to.order` | list of text |  | The same repos in the order in which their requests must be merged. Without it the order of `repos` counts. |
+| `pack` | list of text |  | Packs with checks, prompts and policy for the kind of repo: a name from `packs/`, or a folder next to this file. |
+| `engine` | text | `builtin` | What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply. |
+| `autonomy` | `observe`, `propose`, `shadow`, `auto` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that. Some classes always stay at `propose`. |
+
+## features
+
+Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed.
+
+### intake
+
+Reads tickets from the tracker.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `statuses` | entries |  | Your own status names, for each connection. They win over `statuses` of the connection. |
+
+### plan
+
+Turns a ticket into a plan with a scope, a risk class and checks. A plan in the ticket is used as it is.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `model` | text | `planner` | The role below `models` that writes plans. |
+
+### scheduler
+
+Keeps two jobs out of the same files, also after a crash. Off means that jobs run without leases.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+
+### sandbox
+
+Runs each job in a container of its own. Off only with the start flag `--unsafe`.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `docker` | `docker`, `kubernetes` or `exec:command` for a program of your own. |
+| `allow_hosts` | list of text |  | What a worker may reach, as `host`, `*.host` or `host:port`. Without it a worker reaches only its model. |
+| `private_ranges` | list of text |  | Networks such as `10.0.0.0/8` in which the names from `allow_hosts` may lie. Private addresses are refused otherwise. |
+| `proxy_image` | text | `proofmill:latest` | Image of the outbound proxy. |
+| `network` | text | `bridge` | Docker network through which the proxy goes out. |
+| `runtime` | `default`, `gvisor` | `default` | `gvisor` adds a second wall around the worker. It must be installed on the machine or the nodes. |
+| `namespace` | text | `default` | Kubernetes namespace for the workers. |
+| `context` | text |  | Context in the kubeconfig. Without it the current one counts. |
+| `kubeconfig` | text |  | Path of the kubeconfig file. |
+| `pull_secret` | text |  | Name of the Kubernetes secret for a private image registry. |
+| `image` | text |  | Image for a writer without a model. It runs `command`. |
+| `command` | list of text |  | Command that writes the change when there is no model. |
+| `engine` | entries |  | Settings for the program of `routes[].engine`: `timeout_s`, `call_timeout_s`, `env`, and what the program itself knows. |
+
+### request
+
+Pushes the branch and opens the pull or merge request.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+
+### tests
+
+Runs the acceptance checks and the tests of the pack. Off means that neither runs.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `images` | entries |  | Other images for the image names in the packs. |
+
+### review_agent
+
+A second model reviews the change. It sees the ticket and the diff.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `model` | text | `reviewer` | The role below `models` that reviews. It must use another model than the writer. |
+
+### deeper_checks
+
+Runs the policy, plan, manifest, browser and security checks of the packs.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin`, `conftest` or `exec:command` for a program of your own. |
+| `images` | entries |  | Other images for the image names in the packs. |
+
+### after_merge
+
+Watches the release after a merge and drafts a revert when it breaks.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `settle_minutes` | number, 0 or more | `10` | Minutes after a merge before a good answer counts. |
+| `argocd_token` | text |  | Token for targets of the kind `argocd`. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
+| `targets` | entries |  | What to watch for each repo. |
+
+### memory
+
+Gives lessons that a person has merged to later jobs.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `repo` | text |  | The repo with the lessons, on the forge of the route. Without it there are no lessons. |
+
+### gates
+
+Decides who may start, approve and merge. Off only with the start flag `--unsafe`.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `policy` | text |  | File with people, roles, approval rules and login, relative to this file. Without it the builtin rules apply and nobody can log in. |
+
+### audit
+
+Writes the log of all actions as a hash chain. Off only with the start flag `--unsafe`.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `otlp` | text |  | Address of an OpenTelemetry collector, such as `http://127.0.0.1:4318`. |
+
+### model_choice
+
+Picks harness, model and price for each role.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `images` | entries |  | Image for each harness. |
+| `prices` | entries |  | US dollars for one million tokens of a model. They win over the builtin table. |
+| `prices.<name>.input` | number, 0 or more | **required** | Tokens that the model reads. |
+| `prices.<name>.output` | number, 0 or more | **required** | Tokens that the model writes. |
+| `prices.<name>.cache_read` | number, 0 or more |  | Tokens read from the cache. Without it `input` counts. |
+| `prices.<name>.cache_write` | number, 0 or more |  | Tokens written to the cache. Without it `input` counts. |
+
+## models
+
+The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `<name>.harness` | `claude-code`, `codex`, `opencode`, `stub` | **required** | The program that drives the model. |
+| `<name>.provider` | `anthropic`, `bedrock`, `vertex`, `openai`, `openai-compatible`, `stub` | **required** | Whose API the model server speaks. The harness must know it: Claude Code speaks anthropic, bedrock and vertex, Codex speaks openai and openai-compatible, OpenCode speaks all. |
+| `<name>.model` | text | **required** | Name of the model, as the server calls it. |
+| `<name>.url` | text |  | Address of the model server. Needed for `openai-compatible` with its `/v1`, for `bedrock` and for `vertex`; there it also holds the region. |
+| `<name>.key` | text |  | The key or login for the model server. The proxy adds it, and the worker never sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
+
+## limits
+
+What the factory may use.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `parallel` | whole number, 1 or more | `4` | Jobs at the same time. |
+| `open_requests` | whole number, 1 or more | `10` | Open requests for each route. Above it a new job waits. |
+| `repair_rounds` | whole number, 0 or more | `2` | How often a worker may try again after a failed check. |
+| `usd_per_run` | number, 0 or more | `5` | US dollars for one job. A job over it is stopped. |
+| `usd_per_day` | number, 0 or more | `20` | US dollars for all jobs of a day. |
+
+## extra_protected_classes
+
+Adds to the built-in protected classes. Nothing here can remove one.
+
+## External programs
+
+A feature with `exec:command` may have any other setting. The program gets the whole block, without `env`. The router itself reads three of them: `env` (variables for the program, whose values may be references to secrets), `call_timeout_s` (seconds for one call) and `timeout_s` (seconds for the whole job). `proofmill kit guide` explains how to write one.

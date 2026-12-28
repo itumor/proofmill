@@ -188,7 +188,33 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	c.Dir = filepath.Dir(abs)
-	return c, nil
+	return c, c.misspelled()
+}
+
+// misspelled finds settings of a feature that no builtin provider has. The schema accepts any key
+// there, because an external program may have settings of its own.
+func (c *Config) misspelled() error {
+	var schema struct {
+		Properties struct {
+			Features struct {
+				Properties map[string]struct{ Properties map[string]any }
+			}
+		}
+	}
+	if err := json.Unmarshal(proofmill.ConfigSchema, &schema); err != nil {
+		return err
+	}
+	for port, f := range c.Features {
+		if slices.ContainsFunc(f.Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
+			continue
+		}
+		for k := range f.Settings {
+			if _, ok := schema.Properties.Features.Properties[port].Properties[k]; !ok {
+				return fmt.Errorf("features.%s has no setting %q", port, k)
+			}
+		}
+	}
+	return nil
 }
 
 // speaks says which model servers a harness can talk to.

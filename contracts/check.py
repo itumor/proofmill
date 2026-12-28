@@ -3,6 +3,7 @@
 Run: python3 contracts/check.py   (needs jsonschema and pyyaml)
 """
 import copy, json, pathlib, re
+import reference
 import yaml
 from jsonschema import Draft202012Validator as V
 
@@ -57,4 +58,5 @@ assert not ok(side("review_agent", "start.in"), {**review, "writer_reasoning": "
 run = {"image": "i", "source_archive": "s.tar", "plan": plan, "command": ["true"], "limits": {"cpu": 1, "memory_mb": 512, "timeout_s": 60, "usd": 1}}
 assert ok(side("sandbox", "start.in"), run)
 assert not ok(side("sandbox", "start.in"), {**run, "env": {"GITHUB_TOKEN": "x"}}), "accepted: credential in sandbox input"
+assert reference.target.read_text() == reference.text(), "docs/factory/config.md is out of date: run python3 contracts/reference.py"
 print(f"ok: {len(ports)} ports, {len(rejected) + 3} controls rejected")
