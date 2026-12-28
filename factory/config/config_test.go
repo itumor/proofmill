@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,5 +131,17 @@ func TestALiteralSecretIsNotShown(t *testing.T) {
 	_, err := load(t, good+"models:\n  writer: { harness: stub, provider: stub, model: m, key: \"it's-a-literal\" }\n")
 	if err == nil || strings.Contains(err.Error(), "literal") || !strings.Contains(err.Error(), "/models/writer/key") {
 		t.Error(err)
+	}
+}
+
+func TestMisspelledSetting(t *testing.T) {
+	const base = "version: 1\nconnections: { t: { type: file, path: t }, f: { type: gitea, url: 'http://127.0.0.1:1', token: 'env:X' } }\n" +
+		"routes: [ { from: { connection: t }, to: { connection: f, repos: [a/b] } } ]\nfeatures: { sandbox: { on: true, provider: %q, allow_host: [example.org] } }\n"
+	for provider, bad := range map[string]bool{"docker": true, "exec:./mine": false} {
+		file := filepath.Join(t.TempDir(), "factory.yaml")
+		os.WriteFile(file, fmt.Appendf(nil, base, provider), 0o600)
+		if _, err := Load(file); (err != nil) != bad || bad && !strings.Contains(err.Error(), `features.sandbox has no setting "allow_host"`) {
+			t.Errorf("%s: %v", provider, err)
+		}
 	}
 }

@@ -10,7 +10,8 @@
   ],
   "properties": {
     "version": {
-      "const": 1
+      "const": 1,
+      "description": "Version of this file format. Always 1."
     },
     "connections": {
       "type": "object",
@@ -30,36 +31,50 @@
               "gitea",
               "linear",
               "file"
-            ]
+            ],
+            "description": "What is on the other side. `file` reads tickets from YAML files in a folder."
           },
           "flavor": {
             "enum": [
               "cloud",
               "data-center"
-            ]
+            ],
+            "description": "Only for Jira, where it is required: Jira Cloud or your own Data Center server."
           },
           "url": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Address of the server, with port and subfolder if there are any. Needed for Jira, Gitea and every server of your own. Without it GitHub, GitLab and Linear mean the public service."
           },
           "token": {
             "type": "string",
+            "minLength": 1,
             "pattern": "^(env|file|exec):.+$",
-            "description": "A reference to a secret. A literal secret does not validate."
+            "description": "The credential for this connection. Only the router sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate."
           },
           "ca_file": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "File with the certificate authority of a server with a private certificate, relative to this file. For a tracker it is trusted in the whole router process."
           },
           "path": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Where the tickets are: the project key in Jira, the team key in Linear, `owner/repo` on GitHub, GitLab and Gitea, a folder for `file`. When tracker and forge are one connection, the first repo of the route is the default."
           },
           "statuses": {
             "type": "object",
             "additionalProperties": {
               "type": "string",
               "minLength": 1
+            },
+            "description": "Your own names for `todo`, `review` and `done`. In Jira and Linear they are statuses, on GitHub, GitLab and Gitea labels.",
+            "propertyNames": {
+              "enum": [
+                "todo",
+                "review",
+                "done"
+              ]
             }
           }
         },
@@ -99,7 +114,8 @@
             }
           }
         ]
-      }
+      },
+      "description": "The trackers and forges that the router talks to. Each has a name of your choice."
     },
     "routes": {
       "type": "array",
@@ -120,11 +136,13 @@
             "properties": {
               "connection": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "Name of a connection to a tracker."
               },
               "query": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "An additional filter in the tracker's own language: JQL for Jira, search terms for GitHub, URL parameters for GitLab, an `IssueFilter` as JSON for Linear."
               },
               "labels": {
                 "type": "array",
@@ -132,9 +150,11 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "minItems": 1
+                "minItems": 1,
+                "description": "A ticket needs all of these labels. On GitHub, GitLab and Gitea the first one means \"to do\"."
               }
-            }
+            },
+            "description": "Where the tickets of this route come from."
           },
           "to": {
             "type": "object",
@@ -146,7 +166,8 @@
             "properties": {
               "connection": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "description": "Name of a connection to a forge."
               },
               "repos": {
                 "type": "array",
@@ -154,7 +175,8 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "minItems": 1
+                "minItems": 1,
+                "description": "The repos that a job of this route may change, as `owner/name`. The plan picks from this list."
               },
               "order": {
                 "type": "array",
@@ -162,21 +184,25 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "minItems": 1
+                "minItems": 1,
+                "description": "The same repos in the order in which their requests must be merged. Without it the order of `repos` counts."
               }
-            }
+            },
+            "description": "Where the requests of this route go."
           },
           "pack": {
             "type": "array",
             "items": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "description": "Packs with checks, prompts and policy for the kind of repo: a name from `packs/`, or a folder next to this file."
           },
           "engine": {
             "type": "string",
             "pattern": "^(builtin|exec:.+)$",
-            "default": "builtin"
+            "default": "builtin",
+            "description": "What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply."
           },
           "autonomy": {
             "anyOf": [
@@ -213,11 +239,13 @@
                 }
               }
             ],
-            "default": "propose"
+            "default": "propose",
+            "description": "What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that. Some classes always stay at `propose`."
           }
         }
       },
-      "minItems": 1
+      "minItems": 1,
+      "description": "Which tickets go to which repos."
     },
     "features": {
       "type": "object",
@@ -232,7 +260,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -248,13 +277,30 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
-            "model": {
-              "type": "string",
-              "minLength": 1
+            "statuses": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "propertyNames": {
+                  "enum": [
+                    "todo",
+                    "review",
+                    "done"
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "description": "Your own status names, for each connection. They win over `statuses` of the connection."
             }
-          }
+          },
+          "description": "Reads tickets from the tracker."
         },
         "plan": {
           "type": "object",
@@ -264,7 +310,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -280,13 +327,18 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
             "model": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "default": "planner",
+              "description": "The role below `models` that writes plans."
             }
-          }
+          },
+          "description": "Turns a ticket into a plan with a scope, a risk class and checks. A plan in the ticket is used as it is."
         },
         "scheduler": {
           "type": "object",
@@ -296,7 +348,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -312,13 +365,12 @@
                   },
                   "minItems": 1
                 }
-              ]
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             }
-          }
+          },
+          "description": "Keeps two jobs out of the same files, also after a crash. Off means that jobs run without leases."
         },
         "sandbox": {
           "type": "object",
@@ -328,7 +380,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -344,13 +397,86 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`docker`, `kubernetes` or `exec:command` for a program of your own.",
+              "default": "docker"
             },
-            "model": {
+            "allow_hosts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "What a worker may reach, as `host`, `*.host` or `host:port`. Without it a worker reaches only its model."
+            },
+            "private_ranges": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Networks such as `10.0.0.0/8` in which the names from `allow_hosts` may lie. Private addresses are refused otherwise."
+            },
+            "proxy_image": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "default": "proofmill:latest",
+              "description": "Image of the outbound proxy."
+            },
+            "network": {
+              "type": "string",
+              "minLength": 1,
+              "default": "bridge",
+              "description": "Docker network through which the proxy goes out."
+            },
+            "runtime": {
+              "enum": [
+                "default",
+                "gvisor"
+              ],
+              "default": "default",
+              "description": "`gvisor` adds a second wall around the worker. It must be installed on the machine or the nodes."
+            },
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "default": "default",
+              "description": "Kubernetes namespace for the workers."
+            },
+            "context": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Context in the kubeconfig. Without it the current one counts."
+            },
+            "kubeconfig": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path of the kubeconfig file."
+            },
+            "pull_secret": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name of the Kubernetes secret for a private image registry."
+            },
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Image for a writer without a model. It runs `command`."
+            },
+            "command": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Command that writes the change when there is no model."
+            },
+            "engine": {
+              "type": "object",
+              "description": "Settings for the program of `routes[].engine`: `timeout_s`, `call_timeout_s`, `env`, and what the program itself knows."
             }
-          }
+          },
+          "description": "Runs each job in a container of its own. Off only with the start flag `--unsafe`."
         },
         "request": {
           "type": "object",
@@ -360,7 +486,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -376,13 +503,12 @@
                   },
                   "minItems": 1
                 }
-              ]
-            },
-            "model": {
-              "type": "string",
-              "minLength": 1
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             }
-          }
+          },
+          "description": "Pushes the branch and opens the pull or merge request."
         },
         "tests": {
           "type": "object",
@@ -392,7 +518,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -408,13 +535,20 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
-            "model": {
-              "type": "string",
-              "minLength": 1
+            "images": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Other images for the image names in the packs."
             }
-          }
+          },
+          "description": "Runs the acceptance checks and the tests of the pack. Off means that neither runs."
         },
         "review_agent": {
           "type": "object",
@@ -424,7 +558,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -440,13 +575,18 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
             "model": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "default": "reviewer",
+              "description": "The role below `models` that reviews. It must use another model than the writer."
             }
-          }
+          },
+          "description": "A second model reviews the change. It sees the ticket and the diff."
         },
         "deeper_checks": {
           "type": "object",
@@ -456,7 +596,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -472,13 +613,20 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin`, `conftest` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
-            "model": {
-              "type": "string",
-              "minLength": 1
+            "images": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Other images for the image names in the packs."
             }
-          }
+          },
+          "description": "Runs the policy, plan, manifest, browser and security checks of the packs."
         },
         "after_merge": {
           "type": "object",
@@ -488,7 +636,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -504,13 +653,55 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
-            "model": {
+            "settle_minutes": {
+              "type": "number",
+              "minimum": 0,
+              "default": 10,
+              "description": "Minutes after a merge before a good answer counts."
+            },
+            "argocd_token": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "pattern": "^(env|file|exec):.+$",
+              "description": "Token for targets of the kind `argocd`. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate."
+            },
+            "targets": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "ref"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "pipeline",
+                        "http",
+                        "argocd",
+                        "terraform_state"
+                      ],
+                      "description": "What the reference points to."
+                    },
+                    "ref": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "A branch, an address, an Argo CD application or a plan file."
+                    }
+                  }
+                }
+              },
+              "description": "What to watch for each repo."
             }
-          }
+          },
+          "description": "Watches the release after a merge and drafts a revert when it breaks."
         },
         "memory": {
           "type": "object",
@@ -520,7 +711,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -536,13 +728,17 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
-            "model": {
+            "repo": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "description": "The repo with the lessons, on the forge of the route. Without it there are no lessons."
             }
-          }
+          },
+          "description": "Gives lessons that a person has merged to later jobs."
         },
         "gates": {
           "type": "object",
@@ -552,7 +748,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -568,13 +765,17 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
-            "model": {
+            "policy": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "description": "File with people, roles, approval rules and login, relative to this file. Without it the builtin rules apply and nobody can log in."
             }
-          }
+          },
+          "description": "Decides who may start, approve and merge. Off only with the start flag `--unsafe`."
         },
         "audit": {
           "type": "object",
@@ -584,7 +785,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -600,13 +802,17 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
-            "model": {
+            "otlp": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "description": "Address of an OpenTelemetry collector, such as `http://127.0.0.1:4318`."
             }
-          }
+          },
+          "description": "Writes the log of all actions as a hash chain. Off only with the start flag `--unsafe`."
         },
         "model_choice": {
           "type": "object",
@@ -616,7 +822,8 @@
           ],
           "properties": {
             "on": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the feature works."
             },
             "provider": {
               "anyOf": [
@@ -632,15 +839,65 @@
                   },
                   "minItems": 1
                 }
-              ]
+              ],
+              "description": "`builtin` or `exec:command` for a program of your own.",
+              "default": "builtin"
             },
-            "model": {
-              "type": "string",
-              "minLength": 1
+            "images": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "enum": [
+                  "claude-code",
+                  "codex",
+                  "opencode",
+                  "stub"
+                ]
+              },
+              "description": "Image for each harness."
+            },
+            "prices": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "required": [
+                  "input",
+                  "output"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "input": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Tokens that the model reads."
+                  },
+                  "output": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Tokens that the model writes."
+                  },
+                  "cache_read": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Tokens read from the cache. Without it `input` counts."
+                  },
+                  "cache_write": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Tokens written to the cache. Without it `input` counts."
+                  }
+                }
+              },
+              "description": "US dollars for one million tokens of a model. They win over the builtin table."
             }
-          }
+          },
+          "description": "Picks harness, model and price for each role."
         }
-      }
+      },
+      "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."
     },
     "models": {
       "type": "object",
@@ -659,7 +916,8 @@
               "codex",
               "opencode",
               "stub"
-            ]
+            ],
+            "description": "The program that drives the model."
           },
           "provider": {
             "enum": [
@@ -669,27 +927,28 @@
               "openai",
               "openai-compatible",
               "stub"
-            ]
+            ],
+            "description": "Whose API the model server speaks. The harness must know it: Claude Code speaks anthropic, bedrock and vertex, Codex speaks openai and openai-compatible, OpenCode speaks all."
           },
           "model": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Name of the model, as the server calls it."
           },
           "url": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "Address of the model server. Needed for `openai-compatible` with its `/v1`, for `bedrock` and for `vertex`; there it also holds the region."
           },
           "key": {
             "type": "string",
+            "minLength": 1,
             "pattern": "^(env|file|exec):.+$",
-            "description": "A reference to a secret. A literal secret does not validate."
-          },
-          "region": {
-            "type": "string",
-            "minLength": 1
+            "description": "The key or login for the model server. The proxy adds it, and the worker never sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate."
           }
         }
-      }
+      },
+      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`."
     },
     "limits": {
       "type": "object",
@@ -699,29 +958,35 @@
         "parallel": {
           "type": "integer",
           "minimum": 1,
-          "default": 4
+          "default": 4,
+          "description": "Jobs at the same time."
         },
         "open_requests": {
           "type": "integer",
           "minimum": 1,
-          "default": 10
+          "default": 10,
+          "description": "Open requests for each route. Above it a new job waits."
         },
         "repair_rounds": {
           "type": "integer",
           "minimum": 0,
-          "default": 2
+          "default": 2,
+          "description": "How often a worker may try again after a failed check."
         },
         "usd_per_run": {
           "type": "number",
           "minimum": 0,
-          "default": 5
+          "default": 5,
+          "description": "US dollars for one job. A job over it is stopped."
         },
         "usd_per_day": {
           "type": "number",
           "minimum": 0,
-          "default": 20
+          "default": 20,
+          "description": "US dollars for all jobs of a day."
         }
-      }
+      },
+      "description": "What the factory may use."
     },
     "extra_protected_classes": {
       "type": "array",
