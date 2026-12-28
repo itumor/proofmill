@@ -1,0 +1,76 @@
+# Engine: parallel jobs, sandbox, models, self-host, upgrade
+
+Branch `claude/proof-engine-0f3af4`. Real servers: Gitea 1.24 as tracker with numbered issues and as forge, Docker 29,
+kind with its own network plugin and gVisor. Five agents worked as users, one more as an attacker with only
+the docs and the program.
+
+## Claims
+
+| Claim | What was done | What was seen | Control | Result |
+|---|---|---|---|---|
+| No job lost, none delivered or paid twice, right places in `open_requests` | `TestCrashWithNumberedTickets`: 3 issues in 2 projects, both with a number 1, two places, `kill -9` before and after push, request and label | 3 rounds, 3 requests, right branches each time | @CONTROL@ | proven |
+| The same with ticket files, 6 jobs, edits, other people, failing CI, forge away | `TestCrash*`, `TestManyEditsAndOutages`, `TestForgeAway` and 5 more | all green | each has its own | proven |
+| One writer for each area, second run refused, leases, long job past its lease | `TestOneWriterPerArea`, `TestSecondRouterStopAndRole`, `TestLongJob` (6 minutes) | as written | areas off: both write | proven |
+| An approved plan is not asked or paid twice | unit tests with label, limit and stop | was planned again | old code fails | fixed |
+| A forge, Docker or model that is away is no failed try | `TestAnOutageIsNoTry` | counted before | old code fails | fixed |
+| Docker: only the proxy leads out, no secrets, no host files, limits, nothing left | `TestSandboxDocker`, a probe of every way out | only the allowed host answers | an ordinary container is open in 16 of them | @DOCKER@ |
+| Kubernetes and gVisor there: the same | `TestSandboxKubernetes`, `TestGuardFailsInAnOpenCluster` | the same | ordinary pod is open; guard fails in an open cluster | proven |
+| A second network policy opens no second way out | policy with one address for the workers, on kind | the worker reached it | without the policy: closed | fixed |
+| After a kill the next run removes workers, proxies, networks and policies | `kill -9` on Docker, Compose and kind | gone within a second of the next run | they still ran before it | proven |
+| gVisor with plain Docker | @GVISOR@ |
+| Planner, writer and reviewer in one job, harness OpenCode and Codex, each API | `TestPlannerWriterAndReviewerInOneJob`, `TestJobWithHarness`, `TestHarness` with stub models | requests with evidence | a review that says no gives none | proven |
+| Limits of a run and a day stop a harness between two calls | `TestALimitStopsAHarnessBetweenTwoCalls` | stopped, reason in the result | no meter: stopped too | proven |
+| One whole job with a real small model | @LLAMA@ |
+| Compose: job, stop, kill, `down`, volume, rights, two tags of the image | by hand on Gitea issues | one request each, `audit verify` valid | `down -v` removes the volume, wrong hash fails | proven |
+| Compose without internet | `TestComposeWithoutInternet` | job done | a call to another host is seen and fails | proven |
+| Chart: job, `Forbid`, limits, refused secrets, upgrade, rollback, uninstall keeps the volume | by hand on kind, `TestChart` | issue to request in 43 s | issue without label untouched | proven |
+| Every command of upgrade, air-gapped, publish and Self-host | run as written | several did not work, see below | | fixed |
+| Release: same bytes twice, sums, signature | @RELEASE@ |
+| Upgrade from layout 1 and back | @UPGRADE@ |
+
+## Mistakes
+
+| What a user saw | Commit | Test |
+|---|---|---|
+| Three outages of the forge and a ticket was given up; workers of another route stayed after a kill; Ctrl-C also reached the docker command; the output of workers stayed in Docker's logs; `audit checkpoint` in the wrong folder said all was well; a second upgrade made no new copy | `6d042591` | `TestAnOutageIsNoTry`, `TestLeftoversOfAnotherRoute`, `TestCtrlCDoesNotReachDocker`, `TestDockerKeepsNoOutput`, `TestCheckpointNeedsALog`, `TestASecondUpgradeCopiesAgain` |
+| A model server that broke off looked like a finished answer, and the reason of a refused call was lost | `b053197b` | `factory/proxy/broken_test.go` |
+| Approve a plan, then a new label or limit: planned, paid and asked again | `7da9899d` | `factory/router/waiting_test.go` |
+| `doctor` was content with Docker 27, a missing network, no gVisor, a reviewer with the writer's model; Compose ran proxies of another release | `be9d5627` | `TestReady`, `TestDoctorComparesTheModels`, `TestProxyImageOfTheRelease` |
+| Tests of one worktree used the image of another | `83b55b3f` | the image is named by its ID |
+| `scripts/release.sh` was not executable; Helm refused the chart; the tag command signed with GPG; a failed build blocked the next | `2cf9c7e3` | `TestRelease` |
+| Kubernetes: a worker with a process in the background lost its work after ten minutes; another policy opened a way out; "did not start in time" without a reason; `<nil>` in `doctor` | `5e151a2d` | `TestSandboxKubernetes`, `TestAnotherPolicyOpensTheWay`, `TestWhyAPodDidNotStart` |
+| A downloaded `proofmill_0.1.0_linux_amd64` started as Sortie; `ca_file` was looked up in the current folder | `6d911ea0` | `TestNameOfTheProgram`, `TestCAFileIsNextToTheConfig` |
+
+Each test failed on the old code first, except `TestTheFolderIsFreeAfterARun` and `TestRefusedCallsAreExplained`,
+which came with their fix. Commit `c33c5cc5` says that a misspelled sandbox setting was ignored. That was wrong, the config refused
+it already; `6d911ea0` takes the second check back and keeps the one for ports.
+
+## Choices
+
+- A kill between "new label on" and "old label off" leaves both on the ticket. Sortie chose this order on purpose: the
+  ticket counts as in review and is not taken again. Written down, not changed.
+- After a change of labels or repos of a route only finished work comes along, not waiting plans. Written down.
+
+## Not proven, and known limits
+
+- Only names are compared for "the reviewer uses another model": one model under two names passes.
+- OpenCode and Codex hear of a context of 200,000 tokens for every model. A small model says no itself.
+- `ca_file` does not exist for model servers. `usd_per_run` starts anew after a kill.
+- A Kubernetes policy of another kind (Cilium, Calico) is not seen by the new check. Other plugins than kind's: UNPROVEN.
+- The panel has no service in Compose and the chart, so `plan_approval` cannot be used there.
+- Data of unreleased builds between layout 1 and 2 with numbers as keys is not converted.
+- Real Bedrock and Vertex, paid models, a Linux host with systemd: UNPROVEN, no keys or machine here.
+
+## Show it again
+
+```bash
+go test ./factory/... && go vet ./cmd/sortie ./factory/... ./e2e/...
+```
+
+```bash
+scripts/slot.sh docker go test -count=1 -timeout 25m -v -run 'Crash|Sandbox|Scheduler|Harness|Compose' ./e2e/run
+```
+
+```bash
+e2e/run/cluster.sh up /tmp/k && PROOFMILL_RUN_KUBECONFIG=/tmp/k scripts/slot.sh big go test -count=1 -v -run 'Kubernetes|Guard|Chart' ./e2e/run; e2e/run/cluster.sh down /tmp/k
+```
