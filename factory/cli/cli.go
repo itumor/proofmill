@@ -365,7 +365,8 @@ func reviewer(c *config.Config) []string {
 		return []string{fmt.Sprintf("There is no model choice: %v.", err)}
 	}
 	w, err := m.Worker(role)
-	if _, asked := c.Features["review_agent"]; err != nil && asked {
+	_, asked := c.Features["review_agent"]
+	if _, set := c.Models[role]; err != nil && (asked || set) {
 		return []string{fmt.Sprintf("The review has no model: %v.", err)}
 	}
 	if writer, werr := m.Worker("writer"); err == nil && werr == nil && writer.Model == w.Model {

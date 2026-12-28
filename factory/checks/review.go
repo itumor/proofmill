@@ -64,7 +64,9 @@ func (r review) role() string {
 func (r review) Check(ctx context.Context, in ports.CheckIn) ([]contract.Evidence, contract.Usage, error) {
 	w, err := in.Models.Worker(r.role())
 	if err != nil {
-		if _, asked := r.env.Config.Features["review_agent"]; !asked {
+		_, asked := r.env.Config.Features["review_agent"]
+		// A model that is there and cannot be used is a mistake in the config, not a missing model.
+		if _, set := r.env.Config.Models[r.role()]; !asked && !set {
 			return []contract.Evidence{{Name: "review", Result: "skipped", Summary: "no model has the role " + r.role()}}, contract.Usage{}, nil
 		}
 		return nil, contract.Usage{}, fmt.Errorf("the review has no model: %w", err)

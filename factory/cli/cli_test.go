@@ -118,9 +118,13 @@ func TestDoctorFindsWhatNoJobSurvives(t *testing.T) {
   writer: { harness: codex, provider: openai, model: same, key: "env:PROOFMILL_TEST_FORGE" }
   reviewer: { harness: codex, provider: openai, model: same, key: "env:PROOFMILL_TEST_FORGE" }
 `
-	text := strings.Replace(sound, "  sandbox: { on: true, provider: docker, image: alpine, command: [sh, work.sh] }\n", "  sandbox: { on: true, provider: docker }\n  model_choice: { on: true, images: { codex: codex } }\n", 1) + models
+	text := strings.Replace(sound, "  sandbox: { on: true, provider: docker, image: alpine, command: [sh, work.sh] }\n", "  sandbox: { on: true, provider: docker }\n  model_choice: { on: true, images: { codex: codex }, prices: { same: { input: 1, output: 1 } } }\n", 1) + models
 	if list := problems(t.Context(), load(t, configured(t, text)), true); len(list) != 1 || !strings.Contains(list[0], "same model") {
 		t.Errorf("reviewer with the model of the writer: %q", list)
+	}
+	text = strings.Replace(text, "model: same, key: \"env:PROOFMILL_TEST_FORGE\" }\n", "model: other, key: \"env:PROOFMILL_TEST_FORGE\" }\n", 1)
+	if list := problems(t.Context(), load(t, configured(t, strings.Replace(text, "prices: { same", "prices: { other", 1))), true); len(list) != 1 || !strings.Contains(list[0], "The review has no model") {
+		t.Errorf("reviewer without a price: %q", list)
 	}
 }
 
