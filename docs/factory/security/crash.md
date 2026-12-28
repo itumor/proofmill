@@ -154,3 +154,85 @@ removed the `used` test. No patch was tried for 6.
 GitHub and GitLab as forge; Jira or another tracker that does not answer; Kubernetes; the 30-minute end of
 `waitCI`; a kill in the middle of the rename in `inherit`; a changed default branch of the repo; cost limits
 across restarts; concurrent jobs during a resume with the scheduler off.
+
+## Second round
+
+Router of commit `fd377bb1`. All tests of the first round pass there. Three new tests are red. A run of the whole
+file took 70 seconds. Line numbers are those of `factory/router/router.go` at that commit.
+
+### Attacks that work, by harm
+
+#### A. A repair of the CI is stored and never pushed
+
+`TestCrashAttackRepairIsStoredAndNeverPushed`
+
+- Attack: the CI of the request fails, the worker repairs it, and the push of the repair answers 503 once. The
+  next run, with a healthy forge, says "after a restart nobody repairs it", removes the finished work and leaves
+  the red commit on the branch. No later run pushes the repair, also not after an edit of the ticket, because the
+  request exists.
+- Control: without the 503 the branch holds the repair and the run ends well.
+- Cause: 948-955 store the repair before the push (1040-1045). 906-907 skip the push for a repo whose request is
+  open. 933-941 then judge the old commit and set `done`.
+- In practice: medium. It needs a red CI and one failed push, or a kill between 1040 and 1043. The paid repair
+  is lost and the answer is not true: the repair was made.
+- Smallest fix: in a later run, push the commit of the box also when the request is open and the branch still
+  holds an earlier commit of the factory, then read the CI. A branch that a person changed or deleted stays as
+  it is.
+
+#### B. Two routes that list one ticket take its work from each other
+
+`TestCrashAttackTwoRoutesTakeTheWorkFromEachOther`
+
+- Attack: two routes share a repo, and both list T-1. The forge refuses `POST /pulls` for three runs. The worker
+  runs 6 times. When the forge is well, one route opens the request and the other still says "it failed 3
+  times".
+- Control: with one route the worker runs once and the request is opened.
+- Cause: 761-798. `inherit` takes the box of another current route that still lists the ticket. 320 puts the
+  route into the print, so 331-332 call the box stale and the worker runs again. The other route then does the
+  same.
+- In practice: low to medium. It needs label filters that overlap and an outage at the publish. It is paid work
+  repeated, up to `tries` runs for each route.
+- Smallest fix: leave the box of a current route whose labels the ticket still has. A tracker query cannot be
+  checked like this; for that, the box would have to name the tracker and not the route in its print.
+
+#### C. A token that cannot read the CI stops the route after one request (older than this round)
+
+`TestCrashAttackNoRightToReadTheCI`
+
+- Attack: every status call answers 403. The repo has no CI. T-1 gets its request. In the next run T-2 fails,
+  and so does every later ticket until the request of T-1 is merged or closed.
+- Control: without the 403 both get a request.
+- Cause: 456-461. To count open requests `room` calls `State`, which also reads the CI and the reviews. Only
+  the state of the request is needed.
+- In practice: low to medium. A fine-grained GitHub token has its own permission for commit statuses. Only Gitea
+  was tried. The run fails, so it is seen.
+- Smallest fix: the forge port gets a call for the state alone, or `room` counts a request whose state cannot be
+  read as open instead of failing the job.
+
+A local patch for A (push again in a later run) and for B (the label test) made their tests pass, together with
+`TicketMovesBetweenRoutes` and the answers below. It was taken back. No patch was tried for C. The patch for A
+was the shortest one that shows the cause: it pushes every time, which would bring back a deleted branch.
+
+### Attacks that failed (`TestCrashAttackAnswersHold`)
+
+- Four jobs resume at once after an outage with a limit of 2: exactly 2 requests.
+- The router is killed after the repair is pushed: the shadow decision is "would merge" and it counts.
+- A job in two repos has one request, the policy is tightened and the ticket edited: the second repo waits.
+  After a third version of the policy it gets its request, with 2 worker rounds in all.
+
+### Seen in the code, not proven by a test
+
+- 956-961: when the CI cannot be read in the run itself, the next run only reads it (933). One 500 while the CI
+  is red uses up no repair round, and none is ever used: the ticket ends "refused".
+- `scheduler/ledger/ledger.go:147`: the lists in `route-*/tickets/requests.json` of the version before are not
+  read, so the limit starts from zero after an upgrade. A box of that version has no `Ticket` and `Plan`, so
+  362-363 ask the policy about an empty plan.
+- 744-748: `unpacked` moves a box from another route before the ledger is asked whether this route runs the
+  ticket at all (335).
+
+### Not tried
+
+A person rejects finished work and the ticket is then edited (an answer needs a login in the panel); a kill
+between the stored result and the removal of the finished work (no call to the forge lies there); requests of a
+repo that no route has; a renamed connection (the tests of the first round cover only the box); GitHub, GitLab,
+Jira, Kubernetes.
