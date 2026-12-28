@@ -13,11 +13,13 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/sortie-ai/sortie/internal/waittest"
 )
 
 const argoVersion = "v3.6.1"
+
+// liveBound is the longest that Argo CD may take for one release. On a busy machine most of it is
+// the start of the pod.
+const liveBound = 4 * time.Minute
 
 const manifest = `apiVersion: apps/v1
 kind: Deployment
@@ -121,7 +123,7 @@ func TestArgoCDReleases(t *testing.T) {
 	wait := func(name, commit, health string) {
 		t.Helper()
 		var now status
-		for began := time.Now(); time.Since(began) < waittest.HangGuard; time.Sleep(time.Second) {
+		for began := time.Now(); time.Since(began) < liveBound; time.Sleep(time.Second) {
 			req, _ := http.NewRequest("GET", base+"/applications/"+name+"?refresh=normal", nil)
 			req.Header.Set("Authorization", "Bearer "+session.Token)
 			if resp, err := http.DefaultClient.Do(req); err == nil {
