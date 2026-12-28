@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +24,7 @@ func front(t *testing.T, h http.HandlerFunc) (url string, events chan Event) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.patience = 0
 	p := httptest.NewServer(m)
 	t.Cleanup(p.Close)
 	return p.URL + "/v1/chat/completions", events
@@ -92,5 +95,37 @@ func TestFreeCallEndsWithTheWorker(t *testing.T) {
 	case <-ended:
 	case <-time.After(4 * time.Second):
 		t.Error("the model server still works for a worker that is gone")
+	}
+}
+
+// A client such as nc closes its sending side after the request and still listens. The server sees the
+// same as when the client is gone.
+func TestAClientThatOnlyListensGetsItsAnswer(t *testing.T) {
+	seen := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		<-seen
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"choices":[{"message":{"content":"Done"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	defer server.Close()
+	m, err := NewModel(Upstream{Provider: "openai-compatible", URL: server.URL + "/v1", Model: "m"}, func(Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		go func() { <-r.Context().Done(); close(seen) }() // the model answers after the client closed its side
+		m.ServeHTTP(w, r)
+	}))
+	defer p.Close()
+	c, err := net.Dial("tcp", p.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprintf(c, "POST /v1/chat/completions HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(ask), ask)
+	c.(*net.TCPConn).CloseWrite()
+	if b, _ := io.ReadAll(c); !strings.Contains(string(b), "200 OK") || !strings.Contains(string(b), "Done") {
+		t.Errorf("%s", b)
 	}
 }

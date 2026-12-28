@@ -401,7 +401,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	if state, err := j.makePlan(ctx, given); state != "" {
 		return state, err
 	}
-	if j.kept == nil { // before the question, because an answer may come after a crash
+	if j.kept == nil && given == nil { // before the question, because an answer may come after a crash
 		if err := j.ledger.Hold(j.ticket.Key, j.print, j.made, "", j.plan); err != nil {
 			return "failed", err
 		}

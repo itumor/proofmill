@@ -48,6 +48,8 @@ type Model struct {
 	report func(Event)
 	now    func() time.Time
 
+	patience time.Duration // how long a free call goes on without its worker
+
 	slots   chan struct{} // open calls
 	reading sync.Mutex    // one body at a time is taken apart, because that needs much memory
 
@@ -67,7 +69,7 @@ func NewModel(up Upstream, report func(Event)) (*Model, error) {
 	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" || base.User != nil {
 		return nil, fmt.Errorf("model server %s needs a url such as https://models.example.com/v1, without a name or a password in it", up.Provider)
 	}
-	m := &Model{up: up, base: base, report: report, now: time.Now, slots: make(chan struct{}, 8), client: &http.Client{
+	m := &Model{up: up, base: base, report: report, now: time.Now, patience: 30 * time.Second, slots: make(chan struct{}, 8), client: &http.Client{
 		Timeout:       30 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key stays with the configured host
 	}}
@@ -191,10 +193,12 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The worker may hang up, but what the model server does is still paid for, so the call goes on. A
-	// call that costs nothing ends with the worker: a model of one's own may answer one at a time.
-	ctx := context.WithoutCancel(r.Context())
+	// call that costs nothing ends soon after the worker: a model of one's own may answer one at a time.
+	// Not at once, because a client that only closed its sending side looks the same and still listens.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
 	if asked == 0 {
-		ctx = r.Context()
+		defer context.AfterFunc(r.Context(), func() { time.AfterFunc(m.patience, cancel) })()
 	}
 	resp, sent, err := m.call(ctx, path, r.Header, body)
 	if err != nil {
