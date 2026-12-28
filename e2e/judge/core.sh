@@ -1,11 +1,13 @@
 #!/bin/sh
-# Runs the proofs of docs/factory/judge/core-changes.patch without a change to the working tree.
+# Runs the proofs of the core patch in docs/factory/judge without a change to the working tree.
 # usage: sh e2e/judge/core.sh [arguments for go test]
 set -e
 cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
 trap 'find "$tmp" -type f -delete; find "$tmp" -depth -type d -delete' EXIT
-patch=docs/factory/judge/core-changes.patch
+for patch in docs/factory/judge/core-changes-main.patch docs/factory/judge/core-changes.patch; do
+	! git apply --check "$patch" 2> /dev/null || break # the first one is for main with the hook for external engines
+done
 json=
 for f in $(git apply --numstat "$patch" | cut -f3); do
 	mkdir -p "$tmp/$(dirname "$f")"
