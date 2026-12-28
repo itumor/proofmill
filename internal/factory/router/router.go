@@ -14,14 +14,14 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"proofmill"
-	"proofmill/internal/audit"
-	"proofmill/internal/config"
-	"proofmill/internal/contract"
-	"proofmill/internal/forge"
-	"proofmill/internal/gates"
-	"proofmill/internal/patch"
-	"proofmill/internal/sandbox"
+	proofmill "github.com/sortie-ai/sortie"
+	"github.com/sortie-ai/sortie/internal/factory/audit"
+	"github.com/sortie-ai/sortie/internal/factory/config"
+	"github.com/sortie-ai/sortie/internal/factory/contract"
+	"github.com/sortie-ai/sortie/internal/factory/forge"
+	"github.com/sortie-ai/sortie/internal/factory/gates"
+	"github.com/sortie-ai/sortie/internal/factory/patch"
+	"github.com/sortie-ai/sortie/internal/factory/sandbox"
 )
 
 // ticketFile is the format of one file in a connection of type file.

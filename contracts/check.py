@@ -16,7 +16,7 @@ load = lambda p: json.loads(p.read_text())
 contracts = {p.stem: load(p) for p in here.glob("*.json")}
 ports = {k: v for k, v in contracts.items() if k != "envelope"}
 config = load(here.parent / "factory.schema.json")
-example = yaml.load((here.parent / "examples/factory.yaml").read_text(), Loader=Yaml12)
+example = yaml.load((here.parent / "examples/factory.example.yaml").read_text(), Loader=Yaml12)
 
 def ok(schema, doc): return V(schema).is_valid(doc)
 def side(port, name): return {**ports[port]["$defs"][name]}

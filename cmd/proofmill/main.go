@@ -10,12 +10,12 @@ import (
 	"os/user"
 	"time"
 
-	"proofmill"
-	"proofmill/internal/audit"
-	"proofmill/internal/config"
-	"proofmill/internal/forge"
-	"proofmill/internal/router"
-	"proofmill/internal/sandbox"
+	proofmill "github.com/sortie-ai/sortie"
+	"github.com/sortie-ai/sortie/internal/factory/audit"
+	"github.com/sortie-ai/sortie/internal/factory/config"
+	"github.com/sortie-ai/sortie/internal/factory/forge"
+	"github.com/sortie-ai/sortie/internal/factory/router"
+	"github.com/sortie-ai/sortie/internal/factory/sandbox"
 )
 
 const usage = `usage: proofmill [flags] <command>

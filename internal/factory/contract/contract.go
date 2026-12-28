@@ -10,7 +10,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"proofmill"
+	proofmill "github.com/sortie-ai/sortie"
 )
 
 type Ticket struct {

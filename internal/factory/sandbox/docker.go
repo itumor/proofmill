@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"time"
 
-	"proofmill/internal/contract"
-	"proofmill/internal/provider"
+	"github.com/sortie-ai/sortie/internal/factory/contract"
+	"github.com/sortie-ai/sortie/internal/factory/provider"
 )
 
 type Run struct {

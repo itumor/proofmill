@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"proofmill/internal/contract"
-	"proofmill/internal/sandbox"
+	"github.com/sortie-ai/sortie/internal/factory/contract"
+	"github.com/sortie-ai/sortie/internal/factory/sandbox"
 )
 
 const (

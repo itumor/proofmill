@@ -44,7 +44,7 @@ func TestGoodConfig(t *testing.T) {
 }
 
 func TestExampleParses(t *testing.T) {
-	if _, err := Load("../../examples/factory.yaml"); err != nil {
+	if _, err := Load("../../../examples/factory.example.yaml"); err != nil {
 		t.Fatal(err)
 	}
 }
