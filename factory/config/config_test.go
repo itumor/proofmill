@@ -69,12 +69,11 @@ func TestSchemaRefuses(t *testing.T) {
 
 func TestProblems(t *testing.T) {
 	for want, text := range map[string]string{
-		"cannot be switched off":  good + "  audit: { on: false }\n",
+		"start flag --unsafe":     good + "  audit: { on: false }\n",
 		"does not have yet":       good + "  review_agent: { on: true }\n",
 		"is not defined":          strings.Replace(good, "from: { connection: tickets }", "from: { connection: nope }", 1),
 		"does not speak the API":  good + "models:\n  w: { harness: claude-code, provider: openai-compatible, model: m }\n",
 		"always stays at propose": strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: { default: propose, secrets: auto }", 1),
-		"asks for shadow or auto": strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: auto", 1),
 		"does not list the same":  strings.Replace(good, "repos: [a/b]", "repos: [a/b], order: [a/c]", 1),
 	} {
 		c, err := load(t, text)
@@ -85,6 +84,18 @@ func TestProblems(t *testing.T) {
 		if got := strings.Join(c.Problems(), "\n"); !strings.Contains(got, want) {
 			t.Errorf("want %q in %q", want, got)
 		}
+	}
+}
+
+func TestUnsafeAndLevels(t *testing.T) {
+	text := strings.Replace(good, "repos: [a/b] }", "repos: [a/b] }\n    autonomy: { default: shadow, docs: auto }", 1) + "  audit: { on: false }\n"
+	c, err := load(t, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Unsafe = true
+	if p := strings.Join(c.Problems(), "\n"); strings.Contains(p, "autonomy") || strings.Contains(p, "audit") {
+		t.Error(p)
 	}
 }
 

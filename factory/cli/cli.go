@@ -20,8 +20,10 @@ import (
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
 	"github.com/sortie-ai/sortie/factory/ports"
 	"github.com/sortie-ai/sortie/factory/router"
+	"github.com/sortie-ai/sortie/factory/web"
 	"github.com/sortie-ai/sortie/internal/agent/factoryjob"
 )
 
@@ -46,7 +48,8 @@ func Main(ctx context.Context, args []string, engine Engine) int {
 func run(ctx context.Context, args []string, engine Engine) error {
 	fs := flag.NewFlagSet(proofmill.Name, flag.ExitOnError)
 	file := fs.String("config", "factory.yaml", "config file")
-	role := fs.String("role", "operator", "role of the person at this terminal, until there is a login")
+	role := fs.String("role", "operator", "role of the person at this terminal; it prevents mistakes and is no security boundary, the login of the panel is")
+	unsafe := fs.Bool("unsafe", false, "allow sandbox, gates or audit to be off; every page and report then says so")
 	data := fs.String("data", "data", "folder for the database and the audit log")
 	offline := fs.Bool("offline", false, "doctor: skip the live checks")
 	seq := fs.Int("seq", 0, "audit verify: record number of the checkpoint")
@@ -61,20 +64,39 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	fs.Parse(args)
 
-	logFile := filepath.Join(*data, "audit.jsonl")
-
-	switch fs.Arg(0) {
-	case "doctor":
-		return doctor(ctx, *file, *offline)
-	case "run":
+	logFile := audit.File(*data)
+	policy.Unsafe = *unsafe
+	load := func() (*config.Config, error) {
 		c, err := config.Load(*file)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		c.Unsafe = *unsafe
+		if w := policy.Warning(c); w != "" {
+			fmt.Fprintln(os.Stderr, w)
+		}
+		return c, nil
+	}
+	start := func(ctx context.Context, c *config.Config, actor, role string) error {
 		if p := c.Problems(); len(p) > 0 {
 			return fmt.Errorf("the config has problems, run doctor: %s", p[0])
 		}
-		return jobs(ctx, c, *data, logFile, *role, engine)
+		return jobs(ctx, c, *data, logFile, actor, role, engine)
+	}
+
+	switch fs.Arg(0) {
+	case "doctor":
+		c, err := load()
+		if err != nil {
+			return err
+		}
+		return doctor(ctx, c, *offline)
+	case "run":
+		c, err := load()
+		if err != nil {
+			return err
+		}
+		return start(ctx, c, actor(), *role)
 	case "audit":
 		switch fs.Arg(1) {
 		case "checkpoint":
@@ -101,10 +123,11 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 	}
 	if extra, ok := command.All[fs.Arg(0)]; ok {
-		c, err := config.Load(*file)
+		c, err := load()
 		if err != nil {
 			return err
 		}
+		web.Start = func(ctx context.Context, actor, role string) error { return start(ctx, c, actor, role) }
 		return extra.Run(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role}, fs.Args()[1:])
 	}
 	fs.Usage()
@@ -121,15 +144,17 @@ func actor() string {
 
 // jobs hands each route to the orchestrator, one after the other.
 // ponytail: one route at a time, one poll. A service that polls all routes is feature 1 and 3.
-func jobs(ctx context.Context, c *config.Config, data, logFile, role string, engine Engine) error {
+func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string, engine Engine) error {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return err
 	}
-	log, err := audit.Open(logFile)
+	log, err := audit.Discard(), error(nil)
+	if c.Feature("audit").On {
+		log, err = audit.Open(logFile)
+	}
 	if err != nil {
 		return err
 	}
-	who := actor()
 	total, bad := 0, 0
 	for i, route := range c.Routes {
 		dir := filepath.Join(data, fmt.Sprintf("route-%d", i+1))
@@ -142,6 +167,13 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, role string, eng
 		}
 		flow, err := workflow(c, r.Intake, dir)
 		if err != nil {
+			return err
+		}
+		recs, err := log.Records()
+		if err != nil {
+			return err
+		}
+		if err := policy.Resume(ctx, filepath.Join(dir, "sortie.db"), recs); err != nil {
 			return err
 		}
 		factoryjob.Active = r
@@ -192,13 +224,9 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	return flow, os.WriteFile(flow, []byte("---\n"+string(b)+"\n---\n{{ .issue.title }}\n"), 0o600)
 }
 
-func doctor(ctx context.Context, file string, offline bool) error {
+func doctor(ctx context.Context, c *config.Config, offline bool) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	c, err := config.Load(file)
-	if err != nil {
-		return err
-	}
 	for _, port := range config.Ports {
 		state := "off"
 		if f := c.Feature(port); f.On {

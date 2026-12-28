@@ -109,6 +109,7 @@ type Config struct {
 	Limits         map[string]float64    `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
 	Dir            string                `json:"-"` // folder of the file, base for relative paths
+	Unsafe         bool                  `json:"-"` // start flag --unsafe: sandbox, gates and audit may be off
 }
 
 // Ports lists features 1 to 13 in order.
@@ -219,25 +220,19 @@ func (c *Config) Problems() []string {
 		if engine, _, _ := strings.Cut(r.Engine, ":"); !slices.Contains(Engines, engine) {
 			add("Route %d uses an external engine, which this version cannot do yet.", n)
 		}
-		levels := []any{r.Autonomy}
 		if m, ok := r.Autonomy.(map[string]any); ok {
-			levels = nil
 			for class, l := range m {
-				levels = append(levels, l)
 				if slices.Contains(c.Protected(), class) && l != "propose" && l != "observe" {
 					add("Route %d sets %s to %v, but this class always stays at propose.", n, class, l)
 				}
 			}
 		}
-		if slices.Contains(levels, any("auto")) || slices.Contains(levels, any("shadow")) {
-			add("Route %d asks for shadow or auto, which this version cannot do yet.", n)
-		}
 	}
 	for _, port := range Ports {
 		f := c.Feature(port)
 		if !f.On {
-			if slices.Contains(alwaysOn, port) {
-				add("Feature %s cannot be switched off.", port)
+			if slices.Contains(alwaysOn, port) && !c.Unsafe {
+				add("Feature %s can only be switched off with the start flag --unsafe.", port)
 			}
 			continue
 		}

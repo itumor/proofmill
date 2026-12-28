@@ -86,7 +86,7 @@ func (g *gates) Approved(_ context.Context, job, requester string, p contract.Pl
 }
 
 // diffOf returns the patch behind a request. Without it nothing can merge alone.
-func diffOf(ports.Opened) []byte { return nil }
+func diffOf(o ports.Opened) []byte { return o.Patch }
 
 func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error) {
 	d := ports.Decision{Reason: "without an audit log a person merges", Policy: g.policy.ID}

@@ -17,6 +17,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
 	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/plan/risk"
 	"github.com/sortie-ai/sortie/factory/ports"
@@ -29,6 +30,7 @@ type Result struct {
 	State    string   `json:"state"` // opened, exists, planned, waiting, checked, refused, failed
 	Requests []string `json:"requests,omitempty"`
 	Reason   string   `json:"reason,omitempty"`
+	Warning  string   `json:"warning,omitempty"` // unsafe mode
 }
 
 // Bad reports whether the job must not be handed over.
@@ -87,7 +89,12 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
 		r.writer, err = ports.NewEngine(env, command)
 	}
 	one("memory", func() (ok bool, err error) { r.memory, ok, err = ports.One[ports.Memory](env, "memory"); return })
-	one("gates", func() (ok bool, err error) { r.gates, ok, err = ports.One[ports.Gates](env, "gates"); return })
+	one("gates", func() (ok bool, err error) {
+		if r.gates, ok, err = ports.One[ports.Gates](env, "gates"); err == nil && !ok && c.Unsafe {
+			r.gates, ok = noGates{}, true
+		}
+		return
+	})
 	one("model_choice", func() (ok bool, err error) { r.models, ok, err = ports.One[ports.Models](env, "model_choice"); return })
 	for _, port := range []string{"tests", "deeper_checks", "review_agent"} { // cheap ones first
 		one(port, func() (bool, error) {
@@ -107,6 +114,19 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
 	// The forge is needed to read the repo, also when feature request is off.
 	r.forge, err = Forge(env)
 	return r, err
+}
+
+// noGates stands in when gates are off in unsafe mode. Still nothing merges alone.
+type noGates struct{}
+
+var open = ports.Decision{Allow: true, Reason: "gates are off", Policy: "unsafe"}
+
+func (noGates) Authorize(ports.AuthRequest) ports.Decision { return open }
+func (noGates) Approved(context.Context, string, string, contract.Plan) (ports.Decision, error) {
+	return open, nil
+}
+func (noGates) Opened(context.Context, ports.Opened) (ports.Decision, error) {
+	return ports.Decision{Reason: "gates are off: a person merges", Policy: "unsafe"}, nil
 }
 
 // Forge makes the forge of a route, also when feature request is off.
@@ -147,13 +167,21 @@ func (r *Router) Verify(ctx context.Context) error {
 
 // Do runs one job. An error means that there is no request.
 func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
-	j := &job{Router: r, res: Result{Ticket: issue.Identifier}}
+	j := &job{Router: r, res: Result{Ticket: issue.Identifier, Warning: policy.Warning(r.cfg)}}
 	defer func() {
 		if j.tmp != "" {
 			os.RemoveAll(j.tmp)
 		}
 	}()
-	state, err := j.run(ctx, issue)
+	ctx, done := audit.Watch(ctx, r.log, r.actor, issue.Identifier, r.cfg.Limit("usd_per_run"), r.cfg.Limit("usd_per_day"))
+	defer done()
+	state, err := "failed", audit.Limit(ctx) // the limit of the day may be used up already
+	if err == nil {
+		state, err = j.run(ctx, issue)
+	}
+	if limit := audit.Limit(ctx); limit != nil && err != nil {
+		err = limit // it says more than "context canceled"
+	}
 	j.res.State = state
 	if err != nil {
 		j.res.Reason = err.Error()
@@ -165,7 +193,7 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 	if err := r.record("job."+state, j.res.Ticket, map[string]any{"result": j.res, "usage": j.usage}); err != nil {
 		return used, err // without a record, no success
 	}
-	if j.res.Bad() {
+	if j.res.Bad() || state == "waiting" { // a waiting ticket must not move on in the tracker
 		return used, errors.New(j.res.Reason)
 	}
 	return used, nil
@@ -261,6 +289,15 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
 	return j.publish(ctx, level)
 }
 
+// spent books what a stage used, also when the stage failed.
+func (j *job) spent(ctx context.Context, used contract.Usage, err error) error {
+	j.usage = j.usage.Add(used)
+	if limit := audit.Settle(ctx, used); err == nil {
+		err = limit
+	}
+	return err
+}
+
 func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error) {
 	in := ports.PlanIn{Ticket: j.ticket, Given: given, Repos: j.route.To.Repos}
 	if j.memory != nil {
@@ -273,8 +310,7 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 		}
 	}
 	p, used, err := j.planner.Plan(ctx, in)
-	j.usage = j.usage.Add(used)
-	if err != nil {
+	if err = j.spent(ctx, used, err); err != nil {
 		return "failed", err
 	}
 	if err := contract.ValidatePlan(p); err != nil {
@@ -369,7 +405,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string) (string, erro
 		}
 		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
 			Command: w.Command, Limits: limits, Role: "writer", Result: result})
-		j.usage = j.usage.Add(o.Usage)
+		err = j.spent(ctx, o.Usage, err)
 		if err == nil && o.ExitCode != 0 {
 			err = fmt.Errorf("the worker ended with exit code %d", o.ExitCode)
 		}
@@ -427,8 +463,7 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	for _, c := range j.checks {
 		ev, used, err := c.Check(ctx, ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: j.plan, Repo: u.repo, Clone: u.clone, Patch: u.patch,
 			Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models})
-		j.usage = j.usage.Add(used)
-		if err != nil {
+		if err = j.spent(ctx, used, err); err != nil {
 			return "", err
 		}
 		for _, e := range ev {
@@ -453,6 +488,9 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 	texts := make([]string, len(j.units))
 	for i, u := range j.units {
 		texts[i] = body(j.ticket, j.plan, u, seq, hash)
+		if j.res.Warning != "" {
+			texts[i] = "**" + j.res.Warning + "**\n\n" + texts[i]
+		}
 		if kind := patch.FindSecret([]byte(title+"\n"+texts[i]), u.secrets); kind != "" {
 			return "refused", fmt.Errorf("refused: the ticket or plan contains a %s", kind)
 		}
@@ -489,7 +527,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 	}
 	for i, u := range j.units {
 		opened[i].Head = u.pushed
-		d, err := j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.repo, Class: j.plan.RiskClass, Level: level, Request: opened[i], Evidence: u.evidence, Forge: j.forge})
+		d, err := j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.repo, Class: j.plan.RiskClass, Level: level, Request: opened[i], Evidence: u.evidence, Patch: u.patch, Forge: j.forge})
 		if err != nil {
 			return "failed", err
 		}

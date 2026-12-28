@@ -162,6 +162,7 @@ type Opened struct {
 	Job, Repo, Class, Level string
 	Request                 Request
 	Evidence                []contract.Evidence
+	Patch                   []byte // what the request changes; without it nothing merges alone
 	Forge                   Forge
 }
 
