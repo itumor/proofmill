@@ -73,6 +73,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		return ""
 	}
 
+	real := 0
 	for _, k := range in.Plan.AcceptanceChecks {
 		cmd := shell{run: k.Command}
 		was, o, err := r.pair(ctx, in, c.baseID+"\x00"+in.Image+"\x00"+k.Command, base, withNew, cmd)
@@ -84,7 +85,27 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			e.Result = "failed"
 			return append(out, e), contract.Usage{}, nil
 		}
+		if real++; was.exit == 0 {
+			// It passed before, so ask whether it can fail at all: an empty folder has nothing that works.
+			none, err := r.before("none\x00"+in.Image+"\x00"+k.Command, func() (outcome, error) {
+				empty, err := os.MkdirTemp(dir, "empty-")
+				if err != nil {
+					return outcome{}, err
+				}
+				return r.run(ctx, in, empty, cmd)
+			})
+			if err != nil {
+				return out, contract.Usage{}, err
+			}
+			if none.exit == 0 {
+				real--
+				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change and in an empty folder"
+			}
+		}
 		out = append(out, e)
+	}
+	if real == 0 {
+		return append(out, failed("acceptance checks", "no check of the plan can fail; every one passes in an empty folder")), contract.Usage{}, nil
 	}
 
 	for _, p := range list {
@@ -95,7 +116,12 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 				return out, contract.Usage{}, err
 			}
 			e := contract.Evidence{Name: p.Name + ": " + k.Name, Result: "passed", Summary: fmt.Sprintf("exit code %d", o.exit), Log: o.log}
+			// A repo with a test that already fails can still be changed, but a person has to look.
+			// Without a count only a command of a pack gets that, because it may not fit the repo.
+			old := was.exit != 0 && (k.Passed == "" && p.Name != "repo" || was.passed > 0 && o.passed >= was.passed)
 			switch {
+			case o.exit != 0 && old:
+				e.Result, e.Summary = "skipped", fmt.Sprintf("exit code %d, before the change %d; %d tests passed, before the change %d", o.exit, was.exit, o.passed, was.passed)
 			case o.exit != 0:
 				e.Result = "failed"
 			case k.Passed == "":
@@ -113,6 +139,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			if len(added) == 0 {
 				continue
 			}
+			first := o.passed
 			if o, err = r.run(ctx, in, withNew, cmd); err != nil {
 				return out, contract.Usage{}, err
 			}
@@ -122,6 +149,9 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			}
 			if o.exit != 0 {
 				e.Result = "failed"
+				if old && (k.Passed == "" || o.passed > first) {
+					e.Result = "skipped"
+				}
 			}
 			if out = append(out, e); e.Result == "failed" {
 				return out, contract.Usage{}, nil

@@ -1,6 +1,6 @@
 name: node
 when: [package.json, "*.html"]
-restore: ["*.test.*", "*.spec.*", "*-test.*", "*_test.*", "test-*.*", test/, tests/, __tests__/, __mocks__/, __snapshots__/]
+restore: ["*.test.*", "*.spec.[jt]s", "*.spec.[jt]sx", "*.spec.[cm][jt]s", "test.[jt]s", "test.[cm][jt]s", "*-test.*", "*_test.*", "test-*.*", test/, tests/, __tests__/, __mocks__/, __snapshots__/]
 config: ["jest.config.*", "vitest.config.*", "playwright.config.*", ".mocharc.*", node.config.json]
 tests:
   # The script in package.json is not used, because a change could replace it. A repo with
@@ -8,7 +8,8 @@ tests:
   - name: node test
     image: node
     run: node --test --test-reporter=tap
-    passed: '^ok [0-9]+ '
+    # Not a line with the name of a file: node prints one for a file that ends before its tests.
+    passed: '^ *ok [0-9]+ - .*([^s]|[^jt]s|[^.cm][jt]s|[^.][cm][jt]s)$'
 checks:
   - name: node syntax
     steps:

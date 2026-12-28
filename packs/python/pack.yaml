@@ -1,17 +1,15 @@
 name: python
 when: [pyproject.toml, setup.py, setup.cfg, "requirements*.txt", "*.py"]
-restore: ["test_*.py", "*_test.py", tests.py, conftest.py, tests/, test/]
-config: [pytest.ini, tox.ini, setup.cfg, .coveragerc, noxfile.py, .bandit]
+restore: ["test*.py", "*_test.py", conftest.py, tests/, test/]
+config: [pytest.ini, tox.ini, .coveragerc, noxfile.py, .bandit]
 tests:
   - name: python tests
     image: python
     run: sh .proofmill-run/pack/test.sh
-    passed: '\.\.\. ok$|::.* PASSED'
+    # Output of the code can stand between the name of a test and its "ok".
+    passed: '(^|[^[:alnum:]_])ok$|::.* PASSED'
 checks:
   - name: bandit
     steps:
       - image: bandit
-        run: |
-          grep -zE '\.py$' .proofmill-run/files0 > /tmp/files || exit 0
-          xargs -0 bandit -q --ignore-nosec --exit-zero -ll -ii -f custom --msg-template '{relpath}: {test_id} {msg}' -o /tmp/r < /tmp/files || exit 3
-          [ ! -s /tmp/r ] || cat /tmp/r > .proofmill-run/out/findings
+        run: python3 -P .proofmill-run/pack/bandit.py

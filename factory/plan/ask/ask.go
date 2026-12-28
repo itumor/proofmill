@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/ports"
@@ -115,6 +116,9 @@ func JSON(b []byte, v any) error {
 	if len(bytes.TrimSpace(b)) == 0 {
 		return fmt.Errorf("the file is missing or empty")
 	}
+	if err := unique(json.NewDecoder(bytes.NewReader(b))); err != nil {
+		return err
+	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
@@ -124,4 +128,36 @@ func JSON(b []byte, v any) error {
 		return fmt.Errorf("the file holds more than one document")
 	}
 	return nil
+}
+
+// unique refuses an object that names a field twice. Go would take the last one, also when only
+// the case differs, so that {"verdict":"reject","Verdict":"approve"} would approve.
+func unique(d *json.Decoder) error {
+	t, err := d.Token()
+	if err != nil {
+		return err
+	}
+	open, ok := t.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if open == '{' {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			name := strings.ToLower(key.(string))
+			if seen[name] {
+				return fmt.Errorf("the field %q is there twice", name)
+			}
+			seen[name] = true
+		}
+		if err := unique(d); err != nil {
+			return err
+		}
+	}
+	_, err = d.Token()
+	return err
 }

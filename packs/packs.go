@@ -45,7 +45,8 @@ type Test struct {
 
 // Check is a deeper check. A step fails with an exit code other than 0. Findings go, one on each
 // line and without line numbers, to .proofmill-run/out/findings; only those that the base does
-// not have count. The steps after the first see only .proofmill-run.
+// not have count. What a check could not look at goes to .proofmill-run/out/skipped, and a person
+// sees it. The steps after the first see only .proofmill-run.
 type Check struct {
 	Name  string   `yaml:"name"`
 	When  []string `yaml:"when"`

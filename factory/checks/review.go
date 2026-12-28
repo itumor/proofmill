@@ -94,7 +94,13 @@ func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v ve
 		return v, used, err
 	}
 	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "change.diff"), in.Patch, 0o600); err != nil {
+	diff := in.Patch
+	if in.Clone != "" {
+		if diff, err = textDiff(ctx, in.Clone); err != nil {
+			return v, used, err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "change.diff"), diff, 0o600); err != nil {
 		return v, used, err
 	}
 	used, err = ask.Do(ctx, ask.Question{Sandbox: in.Sandbox, Worker: w, Role: r.role(), Ticket: in.Ticket, Dir: dir,
@@ -105,11 +111,8 @@ func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v ve
 			if err := ask.JSON(b, &v); err != nil {
 				return err
 			}
-			if v.Findings == nil {
-				v.Findings = []Finding{}
-			}
-			if v.Verdict == "" {
-				return errors.New("the verdict is missing")
+			if v.Verdict == "" || v.Findings == nil {
+				return errors.New("the verdict or the list of findings is missing")
 			}
 			if v.Verdict == "reject" && len(v.Findings) == 0 {
 				return errors.New("a rejection needs a finding")

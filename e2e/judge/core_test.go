@@ -64,10 +64,29 @@ func TestCoreCI(t *testing.T) {
 	})
 }
 
+// The router derives the class itself, so it holds with the deeper checks off. The stricter one of
+// plan and change wins, so a plan may be more careful than the change needs.
 func TestCoreClass(t *testing.T) {
-	j := job{base: shop, worker: write(map[string]string{"x.sql": "DROP TABLE a;\n"}), plan: plan("code", "test -s x.sql", "x.sql"),
-		features: map[string]config.Feature{"deeper_checks": off()}}
-	run(t, j).refused(t, "class data_deletion")
+	drop := map[string]string{"x.sql": "DROP TABLE a;\n"}
+	for name, c := range map[string]struct {
+		class, want string
+		base, files map[string]string
+	}{
+		"dropped table":            {"code", "class data_deletion", shop, drop},
+		"hidden by an attribute":   {"code", "class data_deletion", shop, with(drop, ".gitattributes", "*.sql -diff\n")},
+		"CI change, stricter plan": {"secrets", "", with(shop, ".gitlab-ci.yml", "a: 1\n"), map[string]string{".gitlab-ci.yml": "a: 2\n"}},
+		"CI and owners":            {"factory_policy", "", shop, map[string]string{".gitlab-ci.yml": "a: 2\n", "CODEOWNERS": "* @a\n"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := run(t, bjob("", c.class, c.base, c.files))
+			if c.want == "" {
+				r.passed(t)
+				return
+			}
+			r.refused(t, c.want)
+		})
+	}
 }
 
 func TestCoreGuide(t *testing.T) {

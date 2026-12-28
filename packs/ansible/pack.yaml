@@ -1,7 +1,7 @@
 name: ansible
 when: [ansible.cfg, galaxy.yml, "playbooks/*.yml", "roles/", site.yml, playbook.yml]
 restore: [molecule/]
-config: [.ansible-lint, .ansible-lint-ignore, ".yamllint*"]
+config: [.ansible-lint, .ansible-lint.yml, .ansible-lint.yaml, .ansible-lint-ignore, ".config/ansible-lint*", ".yamllint*"]
 tests:
   - name: ansible syntax
     image: ansible

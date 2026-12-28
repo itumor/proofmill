@@ -1,6 +1,6 @@
 name: terraform
-when: ["*.tf"]
-restore: ["*.tftest.hcl"]
+when: ["*.tf", "*.tofu", "*.tf.json", "*.tofu.json"]
+restore: ["*.tftest.hcl", "*.tofutest.hcl"]
 tests:
   - name: tofu validate
     image: opentofu

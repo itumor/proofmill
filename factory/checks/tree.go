@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/sortie-ai/sortie/factory/patch"
+	"github.com/sortie-ai/sortie/factory/plan/risk"
 	"github.com/sortie-ai/sortie/packs"
 )
 
@@ -21,7 +23,7 @@ const runDir = ".proofmill-run"
 var own = []string{"/.proofmill/"}
 
 // usualTests are test files that every repo is likely to have, for repos without a pack.
-var usualTests = []string{"*_test.*", "test_*.*", "*.test.*", "*.spec.*", "test.sh", "tests.sh", "test/", "tests/", "__tests__/", "spec/", "testdata/", "conftest.py"}
+var usualTests = []string{"*_test.*", "test_*.*", "*.test.*", "*.spec.[jt]s", "*.spec.[jt]sx", "*.spec.[cm][jt]s", "*_spec.rb", "test.sh", "tests.sh", "test/", "tests/", "__tests__/", "testdata/", "conftest.py"}
 
 // listing maps each path of a git tree to its line in the form that git update-index reads.
 type listing map[string]string
@@ -50,6 +52,7 @@ type change struct {
 	baseID    string
 	base, now listing
 	files     []string // changed paths
+	diff      []byte   // from textDiff
 }
 
 func read(ctx context.Context, clone string) (*change, error) {
@@ -79,7 +82,14 @@ func read(ctx context.Context, clone string) (*change, error) {
 		}
 	}
 	slices.Sort(c.files)
-	return c, nil
+	c.diff, err = textDiff(ctx, clone)
+	return c, err
+}
+
+// textDiff is the change as text, also where git or an attribute of the repo says "binary".
+// The patch of the worker would hide such a file from everything that reads it.
+func textDiff(ctx context.Context, clone string) ([]byte, error) {
+	return git(ctx, clone, nil, nil, "diff", "--cached", "--text", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD")
 }
 
 // trick finds names that would let one file take the place of another one on some file systems.
@@ -87,7 +97,7 @@ func (c *change) trick() string {
 	seen := map[string]string{}
 	for f := range c.now {
 		key := strings.ToLower(norm.NFC.String(f))
-		if strings.HasPrefix(key, runDir) {
+		if strings.Contains("/"+key, "/"+runDir) {
 			return f
 		}
 		if other, ok := seen[key]; ok && (c.base[f] == "" || c.base[other] == "") {
@@ -111,17 +121,52 @@ func (c *change) has(patterns []string) bool {
 }
 
 // restored is the patched state in which matching files are those of the base. New matching files
-// stay only if keepNew is set.
+// stay only if keepNew is set and they are not a copy of a file that was moved, because the
+// original is back. A file of the base also wins against a folder with its name and against a file
+// with the name of its folder.
 func (c *change) restored(patterns []string, keepNew bool) listing {
-	out := listing{}
+	out, back, moved := listing{}, map[string]bool{}, map[string]bool{}
+	content := func(line string) string { id, _, _ := strings.Cut(line, "\t"); return id }
+	for f, line := range c.base {
+		if packs.Match(f, patterns) {
+			back[f] = true
+			if c.now[f] == "" {
+				moved[content(line)] = true
+			}
+		}
+	}
 	for f, line := range c.now {
-		if !packs.Match(f, patterns) || (keepNew && c.base[f] == "") {
+		if packs.Match(f, patterns) && (!keepNew || c.base[f] != "" || moved[content(line)]) {
+			continue
+		}
+		covered := false
+		for d := path.Dir(f); d != "."; d = path.Dir(d) {
+			covered = covered || back[d]
+		}
+		if !covered {
 			out[f] = line
 		}
 	}
-	for f, line := range c.base {
-		if packs.Match(f, patterns) {
-			out[f] = line
+	for f := range back {
+		out[f] = c.base[f]
+		for d := path.Dir(f); d != "."; d = path.Dir(d) {
+			delete(out, d)
+		}
+	}
+	return out
+}
+
+// moved maps the old name of each file that has only a new name to that name.
+func (c *change) moved() map[string]string {
+	at, out := map[string]string{}, map[string]string{}
+	for _, f := range c.files {
+		if id, _, _ := strings.Cut(c.now[f], "\t"); c.base[f] == "" {
+			at[id] = f
+		}
+	}
+	for _, f := range c.files {
+		if id, _, _ := strings.Cut(c.base[f], "\t"); id != "" && c.now[f] == "" && at[id] != "" {
+			out[f] = at[id]
 		}
 	}
 	return out
@@ -164,10 +209,10 @@ func (c *change) export(ctx context.Context, dir, name string, l listing) (strin
 // addedLines returns the new lines of a patch without the marks of git.
 func addedLines(p []byte) []byte {
 	var out bytes.Buffer
-	for _, l := range bytes.SplitAfter(p, []byte("\n")) {
-		if bytes.HasPrefix(l, []byte("+")) && !bytes.HasPrefix(l, []byte("+++ b/")) {
-			out.Write(l[1:])
+	risk.Lines(p, func(_ string, mark byte, line string) {
+		if mark == '+' {
+			out.WriteString(line + "\n")
 		}
-	}
-	return out.Bytes()
+	})
+	return bytes.ReplaceAll(out.Bytes(), []byte{0}, nil) // a scanner would take the text for a binary file
 }

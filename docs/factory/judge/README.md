@@ -17,7 +17,17 @@ From harmless to strict: `docs`, `code`, `dependency`, `ci_config`, `network_exp
 
 The factory derives the class from file names and changed lines too. If that class is stricter than the one in a person's plan, the job is refused and the reason names the line; correct the plan. If a model wrote the plan, the stricter class is taken from the planned files, and a patch that goes further is refused.
 
-The rules are patterns ([risk.go](../../../factory/plan/risk/risk.go)). They can miss a change that hides on purpose. They never make a class weaker.
+The rules are patterns ([risk.go](../../../factory/plan/risk/risk.go)). They can miss a change that hides on purpose. They never make a class weaker. They read the change as text, so an attribute or a zero byte that makes git call a file "binary" does not hide it.
+
+Some rules are careful on purpose. A StatefulSet or a volume claim that moves to another folder is `data_deletion`, because a tool that applies the old folder may delete it. A program that listens on `0.0.0.0` is `network_exposure`.
+
+## Checks in a plan
+
+A check has to be able to fail. If a check passes before the change, it also runs in an empty folder. If it passes there too, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true`, `sh test.sh || true`, `sh test.sh | sort`, `test -d .`.
+
+## Evidence that says "skipped"
+
+`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at.
 
 ## Settings
 
@@ -55,9 +65,16 @@ docker build --target browser -t proofmill/browser:1.66.1 packs/images
 - Existing test files and the settings of test tools. They are put back before judging. The request names them as `changed tests: skipped`, because a person has to read those edits.
 - The number of tests that pass. A test that passed before the change must still pass.
 
-New tests run in a second pass, so they cannot replace the old ones.
+New tests run in a second pass, so they cannot replace the old ones. A test file that only moved is judged at its old place. A test that contradicts an existing one cannot pass: change such a test yourself, or remove it first.
 
-Limit: the code under test runs in the same sandbox as its test runner. Code written to deceive can print a false result line by line. The review and the person who merges are there for that.
+## Known limits
+
+- The code under test runs in the same sandbox as its test runner. Code written to deceive can print a false result or replace an assert function. The review and the person who merges are there for that.
+- Test helpers are put back only in folders with a usual name, such as `testutil/`. Add others to `restore` in `.proofmill/checks.yaml`. A change below `vendor/` is class `dependency`.
+- Findings are compared without line numbers. One finding can take the place of an equal one in the same file.
+- A chart is rendered with one release name. A template that behaves differently for another one is not seen.
+- A page that loads a file from another host is a finding, because the sandbox has no network and nobody reviewed that file.
+- A page is watched for one second, and at most 100 pages are opened, changed ones first.
 
 ## Checks of a repo
 
@@ -82,7 +99,7 @@ Put scripts for checks below `.proofmill/`, where a worker cannot change them.
 
 Patterns: `*.js` is a file name anywhere, `docs/` a folder anywhere, `/docs/` only at the root.
 
-A step fails with an exit code other than 0. A finding is a line in `.proofmill-run/out/findings`, without a line number; only lines that the base does not produce count. Beside `out/` there are `base/` (output of the base), `pack/`, `change.diff`, `added.txt` (new lines) and `files0` (changed files, separated by NUL). Steps after the first see only `.proofmill-run`.
+A step fails with an exit code other than 0. A finding is a line in `.proofmill-run/out/findings`, without a line number; only lines that the base does not produce count. Begin it with `file: ` if it belongs to a file, so that a renamed file keeps its old findings. What a check could not look at goes to `out/skipped`. Beside `out/` there are `base/` (output of the base), `pack/`, `change.diff`, `added.txt` (new lines), `files0` (changed files, each with a NUL at its end) and `approved.json` (the plan). Steps after the first see only `.proofmill-run`.
 
 ## Packs
 
@@ -98,7 +115,9 @@ A pack is a folder: `pack.yaml` (same form, plus `name` and `when`), `prompts/{p
 | ansible | `ansible-playbook --syntax-check` | ansible-lint, profile basic |
 | all of them | | gitleaks on new lines |
 
-Terraform folders are checked with OpenTofu (MPL-2.0), because Terraform itself is under the BUSL. There is no command that applies or destroys. The sandbox has no network, so providers other than the built-in one must be in the image: build one with `tofu providers mirror` and name it under `images`.
+Terraform folders are checked with OpenTofu (MPL-2.0), because Terraform itself is under the BUSL. There is no command that applies or destroys. The sandbox has no network, so providers other than the built-in one must be in the image: build one with `tofu providers mirror` and name it under `images`. Without them the check says `skipped`.
+
+A resource or a volume that goes away is a finding. If you want it gone, write a plan of class `data_deletion` and name it in the scope, for example `Remove aws_s3_bucket.logs` or `Remove PersistentVolumeClaim/data`.
 
 ## Measure a reviewer
 

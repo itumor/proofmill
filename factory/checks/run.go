@@ -46,6 +46,7 @@ exit $rc`
 // base is what a command did before the change. It is the same for every round and job.
 type outcome struct {
 	exit, passed int
+	step         int // the step of a check that ended it
 	log          string
 	out          map[string][]byte
 }
