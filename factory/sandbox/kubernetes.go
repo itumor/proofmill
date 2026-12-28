@@ -38,7 +38,7 @@ func (k Kubernetes) command(ctx context.Context, args ...string) *exec.Cmd {
 	if k.set.Context != "" {
 		flags = append(flags, "--context", k.set.Context)
 	}
-	return exec.CommandContext(ctx, "kubectl", append(flags, args...)...)
+	return apart(exec.CommandContext(ctx, "kubectl", append(flags, args...)...))
 }
 
 func (k Kubernetes) kubectl(ctx context.Context, stdin []byte, args ...string) (string, error) {
@@ -52,6 +52,12 @@ func (k Kubernetes) kubectl(ctx context.Context, stdin []byte, args ...string) (
 }
 
 func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err error) {
+	started := false
+	defer func() {
+		if err != nil && !started {
+			err = fmt.Errorf("%w: %w", ports.ErrNotStarted, err)
+		}
+	}()
 	if err := k.claim(k.reap); err != nil {
 		return out, err
 	}
@@ -67,7 +73,8 @@ func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, er
 	var p *session
 	defer func() {
 		k.remove("pod", name) // the worker first, so that no new call starts
-		out.Usage = p.end(func() { k.remove("pod", name+"-proxy") })
+		s := p.end(func() { k.remove("pod", name+"-proxy") })
+		out.Usage, err = s.usage, s.explain(out, err)
 		k.remove("pod", name+"-proxy")
 		k.remove("networkpolicy", name)
 		k.remove("networkpolicy", name+"-proxy")
@@ -100,6 +107,7 @@ func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, er
 	}
 	cmd := k.command(ctx, append([]string{"exec", "-i", name, "-c", "main", "--", "sh", "-c", script, "sh"}, r.Command...)...)
 	cmd.WaitDelay = 5 * time.Second
+	started = true
 	out, err = exchange(ctx, cancel, cmd, r)
 	if err == nil && out.ExitCode != 0 && !strings.Contains(out.Log, "command terminated with exit code") {
 		return out, fmt.Errorf("the connection to the sandbox broke: %s", out.Log)
@@ -268,6 +276,9 @@ func (k Kubernetes) remove(kind, name string) {
 	defer cancel()
 	k.kubectl(ctx, nil, "delete", kind, name, "--ignore-not-found", "--wait=false")
 }
+
+// Clean removes what a killed router left behind.
+func (k Kubernetes) Clean() error { return k.claim(k.reap) }
 
 func (k Kubernetes) reap(owner string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

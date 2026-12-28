@@ -102,6 +102,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 		return start(ctx, c, actor(), *role)
 	case "audit":
+		if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
+			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
+		}
 		switch fs.Arg(1) {
 		case "checkpoint":
 			log, err := audit.Open(logFile)
@@ -168,6 +171,12 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	if err := upgrade(data); err != nil {
 		return err
 	}
+	clean(c, data)
+	defer func() {
+		for _, f := range ports.AfterRun {
+			f()
+		}
+	}()
 	log := audit.Discard()
 	if c.Feature("audit").On {
 		log, err = audit.Open(logFile)
@@ -247,6 +256,22 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 		return fmt.Errorf("%d of %d runs did not reach a request", bad, total)
 	}
 	return ctx.Err()
+}
+
+// clean removes the sandboxes that a killed run left behind, also those of a route that was changed
+// since or that has no ticket today. A sandbox that cannot be asked does not stop the run.
+func clean(c *config.Config, data string) {
+	owners, _ := filepath.Glob(filepath.Join(data, "route-*", "sandbox.owner"))
+	for _, f := range owners {
+		s, ok, err := ports.One[ports.Sandbox](ports.Env{Config: c, Route: c.Routes[0], Data: filepath.Dir(f)}, "sandbox")
+		if x, can := s.(ports.Cleaner); err == nil && ok && can {
+			err = x.Clean()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "the sandboxes of an earlier run could not be removed:", err)
+			return // the next one would fail for the same reason
+		}
+	}
 }
 
 // workflow writes the orchestrator's own config for one route and returns its path.

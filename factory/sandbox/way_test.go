@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/ports"
 )
 
 func TestSpending(t *testing.T) {
@@ -26,7 +28,7 @@ func TestSpending(t *testing.T) {
 		k := &core{spent: map[string]float64{}}
 		stopped := false
 		booked := 0.0
-		u := k.watch("J", strings.NewReader(c.events), 5, make(chan struct{}), func(error) { stopped = true }, func(u contract.Usage) error { booked += u.USD; return nil })
+		u := k.watch("J", strings.NewReader(c.events), 5, make(chan struct{}), func(error) { stopped = true }, func(u contract.Usage) error { booked += u.USD; return nil }).usage
 		if booked != u.USD {
 			t.Errorf("%s: the meter saw %v of %v", name, booked, u.USD)
 		}
@@ -73,5 +75,46 @@ func TestClaim(t *testing.T) {
 	next := &core{data: data}
 	if err := next.claim(func(owner string) error { reaped = "again " + owner; return nil }); err != nil || reaped != "again "+c.owner {
 		t.Error("what the old router left is not removed:", err, reaped)
+	}
+}
+
+// The panel starts a run in its own process and goes on living. The next run is another process.
+func TestTheFolderIsFreeAfterARun(t *testing.T) {
+	data := t.TempDir()
+	none := func(string) error { return nil }
+	if err := (&core{data: data}).claim(none); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range ports.AfterRun {
+		f()
+	}
+	lock, err := os.OpenFile(filepath.Join(data, "sandbox.owner"), os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Error("the folder is still locked:", err)
+	}
+}
+
+// The harness hides why a model said nothing, so the sandbox has to tell it.
+func TestRefusedCallsAreExplained(t *testing.T) {
+	const ready, no, used = `{"type":"ready"}` + "\n", `{"type":"refused","text":"status 400: too long"}` + "\n", `{"type":"usage","usd":0}` + "\n"
+	for events, want := range map[string]string{
+		ready + no:        "the worker ended with exit code 1; its last call to the model failed: status 400: too long",
+		ready + no + used: "",
+	} {
+		s := (&core{spent: map[string]float64{}}).watch("J", strings.NewReader(events+`{"type":"end"}`), 0, make(chan struct{}), func(error) {}, func(contract.Usage) error { return nil })
+		got := ""
+		if err := s.explain(ports.Outcome{ExitCode: 1}, nil); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+		if err := s.explain(ports.Outcome{}, nil); err != nil {
+			t.Error("a worker that succeeded:", err)
+		}
 	}
 }

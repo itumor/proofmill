@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/ports"
 	"github.com/sortie-ai/sortie/factory/proxy"
 )
@@ -40,6 +39,12 @@ rc=$?
 exit $rc`
 
 func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err error) {
+	started := false
+	defer func() {
+		if err != nil && !started {
+			err = fmt.Errorf("%w: %w", ports.ErrNotStarted, err)
+		}
+	}()
 	if err := d.claim(reap); err != nil {
 		return out, err
 	}
@@ -59,9 +64,12 @@ func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err er
 	network, host := "none", ""
 	if way != nil {
 		network = name
-		var end func() contract.Usage
+		var end func() spending
 		host, end, err = d.open(ctx, name, labels, way, r, stop)
-		defer func() { out.Usage = end() }()
+		defer func() {
+			s := end()
+			out.Usage, err = s.usage, s.explain(out, err)
+		}()
 		if err != nil {
 			return out, err
 		}
@@ -72,7 +80,7 @@ func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err er
 	if r.Result != "" {
 		ret = "1"
 	}
-	args := append([]string{"--rm", "-i", "--pull", "never", "--name", name}, labels...)
+	args := append([]string{"--rm", "-i", "--pull", "never", "--log-driver", "none", "--name", name}, labels...)
 	for k, v := range variables(way, host) {
 		args = append(args, "--env", k+"="+v)
 	}
@@ -90,25 +98,23 @@ func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err er
 	if err := create(ctx, "create", append(args, r.Command...)...); err != nil {
 		return out, err
 	}
-	cmd := exec.CommandContext(ctx, "docker", "start", "-a", "-i", name)
+	started = true
+	cmd := apart(exec.CommandContext(ctx, "docker", "start", "-a", "-i", name))
 	cmd.Cancel = func() error {
 		remove(name) // killing only the client would leave the container running
 		return cmd.Process.Kill()
 	}
 	cmd.WaitDelay = 5 * time.Second
 
-	used := out.Usage
-	out, err = exchange(ctx, cancel, cmd, r)
-	out.Usage = used
-	return out, err
+	return exchange(ctx, cancel, cmd, r)
 }
 
 // open makes the network of one run and starts the proxy in it. The key goes to the proxy through
 // its standard input, so that no variable, argument or file of a container holds it.
-func (d Docker) open(ctx context.Context, name string, labels []string, way *proxy.Config, r ports.Run, stop func(error)) (host string, end func() contract.Usage, err error) {
+func (d Docker) open(ctx context.Context, name string, labels []string, way *proxy.Config, r ports.Run, stop func(error)) (host string, end func() spending, err error) {
 	side := name + "-proxy"
 	var p *session
-	end = func() contract.Usage {
+	end = func() spending {
 		remove(name) // the worker first, so that no new call starts
 		u := p.end(func() { remove(side) })
 		remove(side)
@@ -128,7 +134,7 @@ func (d Docker) open(ctx context.Context, name string, labels []string, way *pro
 	if way.Listen, err = netip.ParsePrefix(subnet); err != nil {
 		return "", end, err
 	}
-	args = append([]string{"--rm", "-i", "--pull", "never", "--name", side, "--network", d.set.Network,
+	args = append([]string{"--rm", "-i", "--pull", "never", "--log-driver", "none", "--name", side, "--network", d.set.Network,
 		"--read-only", "--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "256", "--memory", "512m", "--memory-swap", "512m"}, labels...)
 	if err = create(ctx, "create", append(args, append([]string{d.set.ProxyImage}, proxyCommand...)...)...); err != nil {
@@ -138,7 +144,7 @@ func (d Docker) open(ctx context.Context, name string, labels []string, way *pro
 		return "", end, err
 	}
 	// Not bound to ctx: at a timeout the proxy still has to report what the job used.
-	if p, err = d.start(ctx, exec.Command("docker", "start", "-a", "-i", side), way, r, stop); err != nil {
+	if p, err = d.start(ctx, apart(exec.Command("docker", "start", "-a", "-i", side)), way, r, stop); err != nil {
 		return "", end, err
 	}
 	host, err = docker(ctx, "inspect", "-f", "{{(index .NetworkSettings.Networks \""+name+"\").IPAddress}}", side)
@@ -151,7 +157,7 @@ var proxyCommand = []string{"--config", "/etc/proofmill/proxy.yaml", "proxy"}
 // docker returns the output of a short command. No argument holds a secret.
 func docker(ctx context.Context, args ...string) (string, error) {
 	var out, problem bytes.Buffer
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd := apart(exec.CommandContext(ctx, "docker", args...))
 	cmd.Stdout, cmd.Stderr = &out, &problem
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(problem.String()))
@@ -176,6 +182,9 @@ func clean(network string) {
 	defer cancel()
 	docker(ctx, "network", "rm", network)
 }
+
+// Clean removes what a killed router left behind.
+func (d Docker) Clean() error { return d.claim(reap) }
 
 // reap removes the sandboxes that a killed router left behind.
 func reap(owner string) error {
@@ -223,7 +232,7 @@ func feed(w io.Writer, r ports.Run) error {
 func remove(name string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	exec.CommandContext(ctx, "docker", "rm", "-f", name).Run()
+	apart(exec.CommandContext(ctx, "docker", "rm", "-f", name)).Run()
 }
 
 // Ready reports in one sentence why the sandbox cannot start, or nil.

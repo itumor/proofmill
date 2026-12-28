@@ -646,7 +646,6 @@ func (j *job) write(ctx context.Context, u *unit, feedback string) (string, erro
 	if u.tree == "" {
 		u.tree = u.clone
 	}
-	j.worked = true
 	for ; ; u.round++ {
 		result := filepath.Join(j.tmp, fmt.Sprintf("result-%s-%d", filepath.Base(u.clone), u.round), "tree")
 		if err := os.MkdirAll(result, 0o700); err != nil {
@@ -654,6 +653,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string) (string, erro
 		}
 		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Repo: u.repo, Source: u.tree, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
 			Command: w.Command, Limits: limits, Role: "writer", Result: result})
+		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		err = j.spent(ctx, o.Usage, err)
 		if err == nil && o.ExitCode != 0 {
 			err = fmt.Errorf("the worker ended with exit code %d", o.ExitCode)

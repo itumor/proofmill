@@ -75,7 +75,24 @@ func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (o
 type session struct {
 	cmd   *exec.Cmd
 	stdin io.Closer
-	used  chan contract.Usage
+	used  chan spending
+}
+
+// spending is what a proxy says at its end.
+type spending struct {
+	usage   contract.Usage
+	refused string // why the last call to the model failed, or empty
+}
+
+// explain adds to a failure why the model did not answer. A harness often hides it.
+func (s spending) explain(out ports.Outcome, err error) error {
+	switch {
+	case s.refused == "" || err == nil && out.ExitCode == 0:
+		return err
+	case err == nil:
+		return fmt.Errorf("the worker ended with exit code %d; its last call to the model failed: %s", out.ExitCode, s.refused)
+	}
+	return fmt.Errorf("%w; the last call to the model failed: %s", err, s.refused)
 }
 
 // start runs the proxy with cmd and returns when it listens. The key goes to it through its
@@ -98,7 +115,7 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	s := &session{cmd: cmd, stdin: stdin, used: make(chan contract.Usage, 1)}
+	s := &session{cmd: cmd, stdin: stdin, used: make(chan spending, 1)}
 	ready, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		most := 0.0 // what a proxy that died without a word may have spent
@@ -133,7 +150,7 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 }
 
 // end lets the proxy finish and report its open calls. kill stops it when that takes too long.
-func (s *session) end(kill func()) (u contract.Usage) {
+func (s *session) end(kill func()) (u spending) {
 	if s == nil {
 		return u
 	}

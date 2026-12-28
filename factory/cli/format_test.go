@@ -47,3 +47,21 @@ func TestUpgradeKeepsACopy(t *testing.T) {
 		t.Error("an old release uses the folder of a newer one:", err)
 	}
 }
+
+// Somebody went back to the old release, worked with it, and upgrades again. The copy from the first
+// time is stale by then.
+func TestASecondUpgradeCopiesAgain(t *testing.T) {
+	data := t.TempDir()
+	work := filepath.Join(data, "route-1", "work")
+	os.Mkdir(filepath.Dir(work), 0o700)
+	for _, text := range []string{"first", "second"} {
+		os.Remove(filepath.Join(data, "format")) // the guide moves it away
+		os.WriteFile(work, []byte(text), 0o600)
+		if err := upgrade(data); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(data, "backup-1", "route-1", "work")); string(b) != text {
+			t.Errorf("the copy holds %q, the folder held %q", b, text)
+		}
+	}
+}

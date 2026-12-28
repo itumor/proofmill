@@ -52,8 +52,12 @@ func upgrade(data string) error {
 
 func backup(data, name string) error {
 	to, part := filepath.Join(data, name), filepath.Join(data, name+".part")
-	if _, err := os.Stat(to); err == nil {
-		return nil // from an upgrade that stopped right after the copy
+	// From an upgrade that stopped right after the copy, or from before somebody went back and worked
+	// on with the old release. It stays, under another name, because only a person may throw it away.
+	if old, err := os.Stat(to); err == nil {
+		if err := os.Rename(to, fmt.Sprintf("%s-until-%d", to, old.ModTime().UnixNano())); err != nil {
+			return err
+		}
 	}
 	if err := errors.Join(os.RemoveAll(part), os.Mkdir(part, 0o700)); err != nil {
 		return err

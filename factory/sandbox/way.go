@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -131,8 +132,9 @@ func variables(p *proxy.Config, host string) map[string]string {
 // calls stop when the job reached its limit. When the proxy ends without its last event, calls may
 // be missing, so the whole limit counts as spent. book is the meter of the whole run, which also
 // knows the other roles and the other runs of the day.
-func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error), book func(contract.Usage) error) contract.Usage {
+func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error), book func(contract.Usage) error) spending {
 	var used contract.Usage
+	refused := ""
 	add := func(u contract.Usage) {
 		used = used.Add(u)
 		c.mu.Lock()
@@ -156,7 +158,10 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 				close(ready)
 				ready = nil
 			}
+		case "refused":
+			refused = e.Text
 		case "usage":
+			refused = "" // the model works again
 			add(contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
 		case "limit":
 			stop(errors.New(e.Text))
@@ -171,7 +176,7 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 			add(contract.Usage{USD: rest})
 		}
 	}
-	return used
+	return spending{used, refused}
 }
 
 // claims holds the data folders of this process. The planner, the worker and the reviewer of one job
@@ -239,9 +244,27 @@ func (m *claim) take(data string, reap func(owner string) error) error {
 	if err != nil {
 		return err
 	}
+	// The name holds the number of this file, so that a copy of the folder gets a name of its own and
+	// does not remove what runs for the original.
+	info, err := m.lock.Stat()
+	if err != nil {
+		return err
+	}
+	file := ""
+	if s, ok := info.Sys().(*syscall.Stat_t); ok {
+		file = fmt.Sprintf("-%x", s.Ino)
+	}
 	owner := strings.TrimSpace(string(b))
-	if owner == "" {
-		owner = randomID()
+	if owner == "" || !strings.HasSuffix(owner, file) {
+		if owner != "" && !strings.Contains(owner, "-") { // an earlier release wrote it
+			if err := reap(owner); err != nil {
+				return err
+			}
+		}
+		owner = randomID() + file
+		if err := m.lock.Truncate(0); err != nil {
+			return err
+		}
 		if _, err := m.lock.WriteAt([]byte(owner), 0); err != nil {
 			return err
 		}
@@ -251,6 +274,30 @@ func (m *claim) take(data string, reap func(owner string) error) error {
 	}
 	m.owner = owner
 	return nil
+}
+
+// release gives the data folders back at the end of a run. The web panel goes on living after the run
+// that it started, and the next run may be another process.
+func release() {
+	claims.Lock()
+	defer claims.Unlock()
+	for data, c := range claims.of {
+		c.Lock()
+		if c.lock != nil {
+			c.lock.Close()
+		}
+		c.Unlock()
+		delete(claims.of, data)
+	}
+}
+
+func init() { ports.AfterRun = append(ports.AfterRun, release) }
+
+// apart gives a command a process group of its own. Ctrl-C in a terminal goes to the whole group of
+// the router, and a command that dies of it can neither clean up nor report what was spent.
+func apart(cmd *exec.Cmd) *exec.Cmd {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
 }
 
 func randomID() string { b := make([]byte, 8); rand.Read(b); return hex.EncodeToString(b) }
