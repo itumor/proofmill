@@ -1,0 +1,79 @@
+diff --git a/cmd/larder/main.go b/cmd/larder/main.go
+index 84a563f..74c5ac1 100644
+--- a/cmd/larder/main.go
++++ b/cmd/larder/main.go
+@@ -21,6 +21,8 @@ commands:
+   remove <name>
+   list
+   expiring [--days n]
++  min <name> <qty>
++  shopping
+ `
+ 
+ func main() {
+@@ -100,6 +102,28 @@ func run(args []string, stdout, stderr io.Writer) int {
+ 			return 1
+ 		}
+ 		save = true
++	case "min":
++		if len(rest) != 2 {
++			return badUsage(stderr)
++		}
++		min, err := strconv.Atoi(rest[1])
++		if err != nil {
++			return badUsage(stderr)
++		}
++		if err := p.SetMin(rest[0], min); err != nil {
++			fmt.Fprintln(stderr, "larder:", err)
++			return 1
++		}
++		save = true
++	case "shopping":
++		if len(rest) != 0 {
++			return badUsage(stderr)
++		}
++		for _, it := range p.List() {
++			if it.Qty < it.Min {
++				fmt.Fprintf(stdout, "%s: buy %d %s\n", it.Name, it.Min-it.Qty, it.Unit)
++			}
++		}
+ 	case "list":
+ 		if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+ 			return badUsage(stderr)
+diff --git a/item.go b/item.go
+index a7b3d8c..3f251a8 100644
+--- a/item.go
++++ b/item.go
+@@ -12,6 +12,7 @@ type Item struct {
+ 	Qty     int    `json:"qty"`
+ 	Unit    string `json:"unit,omitempty"`
+ 	Expires string `json:"expires,omitempty"`
++	Min     int    `json:"min,omitempty"`
+ }
+ 
+ // ExpiryDate returns the parsed expiry date. The second result is false
+diff --git a/pantry.go b/pantry.go
+index d3f2f71..1d90f81 100644
+--- a/pantry.go
++++ b/pantry.go
+@@ -65,6 +65,20 @@ func (p *Pantry) Remove(name string) error {
+ 	return fmt.Errorf("%w: %s", ErrNotFound, name)
+ }
+ 
++// SetMin sets the quantity below which an item should be bought again.
++// Zero switches the reminder off.
++func (p *Pantry) SetMin(name string, min int) error {
++	if min < 0 {
++		return fmt.Errorf("minimum must not be negative, got %d", min)
++	}
++	it := p.Find(name)
++	if it == nil {
++		return fmt.Errorf("%w: %s", ErrNotFound, name)
++	}
++	it.Min = min
++	return nil
++}
++
+ // List returns all items sorted by name.
+ func (p *Pantry) List() []Item {
+ 	out := make([]Item, len(p.Items))

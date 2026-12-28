@@ -1,0 +1,14 @@
+diff --git a/pantry.go b/pantry.go
+index d3f2f71..eaed06e 100644
+--- a/pantry.go
++++ b/pantry.go
+@@ -50,6 +50,9 @@ func (p *Pantry) Add(it Item) error {
+ // in the pantry with quantity 0, so that you know to buy it again.
+ func (p *Pantry) Use(name string, n int) error {
+ 	it := p.Find(name)
++	if it == nil {
++		return fmt.Errorf("%w: %s", ErrNotFound, name)
++	}
+ 	it.Qty -= n
+ 	return nil
+ }

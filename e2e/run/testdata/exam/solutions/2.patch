@@ -1,0 +1,68 @@
+diff --git a/cmd/larder/main.go b/cmd/larder/main.go
+index 84a563f..62a8f5a 100644
+--- a/cmd/larder/main.go
++++ b/cmd/larder/main.go
+@@ -2,6 +2,7 @@
+ package main
+ 
+ import (
++	"encoding/json"
+ 	"flag"
+ 	"fmt"
+ 	"io"
+@@ -19,8 +20,8 @@ commands:
+   add <name> <qty> [--unit u] [--expires YYYY-MM-DD]
+   use <name> <qty>
+   remove <name>
+-  list
+-  expiring [--days n]
++  list [--json]
++  expiring [--days n] [--json]
+ `
+ 
+ func main() {
+@@ -101,16 +102,24 @@ func run(args []string, stdout, stderr io.Writer) int {
+ 		}
+ 		save = true
+ 	case "list":
++		asJSON := fs.Bool("json", false, "print JSON")
+ 		if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+ 			return badUsage(stderr)
+ 		}
+-		printItems(stdout, p.List())
++		if err := show(stdout, p.List(), *asJSON); err != nil {
++			fmt.Fprintln(stderr, "larder:", err)
++			return 1
++		}
+ 	case "expiring":
+ 		days := fs.Int("days", 7, "how many days ahead to look")
++		asJSON := fs.Bool("json", false, "print JSON")
+ 		if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+ 			return badUsage(stderr)
+ 		}
+-		printItems(stdout, p.Expiring(time.Now(), *days))
++		if err := show(stdout, p.Expiring(time.Now(), *days), *asJSON); err != nil {
++			fmt.Fprintln(stderr, "larder:", err)
++			return 1
++		}
+ 	default:
+ 		fmt.Fprintf(stderr, "larder: unknown command %q\n", cmd)
+ 		return badUsage(stderr)
+@@ -130,6 +139,17 @@ func badUsage(w io.Writer) int {
+ 	return 2
+ }
+ 
++func show(w io.Writer, items []larder.Item, asJSON bool) error {
++	if !asJSON {
++		printItems(w, items)
++		return nil
++	}
++	if items == nil {
++		items = []larder.Item{}
++	}
++	return json.NewEncoder(w).Encode(items)
++}
++
+ func printItems(w io.Writer, items []larder.Item) {
+ 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+ 	for _, it := range items {

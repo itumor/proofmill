@@ -1,0 +1,42 @@
+diff --git a/README.md b/README.md
+index 82402ff..22161f1 100644
+--- a/README.md
++++ b/README.md
+@@ -1,9 +1,33 @@
+ # larder
+ 
+-A small pantry tracker. The stock lives in a JSON file (`larder.json` in the
+-current directory).
++A small pantry tracker. The stock lives in a JSON file.
+ 
+-    go run ./cmd/larder add rice 500 --unit g
+-    go run ./cmd/larder list
++## Commands
++
++    larder add rice 500 --unit g --expires 2030-05-01
++    larder use rice 100
++    larder remove rice
++    larder list
++    larder expiring --days 3
++
++`add` creates an item or increases it. `use` takes stock out. `remove`
++forgets an item. `list` prints everything. `expiring` prints what expires
++within `--days` days (default 7).
++
++Without installing, write `go run ./cmd/larder` instead of `larder`.
++
++## Which file
++
++`larder.json` in the current directory, unless the environment variable
++`LARDER_FILE` or the option `--file` says otherwise:
++
++    LARDER_FILE=~/pantry.json larder list
++    larder --file ~/pantry.json list
++
++## Exit codes
++
++- 0: success
++- 1: the command failed
++- 2: the command was called wrongly
+ 
+ Run the tests with `go test ./...`.

@@ -21,7 +21,7 @@ import (
 
 func init() {
 	command.All["review-score"] = command.Command{Help: "<folder>: measure the configured reviewer with planted defects", Run: scoreCommand}
-	command.All["packs"] = command.Command{Help: "images: list the images that the packs of the config need", Run: packsCommand}
+	command.All["packs"] = command.Command{Help: "images: list the images that the packs of the config need | settings: the same as plain names for factory.yaml", Run: packsCommand}
 }
 
 // reviewCase is one folder with case.yaml and change.diff. Without a defect the change is clean.

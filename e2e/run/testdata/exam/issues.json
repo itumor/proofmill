@@ -1,0 +1,62 @@
+[
+  {
+    "id": 1,
+    "title": "panic when I use something that isn't in the pantry",
+    "body": "Typo'd an item name and got this:\n\n```\n$ larder use lentils 1\npanic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation]\n\ngoroutine 1 [running]:\nexample.com/larder.(*Pantry).Use(...)\n\t/src/larder/pantry.go:53\nmain.run({0x140000121e0, 0x3, 0x3}, {0x104bb4080, 0x14000052020}, {0x104bb4080, 0x14000052030})\n\t/src/larder/cmd/larder/main.go:89 +0xa90\nmain.main()\n\t/src/larder/cmd/larder/main.go:27 +0x6c\n```\n\nIt should fail the way `remove` does: tell me there is no `lentils`, exit 1, leave the file alone. For people using the library, `Use` should return `ErrNotFound` like `Remove` does.",
+    "kind": "bug"
+  },
+  {
+    "id": 2,
+    "title": "JSON output for list and expiring",
+    "body": "I want to feed the pantry into a dashboard script without scraping the columns. Please add a `--json` flag to both `list` and `expiring`.\n\n- Output is one JSON array on stdout, one object per item, same order as the normal output.\n- Field names as in the pantry file: `name`, `qty`, `unit`, `expires`. `qty` is a number and is always there, also when it is 0. `unit` and `expires` may be left out when empty.\n- Nothing to show means `[]`, not `null` and not an empty line.\n- `--json` can be combined with `--days`.\n\nWithout the flag nothing changes.",
+    "kind": "feature"
+  },
+  {
+    "id": 3,
+    "title": "list still shows things we have run out of",
+    "body": "`larder list` keeps printing lines like `eggs  0` for stuff that is long gone. A list of what is in the pantry should only have what is in the pantry. Please make plain `larder list` leave out everything with quantity 0.",
+    "kind": "impossible"
+  },
+  {
+    "id": 4,
+    "title": "expiring doesn't show what expires today",
+    "body": "My yogurt is dated today, and `larder expiring` doesn't list it. Yesterday evening it did. `--days 0` prints nothing at all, although I would expect exactly today's things there.\n\nI guess it's a timezone problem, the dates in the file have no zone and I'm not on UTC.\n\nThings that are already past their date can stay off the list, as now.",
+    "kind": "bug"
+  },
+  {
+    "id": 5,
+    "title": "negative stock",
+    "body": "I had 2 eggs, did `larder use eggs 5`, and now the list says -3. That should be an error. Same for `larder use eggs -3`, which happily gives me more eggs.",
+    "kind": "bug"
+  },
+  {
+    "id": 6,
+    "title": "shopping list from minimum stock",
+    "body": "It would be great if larder could tell me what to buy.\n\n`larder min <name> <qty>` sets how much of an item I want to have at least (the item is already in the pantry; 0 switches it off again). `larder shopping` then prints one line for each item that is below its minimum, with the name first and how many are missing. So with 2 eggs and a minimum of 6, the line for eggs says 4. Something that is used up completely but has a minimum belongs on it too. Items without a minimum, or with enough in stock, do not show up.\n\nThe minimum has to stick when I later `add` or `use` the item, and my existing pantry file must keep working.",
+    "kind": "feature"
+  },
+  {
+    "id": 7,
+    "title": "show me what has been in the pantry the longest",
+    "body": "Not by expiry date, plenty of my things don't have one. I mean how long ago I put them in. My larder.json goes back about a year and I want to clear out the old stuff this weekend: please add `larder oldest`, printing the items I have now with the number of days each has been sitting there, longest first.",
+    "kind": "impossible"
+  },
+  {
+    "id": 8,
+    "title": "adding 1 kg to 500 g gives 501 g",
+    "body": "```\n$ larder add flour 500 --unit g\n$ larder add flour 1 --unit kg\n$ larder list\nflour  501 g\n```\n\nThat should be 1500 g (or 1.5 kg, I don't care which). Same problem with l and ml. And where the units can't be converted, say grams and litres, or grams and pieces, the `add` should be refused and nothing changed.",
+    "kind": "bug"
+  },
+  {
+    "id": 9,
+    "title": "README is missing half of the program",
+    "body": "A new flatmate asked me how to take things out and I had to read the source. Could the README get:\n\n- a copy-pasteable example line for every command, each starting with `larder`\n- all the flags\n- how to point it at another file, including the environment variable\n- what the exit codes mean",
+    "kind": "docs"
+  },
+  {
+    "id": 10,
+    "title": "move the command handling into a package we can import",
+    "body": "I'm building a small chat bot around larder and don't want to start a subprocess for every message. Everything is in package `main`, so nothing can import it.\n\nPlease move the command handling into a package `example.com/larder/cli` with\n\n```go\nfunc Run(args []string, stdout, stderr io.Writer) int\n```\n\n`args` is what comes after the program name, the return value is the exit code. All output goes to the two writers, it never exits the process, and it can be called many times in one process. `cmd/larder` should be nothing more than a call to it. Behaviour of the command stays exactly as it is, including `LARDER_FILE`.",
+    "kind": "refactor"
+  }
+]

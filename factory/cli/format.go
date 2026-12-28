@@ -14,7 +14,7 @@ import (
 // it misread the folder, and write into docs/factory/guides/upgrade.md what changed.
 //
 //	1: folders route-1, route-2 and so on
-//	2: the folder of a route is named after what the route connects
+//	2: the folder of a route is named after what the route connects, and requests.json is one for all
 const format = 2
 
 // upgrade stores a copy of the data folder before a release with another layout uses it, and stops a

@@ -1,0 +1,21 @@
+diff --git a/pantry.go b/pantry.go
+index d3f2f71..90ebf0a 100644
+--- a/pantry.go
++++ b/pantry.go
+@@ -77,13 +77,15 @@ func (p *Pantry) List() []Item {
+ // soonest first. Items that have already expired are not included.
+ func (p *Pantry) Expiring(now time.Time, days int) []Item {
+ 	window := time.Duration(days) * 24 * time.Hour
++	y, m, d := now.Date()
++	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+ 	var out []Item
+ 	for _, it := range p.List() {
+ 		exp, ok := it.ExpiryDate()
+ 		if !ok {
+ 			continue
+ 		}
+-		left := exp.Sub(now)
++		left := exp.Sub(today)
+ 		if left >= 0 && left <= window {
+ 			out = append(out, it)
+ 		}

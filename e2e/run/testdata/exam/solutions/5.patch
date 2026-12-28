@@ -1,0 +1,21 @@
+diff --git a/pantry.go b/pantry.go
+index d3f2f71..c6e9245 100644
+--- a/pantry.go
++++ b/pantry.go
+@@ -49,7 +49,16 @@ func (p *Pantry) Add(it Item) error {
+ // Use takes n of an item out of the pantry. An item that runs out stays
+ // in the pantry with quantity 0, so that you know to buy it again.
+ func (p *Pantry) Use(name string, n int) error {
++	if n <= 0 {
++		return fmt.Errorf("quantity must be positive, got %d", n)
++	}
+ 	it := p.Find(name)
++	if it == nil {
++		return fmt.Errorf("%w: %s", ErrNotFound, name)
++	}
++	if n > it.Qty {
++		return fmt.Errorf("only %d of %s left, cannot use %d", it.Qty, name, n)
++	}
+ 	it.Qty -= n
+ 	return nil
+ }

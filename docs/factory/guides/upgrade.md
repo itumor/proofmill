@@ -29,7 +29,7 @@ When a release needs another layout of the data folder, its first run copies the
 | Layout | Since | What changed |
 |---|---|---|
 | 1 | before the first release | |
-| 2 | first release | The folder of a route is named after what it connects, not after its place in the file |
+| 2 | first release | The folder of a route is named after what it connects, not after its place in the file. One `requests.json` for all routes |
 
 **With Compose:** set `PROOFMILL_IMAGE` to the new tag, then `docker compose up -d`. **With Helm:** `helm upgrade factory deploy/helm/proofmill -f values.yaml --set image=<new image>`.
 
@@ -37,7 +37,7 @@ When a release needs another layout of the data folder, its first run copies the
 
 1. Stop the factory.
 2. If the layout did not change, start the old program. That is all.
-3. If it did change, the old program says that a newer release wrote the folder. Then, in the data folder: move `format`, `leases.json` and all `route-*` away, and copy the same names back from `backup-<old number>`. Keep the current `audit.jsonl`, so that no record is lost. Start the old program.
+3. If it did change, the old program says that a newer release wrote the folder. Then, in the data folder: move `format`, `leases.json`, `requests.json` and all `route-*` away, and copy those of them back that are in `backup-<old number>`. Keep the current `audit.jsonl`, so that no record is lost. Start the old program.
 
 **With Compose:** set `PROOFMILL_IMAGE` to the old tag. **With Helm:** `helm rollback factory`.
 

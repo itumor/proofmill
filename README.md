@@ -10,7 +10,7 @@ What the agent gets is a copy of the source and the plan. It gets no token, no k
 
 ## Try it in ten minutes
 
-You need curl, make, git 2.41 or later, [Go](https://go.dev/dl/) 1.26 or later and Docker 28 or later. No account and no model key: a small script plays the agent, and the forge runs on your machine. Everything else is real.
+You need curl, make, git 2.41 or later, [Go](https://go.dev/dl/) 1.21 or later, which fetches the right version by itself, and Docker 28 or later. The first start downloads Go modules and two images; after that nothing needs the internet. No account and no model key: a small script plays the agent, and the forge runs on your machine. Everything else is real.
 
 **1. Build it.**
 
@@ -28,7 +28,7 @@ make factory
 eval "$(sh examples/quickstart/start.sh)"
 ```
 
-This sets `DEMO`, a new temporary folder with a `factory.yaml`, and a token for this forge. It prints where the tickets are and how to log in.
+This sets `DEMO`, a new temporary folder with a `factory.yaml`, and a token for this forge. Both live only in this shell, so stay in it for the next steps. It prints where the tickets are and how to log in.
 
 **3. Check the setup.** The last line has to be `no problems found`.
 
@@ -36,7 +36,7 @@ This sets `DEMO`, a new temporary folder with a `factory.yaml`, and a token for 
 bin/proofmill --config "$DEMO/factory.yaml" --data "$DEMO/data" doctor
 ```
 
-**4. Let the factory work.** This takes about half a minute.
+**4. Let the factory work.** This takes up to half a minute.
 
 ```bash
 bin/proofmill --config "$DEMO/factory.yaml" --data "$DEMO/data" run
@@ -56,6 +56,12 @@ Open the address of the request. It holds the plan, the evidence and the number 
 ```bash
 bin/proofmill --data "$DEMO/data" audit checkpoint
 ```
+
+```bash
+bin/proofmill --data "$DEMO/data" $(bin/proofmill --data "$DEMO/data" audit checkpoint) audit verify
+```
+
+The second command prints `valid`. In real use, store the position on another machine.
 
 **6. Clean up.**
 
@@ -86,7 +92,7 @@ Start with the level `propose`, where a person merges everything. That is the de
 
 ## Turn it off, take it back
 
-- `bin/proofmill undo <job>` drafts requests that revert a job. A person merges them.
+- `bin/proofmill undo <job>` drafts requests that revert a merged job. The job has the key of its ticket, such as `KAN-7`; `run` prints it as `ticket`. A person merges the revert.
 - `features.<name>.on: false` switches a feature off. Sandbox, gates and audit also need the start flag `--unsafe`, and every page and report then says so.
 - The factory never force-pushes, never deletes a branch and never applies infrastructure.
 

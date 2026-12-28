@@ -1,0 +1,52 @@
+diff --git a/pantry.go b/pantry.go
+index d3f2f71..4cb7891 100644
+--- a/pantry.go
++++ b/pantry.go
+@@ -39,7 +39,9 @@ func (p *Pantry) Add(it Item) error {
+ 		p.Items = append(p.Items, it)
+ 		return nil
+ 	}
+-	have.Qty += it.Qty
++	if err := have.merge(it.Qty, it.Unit); err != nil {
++		return err
++	}
+ 	if it.Expires != "" && (have.Expires == "" || it.Expires < have.Expires) {
+ 		have.Expires = it.Expires
+ 	}
+diff --git a/units.go b/units.go
+new file mode 100644
+index 0000000..49a08b3
+--- /dev/null
++++ b/units.go
+@@ -0,0 +1,31 @@
++package larder
++
++import "fmt"
++
++// units that can be converted into one another: what they measure and how
++// many of the smallest unit they are.
++var units = map[string]struct {
++	base   string
++	factor int
++}{
++	"g":  {"g", 1},
++	"kg": {"g", 1000},
++	"ml": {"ml", 1},
++	"l":  {"ml", 1000},
++}
++
++// merge adds qty of unit to the item, converting between units if needed.
++func (it *Item) merge(qty int, unit string) error {
++	if unit == "" || unit == it.Unit {
++		it.Qty += qty
++		return nil
++	}
++	have, ok1 := units[it.Unit]
++	add, ok2 := units[unit]
++	if !ok1 || !ok2 || have.base != add.base {
++		return fmt.Errorf("cannot add %q to %s, which is counted in %q", unit, it.Name, it.Unit)
++	}
++	it.Qty = it.Qty*have.factor + qty*add.factor
++	it.Unit = have.base
++	return nil
++}

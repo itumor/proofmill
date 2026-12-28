@@ -1,3 +1,6 @@
+# An older Go fetches the version that go.mod names, also where the system says "local".
+export GOTOOLCHAIN ?= auto
+
 # make reads this file before Sortie's Makefile, which stays unchanged for easy merges.
 include Makefile
 
