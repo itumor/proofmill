@@ -45,6 +45,7 @@ type job struct {
 	models   map[string]ports.Worker // roles beside the writer
 	gates    func(contract.Plan) ports.Decision
 	body     string // of the ticket
+	ci       func(asked int) ports.RequestState
 }
 
 type result struct {
@@ -62,6 +63,7 @@ type bench struct {
 	job  *job
 	repo string
 	text string
+	asks int
 }
 
 func (b *bench) Workflow(string) (map[string]any, error) { return nil, nil }
@@ -82,7 +84,11 @@ func (b *bench) Open(_ context.Context, in ports.OpenIn) (ports.Request, error) 
 	return ports.Request{ID: "1", URL: "bench:1"}, nil
 }
 func (b *bench) State(context.Context, string, string) (ports.RequestState, error) {
-	return ports.RequestState{}, errors.New("not used")
+	if b.job.ci == nil {
+		return ports.RequestState{CI: "passed"}, nil
+	}
+	b.asks++
+	return b.job.ci(b.asks), nil
 }
 func (b *bench) Merge(context.Context, string, string, string) error { return errors.New("not used") }
 func (b *bench) Worker(role string) (ports.Worker, error) {
