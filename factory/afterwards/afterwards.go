@@ -111,7 +111,7 @@ func (s Session) Allowed(env ports.Env, job string) error {
 		return errors.New("feature gates is off")
 	}
 	d := g.Authorize(ports.AuthRequest{Actor: s.Actor, Role: s.Role, Action: "start", Job: job})
-	if err := s.Record("gate.start", job, d); err != nil {
+	if err := s.Record("gate.follow_up", job, d); err != nil {
 		return err
 	}
 	if !d.Allow {
