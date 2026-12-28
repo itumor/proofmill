@@ -55,6 +55,24 @@ plan_approval: [dependency]     # classes whose plan waits for a person, or [all
 address: `panel --listen 0.0.0.0:8470 --url https://factory.example.com`. Register `<url>/callback`
 at the provider. The panel does not start without a login in the policy file.
 
+See it first with sample jobs, without a factory or a login: `make ui-demo`, then open
+`http://127.0.0.1:8470`.
+
+| Page | What it shows |
+|---|---|
+| Jobs | every job on the line: Start, Plan, Approval, Build, Checks, Request, Merge. Where it is, where it stopped and why |
+| a job | its plan, each attempt with its evidence, the cost of each model, and all records |
+| Approvals | the ticket next to the plan, for those who may decide |
+| Autonomy | how far each class of change is from merging alone |
+| Cost | the last 30 days, by model, by job and by day |
+| Log | the audit log, with the check of its chain |
+| Setup | routes, features, models and limits, without secrets |
+
+An open page follows the log every five seconds. The Approvals page never changes by itself: it says
+that there is news, so that no other plan slides under the button. Everything works without
+JavaScript too, after a reload. "Merge" stays with the sign of a person at the levels observe and
+propose, because the factory does not follow a request there.
+
 ## Autonomy
 
 | Level | What happens |

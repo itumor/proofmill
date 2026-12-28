@@ -5,19 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{t .Title}} - Proofmill</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/live.js" defer></script>
 </head>
 <body>
+<svg class="signs" aria-hidden="true" focusable="false">
+<symbol id="s-passed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="M6.5 12.5l3.7 3.7 7.3-8"/></symbol>
+<symbol id="s-failed" viewBox="0 0 24 24"><path class="body" d="M7.5 1h9L23 7.5v9L16.5 23h-9L1 16.5v-9z"/><path d="M8 8l8 8M16 8l-8 8"/></symbol>
+<symbol id="s-waiting" viewBox="0 0 24 24"><path class="body" d="M12 .8L23.2 12 12 23.2.8 12z"/><path d="M12 6.5v6.5M12 16.4v.6"/></symbol>
+<symbol id="s-now" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><circle class="dot" cx="12" cy="12" r="4.5"/></symbol>
+<symbol id="s-person" viewBox="0 0 24 24"><circle class="dot" cx="12" cy="7" r="4.5"/><path class="body" d="M3 22c0-5.5 4-8.5 9-8.5s9 3 9 8.5z"/></symbol>
+<symbol id="s-" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></symbol>
+</svg>
 <a class="skip" href="#main">Skip to content</a>
 {{with .Unsafe}}<p class="unsafe" role="alert">{{.}}</p>{{end}}
 <header>
-<nav aria-label="Pages">
-<a href="/"{{if eq .Page "queue"}} aria-current="page"{{end}}>Queue</a>
-<a href="/approvals"{{if eq .Page "approvals"}} aria-current="page"{{end}}>Approvals</a>
+<a class="brand" href="/">Proofmill</a>
+<nav id="pages" aria-label="Pages">
+<a href="/"{{if eq .Page "queue"}} aria-current="page"{{end}}>Jobs</a>
+<a href="/approvals"{{if eq .Page "approvals"}} aria-current="page"{{end}}>Approvals{{if .Waiting}} <b class="lamp">{{.Waiting}}<span class="hidden"> waiting</span></b>{{end}}</a>
+<a href="/autonomy"{{if eq .Page "autonomy"}} aria-current="page"{{end}}>Autonomy</a>
 <a href="/cost"{{if eq .Page "cost"}} aria-current="page"{{end}}>Cost</a>
+<a href="/log"{{if eq .Page "log"}} aria-current="page"{{end}}>Log</a>
+<a href="/setup"{{if eq .Page "setup"}} aria-current="page"{{end}}>Setup</a>
 </nav>
-<form method="post" action="/logout"><span>{{t .Who.ID}}, {{.Who.Role}}</span> <button>Log out</button></form>
+<form method="post" action="/logout"><span>{{t .Who.ID}}, {{.Who.Role}}</span> <button class="quiet">Log out</button></form>
 </header>
-<main id="main" tabindex="-1">
+<p id="live" role="status"></p>
+<main id="main" tabindex="-1"{{if .Ask}} data-live="ask"{{end}}>
 <h1>{{t .Title}}</h1>
 {{end}}
 
@@ -26,61 +40,169 @@
 </html>
 {{end}}
 
-{{define "requests"}}{{range .}}<a href="{{.}}" rel="noreferrer">{{t .}}</a><br>{{end}}{{end}}
+{{define "sign"}}<svg class="sign {{.State}}" aria-hidden="true" focusable="false"><use href="#s-{{.State}}"/></svg>{{end}}
+
+{{define "requests"}}{{range .}}<a class="long" href="{{.}}" rel="noreferrer">{{t .}}</a> {{end}}{{end}}
+
+{{define "records"}}{{range .}}<details id="r{{.Seq}}"><summary><span class="seq">{{.Seq}}</span> <span class="act">{{t .Action}}</span> <time datetime="{{.At}}">{{when .At}}</time> <span class="who">{{t .Actor}}</span></summary><pre tabindex="0">{{t .Detail}}</pre></details>
+{{end}}{{end}}
 
 {{define "queue"}}{{template "top" .}}
+<div class="bar">
+<div class="tabs" role="group" aria-label="Which jobs">{{range .Tabs}}<a href="/?show={{.Group}}&amp;q={{$.Query}}"{{if eq .Group $.Group}} aria-current="true"{{end}}>{{.Name}} <span>{{.N}}</span></a>{{end}}</div>
+<form method="get" action="/" role="search"><input type="hidden" name="show" value="{{.Group}}"><label for="q">Find a job</label> <input id="q" type="search" name="q" value="{{.Query}}"></form>
 {{if .MayStart}}<form method="post" action="/start"><button{{if .Running}} disabled{{end}}>Start waiting tickets</button></form>{{end}}
-{{if .Running}}<p role="status">A run is active.</p>{{else if .Last}}<p role="status">{{t .Last}}</p>{{end}}
-{{if .Waiting}}<p><a href="/approvals">Plans that wait for approval: {{.Waiting}}</a></p>{{end}}
-{{if .Jobs}}<table>
-<thead><tr><th scope="col">Job</th><th scope="col">State</th><th scope="col">Since</th><th scope="col">Requests</th><th scope="col">Reason</th></tr></thead>
-<tbody>{{range .Jobs}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td>{{t .State}}</td><td>{{.At}}</td><td>{{template "requests" .Requests}}</td><td>{{t .Reason}}</td></tr>
+</div>
+{{if .Running}}<p>A run is active.</p>{{else if .Last}}<p>{{t .Last}}</p>{{end}}
+{{if .Jobs}}<table class="line">
+<thead><tr><th scope="col">Job</th>{{range .Heads}}<th scope="col" class="station{{if .Waits}} waits{{end}}"><span class="name">{{.Name}}</span><span class="load">{{if .Here}}<span class="here">{{.Here}} here</span>{{end}}{{if .Stopped}}<span class="off">{{.Stopped}} stopped</span>{{end}}</span></th>{{end}}<th scope="col">State</th></tr></thead>
+<tbody>{{range .Jobs}}{{$j := .}}<tr class="{{.Group}}"><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a><span class="scope">{{t .Title}}</span></th>
+{{range $i, $m := .Marks}}<td class="stop at-{{$m.State}}" title="{{t $m.Note}}">{{template "sign" $m}}<span class="hidden">{{$m.Text}}</span>{{if and (eq $i 3) $j.Rework}}<span class="again">{{if eq $j.Rework 1}}1 rework{{else}}{{$j.Rework}} reworks{{end}}</span>{{end}}</td>
+{{end}}<td class="state"><b>{{t .State}}</b>{{with .Where}} at {{.}}{{end}} <time datetime="{{.Last}}">{{when .Last}}</time>{{if .Reason}}<span class="why">{{t .Reason}}</span>{{end}}{{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}</td></tr>
 {{end}}</tbody>
-</table>{{else}}<p>No job has started yet.</p>{{end}}
+</table>
+{{if .More}}<p><a href="/?show={{.Group}}&amp;q={{.Query}}&amp;page={{.More}}">Older jobs</a></p>{{end}}
+{{else if .Any}}<p>No job fits. <a href="/">Show all jobs</a></p>
+{{else}}<p>No job has started yet. Give a ticket the label of a route, then start the waiting tickets. <a href="/setup">See the routes</a></p>{{end}}
 {{template "bottom"}}{{end}}
 
 {{define "job"}}{{template "top" .}}
+<p class="lead">{{t .Job.Title}}</p>
+<ol class="track">{{range $i, $m := .Job.Marks}}<li class="at-{{$m.State}}">{{template "sign" $m}}<span class="name">{{index $.Stations $i}}</span><span class="hidden">: </span><span class="what">{{$m.Text}}</span>{{if $m.Note}}<span class="note">{{t $m.Note}}</span>{{end}}</li>
+{{end}}</ol>
+<div class="two">
+<section aria-labelledby="h-plan"><h2 id="h-plan">Plan</h2>
+{{with .Job.Plan}}<dl>
+<dt>Expected result</dt><dd>{{t .ExpectedResult}}</dd>
+<dt>Class</dt><dd>{{t .RiskClass}}</dd>
+<dt>Files it may change</dt><dd><ul>{{range .Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: <code>{{t .}}</code></li>{{end}}{{end}}</ul></dd>
+<dt>Checks</dt><dd><ul>{{range .AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
+{{if $.Job.Lessons}}<dt>Lessons it was given</dt><dd><ul>{{range $.Job.Lessons}}<li><code>{{t .}}</code></li>{{end}}</ul></dd>{{end}}
+</dl>{{else}}<p>The job has no plan yet.</p>{{end}}
+</section>
+<section aria-labelledby="h-now"><h2 id="h-now">Result</h2>
 <dl>
-<dt>State</dt><dd>{{t .Job.State}}, {{.Job.At}}</dd>
+<dt>State</dt><dd>{{t .Job.State}}, <time datetime="{{.Job.Last}}">{{when .Job.Last}}</time></dd>
 {{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
 {{if .Job.Requests}}<dt>Requests</dt><dd>{{template "requests" .Job.Requests}}</dd>{{end}}
-<dt>Cost</dt><dd>{{usd .Job.USD}} US dollars{{if .Job.NoPrice}}, plus calls without a price{{end}}</dd>
+<dt>Started</dt><dd><time datetime="{{.Job.Began}}">{{when .Job.Began}}</time></dd>
+<dt>Cost</dt><dd>{{usd .Job.Spend.USD}} US dollars{{if .Job.Spend.NoPrice}}, plus calls without a price{{end}}</dd>
 </dl>
+{{if .Job.Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th></tr></thead>
+<tbody>{{range .Job.Models}}<tr><th scope="row">{{t .Name}}</th><td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td></tr>{{end}}</tbody></table>{{end}}
 {{if .MayRevert}}<form method="post" action="/reverted"><input type="hidden" name="job" value="{{.Job.Job}}">
 <p id="why">Use this when the merged change was taken back. Its change class then needs a person again.</p>
 <button aria-describedby="why">Report as reverted</button></form>{{end}}
+</section>
+</div>
+{{if .Job.Rounds}}<h2>Attempts</h2>
+<ol class="rounds">{{range .Job.Rounds}}<li>
+<h3>{{if .CI}}CI of the request: {{t .CI}}{{else if .Refused}}Refused{{else}}Accepted{{end}}</h3>
+<p>{{t .Repo}}, <time datetime="{{.At}}">{{when .At}}</time></p>
+{{if .Refused}}<p class="why">{{t .Refused}}</p>{{end}}
+{{if .Files}}<p>Changed: {{range .Files}}<code>{{t .}}</code> {{end}}</p>{{end}}
+{{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li class="{{t .Result}}"><b>{{t .Name}}</b>: {{t .Result}}. {{t .Summary}}{{if .Log}}<details><summary>Output</summary><pre tabindex="0">{{t .Log}}</pre></details>{{end}}</li>{{end}}</ul>{{end}}
+</li>
+{{end}}</ol>{{end}}
 <h2>Records</h2>
-{{range .Lines}}<details><summary>{{.Seq}}. {{t .Action}}, {{.At}}, {{t .Actor}}</summary><pre tabindex="0">{{t .Detail}}</pre></details>
-{{end}}{{template "bottom"}}{{end}}
+{{template "records" .Lines}}{{template "bottom"}}{{end}}
 
 {{define "approvals"}}{{template "top" .}}
-{{range .Items}}<section aria-label="Plan of job {{t .Job}}">
+{{range .Items}}<section class="ask" aria-label="Plan of job {{t .Job}}">
 <h2><a href="/job?key={{.Job}}">{{t .Job}}</a></h2>
+<div class="two">
+<div><h3>Ticket</h3>
+<p class="lead">{{t .Title}}</p>
+<pre tabindex="0">{{t .Text}}</pre>
 <dl>
 <dt>Requested by</dt><dd>{{t .Requester}}</dd>
 {{if .EditorsUnknown}}<dt>Text changed by</dt><dd>unknown: this tracker does not say who changed a ticket. Approve only text that you did not write.</dd>{{else if .Editors}}<dt>Text changed by</dt><dd>{{range .Editors}}{{t .}} {{end}}</dd>{{end}}
-<dt>Ticket</dt><dd>{{t .Title}}<pre tabindex="0">{{t .Text}}</pre></dd>
+</dl></div>
+<div><h3>Plan</h3>
+<p class="lead">{{t .Plan.Scope}}</p>
+<dl>
 <dt>Class</dt><dd>{{t .Plan.RiskClass}}</dd>
-<dt>Scope</dt><dd>{{t .Plan.Scope}}</dd>
 <dt>Files</dt><dd><ul>{{range .Plan.Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: {{t .}}</li>{{end}}{{end}}</ul></dd>
 <dt>Checks</dt><dd><ul>{{range .Plan.AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
 <dt>Expected result</dt><dd>{{t .Plan.ExpectedResult}}</dd>
-</dl>
+</dl></div>
+</div>
 {{if .Can.Allow}}<form method="post" action="/approvals"><input type="hidden" name="hash" value="{{.Hash}}">
-<button name="answer" value="approve">Approve {{t .Job}}</button> <button name="answer" value="reject">Reject {{t .Job}}</button></form>
+<button name="answer" value="approve">Approve {{t .Job}}</button> <button name="answer" value="reject" class="quiet">Reject {{t .Job}}</button></form>
 {{else}}<p>You cannot approve this plan: {{t .Can.Reason}}.</p>{{end}}
 </section>
-{{else}}<p>No plan waits for approval.</p>{{end}}
+{{else}}<p>Plans of protected classes, such as network access or production data, appear here before anything is built.</p>{{end}}
 {{template "bottom"}}{{end}}
 
+{{define "money"}}<td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td>{{end}}
+
 {{define "cost"}}{{template "top" .}}
-<p>{{.Limits}}</p>
-{{if .Days}}<table><caption>By day</caption>
-<thead><tr><th scope="col">Day</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
-<tbody>{{range .Days}}<tr><th scope="row">{{.Day}}</th><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td></tr>
+<p>A job stops at {{usd .PerRun}} US dollars, and all jobs of a day (UTC) at {{usd .PerDay}}.</p>
+{{if .Days}}{{with .Chart}}<div class="scroll" tabindex="0" role="group" aria-label="Chart of the cost by day. The table below has the same numbers.">
+<svg class="chart" viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" aria-hidden="true" focusable="false">
+{{range .Ticks}}<line class="grid" x1="48" x2="750" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="42" y="{{.Y}}" dy="4">{{usd .USD}}</text>{{end}}
+{{range .Bars}}<g><rect class="hit" x="{{.X}}" y="10" width="23" height="180"/>{{if .H}}<path class="col" d="M{{.X}} {{$.Chart.Base}}v-{{.H}}h{{.W}}v{{.H}}z"/>{{end}}<title>{{.Day}}: {{usd .USD}} US dollars{{if .NoPrice}}, some calls have no price{{end}}</title>
+{{if .Label}}<text class="top" x="{{.X}}" y="{{.Y}}" dx="8" dy="-6">{{usd .USD}}</text>{{end}}{{if .Name}}<text class="day" x="{{.X}}" y="210" dx="8">{{.Day}}</text>{{end}}</g>
+{{end}}{{if .LimitY}}<line class="limit" x1="48" x2="750" y1="{{.LimitY}}" y2="{{.LimitY}}"/><text class="tick" x="750" y="{{.LimitY}}" dy="-5">limit of the day, {{usd $.PerDay}}</text>{{end}}
+</svg></div>{{end}}
+<div class="two">
+<div><table><caption>By model</caption>
+<thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
+<tbody>{{range .Models}}<tr><th scope="row">{{t .Name}}</th>{{template "money" .}}</tr>
 {{end}}</tbody></table>
 <table><caption>By job</caption>
-<thead><tr><th scope="col">Job</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
-<tbody>{{range .Jobs}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td></tr>
-{{end}}</tbody></table>{{else}}<p>No model call was recorded yet.</p>{{end}}
+<thead><tr><th scope="col">Job</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
+<tbody>{{range .Jobs}}<tr><th scope="row"><a href="/job?key={{.Name}}">{{t .Name}}</a></th>{{template "money" .}}</tr>
+{{end}}</tbody></table>
+{{if .More}}<p><a href="/cost?page={{.More}}">Older jobs</a></p>{{end}}</div>
+<table><caption>By day</caption>
+<thead><tr><th scope="col">Day</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
+<tbody>{{range .Days}}<tr><th scope="row">{{.Name}}</th>{{template "money" .}}</tr>
+{{end}}</tbody></table>
+</div>{{else}}<p>No model call was recorded yet.</p>{{end}}
+{{template "bottom"}}{{end}}
+
+{{define "autonomy"}}{{template "top" .}}
+<p>A class of change earns the right to merge without a person: {{.Needed}} right decisions in a row, and one practised revert. One wrong decision or one revert starts the count again. The config must also ask for the level auto.</p>
+{{range .Routes}}<h2>{{t .Name}}</h2>
+<table class="trust"><thead><tr><th scope="col">Class</th><th scope="col">Level</th><th scope="col">Right decisions in a row</th><th scope="col">Revert practised</th><th scope="col">May merge</th></tr></thead>
+<tbody>{{range .Classes}}{{$n := .Trust.Streak}}<tr><th scope="row">{{t .Name}}</th><td>{{t .Level}}</td>
+<td>{{if .Protected}}never counts{{else}}<span class="tally" aria-hidden="true">{{range $i, $_ := $.Ticks}}<i{{if lt $i $n}} class="on"{{end}}></i>{{end}}</span> {{$n}} of {{$.Needed}}{{end}}</td>
+<td>{{if .Protected}}{{else if .Trust.Practised}}yes{{else}}not yet{{end}}</td>
+<td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>yes</b>{{else}}no, a person merges{{end}}</td></tr>
+{{end}}</tbody></table>{{end}}
+<p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}.</p>
+{{if .Units}}<table><caption>Requests that were followed</caption>
+<thead><tr><th scope="col">Job</th><th scope="col">Class</th><th scope="col">The factory alone would</th><th scope="col">What happened</th></tr></thead>
+<tbody>{{range .Units}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td>{{t .Class}}</td>
+<td>{{if not .Would}}not decided yet{{else if is .Would}}merge{{else}}leave it to a person{{end}}</td>
+<td>{{if .Merged}}merged{{if .Ours}} by the factory{{end}}{{else if .Done}}closed without a merge{{else if .Failed}}the forge refuses the merge{{else}}open{{end}}</td></tr>
+{{end}}</tbody></table>
+{{if .More}}<p><a href="/autonomy?page={{.More}}">Older requests</a></p>{{end}}{{end}}
+{{template "bottom"}}{{end}}
+
+{{define "log"}}{{template "top" .}}
+<p>Each record holds the hash of the one before it, and this page checked all of them.{{if .Hash}} The newest hash is <code class="long">{{.Hash}}</code>{{end}}</p>
+<form method="get" action="/log" class="bar"><div><label for="job">Job</label> <input id="job" name="job" value="{{.Job}}"></div>
+<div><label for="action">Record</label> <select id="action" name="action"><option value="">all</option>{{range .Actions}}<option{{if eq . $.Action}} selected{{end}}>{{t .}}</option>{{end}}</select></div>
+<button>Filter</button></form>
+{{range .Lines}}<details id="r{{.Seq}}"><summary><span class="seq">{{.Seq}}</span> <span class="act">{{t .Action}}</span> <time datetime="{{.At}}">{{when .At}}</time> <span class="who">{{t .Actor}}</span>{{if .Job}} <span class="for">{{t .Job}}</span>{{end}}</summary>{{if .Job}}<p><a href="/job?key={{.Job}}">Show the job</a></p>{{end}}<pre tabindex="0">{{t .Detail}}</pre></details>
+{{else}}<p>No record fits. <a href="/log">Show all records</a></p>{{end}}
+{{if .More}}<p><a href="/log?job={{.Job}}&amp;action={{.Action}}&amp;page={{.More}}">Older records</a></p>{{end}}
+{{template "bottom"}}{{end}}
+
+{{define "setup"}}{{template "top" .}}
+<p>The factory reads this from factory.yaml when it starts. Change the file to change it.</p>
+<h2>Routes</h2>
+{{range .Routes}}<div class="route"><p><b>{{t .From.Name}}</b><span>{{t .From.Type}}{{if .From.Host}} at {{t .From.Host}}{{end}}</span>{{if .Labels}}<span>tickets with {{range $i, $l := .Labels}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
+<p class="mid"><b>{{t .Engine}} engine</b><span>level {{t .Level}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
+<p><b>{{t .To.Name}}</b><span>{{t .To.Type}}{{if .To.Host}} at {{t .To.Host}}{{end}}</span><span>{{range $i, $l := .Repos}}{{if $i}}, {{end}}{{t $l}}{{end}}</span></p></div>
+{{else}}<p>There is no route yet, so no ticket is read.</p>{{end}}
+<div class="two">
+<table><caption>Features</caption><thead><tr><th scope="col">What</th><th scope="col">State</th><th scope="col">Done by</th></tr></thead>
+<tbody>{{range .Features}}<tr><th scope="row">{{t .Name}}</th><td>{{if .On}}on{{else}}off{{end}}</td><td>{{if .On}}{{t .By}}{{end}}</td></tr>{{end}}</tbody></table>
+<div>{{if .Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role</th><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Harness</th></tr></thead>
+<tbody>{{range .Models}}<tr><th scope="row">{{t .Role}}</th><td>{{t .Model}}</td><td>{{t .Provider}}</td><td>{{t .Harness}}</td></tr>{{end}}</tbody></table>{{end}}
+<table><caption>Limits</caption><thead><tr><th scope="col">Limit</th><th scope="col" class="n">Value</th></tr></thead><tbody>{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Value}}</td></tr>{{end}}</tbody></table></div>
+</div>
 {{template "bottom"}}{{end}}

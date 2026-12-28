@@ -2,29 +2,28 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/gates/autonomy"
 	"github.com/sortie-ai/sortie/factory/gates/policy"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
 
-type row struct {
-	Job, State, At, Reason string
-	Requests               []string
-	USD                    float64
-	NoPrice                bool // a model call without a price is in it
-}
-
 func (s *server) show(v *visit, page, title string, data map[string]any) {
 	data["Title"], data["Page"], data["Who"] = title, page, v.who
 	data["Unsafe"] = policy.Warning(s.env.Config)
+	data["Waiting"] = len(policy.Open(v.recs))
 	var b bytes.Buffer
 	if err := s.pages.ExecuteTemplate(&b, page, data); err != nil {
 		s.fail(v.w, err)
@@ -40,58 +39,79 @@ func (v *visit) may(q ports.AuthRequest) ports.Decision {
 	return v.policy.Authorize(q)
 }
 
-// rows returns every job with its latest state, newest first.
-func rows(recs []audit.Record) []*row {
-	jobs := map[string]*row{}
-	var out []*row
-	for _, r := range recs {
-		state, ended := strings.CutPrefix(r.Action, "job.")
-		if r.Action != "gate.start" && r.Action != "usage" && !ended {
-			continue
-		}
-		j := jobs[r.Job]
-		if j == nil {
-			j = &row{Job: r.Job}
-			jobs[r.Job] = j
-			out = append(out, j)
-		}
-		switch {
-		case r.Action == "gate.start":
-			j.State, j.At, j.Reason = "running", when(r.At), ""
-		case ended:
-			var d struct {
-				Result struct {
-					Requests []string `json:"requests"`
-					Reason   string   `json:"reason"`
-				} `json:"result"`
-			}
-			json.Unmarshal(r.Detail, &d)
-			j.State, j.At, j.Reason = state, when(r.At), d.Result.Reason
-			if len(d.Result.Requests) > 0 {
-				j.Requests = d.Result.Requests
-			}
-		default:
-			var d audit.Spend
-			json.Unmarshal(r.Detail, &d)
-			j.USD += d.Usage.USD
-			j.NoPrice = j.NoPrice || !d.Usage.Measured
-		}
+// perPage keeps a page small when the log is long.
+const perPage = 100
+
+// page cuts list to the part that the query asks for. more is the number of the next part, or 0.
+func page[T any](v *visit, list []T) (part []T, more int) {
+	n, _ := strconv.Atoi(v.r.FormValue("page"))
+	n = min(max(n, 1), len(list)/perPage+1)
+	from := (n - 1) * perPage
+	to := min(from+perPage, len(list))
+	if to < len(list) {
+		more = n + 1
 	}
-	slices.Reverse(out)
-	return out
+	return list[from:to], more
 }
 
-func when(at string) string {
-	t, _ := time.Parse(time.RFC3339Nano, at)
-	return t.Format("2006-01-02 15:04 UTC")
+// short is the address of a request without the host, which is the same for nearly all of them.
+func short(address string) string {
+	if u, err := url.Parse(address); err == nil && len(u.Path) > 1 {
+		return strings.TrimPrefix(u.Path, "/")
+	}
+	return address
+}
+
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
 }
 
 func (s *server) queue(v *visit) {
 	s.mu.Lock()
 	running, last := s.running, s.lastRun
 	s.mu.Unlock()
-	s.show(v, "queue", "Queue", map[string]any{"Jobs": rows(v.recs), "Waiting": len(policy.Open(v.recs)), "Running": running, "Last": last,
-		"MayStart": s.start != nil && v.may(ports.AuthRequest{Action: "start"}).Allow})
+	all := rows(v.recs)
+	type tab struct {
+		Name, Group string
+		N           int
+	}
+	tabs := []tab{{"All", "", len(all)}, {"Waiting", "waiting", 0}, {"Moving", "running", 0}, {"Handed over", "done", 0}, {"Stopped", "stopped", 0}}
+	for _, j := range all {
+		tabs[slices.IndexFunc(tabs, func(t tab) bool { return t.Group == j.Group() })].N++
+	}
+	group, q := v.r.FormValue("show"), strings.ToLower(strings.TrimSpace(v.r.FormValue("q")))
+	list := slices.DeleteFunc(slices.Clone(all), func(j *row) bool {
+		return group != "" && j.Group() != group || !strings.Contains(strings.ToLower(j.Job+"\n"+j.Title()), q)
+	})
+	first := func(j *row) int { return slices.Index([]string{"waiting", "running"}, j.Group()) }
+	slices.SortStableFunc(list, func(a, b *row) int { // what waits for a person, then what moves, then the rest
+		return cmp.Compare(uint(first(a)), uint(first(b)))
+	})
+	part, more := page(v, list)
+	title := "No job is moving"
+	if tabs[2].N > 0 {
+		title = count(tabs[2].N, "job is moving", "jobs are moving")
+	}
+	if tabs[1].N > 0 {
+		title += ", " + count(tabs[1].N, "waits", "wait")
+	}
+	s.show(v, "queue", title, map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
+		"Any": len(all) > 0, "Running": running, "Last": last, "MayStart": s.start != nil && v.may(ports.AuthRequest{Action: "start"}).Allow})
+}
+
+type line struct {
+	Seq                       int
+	At, Actor, Action, Detail string
+	Job                       string
+}
+
+func lineOf(r audit.Record) line {
+	var b bytes.Buffer
+	json.Indent(&b, r.Detail, "", "  ")
+	return line{r.Seq, r.At, r.Actor, r.Action, b.String(), r.Job}
 }
 
 func (s *server) job(v *visit) {
@@ -102,20 +122,14 @@ func (s *server) job(v *visit) {
 		http.Error(v.w, "No such job.", http.StatusNotFound)
 		return
 	}
-	type line struct {
-		Seq                       int
-		At, Actor, Action, Detail string
-	}
 	var lines []line
 	for _, r := range v.recs {
 		if r.Job == key {
-			var b bytes.Buffer
-			json.Indent(&b, r.Detail, "", "  ")
-			lines = append(lines, line{r.Seq, when(r.At), r.Actor, r.Action, b.String()})
+			lines = append(lines, lineOf(r))
 		}
 	}
 	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done) })
-	s.show(v, "job", "Job "+key, map[string]any{"Job": list[i], "Lines": lines,
+	s.show(v, "job", "Job "+key, map[string]any{"Job": list[i], "Lines": lines, "Stations": stations,
 		"MayRevert": known && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
 }
 
@@ -127,38 +141,239 @@ func (s *server) approvals(v *visit) {
 	}
 	var items []item
 	for _, w := range policy.Open(v.recs) {
-		items = append(items, item{w, w.Hash(), v.may(ports.AuthRequest{Action: "approve", Job: w.Job, Requester: w.Requester, Class: w.Plan.RiskClass})})
+		items = append(items, item{w, w.Hash(), v.policy.MayApprove(w, v.who.ID, v.who.Role)})
 	}
-	s.show(v, "approvals", "Approvals", map[string]any{"Items": items})
+	title := "No plan waits for approval"
+	if len(items) > 0 {
+		title = count(len(items), "plan waits for approval", "plans wait for approval")
+	}
+	s.show(v, "approvals", title, map[string]any{"Items": items, "Ask": true})
+}
+
+// chart is a bar for each day, with the geometry worked out here because the pages allow no style
+// inside the HTML.
+type chart struct {
+	W, H, Base int
+	Bars       []bar
+	Ticks      []tick
+	LimitY     int // 0: far above the bars, so only the text names it
+}
+
+type bar struct {
+	Day        string
+	USD        float64
+	X, Y, W, H int
+	NoPrice    bool
+	Label      bool // the highest one carries its number
+	Name       bool // the day is written below it
+}
+
+type tick struct {
+	Y   int
+	USD float64
+}
+
+const days = 30
+
+func costChart(byDay map[string]*spend, today time.Time, limit float64) chart {
+	c := chart{W: 790, H: 220, Base: 190}
+	top, highest := 0.0, -1
+	for i := range days {
+		b := bar{Day: today.AddDate(0, 0, i-days+1).Format(time.DateOnly), W: 16, X: 56 + i*23, Name: (days-1-i)%7 == 0}
+		if d := byDay[b.Day]; d != nil {
+			b.USD, b.NoPrice = d.USD, d.NoPrice
+		}
+		if b.USD > top {
+			top, highest = b.USD, i
+		}
+		c.Bars = append(c.Bars, b)
+	}
+	if highest < 0 {
+		return c
+	}
+	c.Bars[highest].Label = true
+	near := limit > 0 && limit <= 2*top
+	if near {
+		top = max(top, limit)
+	}
+	step := math.Pow(10, math.Floor(math.Log10(top))) // 1, 2 or 5 of it, for two to five lines
+	for _, f := range []float64{.2, .5, 1, 2} {
+		if top/(step*f) <= 5 {
+			step *= f
+			break
+		}
+	}
+	top = math.Ceil(top/step-1e-9) * step
+	y := func(usd float64) int { return c.Base - int(math.Round(usd/top*float64(c.Base-24))) }
+	for v := 0.0; v <= top+step/2; v += step {
+		c.Ticks = append(c.Ticks, tick{y(v), v})
+	}
+	if near {
+		c.LimitY = y(limit)
+	}
+	for i := range c.Bars {
+		b := &c.Bars[i]
+		if b.Y = y(b.USD); b.USD > 0 {
+			b.Y = min(b.Y, c.Base-2) // a little is not nothing
+		}
+		b.H = c.Base - b.Y
+	}
+	return c
 }
 
 func (s *server) cost(v *visit) {
-	type day struct {
-		Day     string
-		USD     float64
-		NoPrice bool
-	}
-	var days []*day
+	byDay := map[string]*spend{}
+	var list, models []*spend
 	for _, r := range v.recs {
 		var d audit.Spend
 		if r.Action != "usage" || json.Unmarshal(r.Detail, &d) != nil || len(r.At) < 10 {
 			continue
 		}
-		if len(days) == 0 || days[len(days)-1].Day != r.At[:10] {
-			days = append(days, &day{Day: r.At[:10]})
+		day := r.At[:10]
+		if byDay[day] == nil {
+			byDay[day] = &spend{Name: day}
+			list = append(list, byDay[day])
 		}
-		last := days[len(days)-1]
-		last.USD += d.Usage.USD
-		last.NoPrice = last.NoPrice || !d.Usage.Measured
+		byDay[day].add(d.Usage)
+		named(&models, d.Role+", "+d.Model).add(d.Usage)
 	}
-	slices.Reverse(days)
-	var jobs []*row
+	slices.Reverse(list)
+	var jobs []*spend
 	for _, j := range rows(v.recs) {
-		if j.USD > 0 || j.NoPrice {
-			jobs = append(jobs, j)
+		if j.Spend.Calls > 0 {
+			jobs = append(jobs, &j.Spend)
 		}
 	}
-	c := s.env.Config
-	s.show(v, "cost", "Cost", map[string]any{"Days": days, "Jobs": jobs,
-		"Limits": fmt.Sprintf("Limits: %.2f US dollars for each run, %.2f for each day (UTC).", c.Limit("usd_per_run"), c.Limit("usd_per_day"))})
+	now, c := time.Now().UTC(), s.env.Config
+	today := byDay[now.Format(time.DateOnly)]
+	if today == nil {
+		today = &spend{}
+	}
+	jobs, more := page(v, jobs)
+	s.show(v, "cost", fmt.Sprintf("%.2f of %.2f US dollars used today", today.USD, c.Limit("usd_per_day")), map[string]any{
+		"Chart": costChart(byDay, now, c.Limit("usd_per_day")), "Days": list, "Models": models, "Jobs": jobs, "More": more,
+		"PerRun": c.Limit("usd_per_run"), "PerDay": c.Limit("usd_per_day")})
 }
+
+// routeName says in words what a route connects.
+func routeName(r config.Route) string {
+	return fmt.Sprintf("%s to %s", r.From.Connection, strings.Join(r.To.Repos, ", "))
+}
+
+func (s *server) autonomy(v *visit) {
+	c, state := s.env.Config, autonomy.Replay(v.recs, false)
+	type class struct {
+		Name, Level string
+		Protected   bool
+		Trust       autonomy.Trust
+	}
+	type route struct {
+		Name, id string
+		Classes  []class
+	}
+	var routes []*route
+	for _, r := range c.Routes {
+		names := []string{"code"}
+		if m, ok := r.Autonomy.(map[string]any); ok {
+			for k := range m {
+				if k != "default" {
+					names = append(names, k)
+				}
+			}
+		}
+		x := &route{Name: routeName(r), id: autonomy.RouteID(c, r)}
+		for k := range state.Trust {
+			if k.Route == x.id {
+				names = append(names, k.Class)
+			}
+		}
+		for _, u := range state.Units {
+			if u.Route == x.id {
+				names = append(names, u.Class)
+			}
+		}
+		slices.Sort(names)
+		for _, n := range slices.Compact(names) {
+			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}]})
+		}
+		routes = append(routes, x)
+	}
+	units := slices.Clone(state.Units)
+	slices.Reverse(units)
+	units, more := page(v, units)
+	s.show(v, "autonomy", "What the factory may merge", map[string]any{"Routes": routes, "Units": units, "More": more, "Needed": autonomy.Needed,
+		"Protected": c.Protected(), "Ticks": make([]struct{}, autonomy.Needed)})
+}
+
+func (s *server) records(v *visit) {
+	job, action := strings.TrimSpace(v.r.FormValue("job")), strings.TrimSpace(v.r.FormValue("action"))
+	var names []string
+	var list []line
+	for _, r := range slices.Backward(v.recs) {
+		if !slices.Contains(names, r.Action) {
+			names = append(names, r.Action)
+		}
+		if (job == "" || r.Job == job) && (action == "" || r.Action == action) {
+			list = append(list, lineOf(r))
+		}
+	}
+	slices.Sort(names)
+	last := ""
+	if len(v.recs) > 0 {
+		last = v.recs[len(v.recs)-1].Hash
+	}
+	part, more := page(v, list)
+	s.show(v, "log", count(len(v.recs), "record, none changed", "records, none changed"), map[string]any{"Lines": part, "More": more, "Actions": names, "Job": job, "Action": action, "Hash": last})
+}
+
+// setup shows how the factory is built. Only named fields leave the config, never a whole block:
+// a block may hold a secret.
+func (s *server) setup(v *visit) {
+	c := s.env.Config
+	type end struct{ Name, Type, Host string }
+	at := func(name string) end {
+		conn := c.Connections[name]
+		e := end{Name: name, Type: conn.Type}
+		if u, err := url.Parse(conn.URL); err == nil { // the address may hold a password
+			e.Host = u.Host
+		}
+		return e
+	}
+	type route struct {
+		From, To             end
+		Labels, Repos, Packs []string
+		Engine, Level        string
+	}
+	var routes []route
+	for _, r := range c.Routes {
+		engine := r.Engine
+		if engine == "" {
+			engine = "builtin"
+		}
+		routes = append(routes, route{at(r.From.Connection), at(r.To.Connection), r.From.Labels, r.To.Repos, r.Pack, engine, r.Level("code", c.Protected())})
+	}
+	type feature struct {
+		Name, By string
+		On       bool
+	}
+	var features []feature
+	for _, n := range config.Ports {
+		f := c.Feature(n)
+		features = append(features, feature{featureNames[n], strings.Join(f.Names(), ", "), f.On})
+	}
+	type model struct{ Role, Harness, Provider, Model string }
+	var models []model
+	for role, m := range c.Models {
+		models = append(models, model{role, m.Harness, m.Provider, m.Model})
+	}
+	slices.SortFunc(models, func(a, b model) int { return strings.Compare(a.Role, b.Role) })
+	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Features": features, "Models": models,
+		"Limits": []struct {
+			Name, Value string
+		}{{"Jobs at the same time", fmt.Sprint(c.Limit("parallel"))}, {"Open requests", fmt.Sprint(c.Limit("open_requests"))}, {"Repair rounds", fmt.Sprint(c.Limit("repair_rounds"))},
+			{"US dollars for each run", fmt.Sprintf("%.2f", c.Limit("usd_per_run"))}, {"US dollars for each day", fmt.Sprintf("%.2f", c.Limit("usd_per_day"))}}})
+}
+
+var featureNames = map[string]string{"intake": "Reads tickets", "plan": "Plans the change", "scheduler": "Keeps jobs out of each other's way", "sandbox": "Isolates the writer",
+	"request": "Opens requests", "tests": "Runs tests and the CI", "review_agent": "Reviews with a model", "deeper_checks": "Runs deeper checks", "after_merge": "Watches after the merge",
+	"memory": "Learns from corrections", "gates": "Asks who may do what", "audit": "Keeps the log and the limits", "model_choice": "Chooses models"}

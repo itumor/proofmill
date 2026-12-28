@@ -1,0 +1,208 @@
+package web
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/gates/autonomy"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/sortie-ai/sortie/factory/ports"
+)
+
+// Each case is what the router and the gates write for one job, and where the job then stands.
+func TestLine(t *testing.T) {
+	type rec struct {
+		action string
+		detail any
+	}
+	yes, no, wait := ports.Decision{Allow: true}, ports.Decision{Reason: "no"}, ports.Decision{Wait: true, Reason: "protected"}
+	plan := map[string]any{"plan": contract.Plan{Scope: "Fix it", RiskClass: "code"}}
+	good := map[string]any{"repo": "a/b", "round": 0, "files": []string{"x"}, "evidence": []contract.Evidence{{Name: "t", Result: "passed"}}}
+	bad := map[string]any{"repo": "a/b", "round": 0, "files": []string{"x"}, "evidence": []contract.Evidence{{Name: "t", Result: "failed"}}, "refused": "t failed"}
+	again := map[string]any{"repo": "a/b", "round": 1, "files": []string{"x"}, "evidence": []contract.Evidence{{Name: "t", Result: "passed"}}}
+	outside := map[string]any{"repo": "a/b", "round": 0, "refused": "outside the plan"}
+	end := func(reason string) any { return map[string]any{"result": map[string]any{"reason": reason}} }
+	start := []rec{{"gate.start", yes}, {"plan", plan}, {"gate.plan", yes}}
+	with := func(more ...rec) []rec { return append(append([]rec{}, start...), more...) }
+	for name, c := range map[string]struct {
+		recs         []rec
+		marks        string // p passed, f failed, n now, w waiting, h a person, - not reached
+		state, group string
+		rework       int
+	}{
+		"planning":             {start[:1], "pn-----", "running", "running", 0},
+		"may not start":        {[]rec{{"gate.start", no}, {"job.refused", end("no")}}, "f------", "refused", "stopped", 0},
+		"the planner fails":    {[]rec{{"gate.start", yes}, {"job.failed", end("401")}}, "pf-----", "failed", "stopped", 0},
+		"building":             {start, "pppn---", "running", "running", 0},
+		"the worker fails":     {with(rec{"job.failed", end("exit code 1")}), "pppf---", "failed", "stopped", 0},
+		"plan only":            {with(rec{"job.planned", end("")}), "ppp----", "planned", "done", 0},
+		"asked":                {[]rec{{"gate.start", yes}, {"plan", plan}, {"gate.plan", wait}, {"approval.wanted", nil}, {"job.waiting", end("protected")}}, "ppw----", "waiting", "waiting", 0},
+		"approved":             {[]rec{{"gate.start", yes}, {"plan", plan}, {"gate.plan", wait}, {"job.waiting", end("protected")}, {"approval.answer", policy.Answered{Approve: true, By: "p"}}}, "ppp----", "approved", "running", 0},
+		"approved, building":   {[]rec{{"gate.start", yes}, {"plan", plan}, {"gate.plan", wait}, {"job.waiting", end("protected")}, {"approval.answer", policy.Answered{Approve: true, By: "p"}}, {"gate.plan", yes}}, "pppn---", "running", "running", 0},
+		"rejected":             {[]rec{{"gate.start", yes}, {"plan", plan}, {"gate.plan", wait}, {"job.waiting", end("protected")}, {"approval.answer", policy.Answered{By: "p"}}}, "ppf----", "refused", "stopped", 0},
+		"patch outside":        {with(rec{"round", outside}), "pppf---", "running", "running", 0},
+		"checks fail, again":   {with(rec{"round", bad}, rec{"round", again}), "pppppn-", "running", "running", 1},
+		"checks fail for ever": {with(rec{"round", bad}, rec{"job.refused", end("t failed")}), "ppppf--", "refused", "stopped", 0},
+		"opened":               {with(rec{"round", good}, rec{"gate.merge", no}, rec{"job.opened", end("")}), "pppppph", "opened", "done", 0},
+		"its CI fails":         {with(rec{"round", good}, rec{"ci", map[string]any{"ci": "failed"}}, rec{"job.refused", end("CI")}), "ppppf--", "refused", "stopped", 0},
+		"merged":               {with(rec{"round", good}, rec{"job.opened", end("")}, rec{"autonomy.outcome", map[string]bool{"merged": true}}), "ppppppp", "merged", "done", 0},
+		"reverted":             {with(rec{"round", good}, rec{"job.opened", end("")}, rec{"autonomy.outcome", map[string]bool{"merged": true}}, rec{"autonomy.revert", nil}), "ppppppf", "reverted", "stopped", 0},
+		"practised revert":     {with(rec{"round", good}, rec{"job.opened", end("")}, rec{"autonomy.revert", map[string]bool{"practised": true}}), "pppppph", "opened", "done", 0},
+		"after a crash":        {with(rec{"round", good}, rec{"job.failed", end("no forge")}, rec{"gate.start", yes}, rec{"publish.resume", nil}, rec{"job.opened", end("")}), "pppppph", "opened", "done", 0},
+		"a new run":            {with(rec{"round", bad}, rec{"job.refused", end("x")}, rec{"gate.start", yes}), "pn-----", "running", "running", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log, err := audit.Open(audit.File(t.TempDir()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range c.recs {
+				if _, err := log.Append("x", r.action, "J-1", r.detail); err != nil {
+					t.Fatal(err)
+				}
+			}
+			recs, _ := log.Records()
+			list := rows(recs)
+			if len(list) != 1 {
+				t.Fatal(len(list), "jobs")
+			}
+			marks := ""
+			for _, m := range list[0].Marks {
+				marks += map[string]string{"": "-", "passed": "p", "failed": "f", "now": "n", "waiting": "w", "person": "h"}[m.State]
+			}
+			if j := list[0]; marks != c.marks || j.State != c.state || j.Group() != c.group || j.Rework() != c.rework {
+				t.Errorf("%s %s %s, %d again; want %s %s %s, %d", marks, j.State, j.Group(), j.Rework(), c.marks, c.state, c.group, c.rework)
+			}
+		})
+	}
+}
+
+// An open page asks every few seconds. That costs nothing until there is news, and leaves no record.
+func TestLive(t *testing.T) {
+	p := newPanel(t)
+	c, _, _ := p.login("vera@example.com", nil, nil)
+	ask := func(path, tag string) (int, string) {
+		req, _ := http.NewRequest("GET", p.URL+path, nil)
+		req.Header.Set("If-None-Match", tag)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("ETag")
+	}
+	before, _ := p.s.log.Records()
+	code, tag := ask("/", "")
+	if code != 200 || tag == "" {
+		t.Fatal(code, tag)
+	}
+	if code, _ := ask("/", tag); code != 304 {
+		t.Error("nothing happened, but the answer is", code)
+	}
+	if after, _ := p.s.log.Records(); len(after) != len(before) {
+		t.Error("looking wrote to the audit log")
+	}
+	p.s.log.Append("x", "gate.start", "J-1", ports.Decision{Allow: true})
+	code, tag = ask("/", tag)
+	if code != 200 {
+		t.Error("a new job is not shown:", code)
+	}
+	// A person who lost the role must not learn that nothing changed.
+	p.writePolicy("2", strings.Replace(people, "vera@", "gone@", 1))
+	if code, _ := ask("/", tag); code != 403 {
+		t.Error("a removed person gets", code)
+	}
+	_, script := p.get(c, "/live.js")
+	if regexp.MustCompile(`(?i)(inner|outer)HTML\s*=[^=]|insertAdjacentHTML|document\.write|eval`).MatchString(script) || !strings.Contains(script, "replaceChildren") {
+		t.Error("the script must not write text as HTML")
+	}
+}
+
+func TestSetupShowsNoSecret(t *testing.T) {
+	p := newPanel(t)
+	c := p.s.env.Config
+	c.Connections = map[string]config.Connection{"forge": {Type: "gitea", URL: "https://user:SECRET1@git.example.com/SECRET2?x=SECRET3", Token: "SECRET4", CAFile: "SECRET5"}}
+	c.Models = map[string]config.Model{"writer": {Provider: "anthropic", Model: "m-1", Harness: "opencode", Key: "SECRET6", URL: "https://SECRET7"}}
+	c.Features["memory"] = config.Feature{On: true, Settings: map[string]any{"provider": "exec:x", "token": "SECRET8"}}
+	r := config.Route{}
+	r.From.Connection, r.To.Connection, r.To.Repos, r.Autonomy = "forge", "forge", []string{"team/app"}, "auto"
+	c.Routes = []config.Route{r}
+	vera, _, _ := p.login("vera@example.com", nil, nil)
+	for _, path := range []string{"/setup", "/autonomy", "/", "/cost", "/log"} {
+		code, page := p.get(vera, path)
+		if code != 200 || strings.Contains(page, "SECRET") {
+			t.Errorf("%s: %d %s", path, code, page)
+		}
+	}
+	if _, page := p.get(vera, "/setup"); !strings.Contains(page, "git.example.com") || !strings.Contains(page, "m-1") || !strings.Contains(page, "team/app") {
+		t.Error("control:", page)
+	}
+}
+
+func TestLongLog(t *testing.T) {
+	p := newPanel(t)
+	for i := range 250 {
+		p.s.log.Append("x", "gate.start", fmt.Sprintf("J-%03d", i), ports.Decision{Allow: true})
+	}
+	c, _, _ := p.login("vera@example.com", nil, nil)
+	for path, want := range map[string]int{"/": 100, "/?page=3": 50, "/?page=99": 50, "/?page=-1": 100, "/?page=x": 100, "/?q=j-24": 10, "/?show=done": 0, "/log?action=gate.start&page=3": 50, "/log?job=J-007": 1} {
+		code, page := p.get(c, path)
+		if n := strings.Count(page, `<tr class="`) + strings.Count(page, `<details id="r`); code != 200 || n != want {
+			t.Errorf("%s: %d, %d lines, want %d", path, code, n, want)
+		}
+	}
+	if _, page := p.get(c, "/log?"+url.Values{"job": {"J-007"}}.Encode()); !strings.Contains(page, "records, none changed") {
+		t.Error(page)
+	}
+}
+
+func TestCostChart(t *testing.T) {
+	today := time.Date(2026, 3, 31, 5, 0, 0, 0, time.UTC)
+	c := costChart(map[string]*spend{"2026-03-31": {USD: 12}, "2026-03-30": {USD: .001}, "2026-01-01": {USD: 999}}, today, 20)
+	last, tiny := c.Bars[days-1], c.Bars[days-2]
+	if last.Day != "2026-03-31" || !last.Label || last.H < 50 || last.Y < 0 || last.Y+last.H != c.Base {
+		t.Errorf("%+v", last)
+	}
+	if tiny.H < 2 || c.Bars[0].H != 0 {
+		t.Errorf("a little is not nothing: %+v, and nothing is nothing: %+v", tiny, c.Bars[0])
+	}
+	if c.LimitY <= 0 || c.LimitY >= last.Y || len(c.Ticks) < 3 || len(c.Ticks) > 7 {
+		t.Errorf("limit %d above %d, ticks %+v", c.LimitY, last.Y, c.Ticks)
+	}
+	if c := costChart(map[string]*spend{"2026-03-31": {USD: 1}}, today, 20); c.LimitY != 0 {
+		t.Error("a limit far away squeezes the bars")
+	}
+	if c := costChart(nil, today, 20); len(c.Bars) != days || len(c.Ticks) != 0 {
+		t.Errorf("%+v", c)
+	}
+}
+
+func TestAutonomyPage(t *testing.T) {
+	p := newPanel(t)
+	c := p.s.env.Config
+	r := config.Route{Autonomy: map[string]any{"default": "shadow", "secrets": "auto"}}
+	r.To.Repos = []string{"team/app"}
+	c.Routes = []config.Route{r}
+	key := autonomy.Key{Route: autonomy.RouteID(c, r), Class: "code"}
+	for i, would := range []bool{true, false} {
+		job, id := fmt.Sprintf("J-%d", i), fmt.Sprint(i)
+		p.s.log.Append("x", "autonomy.opened", job, autonomy.Opened{Key: key, Level: "shadow", Repo: "team/app", ID: id, Head: "h", Green: true})
+		p.s.log.Append("x", "job.opened", job, nil)
+		p.s.log.Append("x", "autonomy.decision", job, map[string]any{"route": key.Route, "repo": "team/app", "id": id, "would_merge": would})
+	}
+	vera, _, _ := p.login("vera@example.com", nil, nil)
+	_, page := p.get(vera, "/autonomy")
+	for _, want := range []string{"J-0</a></th><td>code</td>\n<td>merge</td>", "J-1</a></th><td>code</td>\n<td>leave it to a person</td>", "<td>never, a person merges</td>", "0 of 20"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("no %q in %s", want, page)
+		}
+	}
+}

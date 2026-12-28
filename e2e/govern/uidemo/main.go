@@ -1,0 +1,113 @@
+// Command uidemo shows the web panel with sample jobs, or with the log of a real factory. It has its
+// own login provider that logs in the person named with --as without a password, so it listens on
+// this machine only and is no way to run the panel for others.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/sortie-ai/sortie/e2e/govern/op"
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/sortie-ai/sortie/factory/web"
+)
+
+const setup = `version: 1
+connections:
+  forge: { type: gitea, url: "http://git.example.test:3000", token: "env:PROOFMILL_DEMO_TOKEN" }
+routes:
+  - from: { connection: forge, labels: [proofmill] }
+    to: { connection: forge, repos: [shop/checkout, shop/catalog] }
+    pack: [go]
+    autonomy: { default: propose, docs: auto, code: shadow }
+features:
+  intake: { on: true }
+  plan: { on: true }
+  request: { on: true }
+  tests: { on: true }
+  review_agent: { on: true }
+  after_merge: { on: true }
+  gates: { on: true, policy: policy.yaml }
+models:
+  planner: { harness: opencode, provider: anthropic, model: claude-opus-5-5, key: "env:PROOFMILL_DEMO_KEY" }
+  writer: { harness: opencode, provider: anthropic, model: claude-sonnet-5-5, key: "env:PROOFMILL_DEMO_KEY" }
+  reviewer: { harness: opencode, provider: anthropic, model: claude-opus-5-5, key: "env:PROOFMILL_DEMO_KEY" }
+limits: { usd_per_run: 3, usd_per_day: 20 }
+`
+
+const people = `
+people:
+  - { id: vera@example.com, role: viewer }
+  - { id: otto@example.com, role: operator }
+  - { id: paula@example.com, role: approver }
+  - { id: rosa@example.com, role: operator, also: [rosa] }
+`
+
+func main() {
+	listen := flag.String("listen", "127.0.0.1:8470", "address on this machine")
+	as := flag.String("as", "paula@example.com", "who logs in: vera (viewer), otto (operator) or paula (approver), each @example.com")
+	from := flag.String("log", "", "show a copy of this audit.jsonl instead of sample jobs")
+	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, *listen, *as, *from); err != nil && ctx.Err() == nil {
+		fmt.Fprintln(os.Stderr, "uidemo:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, listen, as, from string) error {
+	if host, _, err := net.SplitHostPort(listen); err != nil || !policy.Loopback(host) {
+		return fmt.Errorf("--listen must be an address of this machine only")
+	}
+	dir, err := os.MkdirTemp("", "proofmill-ui")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	login := op.New()
+	defer login.Close()
+	login.As(as, nil, nil)
+	write := func(name, text string) error { return os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600) }
+	if err := write("policy.yaml", "version: 1\nlogin: { issuer: '"+login.URL+"', client_id: "+op.Client+" }\n"+people); err != nil {
+		return err
+	}
+	if err := write("factory.yaml", setup); err != nil {
+		return err
+	}
+	c, err := config.Load(filepath.Join(dir, "factory.yaml"))
+	if err != nil {
+		return err
+	}
+	file := audit.File(dir)
+	if from != "" {
+		b, err := os.ReadFile(from)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(file, b, 0o600); err != nil {
+			return err
+		}
+	}
+	if from == "" {
+		if err := sample(file, c); err != nil {
+			return err
+		}
+		log, err := audit.Open(file)
+		if err != nil {
+			return err
+		}
+		go live(ctx, log)
+	}
+	web.Start = nil // there is no factory behind this panel
+	return command.All["panel"].Run(ctx, command.Env{Config: c, Data: dir}, []string{"--listen", listen, "--every", "1h"})
+}

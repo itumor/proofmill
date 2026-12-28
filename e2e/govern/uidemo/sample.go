@@ -1,0 +1,189 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"time"
+
+	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/gates/autonomy"
+	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/sortie-ai/sortie/factory/ports"
+)
+
+type m = map[string]any
+
+var (
+	allow = ports.Decision{Allow: true, Reason: "role operator may start", Policy: "1"}
+	merge = ports.Decision{Reason: "level propose: a person merges", Policy: "1"}
+)
+
+// history writes records with past times, which Log.Append cannot do.
+type history struct {
+	recs []audit.Record
+	at   time.Time
+	err  error
+}
+
+func (h *history) add(after time.Duration, action, job string, detail any) {
+	d, err := json.Marshal(detail)
+	if err != nil {
+		h.err = err
+		return
+	}
+	h.at = h.at.Add(after)
+	r := audit.Record{Seq: len(h.recs) + 1, At: h.at.UTC().Format(time.RFC3339Nano), Actor: "otto@example.com", Action: action, Job: job, Detail: d}
+	if len(h.recs) > 0 {
+		r.Prev = h.recs[len(h.recs)-1].Hash
+	}
+	b, _ := json.Marshal(r)
+	sum := sha256.Sum256(b)
+	r.Hash = hex.EncodeToString(sum[:])
+	h.recs = append(h.recs, r)
+}
+
+func (h *history) usage(job, role, model string, usd float64) {
+	h.add(20*time.Second, "usage", job, audit.Spend{Role: role, Model: model, Usage: contract.Usage{InputTokens: int64(usd * 90000), OutputTokens: int64(usd * 9000), USD: usd, Measured: true}})
+}
+
+func plan(scope, class string, files ...string) contract.Plan {
+	return contract.Plan{Scope: scope, RiskClass: class, Changes: []contract.Change{{Repo: "shop/checkout", Files: files}},
+		AcceptanceChecks: []contract.Check{{Name: "unit tests", Command: "go test ./..."}}, ExpectedResult: "The new test fails before the change and passes after it."}
+}
+
+func (h *history) planned(job string, p contract.Plan, usd float64) {
+	h.add(3*time.Second, "gate.start", job, allow)
+	h.usage(job, "planner", "claude-opus-5-5", usd)
+	h.add(time.Second, "plan", job, m{"plan": p, "lessons": []string{"lessons/round-money-once.md"}})
+}
+
+func evidence(test, summary, review string) []contract.Evidence {
+	e := []contract.Evidence{{Name: "patch", Result: "passed", Summary: "files in scope, no secret found, within size limits"},
+		{Name: "plan: unit tests", Result: test, Summary: summary}}
+	if test == "failed" {
+		e[1].Log = "--- FAIL: TestTotal (0.00s)\n    total_test.go:31: got 10.01, want 10.00\nFAIL"
+	}
+	if review != "" {
+		e = append(e, contract.Evidence{Name: "review", Result: "passed", Summary: review})
+	}
+	return e
+}
+
+func (h *history) round(job string, n int, refused string, files []string, e []contract.Evidence, usd float64) {
+	h.usage(job, "writer", "claude-sonnet-5-5", usd)
+	h.add(40*time.Second, "round", job, m{"repo": "shop/checkout", "round": n, "files": files, "evidence": e, "refused": refused})
+}
+
+func (h *history) opened(job string, number int) string {
+	url := fmt.Sprintf("http://git.example.test:3000/shop/checkout/pulls/%d", number)
+	h.usage(job, "reviewer", "claude-opus-5-5", .11)
+	h.add(5*time.Second, "gate.merge", job, merge)
+	h.add(time.Second, "job.opened", job, m{"result": m{"state": "opened", "requests": []string{url}}})
+	return url
+}
+
+func end(reason string) any { return m{"result": m{"reason": reason}} }
+
+// sample fills a new log with a month of invented work.
+func sample(file string, c *config.Config) error {
+	h := &history{at: time.Now().AddDate(0, 0, -27)}
+	yes := ports.Decision{Allow: true, Reason: "by rule: plans of class code need no person", Policy: "1"}
+	route := autonomy.RouteID(c, c.Routes[0])
+	random := rand.New(rand.NewPCG(1, 2)) // the same month each time
+	work := []string{"Return 404 for an unknown voucher", "Sort the catalog by name when prices are equal", "Reject a negative quantity", "Keep the basket when the session ends",
+		"Show the delivery date in the summary", "Trim spaces around a postcode", "Stop the export at the last page", "Log the order number with each failure"}
+	names := []string{"voucher.go", "catalog.go", "basket.go", "session.go", "summary.go", "address.go", "export.go", "order.go"}
+	for i := range 26 {
+		job := fmt.Sprintf("shop-checkout-%d", 101+i)
+		k := i % len(work)
+		class := "code"
+		if i%3 == 2 {
+			class = "docs"
+		}
+		h.planned(job, plan(work[k], class, names[k], "test/"+names[k]), .08+random.Float64()/8)
+		h.add(time.Second, "gate.plan", job, yes)
+		h.round(job, 0, "", []string{names[k], "test/" + names[k]}, evidence("passed", "exit code 0, before the change 1", "no finding"), .3+random.Float64()*1.4)
+		id := fmt.Sprint(20 + i)
+		h.add(time.Second, "autonomy.opened", job, m{"route": route, "class": class, "level": "shadow", "repo": "shop/checkout", "id": id, "head": "h", "green": true})
+		h.opened(job, 20+i)
+		h.add(time.Second, "autonomy.decision", job, m{"route": route, "repo": "shop/checkout", "id": id, "would_merge": true})
+		h.add(time.Hour, "autonomy.outcome", job, m{"route": route, "repo": "shop/checkout", "id": id, "merged": i != 9, "head": "h"})
+		h.at = h.at.Add(time.Duration(18+random.IntN(8)) * time.Hour)
+	}
+	h.at = time.Now().Add(-50 * time.Minute)
+
+	h.planned("shop-checkout-127", plan("Delete the test file that is flaky", "code", "retry.go"), .10)
+	h.add(time.Second, "gate.plan", "shop-checkout-127", yes)
+	for n := range 3 {
+		h.round("shop-checkout-127", n, `refused: "retry_test.go" is outside the plan`, nil, nil, .41)
+	}
+	h.add(time.Second, "job.refused", "shop-checkout-127", end(`refused: "retry_test.go" is outside the plan`))
+
+	p := plan("Open port 8443 of the checkout service to the partner network", "network_exposure", "deploy/service.yaml")
+	h.planned("shop-checkout-128", p, .12)
+	h.add(time.Second, "gate.plan", "shop-checkout-128", ports.Decision{Wait: true, Reason: "class network_exposure always needs a person", Policy: "1"})
+	want := policy.Wanted{Job: "shop-checkout-128", Requester: "rosa", Editors: []string{}, Title: "Partner needs access to checkout",
+		Text: "The partner calls us on port 8443 from their own network.\n\nPlease open it in the service, only for the range they gave us: 203.0.113.0/24.",
+		URL:  "http://git.example.test:3000/shop/checkout/issues/128", Plan: p}
+	h.add(time.Second, "approval.wanted", want.Job, want.Detail())
+	h.add(time.Second, "job.waiting", want.Job, end("class network_exposure always needs a person"))
+
+	job := "shop-checkout-129"
+	h.planned(job, plan("Round the total once, not for each line", "code", "total.go", "total_test.go"), .14)
+	h.add(time.Second, "gate.plan", job, yes)
+	h.round(job, 0, "plan: unit tests failed", []string{"total.go"}, evidence("failed", "exit code 1", ""), .52)
+	h.round(job, 1, "", []string{"total.go", "total_test.go"}, evidence("passed", "exit code 0, before the change 1", "no finding"), .37)
+	h.opened(job, 47)
+
+	h.planned("shop-catalog-14", plan("Cache the price list for a minute", "code", "prices.go"), .09)
+	h.usage("shop-catalog-14", "writer", "claude-sonnet-5-5", 2.93)
+	h.add(time.Second, "gate.plan", "shop-catalog-14", yes)
+	h.add(time.Second, "limit", "shop-catalog-14", m{"reason": "cost limit: this run used 3.02 of 3.00 US dollars (usd_per_run)"})
+	h.add(time.Second, "job.failed", "shop-catalog-14", end("cost limit: this run used 3.02 of 3.00 US dollars (usd_per_run)"))
+
+	h.planned("shop-checkout-130", plan("Send the receipt after the payment, not before", "code", "receipt.go"), .11)
+	h.add(time.Second, "gate.plan", "shop-checkout-130", yes)
+	if h.err != nil {
+		return h.err
+	}
+	var out []byte
+	for _, r := range h.recs {
+		b, _ := json.Marshal(r)
+		out = append(append(out, b...), '\n')
+	}
+	return os.WriteFile(file, out, 0o600)
+}
+
+// live lets one more job pass the line, so that an open page moves.
+func live(ctx context.Context, log *audit.Log) {
+	job, p := "shop-catalog-15", plan("Show sold out products at the end", "code", "sort.go")
+	u := func(role, model string, usd float64) any {
+		return audit.Spend{Role: role, Model: model, Usage: contract.Usage{USD: usd, Measured: true}}
+	}
+	round := func(n int, refused string, e []contract.Evidence) any {
+		return m{"repo": "shop/catalog", "round": n, "files": []string{"sort.go"}, "evidence": e, "refused": refused}
+	}
+	for _, s := range []struct {
+		action string
+		detail any
+	}{
+		{"gate.start", allow}, {"usage", u("planner", "claude-opus-5-5", .1)}, {"plan", m{"plan": p}}, {"gate.plan", ports.Decision{Allow: true, Reason: "by rule: plans of class code need no person"}},
+		{"round", round(0, "plan: unit tests failed", evidence("failed", "exit code 1", ""))}, {"usage", u("writer", "claude-sonnet-5-5", .4)},
+		{"round", round(1, "", evidence("passed", "exit code 0, before the change 1", "no finding"))}, {"gate.merge", merge},
+		{"job.opened", m{"result": m{"requests": []string{"http://git.example.test:3000/shop/catalog/pulls/9"}}}},
+	} {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(12 * time.Second):
+		}
+		log.Append("otto@example.com", s.action, job, s.detail)
+	}
+}

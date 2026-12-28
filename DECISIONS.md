@@ -125,3 +125,9 @@ Its README, policies, release files, install scripts and GitHub workflows are in
 
 ## D22. A release is signed with an SSH key
 `ssh-keygen -Y` signs and checks a file, and everybody has it. The build gives the same bytes twice, so anybody can compare a release with the source. No signing service and no account are needed.
+
+## D23. The web panel grew, and stayed plain
+The panel shows the whole factory now, still from the audit log alone, so it cannot say anything that the log does not hold. Pages are HTML from the server. One script of our own loads a page again when the log grew; no framework, no build step, no font from elsewhere, so it works in a closed network and the content policy still forbids everything else. It never swaps the page on which somebody approves.
+
+## D24. A job has one name
+GitHub, GitLab and Gitea call a ticket by its number, and the factory names the job after project and number. Results, waiting plans and cost were stored under the number but looked up under the name. So an approved plan was not found again, and each run planned, and paid, anew. The tests did not see it, because their tickets had the same text for both. Now the name is taken once, at the start of the job.

@@ -73,7 +73,7 @@ sh examples/quickstart/stop.sh
 
 1. Pick the guide for your place: [GitHub](docs/factory/guides/github.md), [GitLab](docs/factory/guides/gitlab.md), [Jira](docs/factory/guides/jira.md), or [a network without internet](docs/factory/guides/air-gapped.md).
 2. Run it for good [on one machine or in Kubernetes](docs/factory/run/README.md#self-host).
-3. Give people the [panel with roles and approvals](docs/factory/govern/README.md).
+3. Give people the [web panel](docs/factory/govern/README.md#web-panel): all jobs, approvals, cost and the log. `make ui-demo` shows it with sample jobs.
 
 Start with the level `propose`, where a person merges everything. That is the default.
 

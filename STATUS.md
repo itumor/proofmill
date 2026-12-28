@@ -27,7 +27,7 @@ States: `todo`, `working`, `proven`, `failed`, `UNPROVEN`. `proven` means: a sep
 | 8 | Deeper checks | proven | `judge` TestDeeper, TestPacks, TestBreakerAttacks, TestBreakerScannerBlind | A plan with a cloud provider needs a cloud account |
 | 9 | After merge | proven | `learn` TestBrokenReleaseLeadsToARevert, TestMainPipeline, TestInfrastructureNeedsANewPlan, TestUndoRevertsAllReposInReverseOrder, TestArgoCDReleases (kind) | Reverts on GitHub and GitLab: tested on Gitea only |
 | 10 | Memory | proven | `learn` TestMemoryKeepsTheUsefulLessonAndRemovesTheHarmfulOne with a scripted worker | With a real model: a model key |
-| 11 | Gates and roles | proven | `govern` TestPanel, TestAutonomyOnGitea, TestUnsafe; `factory/web` TestLogin, TestRolesAndForms, TestApprovals | A real login provider; the panel by keyboard was checked by hand only |
+| 11 | Gates and roles | proven | `govern` TestPanel, TestAutonomyOnGitea, TestUnsafe; `factory/web` TestLogin, TestRolesAndForms, TestApprovals, TestLine, TestLive, TestSetupShowsNoSecret | A real login provider; the panel by keyboard was checked by hand only |
 | 12 | Audit and cost | proven | `govern` TestRunOverItsLimitIsStopped, TestOpenTelemetryCollector; `run` TestALimitStopsAHarnessBetweenTwoCalls; `factory/audit` TestHiddenChanges, TestTampering | |
 | 13 | Model choice | proven | `run` TestJobWithHarness with OpenCode and Codex on a stub model, TestPlannerWriterAndReviewerInOneJob, TestModelChoiceOff | Real calls to any provider: a model key. Claude Code: its terms accepted by a person |
 | 14 | Self-host | proven | `run` TestComposeWithoutInternet, TestChart (kind) | |

@@ -85,6 +85,11 @@ func (p *panel) get(c *http.Client, path string) (int, string) {
 	return resp.StatusCode, string(b)
 }
 
+// own removes the one script that every page has, so that a test can refuse any other.
+func own(page string) string {
+	return strings.Replace(page, `<script src="/live.js" defer></script>`, "", 1)
+}
+
 func (p *panel) post(c *http.Client, path string, form url.Values, header ...string) (int, string) {
 	p.t.Helper()
 	req, _ := http.NewRequest("POST", p.URL+path, strings.NewReader(form.Encode()))
@@ -251,6 +256,7 @@ func TestApprovals(t *testing.T) {
 	form := func(w policy.Wanted) url.Values { return url.Values{"hash": {w.Hash()}, "answer": {"approve"}} }
 
 	_, page := p.get(paul, "/approvals")
+	page = own(page)
 	if strings.Contains(page, "<script") || strings.Contains(page, "\u202e") || !strings.Contains(page, "&lt;script&gt;alert(1)") {
 		t.Error("hostile text is not neutral:", page)
 	}
@@ -313,8 +319,14 @@ func TestPages(t *testing.T) {
 	_, job := p.get(c, "/job?key="+url.QueryEscape(hostile))
 	_, cost := p.get(c, "/cost")
 	_, approvals := p.get(c, "/approvals")
-	for name, page := range map[string]string{"queue": queue, "job": job, "cost": cost, "approvals": approvals} {
-		if strings.Contains(page, "<img") || strings.Contains(page, "<b>") || strings.Contains(page, `href="javascript:`) {
+	_, trust := p.get(c, "/autonomy")
+	_, setup := p.get(c, "/setup")
+	_, log := p.get(c, "/log")
+	_, filtered := p.get(c, "/log?action=usage&job="+url.QueryEscape(hostile))
+	_, search := p.get(c, "/?q="+url.QueryEscape(`"><img src=x onerror=alert(1)>`))
+	for name, page := range map[string]string{"queue": queue, "job": job, "cost": cost, "approvals": approvals, "autonomy": trust, "setup": setup, "log": log, "filtered log": filtered, "search": search} {
+		page = own(page)
+		if strings.Contains(page, "<img") || strings.Contains(page, "<b>x") || strings.Contains(page, `href="javascript:`) {
 			t.Errorf("%s: hostile text became active: %s", name, page)
 		}
 		// Keyboard: only native controls, no positive tabindex, no script, a link past the menu.
@@ -337,7 +349,7 @@ func TestPages(t *testing.T) {
 		t.Error(cost)
 	}
 	p.s.env.Config.Features["sandbox"] = config.Feature{}
-	for _, path := range []string{"/", "/cost", "/approvals", link[1]} {
+	for _, path := range []string{"/", "/cost", "/approvals", "/autonomy", "/log", "/setup", link[1]} {
 		if _, page := p.get(c, path); !strings.Contains(page, "UNSAFE MODE. Switched off: sandbox.") {
 			t.Errorf("%s hides that the sandbox is off", path)
 		}

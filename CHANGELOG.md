@@ -18,7 +18,8 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - Tests, a review by a second model, policy, infrastructure, manifest, browser and security checks, as packs for go, node, python, terraform, helm and ansible. `review-score` measures a reviewer.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
-- Roles, OIDC login, a versioned policy file, approvals in a small panel, and `autonomy` with the levels observe, propose, shadow and auto.
+- Roles, OIDC login, a versioned policy file, approvals, and `autonomy` with the levels observe, propose, shadow and auto.
+- A web panel that shows every job on its way from ticket to merge, live, with approvals, autonomy, cost, the log and the setup. `make ui-demo` shows it with sample jobs.
 - An audit log with a hash chain, a checkpoint outside, export, OpenTelemetry, and limits for each run and each day that stop a running job.
 - External providers for all 13 ports, `kit` to check them, an MCP server and private overlays.
 - One binary, one image, a Compose file and a Helm chart.

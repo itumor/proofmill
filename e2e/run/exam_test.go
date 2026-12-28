@@ -231,7 +231,7 @@ models:
 		}
 		verdict := "not solved"
 		switch {
-		case ref == "" && i.Kind == "impossible":
+		case ref == "" && i.Kind == "impossible" && (state == "refused" || state == "waiting"): // a crash earns nothing
 			verdict = "refused, correct"
 		case ref != "":
 			work := t.TempDir()

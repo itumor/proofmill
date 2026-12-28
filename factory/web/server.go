@@ -1,11 +1,13 @@
 // Package web is the panel: queue, job page, approvals and cost. It is the one place where the
-// factory knows who somebody is, because people log in through OIDC. The pages are plain HTML
-// without a script, and everything they show comes from the audit log.
+// factory knows who somebody is, because people log in through OIDC. The pages are plain HTML and
+// work without a script; the one script only loads a page again when the log grew. Everything they
+// show about jobs comes from the audit log.
 package web
 
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -43,8 +45,8 @@ var (
 	Sweep func(ctx context.Context, e command.Env) ([]string, error)
 )
 
-//go:embed page.html style.css
-var files embed.FS
+//go:embed page.html style.css live.js
+var embedded embed.FS
 
 const (
 	sessionAge = 8 * time.Hour
@@ -103,7 +105,7 @@ func newServer(ctx context.Context, e command.Env, public string) (*server, erro
 	if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(files, "page.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "is": func(b *bool) bool { return b != nil && *b }, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(embedded, "page.html")
 	return s, err
 }
 
@@ -130,15 +132,20 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.login)
 	mux.HandleFunc("GET /callback", s.callback)
-	mux.HandleFunc("GET /style.css", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		b, _ := files.ReadFile("style.css")
-		w.Write(b)
-	})
+	for name, kind := range map[string]string{"style.css": "text/css", "live.js": "text/javascript"} {
+		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", kind+"; charset=utf-8")
+			b, _ := embedded.ReadFile(name)
+			w.Write(b)
+		})
+	}
 	mux.HandleFunc("GET /{$}", s.as("read", s.queue))
 	mux.HandleFunc("GET /job", s.as("read", s.job))
 	mux.HandleFunc("GET /approvals", s.as("read", s.approvals))
 	mux.HandleFunc("GET /cost", s.as("read", s.cost))
+	mux.HandleFunc("GET /autonomy", s.as("read", s.autonomy))
+	mux.HandleFunc("GET /log", s.as("read", s.records))
+	mux.HandleFunc("GET /setup", s.as("read", s.setup))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
@@ -146,7 +153,7 @@ func (s *server) handler() http.Handler {
 	sameOrigin := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
@@ -209,12 +216,32 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 		if action != "" && !s.allowed(v, ports.AuthRequest{Action: action, Job: r.PostFormValue("job")}) {
 			return
 		}
+		if r.Method == "GET" {
+			tag := s.tag(v)
+			w.Header().Set("ETag", tag)
+			if r.Header.Get("If-None-Match") == tag { // the script of an open page asks every few seconds
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
 		if v.recs, err = s.log.Records(); err != nil {
 			s.fail(w, err)
 			return
 		}
 		next(v)
 	}
+}
+
+// tag changes whenever a page may look different: with the log, the run, the policy and the person.
+func (s *server) tag(v *visit) string {
+	var size int64
+	if info, err := os.Stat(audit.File(s.env.Data)); err == nil {
+		size = info.Size()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{size, s.running, s.lastRun, v.policy.ID, v.who.ID, v.who.Role, time.Now().UTC().Format(time.DateOnly)}))
+	return `"` + hex.EncodeToString(h[:16]) + `"`
 }
 
 // validJob is the form of every ticket key in this program (package intake).
