@@ -81,3 +81,15 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 - **CI of a commit** (after a merge) is `none` when its run was canceled or skipped, because often a newer push stopped it. For a request the same counts as failed.
 - **CI "none"** also means that only skipped jobs ran, or, shortly after a push, that nothing has started yet.
 - **`ca_file`** of a tracker is trusted for all connections of the process that have no `ca_file` of their own.
+
+## Test with a real service
+
+`go test -v -run TestLive ./e2e/connect` reads from each service whose variables are set, and skips the others. It asks once for the tickets and once for the default branch, and it changes nothing. A token that is wrong on purpose must fail.
+
+| Service | Variables |
+|---|---|
+| GitHub.com | `PROOFMILL_GITHUB_TOKEN`, `PROOFMILL_GITHUB_REPO` |
+| GitHub Enterprise Server | `PROOFMILL_GHES_URL`, `PROOFMILL_GHES_TOKEN`, `PROOFMILL_GHES_REPO` |
+| Jira Cloud | `PROOFMILL_JIRA_CLOUD_URL`, `PROOFMILL_JIRA_CLOUD_TOKEN`, `PROOFMILL_JIRA_CLOUD_PROJECT` |
+| Jira Data Center | `PROOFMILL_JIRA_DC_URL`, `PROOFMILL_JIRA_DC_TOKEN`, `PROOFMILL_JIRA_DC_PROJECT` |
+| Linear | `PROOFMILL_LINEAR_TOKEN`, `PROOFMILL_LINEAR_TEAM` |
