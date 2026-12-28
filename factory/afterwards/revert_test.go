@@ -67,7 +67,7 @@ func TestNothingIsPushedWhenOneRevertIsRefused(t *testing.T) {
 	for title, want := range map[string]int{"harmless": 2, "use " + "AK" + "IAFAKEFAKEFAKE1234": 0} {
 		// b/two is merged last, so its revert comes first.
 		f := &fakeForge{remotes: map[string]string{"a/one": remoteWith(t, "1", title), "b/two": remoteWith(t, "2", "harmless")}}
-		_, err := revert(t.Context(), f, "", job{key: "T-1", requests: []request{{repo: "a/one", id: "1", url: "u1"}, {repo: "b/two", id: "2", url: "u2"}}}, "it broke")
+		_, err := revert(t.Context(), f, job{key: "T-1", requests: []request{{repo: "a/one", id: "1", url: "u1"}, {repo: "b/two", id: "2", url: "u2"}}}, "it broke")
 		if (err != nil) != (want == 0) || len(f.opened) != want {
 			t.Errorf("%d requests, want %d: %v", len(f.opened), want, err)
 		}

@@ -324,11 +324,14 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	return "merged", s.Record("autonomy.outcome", u.Job, ev)
 }
 
+// ErrNoUnit says that a revert of this job changes no trust.
+var ErrNoUnit = errors.New("no such request was opened at level shadow or auto")
+
 // Revert records that the merged change of a job was taken back. practised says that it was a
 // planned exercise; anything else puts the class of the job back to shadow.
 func Revert(recs []audit.Record, record Record, job string, practised bool) error {
 	if !slices.ContainsFunc(Replay(recs, false).Units, func(u *Unit) bool { return u.Job == job && (u.Merged || !practised) }) {
-		return fmt.Errorf("job %s has no such request that was opened at level shadow or auto", job)
+		return fmt.Errorf("job %s: %w", job, ErrNoUnit)
 	}
 	return record("autonomy.revert", job, revert{Practised: practised})
 }

@@ -5,13 +5,11 @@ import (
 	"encoding/hex"
 	"os"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
 
 var (
-	built    atomic.Bool // tree has made its folder
 	stubbed  sync.Once
 	stubErr  string
 	cleanups []func()
@@ -40,10 +38,6 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	for _, f := range cleanups {
 		f()
-	}
-	if built.Load() {
-		dir, _ := tree()
-		os.RemoveAll(dir)
 	}
 	os.Exit(code)
 }

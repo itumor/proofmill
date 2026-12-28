@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
 	_ "github.com/sortie-ai/sortie/factory/engine" // linked in here, because factory/all imports this package
+	"github.com/sortie-ai/sortie/factory/gates/autonomy"
 	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/ports"
 	"github.com/sortie-ai/sortie/factory/provider"
@@ -62,7 +64,7 @@ func init() {
 		return external{p}, err
 	})
 	command.All["after-merge"] = command.Command{Help: "look at merged jobs once, draft a revert when one broke [job]", Run: watchAll}
-	command.All["undo"] = command.Command{Help: "draft a revert of every merged request of a job <job>", Run: undo}
+	command.All["undo"] = command.Command{Help: "draft a revert of every merged request of a job; --practised for a planned exercise <job>", Run: undo}
 }
 
 type external struct{ p *provider.Program }
@@ -113,22 +115,34 @@ func (s Session) Allowed(env ports.Env, job string) error {
 	return nil
 }
 
-// DraftMark goes in front of the title of a draft request.
-func (s Session) DraftMark(route int) string {
-	if s.Config.Connections[s.Config.Routes[route].To.Connection].Type == "gitlab" {
-		return "Draft: "
-	}
-	return "WIP: " // Gitea reads this as draft; on GitHub the field Draft of the request counts
-}
-
-// revert drafts the reverts and records the result, also when it stops half way.
-func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, error) {
-	done, err := revert(ctx, f, s.DraftMark(j.route), j, why)
+// revert drafts the reverts and records the result, also when it stops half way. The class of the
+// job loses its trust as soon as a revert is asked for, not only after somebody merged it.
+func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, practised bool) ([]Reverted, error) {
+	done, err := revert(ctx, f, j, why)
 	detail := map[string]any{"reverts": done, "reason": why}
 	if err != nil {
 		detail["error"] = err.Error()
 	}
-	return done, errors.Join(err, s.Record("revert", j.key, detail))
+	err = errors.Join(err, s.Record("revert", j.key, detail))
+	if slices.ContainsFunc(done, func(r Reverted) bool { return r.URL != "" }) {
+		err = errors.Join(err, s.distrust(j.key, practised))
+	}
+	return done, err
+}
+
+func (s Session) distrust(key string, practised bool) error {
+	recs, err := s.log.Records()
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == key && r.Action == "autonomy.revert" }) {
+		return nil // a second look at the same revert
+	}
+	err = autonomy.Revert(recs, s.Record, key, practised)
+	if errors.Is(err, autonomy.ErrNoUnit) && !practised {
+		return nil // a person merged it at level propose, so there is no trust to lose
+	}
+	return err
 }
 
 // Before returns the commit that repo was at before the job changed it, and the job's plan. The
@@ -176,7 +190,7 @@ func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (s
 }
 
 // Undo drafts a revert for every merged request of a job, last merged first.
-func Undo(ctx context.Context, e command.Env, key string) ([]Reverted, error) {
+func Undo(ctx context.Context, e command.Env, key string, practised bool) ([]Reverted, error) {
 	s, err := Open(e)
 	if err != nil {
 		return nil, err
@@ -197,7 +211,7 @@ func Undo(ctx context.Context, e command.Env, key string) ([]Reverted, error) {
 	if err != nil {
 		return nil, err
 	}
-	done, err := s.revert(ctx, f, j, "requested by "+s.Actor)
+	done, err := s.revert(ctx, f, j, "requested by "+s.Actor, practised)
 	if err == nil && !slices.ContainsFunc(done, func(r Reverted) bool { return r.URL != "" }) {
 		err = fmt.Errorf("job %s has nothing to revert: %s", key, done[0].Skipped)
 	}
@@ -205,10 +219,15 @@ func Undo(ctx context.Context, e command.Env, key string) ([]Reverted, error) {
 }
 
 func undo(ctx context.Context, e command.Env, args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: proofmill undo <job>")
+	fs := flag.NewFlagSet("undo", flag.ContinueOnError)
+	practised := fs.Bool("practised", false, "a planned exercise, which counts for the autonomy of the class")
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
-	done, err := Undo(ctx, e, args[0])
+	if fs.NArg() != 1 {
+		return errors.New("usage: proofmill undo [--practised] <job>")
+	}
+	done, err := Undo(ctx, e, fs.Arg(0), *practised)
 	for _, r := range done {
 		show(r)
 	}
@@ -368,7 +387,7 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 				}
 			}
 			// The revert comes first: when it fails, the next look tries again.
-			if x.Reverts, err = s.revert(ctx, f, j, why); err != nil {
+			if x.Reverts, err = s.revert(ctx, f, j, why, false); err != nil {
 				return append(out, x), err
 			}
 		}

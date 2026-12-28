@@ -246,7 +246,7 @@ func (d desk) request(ctx context.Context, c change) (string, error) {
 		}
 	}
 	sum := patch.Sum(diff)
-	req, err := d.forge.Open(ctx, ports.OpenIn{Repo: d.store, Base: base, Branch: branch, Title: d.DraftMark(d.route) + c.title,
+	req, err := d.forge.Open(ctx, ports.OpenIn{Repo: d.store, Base: base, Branch: branch, Title: c.title,
 		Body: c.body + "\nPatch SHA-256: `" + sum + "`\n", Draft: true, PatchSHA256: sum})
 	return req.URL, err
 }

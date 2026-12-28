@@ -50,6 +50,15 @@ func TestBadFiles(t *testing.T) {
 	}
 }
 
+func TestAnExternalProviderBringsItsOwnSettings(t *testing.T) {
+	for want, provider := range map[bool]any{true: []any{"builtin", "exec:./rule"}, false: "builtin"} {
+		_, err := Load(&config.Config{Dir: t.TempDir(), Features: map[string]config.Feature{"gates": {On: true, Settings: map[string]any{"provider": provider, "call_timeout_s": 5.0}}}})
+		if (err == nil) != want {
+			t.Errorf("%v: %v", provider, err)
+		}
+	}
+}
+
 func TestMisspeltSetting(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "p.yaml"), []byte("version: 7"), 0o600)

@@ -60,9 +60,11 @@ func fold(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 // Load reads the file that features.gates.policy names.
 func Load(c *config.Config) (*File, error) {
 	set := c.Feature("gates").Settings
+	external := slices.ContainsFunc(c.Feature("gates").Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") })
 	for k := range set {
-		// The schema accepts any key here. A misspelt "policy" must not mean "no policy".
-		if !slices.Contains([]string{"on", "provider", "policy"}, k) {
+		// The schema accepts any key here. A misspelt "policy" must not mean "no policy". An external
+		// provider next to this one has settings of its own, which only its program knows.
+		if !external && !slices.Contains([]string{"on", "provider", "policy"}, k) {
 			return nil, fmt.Errorf("features.gates has no setting %q", k)
 		}
 	}

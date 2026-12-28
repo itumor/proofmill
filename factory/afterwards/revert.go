@@ -339,7 +339,7 @@ type Reverted struct {
 
 // revert opens one draft request for each merged request of the job, last merged first. Nothing is
 // pushed before every revert is ready. It never forces a push and never merges.
-func revert(ctx context.Context, f ports.Forge, draftMark string, j job, why string) ([]Reverted, error) {
+func revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, error) {
 	tmp, err := os.MkdirTemp("", "proofmill-revert-")
 	if err != nil {
 		return nil, err
@@ -372,7 +372,7 @@ func revert(ctx context.Context, f ports.Forge, draftMark string, j job, why str
 		}
 		out = append(out, Reverted{Repo: q.repo, Reverts: q.url, Skipped: err.Error()})
 	}
-	title := func(d draft) string { return draftMark + "Revert " + oneLine(d.title) }
+	title := func(d draft) string { return "Revert " + oneLine(d.title) }
 	for _, d := range ready { // all of them, before the first push
 		if kind := patch.FindSecret([]byte(title(d)+"\n"+revertBody(j, d, why, nil)), d.secrets); kind != "" {
 			return nil, fmt.Errorf("refused: the text of the revert in %s contains a %s", d.repo, kind)
