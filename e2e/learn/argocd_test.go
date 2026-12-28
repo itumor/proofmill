@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sortie-ai/sortie/internal/waittest"
 )
 
 const argoVersion = "v3.6.1"
@@ -114,11 +116,12 @@ func TestArgoCDReleases(t *testing.T) {
 			Sync   struct{ Status, Revision string }
 		}
 	}
-	// wait returns when Argo CD has rolled out this commit, well or badly.
-	wait := func(name, commit string) string {
+	// wait returns when Argo CD has rolled out this commit with this health. On a busy machine a good
+	// release may be Degraded for a moment first, because its pod starts too late.
+	wait := func(name, commit, health string) {
 		t.Helper()
 		var now status
-		for range 240 {
+		for began := time.Now(); time.Since(began) < waittest.HangGuard; time.Sleep(time.Second) {
 			req, _ := http.NewRequest("GET", base+"/applications/"+name+"?refresh=normal", nil)
 			req.Header.Set("Authorization", "Bearer "+session.Token)
 			if resp, err := http.DefaultClient.Do(req); err == nil {
@@ -126,14 +129,11 @@ func TestArgoCDReleases(t *testing.T) {
 				json.NewDecoder(resp.Body).Decode(&now)
 				resp.Body.Close()
 			}
-			h := now.Status.Health.Status
-			if now.Status.Sync.Revision == commit && now.Status.Sync.Status == "Synced" && (h == "Healthy" || h == "Degraded") {
-				return h
+			if now.Status.Sync.Revision == commit && now.Status.Sync.Status == "Synced" && now.Status.Health.Status == health {
+				return
 			}
-			time.Sleep(time.Second)
 		}
-		t.Fatalf("%s did not settle: %+v", name, now)
-		return ""
+		t.Fatalf("%s did not become %s: %+v", name, health, now)
 	}
 
 	for _, c := range []struct{ name, change, health string }{
@@ -149,17 +149,13 @@ func TestArgoCDReleases(t *testing.T) {
 		kubectl(fmt.Sprintf(`{"apiVersion":"argoproj.io/v1alpha1","kind":"Application","metadata":{"name":%q,"namespace":"argocd"},
 "spec":{"project":"default","source":{"repoURL":"http://%s:3000/%s.git","path":"deploy","targetRevision":"main"},
 "destination":{"server":"https://kubernetes.default.svc","namespace":%q},"syncPolicy":{"automated":{}}}}`, c.name, s.name, repo, c.name), "apply", "-f", "-")
-		if h := wait(c.name, s.branches(t, repo)["main"]); h != "Healthy" {
-			t.Fatalf("the first release is %s", h)
-		}
+		wait(c.name, s.branches(t, repo)["main"], "Healthy")
 		j := newJob(t, []string{repo}, strings.Replace(ticket, "files: [times.sh]", "files: [times.sh, deploy/app.yaml]", 1),
 			fix+"; sed -i '"+c.change+"' deploy/app.yaml", "",
 			fmt.Sprintf("  after_merge: { on: true, settle_minutes: 0, argocd_token: \"env:ARGO_TOKEN\", targets: { %s: [{ kind: argocd, ref: %q }] } }\n", repo, base+"/applications/"+c.name))
 		j.env = append(j.env, "ARGO_TOKEN="+session.Token)
 		commit := s.merge(t, repo, opened(t, j, repo), "merge")
-		if h := wait(c.name, commit); h != c.health {
-			t.Fatalf("the release is %s, want %s", h, c.health)
-		}
+		wait(c.name, commit, c.health)
 		out := j.must(t, "after-merge")
 		p := s.pulls(t, repo)
 		if c.name == "healthy" && len(p) != 1 {
