@@ -73,7 +73,7 @@ func startGitLab(t *testing.T) (s *server, ca string) {
 				return false
 			}
 			os.WriteFile(ca, pem, 0o600)
-			s.client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}, Timeout: time.Minute}
+			s.client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}, Timeout: 3 * time.Minute}
 		}
 		resp, err := s.client.Get(s.url + "/users/sign_in")
 		if err != nil {

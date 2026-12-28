@@ -39,10 +39,14 @@ func TestPlanInText(t *testing.T) {
 	if p, err := planInText("{code}\n" + planLines + "# a comment\n  expected_result: ok{code}\n\n- a list"); err != nil || p.ExpectedResult != "ok" {
 		t.Errorf("a comment or the end of a block changed the plan: %+v %v", p, err)
 	}
+	if p, err := planInText("{noformat}\n" + planLines + "  expected_result: ok {noformat}\nBye."); err != nil || p.ExpectedResult != "ok" {
+		t.Errorf("the end of a block is in the plan: %+v %v", p, err)
+	}
 	for name, text := range map[string]string{"two plans": planLines + "x\n" + planLines, "unknown field": planLines + "  risk_clas: code\n", "empty": "proofmill-plan:\n",
 		"second with a comment": planLines + "x\nproofmill-plan: # newer\n  scope: t\n", "second in one line": planLines + "x\nproofmill-plan: {scope: t}", "second in quotes": planLines + "x\n\"proofmill-plan\":\n  scope: t\n",
 		"in one line": "proofmill-plan: {scope: t}", "indented": "  " + strings.ReplaceAll(planLines, "\n", "\n  "), "a tab": planLines + "\texpected_result: ok\n",
-		"a field at the left": planLines + "expected_result: ok\n", "a list at the left": planLines + "  acceptance_checks:\n- name: a\n  command: b\n"} {
+		"a field after a blank line": planLines + "\nacceptance_checks:\n  - {name: a, command: b}\n", "a wide space": planLines + "\u00a0\u00a0expected_result: ok\n",
+		"second in a block": planLines + "{code}\n{code:yaml}proofmill-plan:\n  scope: t\n{code}", "a field at the left": planLines + "expected_result: ok\n", "a list at the left": planLines + "  acceptance_checks:\n- name: a\n  command: b\n"} {
 		if p, err := planInText(text); err == nil {
 			t.Errorf("%s was accepted: %+v", name, p)
 		}
@@ -132,10 +136,13 @@ func TestWebhookTakesOnlySignedTickets(t *testing.T) {
 		t.Error("a refused request left a file:", list)
 	}
 	for _, bad := range []string{`{"key":"../x","title":"x","author":"bot"}`, `{"title":"x","author":"bot","schedule":{}}`, `{"title":"x"}`, `{"author":"x"}`,
-		`{"title":"x","author":"bot","files":[]}`, good + good, `{"title":"x","author":"bot","key":"` + strings.Repeat("k", 60) + `"}`} {
+		`{"title":"x","author":"bot","files":[]}`, good + good, "{\"title\":\"x\xff\",\"author\":\"bot\"}", `{"title":"x","author":"bot","key":"` + strings.Repeat("k", 60) + `"}`} {
 		if got := post(h, "POST", bad, sign(key, bad)); got != 400 {
 			t.Errorf("%s: %d", bad, got)
 		}
+	}
+	if got := post(receiver{filepath.Join(h.dir, "missing"), h.key}, "POST", good, sign(key, good)); got != 500 {
+		t.Error("the sender must learn that it can try again:", got)
 	}
 	for i, want := range []int{201, 200} {
 		if got := post(h, "POST", good, sign(key, good)); got != want {
@@ -232,6 +239,7 @@ func TestTicketFiles(t *testing.T) {
 	for name, text := range map[string]string{
 		"a.yaml": "{key: A, title: a, author: ann, labels: [x, y], plan: {files: [f]}}", "b.yaml": "{key: A, title: twice, author: ann, labels: [x]}",
 		"c.yaml": "{key: C, title: c, labels: [x]}", "d.yaml": "{key: D, author: ann, labels: [x]}", "e.yaml": "{key: ../e, title: e, author: ann}",
+		"l.yaml": "key: L\ntitle: l\nauthor: ann\n---\nkey: M\ntitle: m\nauthor: ann\n",
 		"f.yaml": "{key: F, title: f, author: ann, oops: 1}", "g.yaml": "{key: G, title: g, author: ann, labels: [y]}", "h.yaml": "{key: H, title: h, author: ann, labels: [x]}",
 		"i.yaml": "{key: I, title: i, author: ann, schedule: {every: 30s}}", "j.yaml": "{key: J, title: j, author: ann, schedule: {every: 1h, at: 1h}}",
 		"k.yaml": "{key: " + strings.Repeat("k", 60) + ", title: k, author: ann, schedule: {every: 1h}}", "notes.txt": "x", ".hidden.yaml": "x",
@@ -251,7 +259,7 @@ func TestTicketFiles(t *testing.T) {
 	}
 	slices.Sort(*refused)
 	var want []string
-	for _, f := range strings.Split("bcdefijk", "") {
+	for _, f := range strings.Split("bcdefijkl", "") {
 		want = append(want, "ticket.refused "+f+".yaml")
 	}
 	if !slices.Equal(*refused, want) {
@@ -341,6 +349,19 @@ func TestSameProjectOnTwoServers(t *testing.T) {
 	e := ports.Env{Config: &config.Config{Connections: map[string]config.Connection{"a": conn("https://a"), "b": conn("https://b")}, Routes: []config.Route{a, b}}, Route: a}
 	if _, err := newIntake(e); err == nil {
 		t.Error("two tickets can share a branch")
+	}
+	// Tickets and code in one project need no path. Its name counts all the same.
+	own := e
+	own.Config = &config.Config{Connections: map[string]config.Connection{"out": {Type: "gitlab", URL: "https://a", Token: "env:PROOFMILL_TEST_TOKEN"},
+		"b": {Type: "github", URL: "https://b", Path: "o/r", Token: "env:PROOFMILL_TEST_TOKEN"}}, Routes: []config.Route{b, b}}
+	own.Config.Routes[0].From.Connection, own.Config.Routes[0].To.Repos = "out", []string{"o/r"}
+	for _, r := range own.Config.Routes {
+		if own.Route = r; r.From.Connection == "b" {
+			own.Route.To.Repos = []string{"o/r"}
+		}
+		if _, err := newIntake(own); err == nil {
+			t.Error("two tickets can share a branch, seen from", r.From.Connection)
+		}
 	}
 	e.Config.Routes[1].To.Repos = []string{"o/other"}
 	if _, err := newIntake(e); err != nil {

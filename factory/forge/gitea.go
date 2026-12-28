@@ -110,7 +110,7 @@ func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, 
 			break
 		}
 	}
-	return verdict(log, pending, false, passed), tail(log, 16<<10), nil
+	return verdict(log, pending, false, passed), tail(g.clean(log), 16<<10), nil
 }
 
 // verdict sums up jobs. Skipped ones prove nothing.

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -91,7 +92,9 @@ func readTicket(file string) (ticketFile, error) {
 	} else {
 		dec := yaml.NewDecoder(bytes.NewReader(b))
 		dec.KnownFields(true)
-		err = dec.Decode(&t)
+		if err = dec.Decode(&t); err == nil && dec.Decode(new(any)) != io.EOF {
+			err = errors.New("a file holds one ticket")
+		}
 	}
 	if err != nil {
 		return t, err
@@ -108,6 +111,9 @@ func readTicket(file string) (ticketFile, error) {
 // readJSON takes one object without unknown fields. The YAML reader is no help here: it refuses
 // some valid JSON and changes some more.
 func readJSON(b []byte, to any) error {
+	if !utf8.Valid(b) {
+		return errors.New("the text is not UTF-8")
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(to); err != nil {

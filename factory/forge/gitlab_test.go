@@ -91,6 +91,8 @@ func TestGitLabCI(t *testing.T) {
 		"no CI":                   {m{}, nil, "none"},
 		"still preparing":         {m{"detailed_merge_status": "preparing"}, nil, "pending"},
 		"still checking":          {m{"detailed_merge_status": "checking"}, nil, "pending"},
+		"required and running":    {m{"detailed_merge_status": "ci_still_running"}, nil, "pending"},
+		"required and missing":    {m{"detailed_merge_status": "ci_must_pass"}, nil, "pending"},
 		"passed":                  {pipe(shaA, "success"), nil, "passed"},
 		"failed":                  {pipe(shaA, "failed"), nil, "failed"},
 		"canceled proves nothing": {pipe(shaA, "canceled"), nil, "failed"},
@@ -138,20 +140,22 @@ func TestGitLabApprovals(t *testing.T) {
 	version := func(sha, at string) m { return m{"head_commit_sha": sha, "created_at": "2026-01-01T" + at + "Z"} }
 	for name, c := range map[string]struct {
 		level    int
+		state    string
 		versions []m // newest first
 		want     int
 	}{
-		"right head":                  {30, []m{version(shaA, "10:00:00")}, 1},
-		"a Reporter":                  {20, []m{version(shaA, "10:00:00")}, 0},
-		"before the push":             {30, []m{version(shaA, "13:00:00"), version(shaB, "10:00:00")}, 0},
-		"the target branch moved":     {30, []m{version(shaA, "13:00:00"), version(shaA, "10:00:00")}, 1},
-		"back to an older head":       {30, []m{version(shaA, "13:00:00"), version(shaB, "12:30:00"), version(shaA, "10:00:00")}, 0},
-		"a push GitLab still handles": {30, []m{version(shaB, "10:00:00")}, 0},
-		"no version yet":              {30, []m{}, 0},
+		"right head":                  {30, "active", []m{version(shaA, "10:00:00")}, 1},
+		"a blocked person":            {30, "blocked", []m{version(shaA, "10:00:00")}, 0},
+		"a Reporter":                  {20, "active", []m{version(shaA, "10:00:00")}, 0},
+		"before the push":             {30, "active", []m{version(shaA, "13:00:00"), version(shaB, "10:00:00")}, 0},
+		"the target branch moved":     {30, "active", []m{version(shaA, "13:00:00"), version(shaA, "10:00:00")}, 1},
+		"back to an older head":       {30, "active", []m{version(shaA, "13:00:00"), version(shaB, "12:30:00"), version(shaA, "10:00:00")}, 0},
+		"a push GitLab still handles": {30, "active", []m{version(shaB, "10:00:00")}, 0},
+		"no version yet":              {30, "active", []m{}, 0},
 	} {
 		f := answers(t, "gitlab", m{"GET " + mrPath: gitlabMR(nil), "GET " + mrPath + "/versions": c.versions,
 			"GET " + mrPath + "/approvals":            m{"approved_by": []m{{"user": m{"id": 5, "username": "ann"}, "approved_at": "2026-01-01T12:00:00Z"}}},
-			"GET /projects/g%2Fsub%2Fp/members/all/5": m{"access_level": c.level}})
+			"GET /projects/g%2Fsub%2Fp/members/all/5": m{"access_level": c.level, "state": c.state}})
 		if s, err := f.State(t.Context(), "g/sub/p", "1"); err != nil || len(s.Approvals) != c.want {
 			t.Errorf("%s: %v %v", name, s.Approvals, err)
 		}
@@ -202,7 +206,7 @@ const pullPath = "/repos/o/a/pulls/1"
 func TestGiteaCI(t *testing.T) {
 	status := func(s string, n int) (out []m) {
 		for range n {
-			out = append(out, m{"status": s, "context": "c", "description": "why " + token})
+			out = append(out, m{"status": s, "context": "c", "description": strings.Repeat("x", 100) + token + strings.Repeat("y", 16<<10-10)})
 		}
 		return
 	}
@@ -223,7 +227,7 @@ func TestGiteaCI(t *testing.T) {
 				from := min(50*int(page[0]-'1'), len(c.statuses))
 				return m{"state": "success", "statuses": c.statuses[from:min(from+50, len(c.statuses))]}
 			}})
-		if s, err := f.State(t.Context(), "o/a", "1"); err != nil || s.CI != c.want || (c.want == "failed") != (s.CILog != "") || strings.Contains(s.CILog, token) {
+		if s, err := f.State(t.Context(), "o/a", "1"); err != nil || s.CI != c.want || (c.want == "failed") != (s.CILog != "") || strings.Contains(s.CILog, token[len(token)-6:]) {
 			t.Errorf("%s: got %q %q, want %q: %v", name, s.CI, s.CILog, c.want, err)
 		}
 	}
@@ -498,5 +502,21 @@ func TestCommitCI(t *testing.T) {
 	}
 	if _, _, err := answers(t, "gitlab", m{}).CommitCI(t.Context(), "o/a", shaA); err == nil {
 		t.Error("an unknown commit has no result")
+	}
+}
+
+// The answer to a merge can get lost. Then the state of the request decides.
+func TestLostAnswerToAMerge(t *testing.T) {
+	for _, merged := range []bool{true, false} {
+		one := gitlabMR(nil)
+		f := answers(t, "gitlab", m{"GET " + mrPath: one, "PUT " + mrPath + "/merge": func(m) (int, any) {
+			if merged {
+				one["state"] = "merged"
+			}
+			panic(http.ErrAbortHandler)
+		}})
+		if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); (err == nil) != merged {
+			t.Error(merged, err)
+		}
 	}
 }

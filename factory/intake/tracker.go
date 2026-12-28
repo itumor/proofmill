@@ -52,9 +52,12 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 	// Ticket KAN-12 of two servers would share a branch, and one of them would never be done.
 	for _, r := range e.Config.Routes {
 		other := e.Config.Connections[r.From.Connection]
-		if r.From.Connection != t.name && other.Type != "file" && strings.EqualFold(other.Path, conn.Path) && conn.Path != "" && r.To.Connection == e.Route.To.Connection &&
+		if other.Path == "" && r.From.Connection == r.To.Connection && len(r.To.Repos) > 0 {
+			other.Path = r.To.Repos[0]
+		}
+		if r.From.Connection != t.name && other.Type != "file" && strings.EqualFold(other.Path, t.project) && r.To.Connection == e.Route.To.Connection &&
 			slices.ContainsFunc(r.To.Repos, func(repo string) bool { return slices.Contains(t.repos, repo) }) {
-			return nil, fmt.Errorf("connections %s and %s both have tickets of %s: send them to different repos", t.name, r.From.Connection, conn.Path)
+			return nil, fmt.Errorf("connections %s and %s both have tickets of %s: send them to different repos", t.name, r.From.Connection, t.project)
 		}
 	}
 	for _, l := range append([]string{t.project}, t.labels...) {

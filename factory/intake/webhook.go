@@ -94,6 +94,8 @@ func (h receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errOther):
 		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, errStore): // the sender may try again
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case created:
@@ -102,6 +104,8 @@ func (h receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}
 }
+
+var errStore = errors.New("cannot store the ticket")
 
 var errOther = errors.New("another event has this key")
 
@@ -135,19 +139,19 @@ func (h receiver) store(body []byte) (created bool, err error) {
 	// Write first and link then, so that a poll never sees half a file and the first one wins.
 	tmp, err := os.CreateTemp(h.dir, ".hook-")
 	if err != nil {
-		return false, errors.New("cannot store the ticket")
+		return false, errStore
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(text)
 	if err := errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
-		return false, errors.New("cannot store the ticket")
+		return false, errStore
 	}
 	if err := os.Link(tmp.Name(), file); err == nil {
 		return true, nil
 	}
 	old, err := os.ReadFile(file)
 	if err != nil {
-		return false, errors.New("cannot store the ticket")
+		return false, errStore
 	}
 	if !bytes.Equal(old, text) {
 		return false, errOther

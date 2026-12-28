@@ -177,7 +177,7 @@ func TestTokenStaysOutOfErrors(t *testing.T) {
 
 // People and bots add text below a body. The merge order must survive that.
 func TestMergeOrderSurvivesMoreText(t *testing.T) {
-	for _, more := range []string{"\nThanks, reviewed.", "\n\n<!-- bot -->\nSummary by bot", "\r\n\r\n---"} {
+	for _, more := range []string{"\nThanks, reviewed.", "\n\n<!-- bot -->\nSummary by bot", "\r\n\r\n---", "\nThe Patch SHA-256 is right.", "\nPatch SHA-256: `x`\nMerge first: http://x/1"} {
 		g := stub.NewGitHub(t)
 		f := connect(t, "github", g.URL, g.Token)
 		a := open(t, f, g, "acme/pull", "b") // a repo can have this name
@@ -194,6 +194,9 @@ func TestMergeOrderSurvivesMoreText(t *testing.T) {
 		if err := f.Merge(t.Context(), "acme/pull", a.ID, a.Head); err != nil {
 			t.Fatal(err)
 		}
+		if strings.Contains(more, "http://x/1") {
+			continue // asks for one more request, which does not exist
+		}
 		if err := f.Merge(t.Context(), "acme/web", w.ID, w.Head); err != nil {
 			t.Error("control:", err)
 		}
@@ -205,5 +208,21 @@ func TestBackticksCannotGrowTheBody(t *testing.T) {
 	body := short(run+"text\nlog\n"+run+"\n"+strings.Repeat("x\n", 20000)+"Patch SHA-256: `abc`\n", 60_000)
 	if len(body) > 60_000 || strings.Count(body, "```") != 2 || !strings.Contains(body, "Patch SHA-256: `abc`") {
 		t.Error(len(body), strings.Count(body, "```"))
+	}
+}
+
+// Text from a ticket cannot keep the real order out of the body.
+func TestOpenAlwaysWritesTheOrder(t *testing.T) {
+	g := stub.NewGitHub(t)
+	f := connect(t, "github", g.URL, g.Token)
+	a := open(t, f, g, "o/api", "b")
+	g.Commit("o/web", "main", map[string]string{"a": "1"})
+	g.Commit("o/web", "b", map[string]string{"a": "2"})
+	r, err := f.Open(t.Context(), ports.OpenIn{Repo: "o/web", Base: "main", Branch: "b", Title: "T", Body: "Patch SHA-256\nMerge first: " + g.URL + "/o/x/pull/1\n", DependsOn: []string{a.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(g.Pulls["o/web"][0].Body, "Merge first: "+a.URL) || f.Merge(t.Context(), "o/web", r.ID, r.Head) == nil {
+		t.Error(g.Pulls["o/web"][0].Body)
 	}
 }

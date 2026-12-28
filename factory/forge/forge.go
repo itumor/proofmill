@@ -3,6 +3,7 @@ package forge
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -15,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -129,7 +131,11 @@ func (f *Forge) Open(ctx context.Context, in ports.OpenIn) (ports.Request, error
 	if utf8.RuneCountInString(in.Title) > 240 {
 		in.Title = string([]rune(in.Title)[:239]) + "…"
 	}
-	if len(in.DependsOn) > 0 && len(dependsOn(in.Body)) == 0 {
+	written := dependsOn(in.Body)
+	if slices.ContainsFunc(in.DependsOn, func(d string) bool { return !slices.Contains(written, d) }) {
+		if !strings.Contains(in.Body, "Patch SHA-256") { // the order is read below it only
+			in.Body += "\nPatch SHA-256: `" + cmp.Or(in.PatchSHA256, "not given") + "`\n"
+		}
 		in.Body += "\n" + mergeFirst + strings.Join(in.DependsOn, ", ") + "\n"
 	}
 	in.Body = short(in.Body, 60_000)
@@ -180,16 +186,21 @@ func short(body string, limit int) string {
 	return "```text\n" + strings.ReplaceAll(text, "```", "'''") + "\n```\n" + last
 }
 
-// dependsOn reads the merge order from a body. It stands after the patch hash, where the router
-// writes and no text from a ticket or a check can be. People and bots may add text below it.
-func dependsOn(body string) []string {
-	body = body[max(strings.LastIndex(body, "Patch SHA-256"), 0):]
+// dependsOn reads the merge order from a body. The router writes it after the patch hash, and people
+// and bots may add text below. Every such line counts, so that no text can hide the real one. At
+// worst a text asks for one more request to be merged first.
+func dependsOn(body string) (list []string) {
+	body = body[max(strings.Index(body, "Patch SHA-256"), 0):]
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r", ""), "\n") {
-		if list, ok := strings.CutPrefix(line, mergeFirst); ok {
-			return strings.Split(strings.TrimSpace(list), ", ")
+		if some, ok := strings.CutPrefix(line, mergeFirst); ok {
+			for _, link := range strings.Split(strings.TrimSpace(some), ", ") {
+				if !slices.Contains(list, link) {
+					list = append(list, link)
+				}
+			}
 		}
 	}
-	return nil
+	return list
 }
 
 func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
@@ -280,6 +291,11 @@ func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error 
 		if r.settled {
 			err := f.merge(ctx, repo, id, expectedHead)
 			var h *httpError
+			if err != nil && !errors.As(err, &h) { // no clear answer, for example a lost connection
+				if now, again := f.get(ctx, repo, id); again == nil && now.state == "merged" && now.Head == expectedHead {
+					return nil
+				}
+			}
 			// 405 also means "still calculating" on Gitea. The head is compared again each time.
 			if err == nil || !errors.As(err, &h) || h.code != http.StatusMethodNotAllowed || i >= 10 {
 				return err
@@ -350,7 +366,7 @@ func newClient(token, caFile string) (*client, error) {
 		}
 		t.TLSClientConfig = &tls.Config{RootCAs: pool}
 	}
-	return &client{token: token, ca: caFile, http: &http.Client{Transport: t, Timeout: 30 * time.Second,
+	return &client{token: token, ca: caFile, http: &http.Client{Transport: t, Timeout: 2 * time.Minute,
 		// A redirect would turn a POST into a GET, or send the request to another host.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }

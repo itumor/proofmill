@@ -58,7 +58,7 @@ The first line stands alone at the left, every other line is indented with space
 
 ### Requests from bots
 
-`proofmill webhook --connection <file connection> --secret env:PROOFMILL_WEBHOOK_SECRET` stores each request as a ticket file in JSON. The body is JSON with the fields of a ticket file; `title` and `author` are needed. The header `X-Hub-Signature-256` holds `sha256=` and the HMAC-SHA256 of the body, as in GitHub's webhooks. It answers 201 for a new ticket, 200 for the same one again and 409 when another event has the key. The key becomes `webhook_<key>`, so that no bot can take the branch of another ticket. The author becomes `webhook:<author>`. It listens on this machine only; put a proxy with TLS in front of it.
+`proofmill webhook --connection <file connection> --secret env:PROOFMILL_WEBHOOK_SECRET` stores each request as a ticket file in JSON. The body is JSON with the fields of a ticket file; `title` and `author` are needed. The header `X-Hub-Signature-256` holds `sha256=` and the HMAC-SHA256 of the body, as in GitHub's webhooks. It answers 201 for a new ticket, 200 for the same one again 409 when another event has the key, and 500 when it could not store the ticket and the sender should try again. The key becomes `webhook_<key>`, so that no bot can take the branch of another ticket. People who can write to the ticket folder choose keys freely, so keep keys like `KAN-12` out of it when a Jira route uses the same repo. The author becomes `webhook:<author>`. It listens on this machine only; put a proxy with TLS in front of it.
 
 Webhooks of the trackers themselves are not needed, because polling finds the same tickets.
 
@@ -75,7 +75,7 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 | CI | check runs and commit statuses | head pipeline or that of the merged result, with the logs of failed jobs | commit statuses |
 
 - **Merge** works only for an open request whose head is the judged commit. The factory compares it, and the forge compares it again in the merge call.
-- **Several repos:** requests open in the order of `order`. Each names the earlier ones in the line `Merge first: ...` below the patch hash, and the factory refuses to merge out of order. Text below that line does no harm. Whoever removes the line, or merges by hand on the forge, removes the order.
+- **Several repos:** requests open in the order of `order`. Each names the earlier ones in the line `Merge first: ...` below the patch hash, and the factory refuses to merge out of order. Text below that line cannot weaken it: every such line counts. Whoever removes the line, or merges by hand on the forge, removes the order.
 - **Redirects are refused.** Use the final address of the server and the current name of a repo.
 - **Drafts:** GitHub gets `draft: true`, GitLab the title `Draft: ...`, Gitea the title `WIP: ...`. The factory refuses to merge a draft, and so does the forge. GitHub has no drafts in private repos of its free plan; there the request is not opened and the job says why.
 - **CI of a commit** (after a merge) is `none` when its run was canceled or skipped, because often a newer push stopped it. For a request the same counts as failed.

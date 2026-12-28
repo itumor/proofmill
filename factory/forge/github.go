@@ -139,7 +139,7 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 			}
 		}
 	}
-	return verdict(log, pending, canceled, passed), tail(log, 16<<10), nil
+	return verdict(log, pending, canceled, passed), tail(g.clean(log), 16<<10), nil
 }
 
 func (g github) approvals(ctx context.Context, repo string, r request) ([]string, error) {

@@ -67,9 +67,11 @@ func (p *planText) plan(repos []string) (*contract.Plan, error) {
 const planKey = "proofmill-plan:"
 
 var (
-	anyPlan = regexp.MustCompile(`^\s*["']?proofmill-plan["']?\s*:`)
-	// lostLine is a line that belongs to the plan above it but is not indented.
-	lostLine = regexp.MustCompile(`^(- |(scope|files|changes|risk_class|acceptance_checks|expected_result):)`)
+	// The start can stand behind the start of a block in Jira or Markdown.
+	anyPlan = regexp.MustCompile("^\\s*(\\{\\w+[^}]*\\}|```+\\w*)?\\s*[\"']?proofmill-plan[\"']?\\s*:")
+	// lostLine is a line that belongs to the plan above it but is not indented with spaces.
+	lostLine = regexp.MustCompile(`^(- *(name|repo|command|files|\{)|(scope|files|changes|risk_class|acceptance_checks|expected_result) *:|[\x{85}\x{a0}\x{2000}-\x{200b}\x{202f}\x{3000}])`)
+	blockEnd = regexp.MustCompile(`\s*\{(code|noformat)\}\s*$`)
 )
 
 // planInText refuses what it cannot read for sure. Half a plan would hide checks from people.
@@ -90,13 +92,13 @@ func planInText(text string) (*planText, error) {
 	if slices.ContainsFunc(lines[end:], anyPlan.MatchString) {
 		return nil, errors.New("the ticket has more than one plan")
 	}
-	if end < len(lines) && strings.TrimSpace(lines[end-1]) != "" && lostLine.MatchString(lines[end]) {
+	if end < len(lines) && (lostLine.MatchString(lines[end]) || strings.TrimSpace(lines[end-1]) != "" && strings.HasPrefix(lines[end], "- ")) {
 		return nil, fmt.Errorf("the plan ends before %q, which is not indented", lines[end])
 	}
 	for strings.TrimSpace(lines[end-1]) == "" {
 		end--
 	}
-	lines[end-1] = strings.TrimSuffix(strings.TrimRight(lines[end-1], " \t"), "{code}") // the end of a block in Jira
+	lines[end-1] = blockEnd.ReplaceAllString(lines[end-1], "")
 	var doc struct {
 		Plan *planText `yaml:"proofmill-plan"`
 	}

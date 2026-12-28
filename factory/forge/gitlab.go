@@ -116,9 +116,10 @@ func (g gitlab) commit(ctx context.Context, repo, sha string) (request, string, 
 }
 
 func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string, error) {
-	p := r.raw.(mergeRequest).HeadPipeline
+	mr := r.raw.(mergeRequest)
+	p := mr.HeadPipeline
 	switch {
-	case p == nil && r.settled:
+	case p == nil && r.settled && mr.MergeStatus != "ci_still_running" && mr.MergeStatus != "ci_must_pass":
 		return "none", "", nil
 	case p == nil:
 		return "pending", "", nil
@@ -198,13 +199,14 @@ func (g gitlab) approvals(ctx context.Context, repo string, r request) ([]string
 	ok := map[string]bool{}
 	for _, x := range a.ApprovedBy {
 		var member struct {
-			Level int `json:"access_level"`
+			Level int    `json:"access_level"`
+			State string `json:"state"` // a blocked person stays a member
 		}
 		err := g.do(ctx, "GET", fmt.Sprintf("%s/members/all/%d", project(repo), x.User.ID), nil, &member)
 		if err != nil && !errors.Is(err, ports.ErrNotFound) {
 			return nil, err
 		}
-		ok[x.User.Username] = member.Level >= 30 && x.ApprovedAt.After(since)
+		ok[x.User.Username] = member.Level >= 30 && member.State == "active" && x.ApprovedAt.After(since)
 	}
 	return yes(ok), nil
 }
