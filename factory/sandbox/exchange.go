@@ -1,0 +1,145 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"time"
+
+	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/factory/provider"
+	"github.com/sortie-ai/sortie/factory/proxy"
+)
+
+// exchange runs cmd, which runs script in the sandbox: files go in on standard input and come back
+// on standard output.
+func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (out ports.Outcome, err error) {
+	log := &provider.Tail{Max: 64 << 10}
+	cmd.Stderr = log
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return out, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return out, err
+	}
+	if err := cmd.Start(); err != nil {
+		return out, err
+	}
+	sent := make(chan error, 1)
+	go func() {
+		defer stdin.Close()
+		sent <- feed(stdin, r)
+	}()
+	var unpackErr error
+	if r.Result != "" {
+		unpackErr = unpack(stdout, r.Result)
+	}
+	if unpackErr != nil {
+		cancel()
+	}
+	io.Copy(io.Discard, stdout)
+	err = cmd.Wait()
+	sendErr := <-sent
+
+	out.Log = log.String()
+	var exit *exec.ExitError
+	switch {
+	case cause(ctx) != nil:
+		return out, fmt.Errorf("stopped: %w", cause(ctx))
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return out, fmt.Errorf("stopped after %d seconds", r.Limits.TimeoutS)
+	case ctx.Err() != nil && unpackErr == nil:
+		return out, errors.New("the run was cancelled")
+	case errors.As(err, &exit):
+		out.ExitCode = exit.ExitCode()
+	case err != nil && unpackErr == nil:
+		return out, err
+	}
+	if out.ExitCode == 125 {
+		return out, fmt.Errorf("sandbox did not start: %s", out.Log)
+	}
+	if unpackErr != nil {
+		return out, unpackErr
+	}
+	return out, sendErr
+}
+
+// session is a running proxy.
+type session struct {
+	cmd   *exec.Cmd
+	stdin io.Closer
+	used  chan contract.Usage
+}
+
+// start runs the proxy with cmd and returns when it listens. The key goes to it through its
+// standard input, so that no variable, argument or file of a container holds it.
+func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, job string, stop func(error)) (*session, error) {
+	config, err := json.Marshal(way)
+	if err != nil {
+		return nil, err
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	events, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	problem := &provider.Tail{Max: 4 << 10}
+	cmd.Stderr = problem
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	s := &session{cmd: cmd, stdin: stdin, used: make(chan contract.Usage, 1)}
+	ready, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		most := 0.0 // what a proxy that died without a word may have spent
+		if m := way.Model; m != nil && m.Price != (proxy.Price{}) {
+			most = m.LimitUSD
+		}
+		u := c.watch(job, events, most, ready, stop)
+		close(ended)
+		s.used <- u
+	}()
+	if _, err := stdin.Write(append(config, '\n')); err != nil {
+		return s, errors.New("the proxy did not start")
+	}
+	select {
+	case <-ready:
+		return s, nil
+	case <-ended:
+		cmd.Wait() // problem is complete then
+		s.cmd = nil
+		return s, fmt.Errorf("the proxy did not start: %s", problem)
+	case <-ctx.Done():
+		return s, errors.New("the proxy did not start in time")
+	}
+}
+
+// end lets the proxy finish and report its open calls. kill stops it when that takes too long.
+func (s *session) end(kill func()) (u contract.Usage) {
+	if s == nil {
+		return u
+	}
+	s.stdin.Close()
+	select {
+	case u = <-s.used:
+	case <-time.After(20 * time.Second):
+		kill()
+		if s.cmd != nil {
+			s.cmd.Process.Kill()
+		}
+		u = <-s.used
+	}
+	if s.cmd != nil {
+		s.cmd.Wait()
+	}
+	return u
+}

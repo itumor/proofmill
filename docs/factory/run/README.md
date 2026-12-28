@@ -1,0 +1,102 @@
+# Running jobs: scheduler, sandbox, models, self-host
+
+This page covers features 3, 4, 13 and 14. All settings are in `factory.yaml`.
+
+## Scheduler
+
+The scheduler lets many jobs run at the same time (`limits.parallel`), with one writer for each area
+of a repo. Two areas overlap when one path contains the other. A job whose area is taken waits.
+
+Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
+a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.
+
+The ledger (`tickets/` in the data folder of a route) remembers two things:
+
+- **Answers.** A ticket that was refused, or whose worker failed three times, is not tried again before
+  the ticket or the config changes. A forge or tracker that does not answer does not count as a try.
+- **Finished work that has no request yet.** After a crash the next run delivers it, without a new run of
+  the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
+  commit follows the old one on the same branch.
+
+One run at a time works with a data folder. A second one ends at once with an error. The lock and the
+leases work on one machine, so do not share the data folder between machines.
+
+`features.scheduler.on: false` lets jobs run without leases.
+
+## Sandbox
+
+A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). It runs as user 65532
+without capabilities, with a read-only system, without mounts of the host, and with limits for memory,
+processor and time (ten minutes for each round). Its only way out is a proxy of its own. The sandbox has no off switch.
+
+| Setting in `features.sandbox` | Meaning |
+|---|---|
+| `allow_hosts` | Names that a worker may reach: `host`, `*.host` or `host:port`. Default: none. |
+| `private_ranges` | Private networks in which allowed names may be. Default: none. |
+| `proxy_image` | The image of the factory. Default: `proofmill:latest`. |
+| `network` | Docker: the network through which the proxy goes out. Default: `bridge`. |
+| `runtime` | `default` or `gvisor`. |
+| `namespace`, `context`, `kubeconfig`, `pull_secret` | Kubernetes only. |
+
+Docker needs version 28 or later. Kubernetes needs a network plugin that enforces network policies:
+the first container of each worker tests this, and the worker does not start when the test fails.
+
+Kubernetes has no setting for the number of processes of one pod. Set `podPidsLimit` on the nodes.
+
+These addresses are closed whatever the settings say: metadata services of the clouds, the machine
+itself, link-local addresses, and IPv4 addresses hidden in IPv6 ones. In an IPv6-only network with NAT64
+the workers therefore reach no IPv4 host.
+
+The allow list sees names, not content. A worker can send data to every host on the list, so keep the
+list short.
+
+## Models
+
+`models.<role>` names harness, provider, model, address and key. The worker gets the address of the
+model proxy and a word without meaning as key. The proxy adds the real key or signs the request,
+allows only the configured model, counts tokens and cost, and refuses a call that could pass
+`limits.usd_per_run`. It counts the worst case before each call, so a job may stop below its limit.
+The limit belongs to one run of a job. After a crash or a stop the next run starts with a new limit.
+
+The proxy passes on only the fields of a request that it knows. It refuses what costs extra or reaches
+other hosts on the side of the provider: hosted tools, stored conversations, linked files and documents
+that are not text. A request may have 8 MB, and a worker may have 8 calls open at the same time.
+
+| Provider | `key` | `url` |
+|---|---|---|
+| `anthropic` | API key | optional |
+| `openai` | API key | optional |
+| `openai-compatible` | API key, if the server wants one | the address with `/v1` |
+| `bedrock` | `ACCESS:SECRET` or `ACCESS:SECRET:SESSION`, or a Bedrock API key | `https://bedrock-runtime.<region>.amazonaws.com` |
+| `vertex` | service account JSON, or an access token | `https://.../v1/projects/<project>/locations/<region>` |
+
+| Setting in `features.model_choice` | Meaning |
+|---|---|
+| `images` | Image for each harness, for example `claude-code: registry.example.com/claude:1` |
+| `prices` | USD per million tokens for each model: `input`, `output`, `cache_read`, `cache_write` |
+
+A model of a paid provider without a known price is refused, because its limit could not work.
+
+`make -C deploy harness` builds the images of OpenCode (MIT) and Codex (Apache-2.0). Claude Code has
+commercial terms that each user accepts, so there is no recipe for it here: build your own image and
+name it in `images`.
+
+## Self-host
+
+`make -C deploy image` builds the one image, which holds the router and the proxy.
+
+- **One machine:** `docker compose -f deploy/compose.yaml --project-directory <folder> up -d`. The folder
+  holds `factory.yaml` and `.env` with the `PROOFMILL_` variables. Set `features.sandbox.network` to
+  `proofmill`. The factory gets the Docker socket, which is as strong as root on that machine.
+- **Kubernetes:** `helm install factory deploy/helm/proofmill -f values.yaml`. Put the content of
+  `factory.yaml` under `config`, and the variables in a Secret that `secretName` names. The service
+  account can only start pods and network policies in its own namespace.
+
+The chart refuses a token or key that is written into `config`, because a ConfigMap is no place for it. Put
+words such as `no` and numbers such as `0123` in quotes, or Helm changes them.
+
+The factory calls only the trackers, forges, models and hosts in `factory.yaml`.
+
+**Undo:** `docker compose down` or `helm uninstall` stops the factory. The volume with the audit log and
+the leases stays until you remove it yourself. Afterwards check that no container or pod with the
+label `proofmill.sandbox=1` is left.

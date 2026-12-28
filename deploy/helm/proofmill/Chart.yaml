@@ -1,0 +1,6 @@
+apiVersion: v2
+name: proofmill
+description: Turns tickets into proven change requests, in sandboxes inside your cluster
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

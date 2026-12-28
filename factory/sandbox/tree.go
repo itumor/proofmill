@@ -15,6 +15,8 @@ import (
 const (
 	maxFiles = 200_000
 	maxBytes = 1 << 30
+	maxPath  = 1024
+	maxDepth = 100
 )
 
 func isGit(name string) bool {
@@ -87,6 +89,7 @@ func unpack(r io.Reader, dir string) error {
 	defer root.Close()
 	tr := tar.NewReader(r)
 	var total int64
+	last := "." // the folder of the entry before, which is checked
 	for n := 0; ; n++ {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -102,12 +105,20 @@ func unpack(r io.Reader, dir string) error {
 		if total += h.Size; n > maxFiles || total > maxBytes {
 			return errors.New("worker returned too much data")
 		}
-		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
-			return err
+		if len(name) > maxPath || strings.Count(name, "/") >= maxDepth {
+			return errors.New("worker returned a path that is too long")
+		}
+		if parent := path.Dir(name); parent != last {
+			made, err := folder(root, parent)
+			if err != nil {
+				return err
+			}
+			n += made
+			last = parent
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			err = root.MkdirAll(name, 0o755)
+			_, err = folder(root, name)
 		case tar.TypeReg:
 			err = writeFile(root, name, h.FileInfo().Mode().Perm()&0o111|0o644, tr)
 		case tar.TypeSymlink:
@@ -121,6 +132,29 @@ func unpack(r io.Reader, dir string) error {
 			return err
 		}
 	}
+}
+
+// folder makes a folder and reports how many levels were new. It does not follow a symbolic link, or
+// a link to .git would hide what is written there.
+func folder(root *os.Root, name string) (made int, err error) {
+	for i := 0; i <= len(name); i++ {
+		if i < len(name) && name[i] != '/' {
+			continue
+		}
+		st, err := root.Lstat(name[:i])
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			made++
+			if err := root.Mkdir(name[:i], 0o755); err != nil {
+				return made, err
+			}
+		case err != nil:
+			return made, err
+		case !st.IsDir():
+			return made, fmt.Errorf("worker returned a file below %q, which is not a folder", name[:i])
+		}
+	}
+	return made, nil
 }
 
 func writeFile(root *os.Root, name string, mode fs.FileMode, r io.Reader) error {

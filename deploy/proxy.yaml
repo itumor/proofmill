@@ -1,0 +1,8 @@
+# The proxy of a sandbox gets its settings from the router on standard input. The command line wants
+# a valid config file, so this one names a folder that does not exist and is never used.
+version: 1
+connections:
+  none: { type: file, path: /nonexistent }
+routes:
+  - from: { connection: none }
+    to: { connection: none, repos: [none/none] }

@@ -1,0 +1,352 @@
+diff --git a/factory/cli/cli.go b/factory/cli/cli.go
+index a9378708..2a962645 100644
+--- a/factory/cli/cli.go
++++ b/factory/cli/cli.go
+@@ -13,6 +13,7 @@
+ 	"path/filepath"
+ 	"slices"
+ 	"strings"
++	"syscall"
+ 	"time"
+ 
+ 	proofmill "github.com/sortie-ai/sortie"
+@@ -125,6 +126,15 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, role string, eng
+ 	if err := os.MkdirAll(data, 0o700); err != nil {
+ 		return err
+ 	}
++	// Two runs would write one audit log and one database. The kernel frees the lock after a crash.
++	lock, err := os.OpenFile(filepath.Join(data, "run.lock"), os.O_CREATE|os.O_RDWR, 0o600)
++	if err != nil {
++		return err
++	}
++	defer lock.Close()
++	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
++		return fmt.Errorf("another run works with the data folder %s", data)
++	}
+ 	log, err := audit.Open(logFile)
+ 	if err != nil {
+ 		return err
+@@ -180,8 +190,12 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
+ 	front["workspace"] = map[string]any{"root": filepath.Join(dir, "workspaces")}
+ 	front["db_path"] = filepath.Join(dir, "sortie.db")
+ 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
+-	// Repair rounds are inside one run, so the orchestrator starts a job once.
+-	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 1, "max_retry_backoff_ms": 1,
++	// Repair rounds are inside one run, so the orchestrator starts a job once for each run of the factory.
++	// It must not count earlier runs, because an edited ticket gets a new try: the ledger decides.
++	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 0, "max_retry_backoff_ms": 1,
++		// A job gives no sign of life while its worker runs, or while it waits for another writer. The
++		// sandbox has its own time limit.
++		"stall_timeout_ms": 0, "turn_timeout_ms": int((24 * time.Hour).Milliseconds()),
+ 		"max_concurrent_agents": int(c.Limit("parallel")), "max_cost_usd": c.Limit("usd_per_run"), "max_daily_cost_usd": c.Limit("usd_per_day")}
+ 	// JSON is valid YAML, so nothing in a path can change the structure.
+ 	b, err := json.MarshalIndent(front, "", "  ")
+diff --git a/factory/router/router.go b/factory/router/router.go
+index b0c4c5ea..4e0d9b77 100644
+--- a/factory/router/router.go
++++ b/factory/router/router.go
+@@ -4,8 +4,10 @@
+ 
+ import (
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
++	"io/fs"
+ 	"os"
+ 	"path/filepath"
+ 	"slices"
+@@ -18,6 +20,7 @@
+ 	"github.com/sortie-ai/sortie/factory/contract"
+ 	"github.com/sortie-ai/sortie/factory/patch"
+ 	"github.com/sortie-ai/sortie/factory/ports"
++	"github.com/sortie-ai/sortie/factory/scheduler/ledger"
+ 	"github.com/sortie-ai/sortie/internal/domain"
+ )
+ 
+@@ -49,6 +52,7 @@ type Router struct {
+ 	memory    ports.Memory
+ 	gates     ports.Gates
+ 	models    ports.Models
++	ledger    *ledger.Ledger
+ 
+ 	mu      sync.Mutex
+ 	results []Result
+@@ -59,6 +63,9 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
+ 	r := &Router{cfg: c, route: route, log: log, actor: actor, role: role}
+ 	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
+ 	var err error
++	if r.ledger, err = ledger.Open(data); err != nil {
++		return nil, err
++	}
+ 	one := func(port string, get func() (bool, error)) {
+ 		if err != nil {
+ 			return
+@@ -153,8 +160,16 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
+ 	r.results = append(r.results, j.res)
+ 	r.mu.Unlock()
+ 	used := domain.TokenUsage{InputTokens: j.usage.InputTokens, OutputTokens: j.usage.OutputTokens, TotalTokens: j.usage.InputTokens + j.usage.OutputTokens}
+-	if err := r.record("job."+state, j.res.Ticket, map[string]any{"result": j.res, "usage": j.usage}); err != nil {
+-		return used, err // without a record, no success
++	worked := j.worked || used != (domain.TokenUsage{})
++	if !j.settled { // an answer that was given before is not a new event
++		if err := r.record("job."+state, j.res.Ticket, map[string]any{"result": j.res, "usage": j.usage}); err != nil {
++			return used, err // without a record, no success
++		}
++		if ctx.Err() == nil && !j.open { // a job that somebody stopped has no result
++			if err := r.ledger.Save(j.res.Ticket, j.print, state, j.res.Reason, worked); err != nil {
++				return used, err
++			}
++		}
+ 	}
+ 	if j.res.Bad() {
+ 		return used, errors.New(j.res.Reason)
+@@ -170,6 +185,12 @@ type job struct {
+ 	ticket contract.Ticket
+ 	plan   contract.Plan
+ 	units  []*unit
++
++	print   string // what the result depends on
++	settled bool   // the ledger knew the answer
++	open    bool   // the answer depends on who asks, so the ledger must not keep it
++	worked  bool   // a worker ran
++	stale   *box   // finished work for an earlier text of the ticket
+ }
+ 
+ // unit is the part of a job in one repo.
+@@ -197,13 +218,41 @@ func (j *job) run(ctx context.Context, issue domain.Issue) (string, error) {
+ 	if j.ticket, given, err = j.Intake.Ticket(ctx, issue); err != nil {
+ 		return "failed", err
+ 	}
++	j.print = ledger.Print(j.ticket, given, j.route, j.cfg.Features, j.cfg.Models, j.cfg.Limits, j.cfg.ExtraProtected)
++	ready, err := j.unpacked()
++	if err != nil {
++		return "failed", err
++	}
++	if ready != nil && ready.Print != j.print {
++		// A ticket with a request gets no second one. Without a request, the new text counts.
++		if begun, err := j.begun(ctx, ready); err != nil {
++			return "failed", err
++		} else if !begun {
++			ready, j.stale = nil, ready
++		}
++	}
++	if ready == nil {
++		if state, why, err := j.ledger.Settled(j.ticket.Key, j.print); err != nil {
++			return "failed", err
++		} else if state != "" {
++			j.settled = true
++			return state, errors.New(why)
++		}
++	}
+ 	d := j.gates.Authorize(ports.AuthRequest{Actor: j.actor, Role: j.role, Action: "start", Job: j.ticket.Key})
+ 	if ok, err := j.allowed(d, "start"); err != nil {
+ 		return "failed", err
+ 	} else if !ok {
++		j.open = true
+ 		return "refused", errors.New(d.Reason)
+ 	}
+ 
++	if ready != nil && j.cfg.Feature("request").On {
++		if err := j.record("publish.resume", j.ticket.Key, nil); err != nil {
++			return "failed", err
++		}
++		return j.deliver(ctx, ready)
++	}
+ 	if state, err := j.makePlan(ctx, given); state != "" {
+ 		return state, err
+ 	}
+@@ -350,6 +399,7 @@ func (j *job) write(ctx context.Context, u *unit) (string, error) {
+ 	rounds := int(j.cfg.Limit("repair_rounds"))
+ 	u.tree = u.clone
+ 	feedback := ""
++	j.worked = true
+ 	for ; ; u.round++ {
+ 		result := filepath.Join(j.tmp, fmt.Sprintf("result-%s-%d", filepath.Base(u.clone), u.round), "tree")
+ 		if err := os.MkdirAll(result, 0o700); err != nil {
+@@ -428,9 +478,75 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
+ 	return "", nil
+ }
+ 
+-// publish pushes every repo and opens the requests in merge order.
+-// ponytail: a crash between push and open leaves a branch that blocks the next run; the
+-// scheduler with its leases (feature 3) has to pick that up.
++// box is a finished job whose requests are not all open. It is on disk before the first push, so
++// that a crash anywhere in deliver only repeats steps that change nothing the second time.
++type box struct {
++	Print, Class, Level, Title string
++	Units                      []boxUnit
++}
++
++type boxUnit struct {
++	Repo, Base, Git, Commit, Text, Sum string
++	Evidence                           []contract.Evidence
++}
++
++// unpacked returns the finished work of an earlier run, or nil.
++func (j *job) unpacked() (*box, error) {
++	dir := j.ledger.Outbox(j.ticket.Key)
++	if _, err := os.Stat(filepath.Join(dir+".new", "job.json")); err == nil { // complete, but not in its place yet
++		if err := errors.Join(os.RemoveAll(dir), os.Rename(dir+".new", dir)); err != nil {
++			return nil, err
++		}
++	}
++	raw, err := os.ReadFile(filepath.Join(dir, "job.json"))
++	if errors.Is(err, fs.ErrNotExist) {
++		return nil, nil
++	}
++	b := &box{}
++	if err == nil {
++		err = json.Unmarshal(raw, b)
++	}
++	return b, err
++}
++
++// begun reports whether a request of b is open already.
++func (j *job) begun(ctx context.Context, b *box) (bool, error) {
++	for _, u := range b.Units {
++		if _, err := j.forge.Find(ctx, u.Repo, u.Base, j.branch()); err == nil {
++			return true, nil
++		} else if !errors.Is(err, ports.ErrNotFound) {
++			return false, err
++		}
++	}
++	return false, nil
++}
++
++// follow puts the commit of u behind the one that an earlier text of the ticket left on the branch.
++// The files stay those that the checks saw, and the push needs no force.
++func (j *job) follow(ctx context.Context, u *unit, id []string, title string) error {
++	if j.stale == nil {
++		return nil
++	}
++	i := slices.IndexFunc(j.stale.Units, func(b boxUnit) bool { return b.Repo == u.repo })
++	if i < 0 {
++		return nil
++	}
++	old, ref := j.stale.Units[i].Commit, "refs/heads/"+j.branch()
++	there, err := patch.Git(ctx, u.clone, u.env, nil, "ls-remote", u.url, ref)
++	if err != nil || old == "" || !strings.HasPrefix(string(there), old) { // nothing is there, or not ours
++		return err
++	}
++	if _, err := patch.Git(ctx, u.clone, u.env, nil, "fetch", "--quiet", "--depth", "1", u.url, ref); err != nil {
++		return err
++	}
++	commit, err := patch.Git(ctx, u.clone, id, []byte(title+"\n"), "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", old)
++	if err == nil {
++		_, err = patch.Git(ctx, u.clone, nil, nil, "update-ref", "HEAD", strings.TrimSpace(string(commit)))
++	}
++	return err
++}
++
++// publish commits every repo, stores the result and delivers it.
+ func (j *job) publish(ctx context.Context, level string) (string, error) {
+ 	title := j.ticket.Key + ": " + oneLine(j.ticket.Title)
+ 	seq, hash := j.log.Checkpoint()
+@@ -446,28 +562,69 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+ 		if _, err := patch.Git(ctx, u.clone, id, []byte(title+"\n"), "commit", "--quiet", "--no-verify", "-F", "-"); err != nil {
+ 			return "failed", err
+ 		}
+-	}
+-	for _, u := range j.units {
+-		if _, err := patch.Git(ctx, u.clone, u.env, nil, "push", "--quiet", u.url, "HEAD:refs/heads/"+j.branch()); err != nil {
++		if err := j.follow(ctx, u, id, title); err != nil {
+ 			return "failed", err
+ 		}
+ 	}
+-	var opened []ports.Request
++	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
++	if err := os.RemoveAll(dir); err != nil {
++		return "failed", err
++	}
++	b := box{Print: j.print, Class: j.plan.RiskClass, Level: level, Title: title}
+ 	for i, u := range j.units {
+-		text := texts[i]
+-		if len(j.res.Requests) > 0 {
+-			text += "\nMerge first: " + strings.Join(j.res.Requests, ", ") + "\n"
++		name := fmt.Sprintf("%d.git", i)
++		if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(filepath.Join(u.clone, ".git"))); err != nil {
++			return "failed", err
+ 		}
+-		req, err := j.forge.Open(ctx, ports.OpenIn{Repo: u.repo, Base: u.base, Branch: j.branch(), Title: title, Body: text, DependsOn: slices.Clone(j.res.Requests),
+-			PatchSHA256: patch.Sum(u.patch), Evidence: u.evidence})
++		commit, err := patch.Git(ctx, u.clone, nil, nil, "rev-parse", "HEAD")
+ 		if err != nil {
+ 			return "failed", err
+ 		}
+-		opened = append(opened, req)
+-		j.res.Requests = append(j.res.Requests, req.URL)
++		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, Commit: strings.TrimSpace(string(commit)), Text: texts[i], Sum: patch.Sum(u.patch), Evidence: u.evidence})
+ 	}
+-	for i, u := range j.units {
+-		d, err := j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.repo, Class: j.plan.RiskClass, Level: level, Request: opened[i], Evidence: u.evidence, Forge: j.forge})
++	if err := ledger.Replace(filepath.Join(dir, "job.json"), b); err != nil {
++		return "failed", err
++	}
++	ready, err := j.unpacked()
++	if err != nil {
++		return "failed", err
++	}
++	return j.deliver(ctx, ready)
++}
++
++// deliver pushes every repo and opens the requests in merge order. It skips what an earlier run did.
++func (j *job) deliver(ctx context.Context, b *box) (string, error) {
++	dir := j.ledger.Outbox(j.ticket.Key)
++	var err error
++	opened := make([]ports.Request, len(b.Units))
++	for i, u := range b.Units {
++		if opened[i], err = j.forge.Find(ctx, u.Repo, u.Base, j.branch()); err == nil {
++			continue
++		} else if !errors.Is(err, ports.ErrNotFound) {
++			return "failed", err
++		}
++		url, env, _ := j.forge.Remote(u.Repo)
++		git := filepath.Join(dir, u.Git)
++		// The same commit again changes nothing. Somebody else's commit makes the push fail.
++		if _, err := patch.Git(ctx, git, append([]string{"GIT_DIR=" + git}, env...), nil, "push", "--quiet", url, "HEAD:refs/heads/"+j.branch()); err != nil {
++			return "failed", err
++		}
++	}
++	for i, u := range b.Units {
++		if opened[i].URL == "" {
++			text := u.Text
++			if len(j.res.Requests) > 0 {
++				text += "\nMerge first: " + strings.Join(j.res.Requests, ", ") + "\n"
++			}
++			if opened[i], err = j.forge.Open(ctx, ports.OpenIn{Repo: u.Repo, Base: u.Base, Branch: j.branch(), Title: b.Title, Body: text, DependsOn: slices.Clone(j.res.Requests),
++				PatchSHA256: u.Sum, Evidence: u.Evidence}); err != nil {
++				return "failed", err
++			}
++		}
++		j.res.Requests = append(j.res.Requests, opened[i].URL)
++	}
++	for i, u := range b.Units {
++		d, err := j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.Repo, Class: b.Class, Level: b.Level, Request: opened[i], Evidence: u.Evidence, Forge: j.forge})
+ 		if err != nil {
+ 			return "failed", err
+ 		}
+@@ -475,6 +632,9 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+ 			return "failed", err
+ 		}
+ 	}
++	if err := os.RemoveAll(dir); err != nil {
++		return "failed", err
++	}
+ 	return "opened", nil
+ }
+ 
+diff --git a/internal/agent/factoryjob/factoryjob.go b/internal/agent/factoryjob/factoryjob.go
+index a683913b..089e8f78 100644
+--- a/internal/agent/factoryjob/factoryjob.go
++++ b/internal/agent/factoryjob/factoryjob.go
+@@ -102,6 +102,9 @@ func (adapter) RunTurn(ctx context.Context, s domain.Session, p domain.RunTurnPa
+ 		ev = agentcore.TurnEvidence{Terminal: agentcore.TerminalCancelled, TerminalMessage: ctx.Err().Error()}
+ 	case err != nil:
+ 		ev = agentcore.TurnEvidence{Terminal: agentcore.TerminalFailure, TerminalMessage: err.Error()}
++		if !st.verify { // no second try in this run: the ledger of the factory decides about the next one
++			ev.TerminalErrorKind = domain.ErrTurnRefused
++		}
+ 	}
+ 	r, agentErr := agentcore.FinalizeTurn(p.OnEvent, nil, ev, agentcore.TurnMeta{SessionID: s.ID, UsageMeasured: true}, spend)
+ 	r.Usage = st.usage
