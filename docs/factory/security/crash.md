@@ -6,6 +6,20 @@ Branch `security/crash`, router of commit `0a7b5757`. The attacks are in `e2e/ru
 go test ./e2e/run -run TestCrashAttack -count=1 -timeout 5m
 ```
 
+**All seven are closed** in the commit after this report, together with the points at the end that were seen in the
+code only. The text below describes the state before it. What changed in the router:
+
+| Attack | Answer |
+|---|---|
+| 1, 7 | Finished work without a request is asked again: does the policy of today approve the plan, and is the repo still in the route |
+| 2 | A CI that cannot be read fails the run, also in the run that opened the request. The finished work stays, and the next run looks again |
+| 3 | A ticket finds its finished work in the folder of any route with the same tracker and a shared repo. The newest wins |
+| 4 | The CI that a later run reads is the evidence, as in a run without a crash |
+| 5 | Finished work needs a free place of `open_requests` before its first request |
+| 6 | The list of open requests is one file for all routes, and names each repo by its address |
+| kill before the ledger is written | The finished work goes only after the result is stored |
+| repair for the CI is not in the box | It is stored before it is pushed |
+
 They use a real Gitea, the file tracker and Docker workers. All of them share one Gitea. A run takes 70 to 130
 seconds on a busy machine. On `0a7b5757` seven attacks work, so the file is red. Three attacks fail.
 

@@ -90,7 +90,7 @@ Checks see the patched files as a copy in a sandbox. What the router commits is 
 ## D15. What joining Run, Judge and Govern changed
 - **A waiting ticket keeps its plan.** A person approves one exact plan, so the ledger stores it, and the factory does not ask a model for a new one in the next run.
 - **A request that was open when the router stopped is followed to its end.** The next run reads the forge's CI for it. When the CI fails then, no repair round is left, and a person takes over.
-- **`limits.open_requests` counts for each route.** A job for several repos may go over it by the number of its repos minus one.
+- **`limits.open_requests` counts the open requests in the repos of a route**, whichever route opened them. A job for several repos may go over it by the number of its repos minus one.
 - **`undo` takes trust away.** A revert puts the change class back to `shadow`. Only `undo --practised` counts as the practised revert that `auto` needs.
 - **Only the forge layer marks a draft**, because each forge does it in its own way. An external forge gets the field `draft`.
 
@@ -114,6 +114,8 @@ Two limits stay, because no code can close them: Gitea and Linear do not say who
 
 ## D19. Finished work follows a changed route
 The folder of a route is named after what the route connects. When that changes, a ticket looks for its finished work in folders that no route uses any more. It must share a repo with the new route. Wrong work cannot be delivered by this: the plan and the config are compared again, and the old commits only serve to recognise the branch.
+
+A fourth attacker then broke seven more cases around crashes. One rule answers most of them: **a job that goes on after a crash answers the same questions as a new one**: policy, repos of the route, free place, CI. What it does not repeat is the work of the model.
 
 ## D20. The data folder has a layout number
 The first run of a release with another layout copies the folder before it goes on, and an older release refuses a newer folder. There is no code that changes a folder back; the upgrade guide says which files to move.

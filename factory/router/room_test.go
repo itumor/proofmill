@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -38,13 +39,13 @@ func TestOpenRequestsAreLimited(t *testing.T) {
 		"control: one was closed":  {map[string]string{"1": "open", "2": "closed"}, "failed reached the forge"},
 		"control: one was deleted": {map[string]string{"2": "open"}, "failed reached the forge"},
 	} {
-		dir := t.TempDir()
+		dir := filepath.Join(t.TempDir(), "route")
 		book, err := ledger.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, id := range []string{"1", "2", "2"} {
-			if err := book.Opened(ledger.Request{Repo: "a/app", ID: id}); err != nil {
+			if _, err := book.Opened(ledger.Request{Repo: "a/app", ID: id, Where: ledger.Print("a/app")}); err != nil {
 				t.Fatal(err)
 			}
 		}

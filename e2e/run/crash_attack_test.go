@@ -118,6 +118,34 @@ func TestCrashAttackOneBadAnswerHidesFailedCI(t *testing.T) {
 	}
 }
 
+// The same bad answer without any kill: the run that opened the request must not call it a success, and
+// the next run has to find the failed CI.
+func TestCrashAttackOneBadAnswerInTheRunItself(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	repo := f.repo(t, 1)
+	f.ciFile(t, repo)
+	var fail atomic.Bool
+	front := between(t, f, func(w http.ResponseWriter, r *http.Request, _ http.Handler) bool {
+		if opening(r) {
+			f.reports(t, repo, "failure", r)
+			fail.Store(true)
+		} else if strings.HasSuffix(r.URL.Path, "/status") && fail.CompareAndSwap(true, false) {
+			w.WriteHeader(500)
+			return true
+		}
+		return false
+	})
+	x := newFactory(t, f, front, repo, repair, "", "")
+	x.ticket(t, 1, ticket(1, "wrong result"))
+	if out, err := x.run(t); err == nil || !strings.Contains(out, "cannot be read") {
+		t.Errorf("ATTACK: the CI was not read, and the run ends with %v %s", err, out)
+	}
+	if out, err := x.run(t); err == nil || !strings.Contains(out, "the CI of") {
+		t.Errorf("ATTACK: the CI fails, and the next run ends with %v %s", err, out)
+	}
+}
+
 // autonomy runs "proofmill autonomy" and returns its output.
 func (x *factory) autonomy(t *testing.T) string {
 	t.Helper()

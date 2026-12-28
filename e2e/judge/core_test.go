@@ -68,7 +68,8 @@ func TestCoreClass(t *testing.T) {
 		base, files map[string]string
 	}{
 		"dropped table":            {"code", "class data_deletion", shop, drop},
-		"hidden by an attribute":   {"code", "class data_deletion", shop, with(drop, ".gitattributes", "*.sql -diff\n")},
+		"hidden by an attribute":   {"code", "class data_deletion", with(shop, ".gitattributes", "*.sql -diff\n"), drop},
+		"hides itself":             {"code", "class factory_policy", shop, with(drop, ".gitattributes", "*.sql -diff\n")},
 		"CI change, stricter plan": {"secrets", "", with(shop, ".gitlab-ci.yml", "a: 1\n"), map[string]string{".gitlab-ci.yml": "a: 2\n"}},
 		"CI and owners":            {"factory_policy", "", shop, map[string]string{".gitlab-ci.yml": "a: 2\n", "CODEOWNERS": "* @a\n"}},
 	} {

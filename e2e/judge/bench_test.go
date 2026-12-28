@@ -172,7 +172,7 @@ func run(t *testing.T, j job) result {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := router.New(c, route, log, "tester", "operator", t.TempDir())
+	r, err := router.New(c, route, log, "tester", "operator", filepath.Join(t.TempDir(), "route"))
 	if err != nil {
 		return result{Result: router.Result{State: "failed", Reason: err.Error()}}
 	}

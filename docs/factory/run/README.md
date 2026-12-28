@@ -22,12 +22,19 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
 The branch of a ticket is named after its key. Two trackers whose tickets have the same key must therefore
 not write to the same repo: the second ticket would be taken for the first one.
 
-When `limits.open_requests` requests of a route wait for a merge (default 10), further tickets of the route
-wait too, before they cost anything. The next run after a merge takes them.
+When `limits.open_requests` requests in the repos of a route wait for a merge (default 10), further tickets of
+the route wait too, before they cost anything. The next run after a merge takes them. This also holds for work
+that was finished before a crash.
+
+Finished work whose request is not open yet is asked again after a restart: a policy that became stricter
+counts, and a repo that is not in the route any more gets no request. The job then says what to do.
+
+A run that cannot read the CI of its request fails, and the next run looks again. So the token needs the right
+to read the CI of each repo that has one.
 
 You can change the labels, the connections or the repos of a route at any time. Its data folder is named
 after them, and a ticket that comes back finds its finished work in the folder of the old route, as long as
-one repo is in both. If no repo is in both, the ticket starts from the beginning.
+one repo is in both. The same holds for a ticket that you move to another route of the same tracker. If no repo is in both, the ticket starts from the beginning.
 
 One run at a time works with a data folder. A second one ends at once with an error. The lock and the
 leases work on one machine, so do not share the data folder between machines.

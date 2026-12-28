@@ -138,9 +138,15 @@ func (l *Ledger) Planned(key, print string, plan any) (bool, error) {
 }
 
 // Request is a request that a job opened.
-type Request struct{ Repo, ID string }
+type Request struct {
+	Repo, ID string
+	Where    string // which repo of which forge, whatever the connection is called
+}
 
-func (l *Ledger) requests() string { return filepath.Join(l.dir, "requests.json") }
+// requests is one file for all routes. A changed route has a new folder, and its requests stay open.
+func (l *Ledger) requests() string {
+	return filepath.Join(filepath.Dir(filepath.Dir(l.dir)), "requests.json")
+}
 
 func (l *Ledger) opened() (list []Request, err error) {
 	b, err := os.ReadFile(l.requests())
@@ -153,42 +159,44 @@ func (l *Ledger) opened() (list []Request, err error) {
 	return list, json.Unmarshal(b, &list)
 }
 
-// Opened remembers requests for Open.
-func (l *Ledger) Opened(more ...Request) error {
+// Opened remembers a request for Open and reports whether it is new.
+func (l *Ledger) Opened(r Request) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	list, err := l.opened()
+	if err != nil || slices.Contains(list, r) {
+		return false, err
+	}
+	return true, Replace(l.requests(), append(list, r))
+}
+
+// Open counts the requests that still wait for a merge, out of those that mine picks. ended asks the
+// forge about one of them; an ended one is forgotten, so the list stays short.
+func (l *Ledger) Open(mine func(Request) bool, ended func(Request) (bool, error)) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	list, err := l.opened()
 	if err != nil {
-		return err
-	}
-	for _, r := range more {
-		if !slices.Contains(list, r) {
-			list = append(list, r)
-		}
-	}
-	return Replace(l.requests(), list)
-}
-
-// Open counts the requests that still wait for a merge. ended asks the forge about one of them; an
-// ended one is forgotten, so the list stays short.
-func (l *Ledger) Open(ended func(Request) (bool, error)) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	list, err := l.opened()
-	if err != nil || len(list) == 0 {
 		return 0, err
 	}
-	var left []Request
+	n, left := 0, []Request{}
 	for _, r := range list {
-		gone, err := ended(r)
-		if err != nil {
-			return 0, err
+		if mine(r) {
+			gone, err := ended(r)
+			if err != nil {
+				return 0, err
+			}
+			if gone {
+				continue
+			}
+			n++
 		}
-		if !gone {
-			left = append(left, r)
-		}
+		left = append(left, r)
 	}
-	return len(left), Replace(l.requests(), left)
+	if len(left) == len(list) {
+		return n, nil
+	}
+	return n, Replace(l.requests(), left)
 }
 
 // Outbox returns the folder that keeps the finished commits of a job until its requests are open.

@@ -50,14 +50,16 @@ func (p *person) Approved(_ context.Context, _ contract.Ticket, plan contract.Pl
 
 type noForge struct{ ports.Forge }
 
+func (noForge) Remote(repo string) (string, []string, []string) { return repo, nil, nil }
+
 func (noForge) Base(context.Context, string) (string, error) {
 	return "", errors.New("reached the forge")
 }
 
 // An approval counts for exactly one plan, so a waiting ticket must keep its plan.
 func TestAWaitingTicketKeepsItsPlan(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "audit.jsonl")
+	dir := filepath.Join(t.TempDir(), "route")
+	file := filepath.Join(filepath.Dir(dir), "audit.jsonl")
 	log, err := audit.Open(file)
 	if err != nil {
 		t.Fatal(err)

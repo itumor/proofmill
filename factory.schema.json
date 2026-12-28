@@ -965,7 +965,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 10,
-          "description": "Open requests for each route. Above it a new job waits."
+          "description": "Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash."
         },
         "repair_rounds": {
           "type": "integer",

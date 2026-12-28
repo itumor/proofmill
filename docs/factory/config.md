@@ -209,7 +209,7 @@ What the factory may use.
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `parallel` | whole number, 1 or more | `4` | Jobs at the same time. |
-| `open_requests` | whole number, 1 or more | `10` | Open requests for each route. Above it a new job waits. |
+| `open_requests` | whole number, 1 or more | `10` | Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. |
 | `repair_rounds` | whole number, 0 or more | `2` | How often a worker may try again after a failed check. |
 | `usd_per_run` | number, 0 or more | `5` | US dollars for one job. A job over it is stopped. |
 | `usd_per_day` | number, 0 or more | `20` | US dollars for all jobs of a day. |
