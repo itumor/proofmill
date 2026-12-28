@@ -77,6 +77,9 @@ func TestExam(t *testing.T) {
 	if key == "" {
 		t.Parallel()
 	}
+	if strings.HasPrefix(key, "sk-ant-oat") {
+		t.Fatal("this is the login token of a Claude subscription, and the exam needs an API key from the Claude Console")
+	}
 	if key == "" && env("ALL", "") == "" { // one for each verdict
 		issues = slices.DeleteFunc(issues, func(i issue) bool { return !slices.Contains([]int{1, 3, 7, 9}, i.ID) })
 	}
