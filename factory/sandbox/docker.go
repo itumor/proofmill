@@ -32,9 +32,12 @@ func init() {
 type Docker struct{ *core }
 
 // script unpacks stdin, runs the command with its output on stderr, and returns the files on stdout.
+// It ends what the command left in the background: that would hold kubectl exec until the time is over,
+// and could still change the files. Only the user of the sandbox does this, never one of this machine.
 const script = `tar -xf - -C /work && cd /work/src || exit 125
 "$@" </dev/null >&2
 rc=$?
+[ "$(id -u)" != 65532 ] || kill -9 -1 2>/dev/null
 [ -z "$RETURN" ] || tar -cf - -C /work/src . || exit 125
 exit $rc`
 

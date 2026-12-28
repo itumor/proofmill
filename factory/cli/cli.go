@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -370,6 +371,8 @@ func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandb
 	return out
 }
 
+var errOff = errors.New("the feature is off")
+
 func live(ctx context.Context, c *config.Config) []string {
 	var out []string
 	for i, r := range c.Routes {
@@ -378,11 +381,11 @@ func live(ctx context.Context, c *config.Config) []string {
 		}
 		env := ports.Env{Config: c, Route: r}
 		if m, ok, err := ports.One[ports.Models](env, "model_choice"); err != nil || !ok {
-			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, err))
+			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, cmp.Or(err, errOff)))
 		} else if w, err := m.Worker("writer"); err != nil {
 			out = append(out, fmt.Sprintf("Route %d has no writer: %v.", i+1, err))
 		} else if s, ok, err := ports.One[ports.Sandbox](env, "sandbox"); err != nil || !ok {
-			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, err))
+			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, cmp.Or(err, errOff)))
 		} else if err := s.Ready(ctx, w.Image); err != nil {
 			out = append(out, err.Error())
 		} else {

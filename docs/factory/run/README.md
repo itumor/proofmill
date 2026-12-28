@@ -68,6 +68,9 @@ runs on until the next `proofmill run` removes it. In Kubernetes a pod also has 
 
 Docker needs version 28 or later. Kubernetes needs a network plugin that enforces network policies:
 the first container of each worker tests this, and the worker does not start when the test fails.
+Give the factory a namespace of its own: network policies add up, so another one that opens a way out for
+the workers would weaken the sandbox. The factory looks for such a policy before each worker and refuses to
+start. It does not see the policies of a network plugin's own kind, such as those of Cilium or Calico.
 
 Kubernetes has no setting for the number of processes of one pod. Set `podPidsLimit` on the nodes.
 
@@ -130,5 +133,18 @@ words such as `no` and numbers such as `0123` in quotes, or Helm changes them.
 The factory calls only the trackers, forges, models and hosts in `factory.yaml`.
 
 **Undo:** `docker compose down` or `helm uninstall` stops the factory. The volume with the audit log and
-the leases stays until you remove it yourself. Afterwards check that no container or pod with the
-label `proofmill.sandbox=1` is left.
+the leases stays until you remove it yourself. [Stop it first](../guides/upgrade.md#commands-on-compose-and-helm)
+and let a running job end: after `helm uninstall` the factory has no right any more to remove its pods.
+Then remove what a stopped job left:
+
+```bash
+docker ps -aq --filter label=proofmill.sandbox=1 | xargs docker rm -f
+```
+
+```bash
+docker network ls -q --filter label=proofmill.sandbox=1 | xargs docker network rm
+```
+
+```bash
+kubectl delete pod,networkpolicy -l proofmill.sandbox=1
+```

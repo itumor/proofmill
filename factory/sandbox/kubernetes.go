@@ -80,6 +80,9 @@ func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, er
 		k.remove("networkpolicy", name+"-proxy")
 	}()
 
+	if err := k.alone(ctx); err != nil {
+		return out, err
+	}
 	objects := []any{k.policy(name, way)}
 	if way != nil {
 		objects = append(objects, k.proxyPolicy(name), k.pod(name+"-proxy", "proxy", r.Limits.TimeoutS, object{
@@ -217,6 +220,41 @@ func (k Kubernetes) create(ctx context.Context, objects ...any) error {
 	return err
 }
 
+// alone refuses a namespace in which another network policy opens a way out for the workers: policies add
+// up, so the one of the sandbox could not close it again. A selector with expressions counts as a match.
+func (k Kubernetes) alone(ctx context.Context) error {
+	text, err := k.kubectl(ctx, nil, "get", "networkpolicy", "-l", "!proofmill.sandbox", "-o", "json")
+	if err != nil {
+		return err
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct{ Name string }
+			Spec     struct {
+				PodSelector struct{ MatchLabels map[string]string }
+				Egress      []any
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(text), &list); err != nil {
+		return err
+	}
+	worker := k.labels("", "worker")
+next:
+	for _, p := range list.Items {
+		if len(p.Spec.Egress) == 0 {
+			continue
+		}
+		for key, v := range p.Spec.PodSelector.MatchLabels {
+			if worker[key] != v {
+				continue next
+			}
+		}
+		return fmt.Errorf("the network policy %s in the namespace %s also opens a way out for the workers: give the factory a namespace of its own", p.Metadata.Name, k.set.Namespace)
+	}
+	return nil
+}
+
 // ready waits for the main container and returns the address of the pod.
 func (k Kubernetes) ready(ctx context.Context, name string) (string, error) {
 	for {
@@ -227,6 +265,7 @@ func (k Kubernetes) ready(ctx context.Context, name string) (string, error) {
 		var p struct {
 			Status struct {
 				Phase, PodIP, Message                    string
+				Conditions                               []struct{ Type, Status, Message string }
 				InitContainerStatuses, ContainerStatuses []status
 			}
 		}
@@ -253,7 +292,13 @@ func (k Kubernetes) ready(ctx context.Context, name string) (string, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("pod %s did not start in time", name)
+			why := ""
+			for _, c := range s.Conditions {
+				if c.Type == "PodScheduled" && c.Status == "False" {
+					why = ": " + c.Message
+				}
+			}
+			return "", fmt.Errorf("pod %s did not start in time%s", name, why)
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
@@ -296,6 +341,9 @@ func (k Kubernetes) Ready(ctx context.Context, image string) error {
 		if _, err := k.kubectl(ctx, nil, "get", "runtimeclass", "gvisor"); err != nil {
 			return errors.New("The cluster has no runtime class gvisor.")
 		}
+	}
+	if err := k.alone(ctx); err != nil {
+		return fmt.Errorf("No sandbox can start: %w.", err)
 	}
 	return nil
 }

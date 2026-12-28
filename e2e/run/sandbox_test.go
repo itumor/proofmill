@@ -79,6 +79,21 @@ func provider(t *testing.T, name string, c *config.Config, settings map[string]a
 	return s
 }
 
+// background runs a worker that ends and leaves a process behind, as a started dev server does. The job
+// must end with the worker, and its files must come back.
+func background(t *testing.T, s ports.Sandbox) {
+	t.Helper()
+	result := t.TempDir()
+	o, err := s.Run(t.Context(), ports.Run{Image: worker, Source: t.TempDir(), Result: result, Limits: small,
+		Command: []string{"sh", "-c", "echo new > made; sleep 1000 & (trap '' TERM HUP; sleep 1000) & exit 3"}})
+	if err != nil || o.ExitCode != 3 {
+		t.Fatal(err, o.ExitCode, o.Log)
+	}
+	if b, _ := os.ReadFile(filepath.Join(result, "made")); string(b) != "new\n" {
+		t.Errorf("the work is lost: %q", b)
+	}
+}
+
 // probe prints "OPEN <name>" for everything it can reach. Each line is one way out that must be closed.
 const probe = `
 try() { { name=$1; shift; if "$@" >/dev/null 2>&1; then echo "OPEN $name"; else echo "closed $name"; fi; } & }
@@ -241,6 +256,10 @@ unset http_proxy HTTP_PROXY; nc -w 3 `+ip+` 9000; ps; echo done`)
 		}
 		stop()
 		<-result
+	})
+	t.Run("a process in the background", func(t *testing.T) {
+		t.Parallel()
+		background(t, provider(t, "docker", &config.Config{}, settings))
 	})
 	t.Run("nothing is left behind", func(t *testing.T) {
 		t.Parallel()
