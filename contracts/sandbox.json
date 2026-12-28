@@ -28,6 +28,10 @@
           "type": "string",
           "minLength": 1
         },
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
         "plan": {
           "type": "object",
           "additionalProperties": false,

@@ -68,6 +68,21 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	fs.Parse(args)
 
+	name, rest := fs.Arg(0), []string(nil)
+	if fs.NArg() > 0 {
+		rest = fs.Args()[1:]
+	}
+	if name == "doctor" || name == "run" || name == "audit" { // the other commands read their own words
+		words := rest
+		if name == "audit" && len(rest) > 0 {
+			words = rest[1:]
+		}
+		fs.Parse(words)
+		if fs.NArg() > 0 {
+			return fmt.Errorf("%s does not know %q", name, fs.Arg(0))
+		}
+	}
+
 	logFile := audit.File(*data)
 	policy.Unsafe = *unsafe
 	load := func() (*config.Config, error) {
@@ -88,7 +103,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return jobs(ctx, c, *data, logFile, actor, role, engine)
 	}
 
-	switch fs.Arg(0) {
+	switch name {
 	case "doctor":
 		c, err := load()
 		if err != nil {
@@ -102,7 +117,11 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 		return start(ctx, c, actor(), *role)
 	case "audit":
-		switch fs.Arg(1) {
+		verb := ""
+		if len(rest) > 0 {
+			verb = rest[0]
+		}
+		switch verb {
 		case "checkpoint":
 			log, err := audit.Open(logFile)
 			if err != nil {
@@ -126,13 +145,13 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return nil
 		}
 	}
-	if extra, ok := command.All[fs.Arg(0)]; ok {
+	if extra, ok := command.All[name]; ok {
 		c, err := load()
 		if err != nil {
 			return err
 		}
 		web.Start = func(ctx context.Context, actor, role string) error { return start(ctx, c, actor, role) }
-		return extra.Run(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role}, fs.Args()[1:])
+		return extra.Run(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role}, rest)
 	}
 	fs.Usage()
 	return fmt.Errorf("unknown command")

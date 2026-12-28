@@ -247,7 +247,8 @@ type Sweeper struct {
 	Config    *config.Config
 	Route     config.Route
 	Protected []string
-	Test      bool // count test data; only for tests
+	Test      bool                                   // count test data; only for tests
+	May       func(job, class string) ports.Decision // the last word before a merge; nil means yes
 }
 
 // Sweep handles every open request of the route and returns one line for each thing it did.
@@ -318,6 +319,11 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	i := slices.IndexFunc(now.Units, func(o *Unit) bool { return o.Seq == u.Seq })
 	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() {
 		return line, nil
+	}
+	if s.May != nil {
+		if d := s.May(u.Job, u.Class); !d.Allow {
+			return "held back: " + d.Reason, nil // the next sweep asks again
+		}
 	}
 	ev := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: u.Head}
 	if err := s.Record("autonomy.merging", u.Job, ev); err != nil {

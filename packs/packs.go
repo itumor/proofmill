@@ -59,6 +59,9 @@ type Check struct {
 // Broken is the exit code of a check whose own rules cannot be used.
 const Broken = 4
 
+// UsualTests are test files that every repo is likely to have, for repos without a pack.
+var UsualTests = []string{"*_test.*", "test_*.*", "*.test.*", "*.spec.[jt]s", "*.spec.[jt]sx", "*.spec.[cm][jt]s", "*_spec.rb", "test.sh", "tests.sh", "test/", "tests/", "__tests__/", "testdata/", "conftest.py"}
+
 type Step struct {
 	Image string `yaml:"image"`
 	Run   string `yaml:"run"`

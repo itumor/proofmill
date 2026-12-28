@@ -59,3 +59,23 @@ func TestARouteWithoutWorkEnds(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// People write the flag behind the command, as in every other program, and the docs do too.
+func TestFlagsBehindTheCommand(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "tickets"), 0o700)
+	file := filepath.Join(dir, "factory.yaml")
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No variable holds the tokens, so a doctor that is not offline must fail.
+	if err := run(t.Context(), []string{"--config", file, "doctor", "--offline"}, nil); err != nil {
+		t.Error("doctor --offline:", err)
+	}
+	if err := run(t.Context(), []string{"--config", file, "doctor"}, nil); err == nil {
+		t.Error("control: doctor without a token says that all is well")
+	}
+	if err := run(t.Context(), []string{"--config", file, "doctor", "everything"}, nil); err == nil || !strings.Contains(err.Error(), "everything") {
+		t.Error("a word that means nothing is ignored:", err)
+	}
+}

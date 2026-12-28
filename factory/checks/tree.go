@@ -22,9 +22,6 @@ const runDir = ".proofmill-run"
 // own is the folder with the repo's own checks. It always comes from the base.
 var own = []string{"/.proofmill/"}
 
-// usualTests are test files that every repo is likely to have, for repos without a pack.
-var usualTests = []string{"*_test.*", "test_*.*", "*.test.*", "*.spec.[jt]s", "*.spec.[jt]sx", "*.spec.[cm][jt]s", "*_spec.rb", "test.sh", "tests.sh", "test/", "tests/", "__tests__/", "testdata/", "conftest.py"}
-
 // emptyFile is the content of every empty file, so it does not show that one was moved.
 const emptyFile = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 

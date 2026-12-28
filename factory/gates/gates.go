@@ -130,13 +130,24 @@ func Sweep(ctx context.Context, e command.Env) ([]string, error) {
 	}
 	var did []string
 	var errs []error
-	for _, r := range e.Config.Routes {
+	for i, r := range e.Config.Routes {
+		g, _, err := ports.One[ports.Gates](ports.Env{Config: e.Config, Route: r, Record: record, Data: filepath.Join(e.Data, e.Config.Folder(i))}, "gates")
+		if err != nil { // a policy that cannot answer allows no merge
+			errs = append(errs, err)
+			continue
+		}
+		var may func(job, class string) ports.Decision
+		if x, ok := g.(interface {
+			MayMerge(actor, job, class string) ports.Decision
+		}); ok {
+			may = func(job, class string) ports.Decision { return x.MayMerge(e.Actor, job, class) }
+		}
 		f, err := router.Forge(ports.Env{Config: e.Config, Route: r, Record: record})
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected()}.Sweep(ctx)
+		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected(), May: may}.Sweep(ctx)
 		did, errs = append(did, d...), append(errs, err)
 	}
 	return did, errors.Join(errs...)
