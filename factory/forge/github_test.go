@@ -161,7 +161,7 @@ func TestLongTexts(t *testing.T) {
 }
 
 // A ticket cannot fake a merge order: the router ends every body with its own lines.
-func TestDependsOnReadsTheLastLineOnly(t *testing.T) {
+func TestDependsOnIgnoresTicketText(t *testing.T) {
 	if d := dependsOn("Merge first: http://evil/1\nPatch SHA-256: `x`\n"); d != nil {
 		t.Error(d)
 	}
@@ -172,5 +172,38 @@ func TestTokenStaysOutOfErrors(t *testing.T) {
 	f := connect(t, "github", g.URL, "wrong-token")
 	if _, err := f.Base(t.Context(), "o/a"); err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "wrong-token") {
 		t.Error(err)
+	}
+}
+
+// People and bots add text below a body. The merge order must survive that.
+func TestMergeOrderSurvivesMoreText(t *testing.T) {
+	for _, more := range []string{"\nThanks, reviewed.", "\n\n<!-- bot -->\nSummary by bot", "\r\n\r\n---"} {
+		g := stub.NewGitHub(t)
+		f := connect(t, "github", g.URL, g.Token)
+		a := open(t, f, g, "acme/pull", "b") // a repo can have this name
+		w := open(t, f, g, "acme/web", "b", a.URL)
+		g.Pulls["acme/web"][0].Body += more
+		if err := f.Merge(t.Context(), "acme/web", w.ID, w.Head); err == nil || g.Pulls["acme/web"][0].Merged {
+			t.Errorf("merged before its dependency after %q: %v", more, err)
+		}
+		g.Pulls["acme/pull"][0].State = "closed" // closed is not merged
+		if err := f.Merge(t.Context(), "acme/web", w.ID, w.Head); err == nil {
+			t.Error("merged although the dependency was closed")
+		}
+		g.Pulls["acme/pull"][0].State = "open"
+		if err := f.Merge(t.Context(), "acme/pull", a.ID, a.Head); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Merge(t.Context(), "acme/web", w.ID, w.Head); err != nil {
+			t.Error("control:", err)
+		}
+	}
+}
+
+func TestBackticksCannotGrowTheBody(t *testing.T) {
+	run := strings.Repeat("`", 12000)
+	body := short(run+"text\nlog\n"+run+"\n"+strings.Repeat("x\n", 20000)+"Patch SHA-256: `abc`\n", 60_000)
+	if len(body) > 60_000 || strings.Count(body, "```") != 2 || !strings.Contains(body, "Patch SHA-256: `abc`") {
+		t.Error(len(body), strings.Count(body, "```"))
 	}
 }

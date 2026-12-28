@@ -21,7 +21,10 @@ type githubPull struct {
 	MergedAt  string `json:"merged_at"`
 	Mergeable *bool  `json:"mergeable"` // null while GitHub calculates
 	Head      struct {
-		SHA string `json:"sha"`
+		SHA  string `json:"sha"`
+		Repo *struct {
+			Name string `json:"full_name"`
+		} `json:"repo"` // null when a fork was deleted
 	} `json:"head"`
 }
 
@@ -62,7 +65,10 @@ func (g github) find(ctx context.Context, repo, base, branch string) ([]request,
 		url.QueryEscape(owner+":"+branch)+"&base="+url.QueryEscape(base))
 	var out []request
 	for _, p := range all {
-		out = append(out, p.request())
+		// The owner can have a fork of its own repo.
+		if p.Head.Repo != nil && strings.EqualFold(p.Head.Repo.Name, repo) {
+			out = append(out, p.request())
+		}
 	}
 	return out, err
 }
@@ -83,7 +89,7 @@ func (g github) get(ctx context.Context, repo, id string) (request, error) {
 // ci joins check runs (Actions and apps) with the older commit statuses.
 func (g github) ci(ctx context.Context, repo string, r request) (string, string, error) {
 	commit := "/repos/" + repo + "/commits/" + r.Head
-	seen, pending, log := 0, false, ""
+	log, pending, passed := "", false, false
 	for page := 1; ; page++ {
 		var runs struct {
 			CheckRuns []struct {
@@ -95,12 +101,13 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 			return "", "", err
 		}
 		for _, c := range runs.CheckRuns {
-			seen++
 			switch {
 			case c.Status != "completed":
 				pending = true
-			case c.Conclusion != "success" && c.Conclusion != "neutral" && c.Conclusion != "skipped":
-				log += fmt.Sprintf("%s: %s %s %s\n", c.Name, c.Conclusion, c.Output.Title, tail(c.Output.Summary, 4<<10))
+			case c.Conclusion == "success":
+				passed = true
+			case c.Conclusion != "neutral" && c.Conclusion != "skipped":
+				log += fmt.Sprintf("%s: %s %s %s\n", c.Name, c.Conclusion, c.Output.Title, tail(g.clean(c.Output.Summary), 4<<10))
 			}
 		}
 		if len(runs.CheckRuns) < 100 {
@@ -118,8 +125,8 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 		return "", "", err
 	}
 	if s.Total > 0 {
-		seen++
 		pending = pending || s.State == "pending"
+		passed = passed || s.State == "success"
 		if s.State == "failure" || s.State == "error" {
 			log += "commit status: " + s.State + "\n"
 		}
@@ -129,15 +136,7 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 			}
 		}
 	}
-	switch {
-	case log != "":
-		return "failed", tail(log, 16<<10), nil
-	case pending:
-		return "pending", "", nil
-	case seen == 0:
-		return "none", "", nil
-	}
-	return "passed", "", nil
+	return verdict(log, pending, passed), tail(log, 16<<10), nil
 }
 
 func (g github) approvals(ctx context.Context, repo string, r request) ([]string, error) {

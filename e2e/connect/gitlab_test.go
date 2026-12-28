@@ -19,6 +19,8 @@ import (
 // GitLab Community Edition 19.6.4, by digest.
 const gitlabImage = "gitlab/gitlab-ce:19.6.4-ce.0@sha256:1479c25f46fd57b3aee2f4075180b8d12545f4675c160f5f2d30ca07f8e027ed"
 
+// A commit through the API holds one Puma thread while Gitaly asks Puma for permission, so the
+// default of 4 threads locks up when 4 tests commit at once.
 const gitlabSettings = `external_url "https://localhost:%d"
 letsencrypt["enable"] = false
 nginx["redirect_http_to_https"] = false
@@ -26,6 +28,7 @@ registry["enable"] = false
 gitlab_kas["enable"] = false
 prometheus_monitoring["enable"] = false
 puma["worker_processes"] = 0
+puma["max_threads"] = 16
 sidekiq["concurrency"] = 5
 postgresql["shared_buffers"] = "128MB"
 gitlab_rails["usage_ping_enabled"] = false
@@ -250,14 +253,21 @@ func TestGitLab(t *testing.T) {
 			}
 			return st
 		}
+		eventually(t, "the end of GitLab's own check", func() bool { return state().CI != "pending" })
 		if st := state(); st.State != "open" || st.Head != r.Head || st.CI != "none" || len(st.Approvals) != 0 {
 			t.Errorf("%+v", st)
 		}
 		var me struct{ Username string }
 		ann.must(t, "GET", "/user", nil, &me)
-		if c := ann.call(t, "POST", id+"/merge_requests/"+r.ID+"/approve", m{}, nil); c != 201 {
-			t.Fatal("approve:", c)
-		}
+		// GitLab records the first version in the background. An approval before that does not count.
+		eventually(t, "the first version", func() bool {
+			var v []any
+			s.must(t, "GET", id+"/merge_requests/"+r.ID+"/versions", nil, &v)
+			return len(v) > 0
+		})
+		eventually(t, "the right to approve", func() bool {
+			return ann.call(t, "POST", id+"/merge_requests/"+r.ID+"/approve", m{}, nil) == 201
+		})
 		stranger.call(t, "POST", id+"/merge_requests/"+r.ID+"/approve", m{}, nil) // a Reporter; GitLab decides if it takes it
 		if st := state(); strings.Join(st.Approvals, ",") != me.Username {
 			t.Errorf("want the approval of %s only: %v", me.Username, st.Approvals)
@@ -339,9 +349,10 @@ func TestGitLab(t *testing.T) {
 	})
 }
 
+// eventually waits for GitLab's background jobs, which take minutes when the machine is busy.
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(time.Minute); !ok(); time.Sleep(time.Second) {
+	for end := time.Now().Add(4 * time.Minute); !ok(); time.Sleep(time.Second) {
 		if time.Now().After(end) {
 			t.Fatal("no sign of ", what)
 		}

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -133,7 +134,8 @@ func (g *GitHub) head(p *Pull) string {
 
 func (g *GitHub) json(p *Pull, one bool) map[string]any {
 	out := map[string]any{"number": p.Number, "state": p.State, "title": p.Title, "body": p.Body, "html_url": fmt.Sprintf("%s/%s/pull/%d", g.URL, p.repo, p.Number),
-		"head": map[string]any{"ref": p.HeadRef, "sha": g.head(p), "label": p.HeadOwner + ":" + p.HeadRef}, "base": map[string]any{"ref": p.Base}, "merged_at": nil}
+		"head": map[string]any{"ref": p.HeadRef, "sha": g.head(p), "label": p.HeadOwner + ":" + p.HeadRef,
+			"repo": map[string]any{"full_name": p.HeadOwner + "/" + path.Base(p.repo)}}, "base": map[string]any{"ref": p.Base}, "merged_at": nil}
 	if p.Merged {
 		out["merged_at"] = "2026-01-01T00:00:00Z"
 	}

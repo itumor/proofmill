@@ -98,10 +98,21 @@ func (g gitlab) get(ctx context.Context, repo, id string) (request, error) {
 func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string, error) {
 	p := r.raw.(mergeRequest).HeadPipeline
 	switch {
-	case p == nil:
+	case p == nil && r.settled:
 		return "none", "", nil
-	case p.SHA != r.Head: // the pipeline of an older push, or of a merged result
+	case p == nil:
 		return "pending", "", nil
+	case p.SHA != r.Head: // the pipeline of an older push, or of this head merged into the target
+		var c struct {
+			Parents []string `json:"parent_ids"`
+		}
+		err := g.do(ctx, "GET", project(repo)+"/repository/commits/"+url.PathEscape(p.SHA), nil, &c)
+		if err != nil && !errors.Is(err, ports.ErrNotFound) {
+			return "", "", err
+		}
+		if len(c.Parents) != 2 || c.Parents[1] != r.Head {
+			return "pending", "", nil
+		}
 	}
 	switch p.Status {
 	case "success":
@@ -123,7 +134,7 @@ func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string,
 		if err != nil && !errors.Is(err, ports.ErrNotFound) {
 			return "", "", err
 		}
-		log += "job " + j.Name + ":\n" + tail(string(b), 4<<10) + "\n"
+		log += "job " + j.Name + ":\n" + tail(g.clean(string(b)), 4<<10) + "\n"
 	}
 	return "failed", tail(log, 16<<10), nil
 }
@@ -154,6 +165,14 @@ func (g gitlab) approvals(ctx context.Context, repo string, r request) ([]string
 	if len(versions) == 0 || versions[0].Head != r.Head { // newest first
 		return nil, nil
 	}
+	// A push to the target branch makes a new version with the same head. The first one counts.
+	since := versions[0].Created
+	for _, v := range versions {
+		if v.Head != r.Head {
+			break
+		}
+		since = v.Created
+	}
 	ok := map[string]bool{}
 	for _, x := range a.ApprovedBy {
 		var member struct {
@@ -163,7 +182,7 @@ func (g gitlab) approvals(ctx context.Context, repo string, r request) ([]string
 		if err != nil && !errors.Is(err, ports.ErrNotFound) {
 			return nil, err
 		}
-		ok[x.User.Username] = member.Level >= 30 && x.ApprovedAt.After(versions[0].Created)
+		ok[x.User.Username] = member.Level >= 30 && x.ApprovedAt.After(since)
 	}
 	return yes(ok), nil
 }

@@ -1,0 +1,308 @@
+package forge
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sortie-ai/sortie/factory/ports"
+)
+
+type m = map[string]any
+
+var (
+	shaA  = strings.Repeat("a", 40)
+	shaB  = strings.Repeat("b", 40)
+	token = "tok-" + "0123456789abcdefghij"
+)
+
+// answers serves fixed answers by "METHOD /path". A func gets the request body, a []byte goes out
+// as it is, and a list has one page. Shapes: https://docs.gitlab.com/api/merge_requests/ and the
+// API page of a Gitea server.
+func answers(t *testing.T, typ string, a m) *Forge {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.EscapedPath()[len("/api/v4"):] // all three have this length
+		v, ok := a[r.Method+" "+p]
+		if f, isFunc := v.(func(m) (int, any)); isFunc {
+			var in m
+			json.NewDecoder(r.Body).Decode(&in)
+			var code int
+			code, v = f(in)
+			w.WriteHeader(code)
+		}
+		if f, isFunc := v.(func(page string) any); isFunc {
+			v = f(r.URL.Query().Get("page"))
+		} else if _, list := v.([]m); list && r.URL.Query().Get("page") > "1" {
+			v = []m{}
+		}
+		switch b, raw := v.([]byte); {
+		case !ok:
+			http.NotFound(w, r)
+		case raw:
+			w.Write(b)
+		default:
+			json.NewEncoder(w).Encode(v)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return connect(t, typ, s.URL, token)
+}
+
+const mrPath = "/projects/g%2Fsub%2Fp/merge_requests/1"
+
+func gitlabMR(extra m) m {
+	out := m{"iid": 1, "state": "opened", "sha": shaA, "detailed_merge_status": "mergeable", "source_project_id": 1, "target_project_id": 1}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+// GitLab learns about a push in a background job, so for a moment it knows nothing about the branch.
+func TestGitLabLearnsTheBranchLate(t *testing.T) {
+	for field, want := range map[string]int{"source_branch": 3, "target_branch": 1} { // the second is the control
+		calls := 0
+		f := answers(t, "gitlab", m{"POST /projects/a%2Fb/merge_requests": func(m) (int, any) {
+			if calls++; calls < 3 {
+				return 400, m{"message": m{field: []string{"does not exist"}}}
+			}
+			return 201, gitlabMR(nil)
+		}})
+		_, err := f.Open(t.Context(), ports.OpenIn{Repo: "a/b", Base: "main", Branch: "x", Title: "T"})
+		if calls != want || (err == nil) != (want == 3) {
+			t.Error(field, calls, err)
+		}
+	}
+}
+
+func TestGitLabCI(t *testing.T) {
+	pipe := func(sha, status string) m { return m{"head_pipeline": m{"id": 3, "sha": sha, "status": status}} }
+	for name, c := range map[string]struct {
+		mr      m
+		parents []string
+		want    string
+	}{
+		"no CI":                   {m{}, nil, "none"},
+		"still preparing":         {m{"detailed_merge_status": "preparing"}, nil, "pending"},
+		"still checking":          {m{"detailed_merge_status": "checking"}, nil, "pending"},
+		"passed":                  {pipe(shaA, "success"), nil, "passed"},
+		"failed":                  {pipe(shaA, "failed"), nil, "failed"},
+		"canceled proves nothing": {pipe(shaA, "canceled"), nil, "failed"},
+		"skipped proves nothing":  {pipe(shaA, "skipped"), nil, "failed"},
+		"manual":                  {pipe(shaA, "manual"), nil, "pending"},
+		"older push":              {pipe(shaB, "success"), []string{shaA}, "pending"},
+		"unknown commit":          {pipe(shaB, "success"), nil, "pending"},
+		"merged result":           {pipe(shaB, "success"), []string{strings.Repeat("c", 40), shaA}, "passed"},
+		"result of an older push": {pipe(shaB, "success"), []string{strings.Repeat("c", 40), shaB}, "pending"},
+	} {
+		a := m{"GET " + mrPath: gitlabMR(c.mr), "GET " + mrPath + "/approvals": m{}, "GET /projects/g%2Fsub%2Fp/pipelines/3/jobs": []m{}}
+		if c.parents != nil {
+			a["GET /projects/g%2Fsub%2Fp/repository/commits/"+shaB] = m{"parent_ids": c.parents}
+		}
+		if s, err := answers(t, "gitlab", a).State(t.Context(), "g/sub/p", "1"); err != nil || s.CI != c.want {
+			t.Errorf("%s: got %q, want %q: %v", name, s.CI, c.want, err)
+		}
+	}
+}
+
+// The end of a long log arrives, and nothing of the credential, not even the half that a cut leaves.
+func TestGitLabJobLog(t *testing.T) {
+	a := m{"GET " + mrPath: gitlabMR(m{"head_pipeline": m{"id": 3, "sha": shaA, "status": "failed"}}), "GET " + mrPath + "/approvals": m{},
+		"GET /projects/g%2Fsub%2Fp/pipelines/3/jobs": []m{{"id": 7, "name": "test"}}}
+	f := answers(t, "gitlab", a)
+	_, _, secrets := f.Remote("g/sub/p")
+	for _, secret := range secrets {
+		end := strings.Repeat("y", 4<<10-20) + " THE ERROR"
+		a["GET /projects/g%2Fsub%2Fp/jobs/7/trace"] = []byte(strings.Repeat("noise line\n", 900_000) + secret + end)
+		s, err := f.State(t.Context(), "g/sub/p", "1")
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(s.CILog), "THE ERROR") {
+			t.Fatal("the end of the log is missing", err)
+		}
+		if strings.Contains(s.CILog, secret[len(secret)-8:]) {
+			t.Error("a part of the credential is in the log")
+		}
+	}
+	a["GET "+mrPath] = func(m) (int, any) { return 403, m{"message": "bad " + token + strings.Repeat("z", 295)} }
+	if _, err := f.State(t.Context(), "g/sub/p", "1"); err == nil || strings.Contains(err.Error(), token[len(token)-5:]) {
+		t.Error("a part of the credential is in the error:", err)
+	}
+}
+
+func TestGitLabApprovals(t *testing.T) {
+	version := func(sha, at string) m { return m{"head_commit_sha": sha, "created_at": "2026-01-01T" + at + "Z"} }
+	for name, c := range map[string]struct {
+		level    int
+		versions []m // newest first
+		want     int
+	}{
+		"right head":                  {30, []m{version(shaA, "10:00:00")}, 1},
+		"a Reporter":                  {20, []m{version(shaA, "10:00:00")}, 0},
+		"before the push":             {30, []m{version(shaA, "13:00:00"), version(shaB, "10:00:00")}, 0},
+		"the target branch moved":     {30, []m{version(shaA, "13:00:00"), version(shaA, "10:00:00")}, 1},
+		"back to an older head":       {30, []m{version(shaA, "13:00:00"), version(shaB, "12:30:00"), version(shaA, "10:00:00")}, 0},
+		"a push GitLab still handles": {30, []m{version(shaB, "10:00:00")}, 0},
+		"no version yet":              {30, []m{}, 0},
+	} {
+		f := answers(t, "gitlab", m{"GET " + mrPath: gitlabMR(nil), "GET " + mrPath + "/versions": c.versions,
+			"GET " + mrPath + "/approvals":            m{"approved_by": []m{{"user": m{"id": 5, "username": "ann"}, "approved_at": "2026-01-01T12:00:00Z"}}},
+			"GET /projects/g%2Fsub%2Fp/members/all/5": m{"access_level": c.level}})
+		if s, err := f.State(t.Context(), "g/sub/p", "1"); err != nil || len(s.Approvals) != c.want {
+			t.Errorf("%s: %v %v", name, s.Approvals, err)
+		}
+	}
+}
+
+func TestGitLabMergeAndFind(t *testing.T) {
+	var sent any
+	reads, after := 0, "merged"
+	f := answers(t, "gitlab", m{
+		"GET " + mrPath: func(m) (int, any) {
+			if reads++; reads < 3 {
+				return 200, gitlabMR(m{"detailed_merge_status": "checking"})
+			}
+			return 200, gitlabMR(nil)
+		},
+		"PUT " + mrPath + "/merge": func(in m) (int, any) { sent = in["sha"]; return 200, gitlabMR(m{"state": after}) },
+		"GET /projects/g%2Fsub%2Fp/merge_requests": []m{gitlabMR(m{"iid": 9, "source_project_id": 2}), gitlabMR(m{"iid": 4, "state": "closed"}),
+			gitlabMR(m{"iid": 3, "state": "locked"})},
+		"GET /projects/g%2Fsub%2Fp": m{"default_branch": "main", "permissions": m{"group_access": m{"access_level": 20}}},
+	})
+	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); err != nil || sent != shaA || reads != 3 {
+		t.Error("the merge must wait for GitLab's check and send the judged head:", err, sent, reads)
+	}
+	after = "opened"
+	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); err == nil {
+		t.Error("GitLab did not merge, but the call succeeded")
+	}
+	if r, err := f.Find(t.Context(), "g/sub/p", "main", "b"); err != nil || r.ID != "3" {
+		t.Error("want the open request of our own branch, not the fork's:", r, err)
+	}
+	if _, err := f.Base(t.Context(), "g/sub/p"); err == nil {
+		t.Error("a Reporter may not push")
+	}
+}
+
+// The owner of a repo can have a fork of it, so owner:branch alone does not name our branch.
+func TestGitHubForkOfTheSameOwner(t *testing.T) {
+	pull := func(n int, repo any) m { return m{"number": n, "state": "open", "head": m{"sha": shaA, "repo": repo}} }
+	f := answers(t, "github", m{"GET /repos/o/a/pulls": []m{pull(5, m{"full_name": "o/a-fork"}), pull(4, nil), pull(3, m{"full_name": "O/a"})}})
+	if r, err := f.Find(t.Context(), "o/a", "main", "b"); err != nil || r.ID != "3" {
+		t.Error(r, err)
+	}
+}
+
+const pullPath = "/repos/o/a/pulls/1"
+
+func TestGiteaCI(t *testing.T) {
+	status := func(s string, n int) (out []m) {
+		for range n {
+			out = append(out, m{"status": s, "context": "c", "description": "why"})
+		}
+		return
+	}
+	for name, c := range map[string]struct {
+		statuses []m
+		want     string
+	}{
+		"none":                     {nil, "none"},
+		"passed":                   {status("success", 1), "passed"},
+		"failure on a later page":  {append(status("success", 60), status("failure", 1)...), "failed"},
+		"pending on a later page":  {append(status("success", 60), status("pending", 1)...), "pending"},
+		"one job skipped":          {append(status("success", 1), status("skipped", 1)...), "passed"},
+		"skipped proves nothing":   {status("skipped", 1), "none"},
+		"an unknown word is no OK": {status("odd", 1), "failed"},
+	} {
+		f := answers(t, "gitea", m{"GET " + pullPath: m{"number": 1, "state": "open", "head": m{"sha": shaA}}, "GET " + pullPath + "/reviews": []m{}, "GET /repos/o/a/assignees": []m{},
+			"GET /repos/o/a/commits/" + shaA + "/status": func(page string) any {
+				from := min(50*int(page[0]-'1'), len(c.statuses))
+				return m{"state": "success", "statuses": c.statuses[from:min(from+50, len(c.statuses))]}
+			}})
+		if s, err := f.State(t.Context(), "o/a", "1"); err != nil || s.CI != c.want || (c.want == "failed") != (s.CILog != "") {
+			t.Errorf("%s: got %q %q, want %q: %v", name, s.CI, s.CILog, c.want, err)
+		}
+	}
+}
+
+func TestGiteaApprovalsAndMerge(t *testing.T) {
+	review := func(user string, extra m) m {
+		out := m{"state": "APPROVED", "official": true, "commit_id": shaA, "user": m{"login": user}}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+	var sent any
+	f := answers(t, "gitea", m{"GET " + pullPath: m{"number": 1, "state": "open", "head": m{"sha": shaA}}, "GET /repos/o/a/commits/" + shaA + "/status": m{},
+		"GET /repos/o/a/assignees": []m{{"login": "ann"}, {"login": "bob"}, {"login": "cy"}, {"login": "dee"}, {"login": "eve"}, {"login": "fay"}},
+		"GET " + pullPath + "/reviews": []m{review("ann", nil), review("bob", m{"stale": true}), review("cy", m{"commit_id": shaB}), review("dee", m{"dismissed": true}),
+			review("eve", nil), review("eve", m{"state": "REQUEST_CHANGES"}), review("fay", m{"official": false}), review("lost-access", nil)},
+		"GET /repos/o/a":              m{"allow_squash_merge": true},
+		"POST " + pullPath + "/merge": func(in m) (int, any) { sent = in; return 200, nil }})
+	if s, err := f.State(t.Context(), "o/a", "1"); err != nil || !slices.Equal(s.Approvals, []string{"ann"}) {
+		t.Error("want ann only:", s.Approvals, err)
+	}
+	if err := f.Merge(t.Context(), "o/a", "1", shaA); err != nil || sent.(m)["head_commit_id"] != shaA || sent.(m)["Do"] != "squash" {
+		t.Error(err, sent)
+	}
+}
+
+// The credential stays with the forge: no redirect is followed, by the API client or by git.
+func TestCredentialStaysHere(t *testing.T) {
+	hit := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit = true }))
+	defer other.Close()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, 302) }))
+	defer s.Close()
+	f := connect(t, "gitlab", s.URL, token)
+	if _, err := f.Base(t.Context(), "g/p"); err == nil || hit {
+		t.Error("the redirect was followed", err)
+	}
+	remote, env, secrets := f.Remote("g/p")
+	if strings.Contains(remote, token) || len(secrets) != 2 || !slices.Contains(env, "GIT_CONFIG_KEY_0=http."+s.URL+"/.extraHeader") ||
+		!slices.Contains(env, "GIT_CONFIG_KEY_1=http.followRedirects") || !slices.Contains(env, "GIT_CONFIG_VALUE_1=false") {
+		t.Error(remote, env)
+	}
+}
+
+// A write is never sent twice, because the first one may have worked.
+func TestOnlyReadsAreRepeated(t *testing.T) {
+	calls := 0
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		if calls++; calls == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(503)
+			return
+		}
+		w.Write([]byte(`{"default_branch":"main","permissions":{"project_access":{"access_level":30}}}`))
+	}))
+	defer s.Close()
+	f := connect(t, "gitlab", s.URL, token)
+	if b, err := f.Base(t.Context(), "g/p"); err != nil || b != "main" || calls != 2 {
+		t.Error(b, err, calls)
+	}
+	calls = 0
+	if _, err := f.Open(t.Context(), ports.OpenIn{Repo: "g/p", Base: "main", Branch: "b", Title: "T"}); err == nil || calls != 1 {
+		t.Error(err, calls)
+	}
+}
+
+func TestLocate(t *testing.T) {
+	for _, c := range []struct{ typ, web, link, repo string }{
+		{"gitlab", "https://git.example.com:443", "https://git.example.com/g/s/p/-/merge_requests/1", "g/s/p"},
+		{"gitlab", "https://Git.Example.com", "https://git.example.com/g/p/-/merge_requests/1", "g/p"},
+		{"gitlab", "https://git.example.com:8443/gitlab", "https://git.example.com:8443/gitlab/g/p/-/merge_requests/1", "g/p"},
+		{"github", "", "https://github.com/acme/pull/pull/1", "acme/pull"},
+		{"gitlab", "https://git.example.com:8443", "https://git.example.com/g/p/-/merge_requests/1", ""},
+		{"gitlab", "https://git.example.com", "https://git.example.com.evil.org/g/p/-/merge_requests/1", ""},
+	} {
+		if repo, id, err := connect(t, c.typ, c.web, token).locate(c.link); repo != c.repo || (err == nil) != (id == "1") {
+			t.Error(c, repo, id, err)
+		}
+	}
+}

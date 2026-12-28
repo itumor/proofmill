@@ -160,6 +160,22 @@ func TestGiteaStateAndMerge(t *testing.T) {
 		t.Errorf("%+v", st)
 	}
 
+	// A failure on a later page of the statuses must count, although Gitea sums up one page only.
+	for i := range 40 {
+		status := "success"
+		if i == 0 {
+			status = "failure"
+		}
+		s.must(t, "POST", "/repos/"+repo+"/statuses/"+r.Head, m{"state": status, "context": fmt.Sprintf("job%02d", i), "description": "why"}, nil)
+	}
+	if st := state(); st.CI != "failed" {
+		t.Errorf("one of 41 jobs failed: %+v", st)
+	}
+	s.must(t, "DELETE", "/repos/"+repo+"/collaborators/writer", nil, nil)
+	if st := state(); len(st.Approvals) != 0 {
+		t.Error("the approver may not write any more:", st.Approvals)
+	}
+
 	push("b", "Yg==") // after the checks
 	st := state()
 	if st.Head == r.Head || len(st.Approvals) != 0 || st.CI != "none" {
@@ -180,6 +196,7 @@ func TestGiteaStateAndMerge(t *testing.T) {
 	if st := state(); st.State != "merged" {
 		t.Errorf("%+v", st)
 	}
+	s.must(t, "DELETE", "/repos/"+repo+"/branches/b", nil, nil)
 	if again, err := f.Find(t.Context(), repo, "main", "b"); err != nil || again.ID != r.ID {
 		t.Error("a merged request must still be found, or its ticket runs twice:", err)
 	}

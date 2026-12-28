@@ -80,31 +80,46 @@ func (g gitea) get(ctx context.Context, repo, id string) (request, error) {
 }
 
 func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, error) {
-	var s struct {
-		State    string `json:"state"`
-		Statuses []struct {
-			Status, Context, Description string
-		} `json:"statuses"`
-	}
-	if err := g.do(ctx, "GET", "/repos/"+repo+"/commits/"+r.Head+"/status", nil, &s); err != nil {
-		return "", "", err
-	}
-	if len(s.Statuses) == 0 {
-		return "none", "", nil
-	}
-	log := ""
-	for _, x := range s.Statuses {
-		if x.Status == "failure" || x.Status == "error" {
-			log += x.Context + ": " + x.Description + "\n"
+	// Gitea's own summary covers one page only, so every status is judged here.
+	log, pending, passed := "", false, false
+	for page := 1; ; page++ {
+		var s struct {
+			Statuses []struct {
+				Status, Context, Description string
+			} `json:"statuses"`
+		}
+		if err := g.do(ctx, "GET", fmt.Sprintf("/repos/%s/commits/%s/status?limit=50&page=%d", repo, r.Head, page), nil, &s); err != nil {
+			return "", "", err
+		}
+		for _, x := range s.Statuses {
+			switch x.Status {
+			case "success":
+				passed = true
+			case "skipped":
+			case "pending", "running":
+				pending = true
+			default:
+				log += x.Context + ": " + x.Status + " " + x.Description + "\n"
+			}
+		}
+		if len(s.Statuses) == 0 {
+			break
 		}
 	}
-	switch s.State {
-	case "success":
-		return "passed", "", nil
-	case "pending", "running":
-		return "pending", "", nil
+	return verdict(log, pending, passed), tail(log, 16<<10), nil
+}
+
+// verdict sums up jobs. Skipped ones prove nothing.
+func verdict(failures string, pending, passed bool) string {
+	switch {
+	case failures != "":
+		return "failed"
+	case pending:
+		return "pending"
+	case passed:
+		return "passed"
 	}
-	return "failed", tail(log, 16<<10), nil
+	return "none"
 }
 
 func (g gitea) approvals(ctx context.Context, repo string, r request) ([]string, error) {
@@ -119,10 +134,19 @@ func (g gitea) approvals(ctx context.Context, repo string, r request) ([]string,
 	if err != nil {
 		return nil, err
 	}
+	// "Official" was decided when the review was written, so ask who may write now.
+	var writers []struct{ Login string }
+	if err := g.do(ctx, "GET", "/repos/"+repo+"/assignees", nil, &writers); err != nil {
+		return nil, err
+	}
+	may := map[string]bool{}
+	for _, w := range writers {
+		may[w.Login] = true
+	}
 	last := map[string]bool{}
 	for _, v := range reviews { // oldest first
 		if v.User != nil && (v.State == "APPROVED" || v.State == "REQUEST_CHANGES") {
-			last[v.User.Login] = v.State == "APPROVED" && v.Official && !v.Stale && !v.Dismissed && v.CommitID == r.Head
+			last[v.User.Login] = v.State == "APPROVED" && v.Official && !v.Stale && !v.Dismissed && v.CommitID == r.Head && may[v.User.Login]
 		}
 	}
 	return yes(last), nil

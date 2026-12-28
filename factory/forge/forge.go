@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -35,7 +36,7 @@ func New(e ports.Env) (ports.Forge, error) {
 	if err != nil {
 		return nil, err
 	}
-	web := strings.TrimRight(conn.URL, "/")
+	web := sameHost(strings.TrimRight(conn.URL, "/"))
 	c, err := newClient(token, conn.CAFile)
 	if err != nil {
 		return nil, err
@@ -131,15 +132,35 @@ func (f *Forge) Open(ctx context.Context, in ports.OpenIn) (ports.Request, error
 	}
 	in.Body = short(in.Body, 60_000)
 	r, err := f.kind.open(ctx, in)
-	for i := 0; err == nil && !fullSHA.MatchString(r.Head); i++ {
+	// GitLab learns about a push in a background job, which can lag. It created nothing so far.
+	for i := 0; i < 60 && err != nil && strings.Contains(err.Error(), "source_branch:[does not exist]"); i++ {
+		if perr := f.pause(ctx); perr != nil {
+			return ports.Request{}, perr
+		}
+		r, err = f.kind.open(ctx, in)
+	}
+	if err != nil {
+		return ports.Request{}, err
+	}
+	r, err = f.withHead(ctx, in.Repo, r)
+	return r.Request, err
+}
+
+// withHead waits for the head commit, which GitLab adds a moment after a request is opened.
+func (f *Forge) withHead(ctx context.Context, repo string, r request) (request, error) {
+	var err error
+	for i := 0; !fullSHA.MatchString(r.Head); i++ {
 		if i == 30 {
-			return ports.Request{}, fmt.Errorf("%s has no head commit", r.URL)
+			return request{}, fmt.Errorf("%s has no head commit", r.URL)
 		}
 		if err = f.pause(ctx); err == nil {
-			r, err = f.kind.get(ctx, in.Repo, r.ID)
+			r, err = f.kind.get(ctx, repo, r.ID)
+		}
+		if err != nil {
+			return request{}, err
 		}
 	}
-	return r.Request, err
+	return r, nil
 }
 
 // short keeps the start and the end of a long body. What is left is shown literally, because a cut
@@ -154,26 +175,26 @@ func short(body string, limit int) string {
 	}
 	half := limit/2 - 2000
 	text := strings.ToValidUTF8(body[:half]+"\n\n[cut: the text was too long]\n\n"+body[len(body)-half:], "")
-	fence := "```"
-	for strings.Contains(text, fence) {
-		fence += "`"
-	}
-	return fence + "text\n" + text + "\n" + fence + "\n" + last
+	return "```text\n" + strings.ReplaceAll(text, "```", "'''") + "\n```\n" + last
 }
 
-// dependsOn reads the merge order from the last line of a body. Only the router writes there: text
-// from a ticket or a check is always followed by the patch hash.
+// dependsOn reads the merge order from a body. It stands after the patch hash, where the router
+// writes and no text from a ticket or a check can be. People and bots may add text below it.
 func dependsOn(body string) []string {
-	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(body, "\r", "")), "\n")
-	list, ok := strings.CutPrefix(lines[len(lines)-1], mergeFirst)
-	if !ok {
-		return nil
+	body = body[max(strings.LastIndex(body, "Patch SHA-256"), 0):]
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r", ""), "\n") {
+		if list, ok := strings.CutPrefix(line, mergeFirst); ok {
+			return strings.Split(strings.TrimSpace(list), ", ")
+		}
 	}
-	return strings.Split(list, ", ")
+	return nil
 }
 
 func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
 	r, err := f.get(ctx, repo, id)
+	if err == nil {
+		r, err = f.withHead(ctx, repo, r)
+	}
 	if err != nil {
 		return ports.RequestState{}, err
 	}
@@ -181,7 +202,7 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 	if s.CI, s.CILog, err = f.ci(ctx, repo, r); err != nil {
 		return ports.RequestState{}, err
 	}
-	s.CILog = strings.ReplaceAll(s.CILog, f.token, "[token]")
+	s.CILog = f.clean(s.CILog)
 	people, err := f.approvals(ctx, repo, r)
 	if err != nil {
 		return ports.RequestState{}, err
@@ -258,12 +279,25 @@ func (f *Forge) pause(ctx context.Context) error {
 
 // locate turns the address of a request on this forge into repo and number.
 func (f *Forge) locate(link string) (repo, id string, err error) {
-	rest, ok := strings.CutPrefix(link, f.web+"/")
-	repo, id, found := strings.Cut(rest, f.path())
-	if !ok || !found || repo == "" {
+	rest, ok := strings.CutPrefix(sameHost(link), f.web+"/")
+	i := strings.LastIndex(rest, f.path()) // a repo can be called "pull"
+	if !ok || i < 1 {
 		return "", "", fmt.Errorf("%q is no request on %s", link, f.web)
 	}
-	return repo, id, nil
+	return rest[:i], rest[i+len(f.path()):], nil
+}
+
+// sameHost writes the host of an address the way forges do: small letters, no default port.
+func sameHost(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.Host == "" {
+		return link
+	}
+	host := strings.ToLower(u.Host)
+	if p := u.Port(); u.Scheme == "https" && p == "443" || u.Scheme == "http" && p == "80" {
+		host = strings.TrimSuffix(host, ":"+p)
+	}
+	return strings.Replace(link, u.Host, host, 1)
 }
 
 type client struct {
@@ -294,7 +328,7 @@ func newClient(token, caFile string) (*client, error) {
 }
 
 func (c *client) Remote(repo string) (string, []string, []string) {
-	basic := base64.StdEncoding.EncodeToString([]byte(c.gitUser + ":" + c.token))
+	basic := c.basic()
 	env := []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http." + c.web + "/.extraHeader",
 		"GIT_CONFIG_VALUE_0=Authorization: Basic " + basic,
 		"GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false"}
@@ -344,7 +378,7 @@ func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, 
 		if err != nil {
 			return nil, err
 		}
-		b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 128<<20))
 		resp.Body.Close()
 		if err != nil {
 			return nil, err
@@ -365,8 +399,7 @@ func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, 
 				continue
 			}
 		}
-		text := fmt.Sprintf("%s %s: %s %s", method, path, resp.Status, message(b))
-		text = strings.ReplaceAll(text, c.token, "[token]")
+		text := fmt.Sprintf("%s %s: %s %s", method, path, resp.Status, message([]byte(c.clean(string(b)))))
 		if resp.StatusCode == http.StatusNotFound {
 			return nil, fmt.Errorf("%s: %w", text, ports.ErrNotFound)
 		}
@@ -375,6 +408,16 @@ func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, 
 }
 
 // message is what the forge says about an error, as one short line.
+func (c *client) basic() string {
+	return base64.StdEncoding.EncodeToString([]byte(c.gitUser + ":" + c.token))
+}
+
+// clean removes the credential from a text of the forge. Do it before the text is cut, because half
+// a token is still a secret.
+func (c *client) clean(s string) string {
+	return strings.NewReplacer(c.token, "[token]", c.basic(), "[token]").Replace(s)
+}
+
 func message(b []byte) string {
 	var m struct{ Message, Error any }
 	if json.Unmarshal(b, &m) != nil {
