@@ -108,8 +108,8 @@ func (f *forge) repo(t testing.TB, n int) string {
 func program(i int) string { return fmt.Sprintf("times%d.sh", i) }
 
 type pull struct {
-	State, Body string
-	Head        struct{ Ref string }
+	State, Title, Body string
+	Head               struct{ Ref string }
 }
 
 // seen returns the branches besides main, and every request.

@@ -1,0 +1,142 @@
+diff --git a/factory/router/router.go b/factory/router/router.go
+index e159132..11bd4d8 100644
+--- a/factory/router/router.go
++++ b/factory/router/router.go
+@@ -619,6 +619,9 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
+ type box struct {
+ 	Print, Class, Level, Title string
+ 	Units                      []boxUnit
++	// Old names for each repo the commits of earlier texts of the ticket. One of them may be on the
++	// branch, and it is not known which: a push may fail or be cut off.
++	Old map[string][]string
+ }
+ 
+ type boxUnit struct {
+@@ -658,23 +661,44 @@ func (j *job) begun(ctx context.Context, b *box) (bool, error) {
+ 	return false, nil
+ }
+ 
+-// left returns the commit that an earlier text of the ticket left on the branch of u, or "". The new
+-// commit then follows it, so the push needs no force.
+-func (j *job) left(ctx context.Context, u *unit) (string, error) {
+-	if j.stale == nil {
+-		return "", nil
+-	}
+-	i := slices.IndexFunc(j.stale.Units, func(b boxUnit) bool { return b.Repo == u.repo })
+-	if i < 0 || j.stale.Units[i].Commit == "" {
+-		return "", nil
++// push brings a unit to the forge. The branch may still hold a commit for an earlier text of the
++// ticket. Then the new commit follows it: the files stay those that the checks saw, and no push needs
++// force. Somebody else's commit makes the push fail.
++func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
++	u, ref := &b.Units[i], "refs/heads/"+j.branch()
++	url, env, _ := j.forge.Remote(u.Repo)
++	git := filepath.Join(dir, u.Git)
++	env = append([]string{"GIT_DIR=" + git}, env...)
++	out, err := patch.Git(ctx, git, env, nil, "ls-remote", url, ref)
++	if err != nil {
++		return err
+ 	}
+-	old, ref := j.stale.Units[i].Commit, "refs/heads/"+j.branch()
+-	there, err := patch.Git(ctx, u.clone, u.env, nil, "ls-remote", u.url, ref)
+-	if err != nil || !strings.HasPrefix(string(there), old) { // nothing is there, or not ours
+-		return "", err
++	if there, _, _ := strings.Cut(string(out), "\t"); slices.Contains(b.Old[u.Repo], there) {
++		if _, err := patch.Git(ctx, git, env, nil, "fetch", "--quiet", "--depth", "1", url, ref); err != nil {
++			return err
++		}
++		made, err := patch.Git(ctx, git, append(env, identity...), []byte(b.Title+"\n"), "commit-tree", "-F", "-", "-p", u.Commit+"^1", "-p", there, u.Commit+"^{tree}")
++		if err != nil {
++			return err
++		}
++		b.Old[u.Repo] = append(b.Old[u.Repo], u.Commit)
++		u.Commit = strings.TrimSpace(string(made))
++		if err := ledger.Replace(filepath.Join(dir, "job.json"), b); err != nil { // a crash after the push must know it
++			return err
++		}
++		if len(j.units) > 0 { // a repair for the CI builds on it
++			const kept = "refs/heads/delivered"
++			if _, err := patch.Git(ctx, git, env, nil, "update-ref", kept, u.Commit); err != nil {
++				return err
++			}
++			if _, err := patch.Git(ctx, j.units[i].clone, nil, nil, "fetch", "--quiet", "--depth", "1", git, kept); err != nil {
++				return err
++			}
++			j.units[i].pushed = u.Commit
++		}
+ 	}
+-	_, err = patch.Git(ctx, u.clone, u.env, nil, "fetch", "--quiet", "--depth", "1", u.url, ref)
+-	return old, err
++	_, err = patch.Git(ctx, git, env, nil, "push", "--quiet", url, u.Commit+":"+ref) // the same commit again changes nothing
++	return err
+ }
+ 
+ // publish commits every repo, stores the result and delivers it.
+@@ -697,13 +721,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+ 		if err != nil {
+ 			return "failed", err
+ 		}
+-		parents := []string{strings.TrimSpace(string(base))}
+-		if old, err := j.left(ctx, u); err != nil {
+-			return "failed", err
+-		} else if old != "" {
+-			parents = append(parents, old)
+-		}
+-		if err := j.commit(ctx, u, b.Title, parents...); err != nil {
++		if err := j.commit(ctx, u, b.Title, strings.TrimSpace(string(base))); err != nil {
+ 			return "failed", err
+ 		}
+ 		name := fmt.Sprintf("%d.git", i)
+@@ -712,6 +730,14 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
+ 		}
+ 		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, Commit: u.pushed, Text: text, Patch: u.patch, Evidence: u.evidence})
+ 	}
++	if j.stale != nil {
++		if b.Old = j.stale.Old; b.Old == nil {
++			b.Old = map[string][]string{}
++		}
++		for _, u := range j.stale.Units {
++			b.Old[u.Repo] = append(b.Old[u.Repo], u.Commit)
++		}
++	}
+ 	if err := ledger.Replace(filepath.Join(dir, "job.json"), b); err != nil {
+ 		return "failed", err
+ 	}
+@@ -733,10 +759,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
+ 		} else if !errors.Is(err, ports.ErrNotFound) {
+ 			return "failed", err
+ 		}
+-		url, env, _ := j.forge.Remote(u.Repo)
+-		git := filepath.Join(dir, u.Git)
+-		// The same commit again changes nothing. Somebody else's commit makes the push fail.
+-		if _, err := patch.Git(ctx, git, append([]string{"GIT_DIR=" + git}, env...), nil, "push", "--quiet", url, u.Commit+":refs/heads/"+j.branch()); err != nil {
++		if err := j.push(ctx, dir, b, i); err != nil {
+ 			return "failed", err
+ 		}
+ 	}
+@@ -787,20 +810,17 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
+ 	return "opened", nil
+ }
+ 
++var identity = []string{"GIT_AUTHOR_NAME=" + proofmill.Name, "GIT_AUTHOR_EMAIL=proofmill@localhost",
++	"GIT_COMMITTER_NAME=" + proofmill.Name, "GIT_COMMITTER_EMAIL=proofmill@localhost"}
++
+ // commit makes a commit of the staged patch, which is the one that was judged. HEAD of the clone
+ // stays the base, so checks and tests of the next round still come from there.
+-func (j *job) commit(ctx context.Context, u *unit, title string, parents ...string) error {
+-	id := []string{"GIT_AUTHOR_NAME=" + proofmill.Name, "GIT_AUTHOR_EMAIL=proofmill@localhost",
+-		"GIT_COMMITTER_NAME=" + proofmill.Name, "GIT_COMMITTER_EMAIL=proofmill@localhost"}
++func (j *job) commit(ctx context.Context, u *unit, title, parent string) error {
+ 	tree, err := patch.Git(ctx, u.clone, nil, nil, "write-tree")
+ 	if err != nil {
+ 		return err
+ 	}
+-	args := []string{"commit-tree", "-F", "-"}
+-	for _, p := range parents {
+-		args = append(args, "-p", p)
+-	}
+-	made, err := patch.Git(ctx, u.clone, id, []byte(title+"\n"), append(args, strings.TrimSpace(string(tree)))...)
++	made, err := patch.Git(ctx, u.clone, identity, []byte(title+"\n"), "commit-tree", "-F", "-", "-p", parent, strings.TrimSpace(string(tree)))
+ 	u.pushed = strings.TrimSpace(string(made))
+ 	return err
+ }

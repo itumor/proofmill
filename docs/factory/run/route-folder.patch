@@ -1,0 +1,90 @@
+diff --git a/factory/afterwards/afterwards.go b/factory/afterwards/afterwards.go
+index c06bf57..be41f53 100644
+--- a/factory/afterwards/afterwards.go
++++ b/factory/afterwards/afterwards.go
+@@ -98,7 +98,7 @@ func (s Session) Watch(ctx context.Context, name string, jobs int) (context.Cont
+ // RouteEnv is what the providers of a route get.
+ func (s Session) RouteEnv(route int) ports.Env {
+ 	return ports.Env{Config: s.Config, Route: s.Config.Routes[route], Record: s.Record,
+-		Data: filepath.Join(s.Data, fmt.Sprintf("route-%d", route+1))}
++		Data: filepath.Join(s.Data, s.Config.Folder(route))}
+ }
+ 
+ // Allowed asks the gates. These commands open requests, so they need the right to start work.
+diff --git a/factory/cli/cli.go b/factory/cli/cli.go
+index 5048e88..0cc221a 100644
+--- a/factory/cli/cli.go
++++ b/factory/cli/cli.go
+@@ -169,7 +169,7 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
+ 	}
+ 	total, bad := 0, 0
+ 	one := func(i int, route config.Route) error {
+-		dir := filepath.Join(data, fmt.Sprintf("route-%d", i+1))
++		dir := filepath.Join(data, c.Folder(i))
+ 		if err := os.MkdirAll(dir, 0o700); err != nil {
+ 			return err
+ 		}
+diff --git a/factory/config/config.go b/factory/config/config.go
+index 46b409b..1072dd6 100644
+--- a/factory/config/config.go
++++ b/factory/config/config.go
+@@ -4,6 +4,8 @@
+ import (
+ 	"bytes"
+ 	"context"
++	"crypto/sha256"
++	"encoding/hex"
+ 	"encoding/json"
+ 	"fmt"
+ 	"maps"
+@@ -134,6 +136,26 @@ type Config struct {
+ // Protected returns the built-in protected classes plus those the overlay adds.
+ func (c *Config) Protected() []string { return append(slices.Clone(protected), c.ExtraProtected...) }
+ 
++// Folder names the data of route i after what the route connects, so that another route before it in
++// the file does not take its finished work, approvals and open requests away.
++func (c *Config) Folder(i int) string {
++	id := func(r Route) string {
++		b, _ := json.Marshal([]any{r.From, r.To.Connection, r.To.Repos})
++		h := sha256.Sum256(b)
++		return hex.EncodeToString(h[:6])
++	}
++	name, same := id(c.Routes[i]), 0
++	for _, r := range c.Routes[:i] {
++		if id(r) == name {
++			same++
++		}
++	}
++	if same > 0 {
++		name = fmt.Sprintf("%s-%d", name, same+1)
++	}
++	return "route-" + name
++}
++
+ // Feature applies defaults: what is built is on, what is not built is off, and the three
+ // features that protect everything else are always on.
+ func (c *Config) Feature(port string) Feature {
+diff --git a/factory/config/folder_test.go b/factory/config/folder_test.go
+new file mode 100644
+index 0000000..e3a84d0
+--- /dev/null
++++ b/factory/config/folder_test.go
+@@ -0,0 +1,18 @@
++package config
++
++import "testing"
++
++func TestFolderFollowsTheRoute(t *testing.T) {
++	route := func(repo string) (r Route) {
++		r.From.Connection, r.To.Connection, r.To.Repos = "tickets", "forge", []string{repo}
++		return r
++	}
++	a, b := route("x/a"), route("x/b")
++	one, two := &Config{Routes: []Route{a}}, &Config{Routes: []Route{b, a, a}}
++	if one.Folder(0) != two.Folder(1) {
++		t.Error("a new route before it changes the folder")
++	}
++	if two.Folder(0) == two.Folder(1) || two.Folder(1) == two.Folder(2) {
++		t.Error("two routes share a folder")
++	}
++}

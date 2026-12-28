@@ -114,7 +114,11 @@ func (x *factory) run(t testing.TB, flags ...string) (string, error) {
 
 // workers lists the containers of this installation in which the worker's command runs.
 func (x *factory) workers(t testing.TB) []string {
-	id, err := os.ReadFile(filepath.Join(x.dir, "data", "route-1", "sandbox.owner"))
+	owners, _ := filepath.Glob(filepath.Join(x.dir, "data", "route-*", "sandbox.owner"))
+	if len(owners) == 0 {
+		return nil
+	}
+	id, err := os.ReadFile(owners[0])
 	if err != nil {
 		return nil
 	}
@@ -346,7 +350,7 @@ func TestCrashWhilePublishing(t *testing.T) {
 				t.Fatalf("the crash left %v and %d requests", b, len(p))
 			}
 			if c.forget {
-				boxes, _ := filepath.Glob(filepath.Join(x.dir, "data", "route-1", "tickets", "*.outbox"))
+				boxes, _ := filepath.Glob(filepath.Join(x.dir, "data", "route-*", "tickets", "*.outbox"))
 				if len(boxes) != 1 {
 					t.Fatal(boxes)
 				}
@@ -386,6 +390,105 @@ func TestEditAfterCrash(t *testing.T) {
 	if strings.Contains(one, "$1 * $2") || !strings.Contains(two, "$1 * $2") {
 		t.Errorf("the branch holds the old change: %q %q", one, two)
 	}
+}
+
+// The ticket changes again and again while the forge fails at another step each time. In the end there
+// is one request with the last text, and no outage costs more work.
+func TestManyEditsAndOutages(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	target, _ := url.Parse(f.url)
+	pass := httputil.NewSingleHostReverseProxy(target)
+	var down atomic.Value // the step that fails
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if step := down.Load().(string); step != "" && strings.Contains(r.Method+" "+r.URL.String(), step) {
+			w.WriteHeader(503)
+			return
+		}
+		pass.ServeHTTP(w, r)
+	}))
+	defer front.Close()
+	repo := f.repo(t, 1)
+	x := newFactory(t, f, front.URL, repo, repair, "", "")
+	for i, c := range []struct {
+		step string
+		runs int
+	}{
+		{"POST /api/v1/repos/factory/" + repo + "/pulls", 1}, // the branch is there, the request is not
+		{"git-receive-pack", 4},                              // neither the commit of this text nor a request
+		{"git-receive-pack", 1},
+		{"", 1},
+	} {
+		down.Store(c.step)
+		x.ticket(t, 1, ticket(1, fmt.Sprintf("text %d", i)))
+		for range c.runs {
+			if out, err := x.run(t); (err == nil) != (c.step == "") {
+				t.Fatalf("text %d: %v %s", i, err, out)
+			}
+		}
+		if x.rounds(t) != i+1 {
+			t.Errorf("text %d: the worker ran %d times", i, x.rounds(t))
+		}
+	}
+	b, p := f.seen(t, repo)
+	if len(b) != 1 || len(p) != 1 || !strings.Contains(p[0].Title, "text 3") {
+		t.Fatalf("%v and %d requests: %+v", b, len(p), p)
+	}
+	if got := f.file(t, repo, "proofmill/T-1", program(1)); !strings.Contains(got, "$1 * $2") {
+		t.Errorf("the branch holds %q", got)
+	}
+}
+
+// After a crash somebody else may have used the time: with the open request, or with the branch.
+func TestCrashAndOtherPeople(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	t.Run("an edit gives no second request", func(t *testing.T) {
+		t.Parallel()
+		front, reached := held(t, f, "/pulls", true)
+		repo := f.repo(t, 1)
+		x := newFactory(t, f, front, repo, repair, "", "")
+		x.ticket(t, 1, ticket(1, "old title"))
+		x.killAt(t, reached)
+		x.ticket(t, 1, ticket(1, "new title"))
+		out, err := x.run(t)
+		if _, p := f.seen(t, repo); err != nil || len(p) != 1 || !strings.Contains(p[0].Title, "old title") || x.rounds(t) != 1 {
+			t.Errorf("%d requests, %d rounds: %v %s", len(p), x.rounds(t), err, out)
+		}
+	})
+	t.Run("a new route takes nothing away", func(t *testing.T) {
+		t.Parallel()
+		front, reached := held(t, f, "/pulls", false)
+		repo, other := f.repo(t, 1), f.repo(t, 1)
+		x := newFactory(t, f, front, repo, repair, "", "")
+		x.ticket(t, 1, ticket(1, "wrong result"))
+		x.killAt(t, reached)
+		file := filepath.Join(x.dir, "factory.yaml")
+		text, _ := os.ReadFile(file)
+		first := "routes:\n  - from: { connection: tickets, labels: [nothing] }\n    to: { connection: forge, repos: [factory/" + other + "] }\n"
+		os.WriteFile(file, []byte(strings.Replace(string(text), "routes:\n", first, 1)), 0o600)
+		out, err := x.run(t)
+		if _, p := f.seen(t, repo); err != nil || len(p) != 1 || x.rounds(t) != 1 {
+			t.Errorf("%d requests, %d rounds: %v %s", len(p), x.rounds(t), err, out)
+		}
+	})
+	t.Run("a commit of a person stays", func(t *testing.T) {
+		t.Parallel()
+		front, reached := held(t, f, "/pulls", false)
+		repo := f.repo(t, 1)
+		x := newFactory(t, f, front, repo, repair, "", "")
+		x.ticket(t, 1, ticket(1, "old title"))
+		x.killAt(t, reached)
+		f.api(t, "POST", "/repos/factory/"+repo+"/contents/person.txt", map[string]any{"branch": "proofmill/T-1", "content": "bWluZQ==", "message": "mine"}, nil)
+		x.ticket(t, 1, ticket(1, "new title"))
+		out, err := x.run(t)
+		if _, p := f.seen(t, repo); err == nil || len(p) != 0 {
+			t.Errorf("%d requests: %v %s", len(p), err, out)
+		}
+		if got := f.file(t, repo, "proofmill/T-1", "person.txt"); got != "mine" {
+			t.Errorf("the commit of the person is gone: %q", got)
+		}
+	})
 }
 
 // A forge that is away for longer than the number of tries does not end a ticket.
@@ -444,7 +547,7 @@ func TestSecondRouterStopAndRole(t *testing.T) {
 	if err := first.Wait(); err == nil {
 		t.Error("a stopped run ended well:", out)
 	}
-	if left, _ := filepath.Glob(filepath.Join(x.dir, "data", "route-1", "tickets", "*.json")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(x.dir, "data", "route-*", "tickets", "*.json")); len(left) != 0 {
 		b, _ := os.ReadFile(left[0])
 		t.Errorf("a result of a stopped or forbidden job was kept: %s", b)
 	}
