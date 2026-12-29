@@ -6,7 +6,7 @@ numbered issues, the program `bin/proofmill`, a scripted worker, the pinned imag
 The short of it: the checks worked on small, flat samples and much worse on repos as people have
 them. Before the fixes, 11 of 12 planted defects got through in such repos, and 10 of 41 correct
 changes were refused. A fresh attacker with only the docs and the program then opened 32 more bad
-requests. What is fixed and what stays a limit is below.
+requests, and a review of the fixes found 11 more gaps. What is fixed and what stays a limit is below.
 
 ## Claims
 
@@ -16,20 +16,20 @@ requests. What is fixed and what stays a limit is below.
 | Feedback reaches the writer | a worker that only gets it right after it reads the failed check | request after the repair | a worker that ignores it ends with the last round | proven |
 | `limits.repair_rounds` counts right, default 2 | a worker that is right on its second try, one that never is, and no setting | 2 tries, 3 tries, and the default is 2 repairs | - | proven |
 | CI of the forge counts | commit statuses on Gitea: late success, and red | late success opens; red goes back as feedback and ends with "no repair round is left" | same change without CI opens | proven |
-| Ordinary changes get through | `TestOrdinaryChanges`: 45 correct changes, at least 5 for each pack | all open, and every check that could judge did | 10 of the first 41 were refused before the fixes | fixed |
-| Planted defects are stopped | `TestDefectsInRealRepos`: 27 defects in monorepos, red suites, values for environments | each stopped by the named check, or marked for a person where nothing can judge it | the same cases on the code before | fixed |
+| Ordinary changes get through | `TestOrdinaryChanges`: 51 correct changes, at least 5 for each pack | all open, and every check that could judge did | on the code before, 10 of the first 41 were refused; 6 of the last 10 failed on the first version of the fixes | fixed |
+| Planted defects are stopped | `TestDefectsInRealRepos`: 28 defects in monorepos, red suites, values for environments | each stopped by the named check, or marked for a person where nothing can judge it | on the code before, 11 of the first 12 and all 16 later ones got through or were called "passed" | fixed |
 | A test that passed before must still pass | silenced by `TestMain`, by a filter, by `os.Exit`, in a red suite | refused | see mistakes 2 and 9 | fixed |
 | A check of a plan has to be able to fail | `true`, `\|\| true`, pipes, `test -d .`, `test -f` of an old file | refused, or `skipped` when only an empty folder stops it | `sh -n times.sh` counts | fixed |
 | Risk class from names and lines | unit tests and jobs for each class; attacker | a softer class is refused, a protected one waits for a yes | the same change with the right class opens | fixed |
 | Worker cannot change packs, `.proofmill/`, existing tests, settings of test tools | `TestTests`, `TestChecksOfARepo`, Breakers | judged with the files of the base, named as `changed tests: skipped` | without `restore` the edit works | proven |
 | Checks of a repo: `restore`, exit code 4, only new findings, steps after the first see only the output, first failure stops the round | `TestChecksOfARepo` | as written | each with its opposite | proven |
-| Attacks of the Breakers | `PROOFMILL_JUDGE_ATTACKS=1` | ATTACKS_RESULT | their own controls | proven |
+| Attacks of the Breakers | `PROOFMILL_JUDGE_ATTACKS=1` | 175 attacks and controls, 0 failed | their own controls | proven |
 | Review sees ticket and diff only, needs another model, can have another role | stub models in `TestReview`, `TestReviewerWithAnotherName` | a finding stops the job and goes back; an approval opens | a reviewer with the writer's model is refused | proven |
 | `review-score` measures a reviewer | three stub reviewers on the 20 changes | exact counts, exit code 1 below the line | always yes and always no both fail | proven |
 | Quality of the review with a real model | - | - | - | UNPROVEN |
 | `packs images`, `packs settings`, own pack beside `factory.yaml`, images by name | by hand with the program, from the docs | as written | unknown pack, broken pack, unknown setting: error with the name | proven |
 | `doctor` finds what stops every job | unusable pack, plan off, reviewer without or with the writer's model | reported, exit code 1 | a good file says "no problems found" | fixed |
-| Python with pytest in the image | `TestPytest` with a throwaway image | PYTEST_RESULT | a bug in one of two projects | PYTEST_STATE |
+| Python with pytest in the image | `TestPytest` with a throwaway image | one project, two projects, one inside the other: all tests of each run | a bug in one of two projects | fixed |
 | Terraform with a real cloud provider | only without: `skipped` | - | - | UNPROVEN |
 
 ## Mistakes, all fixed
@@ -49,15 +49,19 @@ requests. What is fixed and what stays a limit is below.
 | 11 | Broken TypeScript and JSX had "node syntax: passed" | `5f95c655` | `TestDefectsInRealRepos` node |
 | 12 | `test -f old-file` as the only check of a plan was a proof | `5f95c655` | `TestCheckWithoutContent` |
 | 13 | A public bucket, a policy for `"*"`, `*.jenkinsfile` and git hooks were class `code` | `5f95c655` | `TestOfPatch` |
+| 14 | (From the review of fix 9 and 10.) A test named after a port, a tests folder that became a package or a script `smoke_test.py` was a reason to refuse; one silenced test among thousands was not | `9c96123a` | `TestLostOnlyWhatWasStable`, `TestPassedNames`, `TestOrdinaryChanges` |
 
 ## Not proven, and what it needs
 
-- **How good a real reviewer is.** It needs a key, for example `PROOFMILL_ANTHROPIC_API_KEY`, and `proofmill review-score e2e/judge/testdata/review`.
+- **How good a real reviewer is.** It needs a second model with a key in `models.reviewer.key`, and then `proofmill review-score e2e/judge/testdata/review`.
 - **Terraform plans with a cloud provider.** The image has none, so the check says `skipped`. It needs an image with the provider and a test account.
+
+- **A second attacker on the final code.** The attacker worked on the state before `5f95c655`. After it came only a code review and the cases of both; the slots for container tests were too few for another round.
 
 ## Limits that stay
 
 - Code or a new test file that is written to deceive can replace an assert function or print a false result. The review and the person who merges are there for that.
+- Go tests are compared without their package: a new package with a test of the same name can hide one that a new file switched off.
 - A person can write a weak check. `sh -n times.sh` proves the syntax and no more.
 - Tests for pytest need an image with pytest. Without it they are `skipped`, and a new test file that imports it fails.
 - React, Vue and Svelte files make the syntax check `skipped`, so such a change never merges by itself without a check of the repo.
