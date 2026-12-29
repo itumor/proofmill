@@ -129,7 +129,13 @@ func (l SSHLab) loginProcesses(ctx context.Context) ([]labProcess, error) {
 
 // SSHLabSkipReason returns why the lab cannot run on this host, or "" when it
 // can. It names docker when docker is the missing tool.
+//
+// On a Linux runner of GitHub it is always "": a runner without a tool then
+// fails in [StartSSHLab] instead of skipping the lab unseen.
 func SSHLabSkipReason() string {
+	if runtime.GOOS == "linux" && os.Getenv("GITHUB_ACTIONS") == "true" {
+		return ""
+	}
 	if runtime.GOOS == "windows" {
 		return "the SSH lab needs a unix host: its ssh wrapper is a shell script"
 	}
@@ -149,7 +155,9 @@ func SSHLabSkipReason() string {
 // therefore sets PATH for the rest of the test and must not be called from a
 // parallel test. The container is removed in t.Cleanup.
 //
-// It fails t when [SSHLabSkipReason] is not empty; callers skip first.
+// It fails t when [SSHLabSkipReason] is not empty; callers skip first. Where
+// the host network of docker does not reach this host, as in Docker Desktop, it
+// skips t, except on Linux, where it fails t.
 func StartSSHLab(t testing.TB, p SSHLabParams) SSHLab {
 	t.Helper()
 
@@ -172,6 +180,7 @@ func StartSSHLab(t testing.TB, p SSHLabParams) SSHLab {
 		port:        port,
 		refusedPort: refusedPort,
 	})
+	requireHostNetwork(t, port)
 	for _, dir := range p.Seed {
 		seedLabDir(t, name, dir)
 	}
@@ -316,6 +325,25 @@ func runLabContainer(t testing.TB, name, image string, env labContainerEnv) {
 	case <-ctx.Done():
 		t.Fatalf("SSH lab container %s: sshds not listening within %v\n%s", name, waittest.HangGuard, tail(logs.snapshot()))
 	}
+}
+
+// requireHostNetwork checks that a port the container listens on is a port of
+// this host. Docker Desktop runs containers in a virtual machine, whose network
+// is then the "host" network.
+func requireHostNetwork(t testing.TB, port int) {
+	t.Helper()
+
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	conn, err := (&net.Dialer{}).DialContext(waittest.Context(t), "tcp", addr)
+	if err == nil {
+		_ = conn.Close()
+		return
+	}
+	reason := fmt.Sprintf("the SSH lab needs docker's --network host to reach this host, and its sshd does not answer there: %v", err)
+	if runtime.GOOS == "linux" {
+		t.Fatal(reason)
+	}
+	t.Skip(reason + " (Docker Desktop: turn on host networking in its settings)")
 }
 
 func seedLabDir(t testing.TB, container, dir string) {

@@ -7485,7 +7485,7 @@ func TestRunWorkerAttempt_TurnBudgetInPhaseBlockedOnFixTurn_BecomesSoftStop(t *t
 
 func TestRunWorkerAttempt_CompletionSignalRecordsReviewMetadata(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("after_run hook uses echo -n and $VAR expansion")
+		t.Skip("after_run hook uses printf and $VAR expansion")
 	}
 	t.Parallel()
 
@@ -7494,7 +7494,7 @@ func TestRunWorkerAttempt_CompletionSignalRecordsReviewMetadata(t *testing.T) {
 
 	cfg := defaultWorkerConfig(tmpDir)
 	cfg.Agent.MaxTurns = 10
-	cfg.Hooks.AfterRun = fmt.Sprintf(`echo -n "$SORTIE_SELF_REVIEW_STATUS" > %q`, statusOut)
+	cfg.Hooks.AfterRun = fmt.Sprintf(`printf %%s "$SORTIE_SELF_REVIEW_STATUS" > %q`, statusOut)
 	cfg.SelfReview = config.SelfReviewConfig{
 		Enabled:               true,
 		MaxIterations:         1,

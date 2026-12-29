@@ -3,10 +3,11 @@ package sandbox
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
-	"time"
 
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
@@ -107,11 +108,38 @@ func TestAnotherPolicyOpensTheWay(t *testing.T) {
 	}
 }
 
+// The time runs out while kubectl works, which is where a busy cluster spends most of it.
 func TestWhyAPodDidNotStart(t *testing.T) {
-	k := cluster(t, "", `{"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","message":"0/1 nodes are available: 1 Insufficient memory."}]}}`)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	k := cluster(t, "", "")
+	kubectl, err := exec.LookPath("kubectl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	again := filepath.Join(dir, "again")
+	if err := syscall.Mkfifo(again, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const script = `#!/bin/sh
+cd "$ASKED"
+if mkdir once 2>/dev/null; then
+  echo '{"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","message":"0/1 nodes are available: 1 Insufficient memory."}]}}'
+else
+  echo > again
+  exec sleep 60
+fi
+`
+	if err := os.WriteFile(kubectl, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ASKED", dir)
+	ctx, cancel := context.WithCancel(waittest.Context(t))
 	defer cancel()
-	if _, err := k.ready(ctx, "worker"); err == nil || !strings.Contains(err.Error(), "Insufficient memory") {
+	go func() {
+		_, _ = os.ReadFile(again) // returns once the second kubectl runs
+		cancel()
+	}()
+	if _, err := k.ready(ctx, "worker"); err == nil || !strings.Contains(err.Error(), "did not start in time: 0/1 nodes are available: 1 Insufficient memory") {
 		t.Error("the reason is missing:", err)
 	}
 }

@@ -67,6 +67,17 @@ func TestSanitizeKey(t *testing.T) {
 	}
 }
 
+// resolved returns path without symlinks, the form workspace paths take. On
+// macOS the directory of t.TempDir is itself below one.
+func resolved(t *testing.T, path string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("filepath.EvalSymlinks(%q) = %v, want nil", path, err)
+	}
+	return dir
+}
+
 func TestComputePath(t *testing.T) {
 	t.Parallel()
 
@@ -81,7 +92,7 @@ func TestComputePath(t *testing.T) {
 		if res.Key != "ABC-123" {
 			t.Errorf("Key = %q, want %q", res.Key, "ABC-123")
 		}
-		wantPath := filepath.Join(root, "ABC-123")
+		wantPath := filepath.Join(resolved(t, root), "ABC-123")
 		if res.Path != wantPath {
 			t.Errorf("Path = %q, want %q", res.Path, wantPath)
 		}
@@ -98,7 +109,7 @@ func TestComputePath(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ComputePath(%q, %q) error: %v", root+"/", "X-1", err)
 		}
-		wantPath := filepath.Join(root, "X-1")
+		wantPath := filepath.Join(resolved(t, root), "X-1")
 		if res.Path != wantPath {
 			t.Errorf("Path = %q, want %q", res.Path, wantPath)
 		}
@@ -115,7 +126,7 @@ func TestComputePath(t *testing.T) {
 		if res.Key != "A_B_C" {
 			t.Errorf("Key = %q, want %q", res.Key, "A_B_C")
 		}
-		wantPath := filepath.Join(root, "A_B_C")
+		wantPath := filepath.Join(resolved(t, root), "A_B_C")
 		if res.Path != wantPath {
 			t.Errorf("Path = %q, want %q", res.Path, wantPath)
 		}
@@ -204,8 +215,8 @@ func TestComputePath(t *testing.T) {
 				}
 
 				dir := filepath.Dir(res.Path)
-				if dir != root {
-					t.Errorf("ComputePath(%q, %q): Dir(Path) = %q, want %q", root, id, dir, root)
+				if want := resolved(t, root); dir != want {
+					t.Errorf("ComputePath(%q, %q): Dir(Path) = %q, want %q", root, id, dir, want)
 				}
 				if filepath.Base(res.Path) != res.Key {
 					t.Errorf("ComputePath(%q, %q): Base(Path) = %q, want Key %q", root, id, filepath.Base(res.Path), res.Key)
@@ -259,7 +270,7 @@ func TestComputePath_SymlinkRoot(t *testing.T) {
 		t.Errorf("Path %q is under symlink path %q, should be under real root %q", res.Path, symlinkPath, realRoot)
 	}
 
-	wantPath := filepath.Join(realRoot, "X-1")
+	wantPath := filepath.Join(resolved(t, realRoot), "X-1")
 	if res.Path != wantPath {
 		t.Errorf("Path = %q, want %q", res.Path, wantPath)
 	}
@@ -282,7 +293,7 @@ func TestEnsure(t *testing.T) {
 		if res.Key != "ABC-123" {
 			t.Errorf("Key = %q, want %q", res.Key, "ABC-123")
 		}
-		wantPath := filepath.Join(root, "ABC-123")
+		wantPath := filepath.Join(resolved(t, root), "ABC-123")
 		if res.Path != wantPath {
 			t.Errorf("Path = %q, want %q", res.Path, wantPath)
 		}
@@ -318,8 +329,8 @@ func TestEnsure(t *testing.T) {
 		if res.Key != "EXIST-1" {
 			t.Errorf("Key = %q, want %q", res.Key, "EXIST-1")
 		}
-		if res.Path != wsPath {
-			t.Errorf("Path = %q, want %q", res.Path, wsPath)
+		if wantPath := resolved(t, wsPath); res.Path != wantPath {
+			t.Errorf("Path = %q, want %q", res.Path, wantPath)
 		}
 
 		info, err := os.Stat(wsPath)
