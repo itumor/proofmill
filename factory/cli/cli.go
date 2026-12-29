@@ -166,6 +166,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 				c, err = plain, nil
 			}
 		}
+		if err != nil && cmd == "panel" && config.Missing(*file) {
+			c, err = nil, nil // with --local it writes the first one
+		}
 		if err != nil {
 			return err
 		}
