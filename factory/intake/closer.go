@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/internal/domain"
 	"github.com/itumor/proofmill/internal/registry"
@@ -44,20 +45,45 @@ type ending struct {
 	said bool // our comment is there, so an earlier call did a part of the work
 }
 
+// Closed asks whether somebody closed the ticket.
+func (t *tracker) Closed(ctx context.Context, ticket contract.Ticket) (bool, error) {
+	a, err := t.adapter(t.status["todo"], t.status["review"])
+	if err != nil {
+		return false, err
+	}
+	now, err := t.now(ctx, a, ticket)
+	return now.done, err
+}
+
 func (t *tracker) ending(ctx context.Context, a domain.TrackerAdapter, e ports.Ended) (ending, error) {
+	out, err := t.now(ctx, a, e.Ticket)
+	if err != nil {
+		return out, err
+	}
+	list, err := a.FetchIssueComments(ctx, out.ID)
+	if err != nil {
+		return out, err
+	}
+	mark, _, _ := strings.Cut(e.Comment, "\n")
+	out.said = slices.ContainsFunc(list, func(c domain.Comment) bool { return strings.Contains(c.Body, mark) })
+	return out, nil
+}
+
+// now reads the ticket, and refuses one that is not the ticket of the job.
+func (t *tracker) now(ctx context.Context, a domain.TrackerAdapter, ticket contract.Ticket) (ending, error) {
 	var out ending
-	id, err := t.number(e.Ticket.Key)
+	id, err := t.number(ticket.Key)
 	if err != nil {
 		return out, fmt.Errorf("%w: %w", ports.ErrOtherTicket, err)
 	}
 	if _, err := strconv.Atoi(id); err != nil && t.labelled() || !t.labelled() && !strings.HasPrefix(strings.ToLower(id), strings.ToLower(t.project)+"-") {
-		return out, fmt.Errorf("%w: %s is no ticket of %s", ports.ErrOtherTicket, e.Ticket.Key, t.project)
+		return out, fmt.Errorf("%w: %s is no ticket of %s", ports.ErrOtherTicket, ticket.Key, t.project)
 	}
 	if out.Issue, err = a.FetchIssueByID(ctx, id); err != nil {
 		return out, err
 	}
-	if out.URL != e.Ticket.URL {
-		return out, fmt.Errorf("%w: its address was %s, and %s is at %s", ports.ErrOtherTicket, e.Ticket.URL, e.Ticket.Key, out.URL)
+	if out.URL != ticket.URL {
+		return out, fmt.Errorf("%w: its address was %s, and %s is at %s", ports.ErrOtherTicket, ticket.URL, ticket.Key, out.URL)
 	}
 	out.done = strings.EqualFold(out.State, t.status["done"])
 	if t.labelled() {
@@ -67,12 +93,6 @@ func (t *tracker) ending(ctx context.Context, a domain.TrackerAdapter, e ports.E
 		}
 		out.done = now.State == "closed"
 	}
-	list, err := a.FetchIssueComments(ctx, out.ID)
-	if err != nil {
-		return out, err
-	}
-	mark, _, _ := strings.Cut(e.Comment, "\n")
-	out.said = slices.ContainsFunc(list, func(c domain.Comment) bool { return strings.Contains(c.Body, mark) })
 	return out, nil
 }
 

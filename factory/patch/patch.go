@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -107,7 +108,7 @@ func assigns(b []byte) bool {
 func FindSecret(b []byte, known []string) string {
 	for _, k := range known {
 		if k != "" && bytes.Contains(b, []byte(k)) {
-			return "credential of the router"
+			return ownSecret
 		}
 	}
 	for kind, re := range secrets {
@@ -171,10 +172,18 @@ func Class(files []string) string {
 	return ""
 }
 
-// SecretError says that the change holds a secret. No writer gets a second try then.
-type SecretError string
+// SecretError says that the change holds a secret, and where. It never holds the secret itself.
+type SecretError struct {
+	Text string
+	Own  bool // a credential of this factory, which a writer cannot have by accident
+}
 
-func (e SecretError) Error() string { return string(e) }
+func (e SecretError) Error() string { return e.Text }
+
+const ownSecret = "credential of the router"
+
+// hunk is the head of a part of a diff, with the first new line and how many there are.
+var hunk = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
 // Apply stages p on the clean clone and checks the result, not the text of the patch.
 // It returns the changed files. An error means refused.
@@ -206,7 +215,7 @@ func Apply(ctx context.Context, clone string, p []byte, scope, known []string) (
 			return nil, fmt.Errorf("refused: %q is outside the plan", file)
 		}
 		if kind := FindSecret([]byte(file), known); kind != "" {
-			return nil, SecretError("refused: a file name contains a " + kind)
+			return nil, SecretError{"refused: a file name contains a " + kind, kind == ownSecret}
 		}
 		files = append(files, file)
 	}
@@ -217,12 +226,35 @@ func Apply(ctx context.Context, clone string, p []byte, scope, known []string) (
 	if err != nil {
 		return nil, err
 	}
+	file, at, left, found := "", 0, 0, error(nil)
 	for _, line := range bytes.Split(text, []byte("\n")) { // without zero bytes, UTF-16 reads like ASCII
-		if bytes.HasPrefix(line, []byte("+")) {
-			if kind := FindSecret(bytes.ReplaceAll(line[1:], []byte{0}, nil), known); kind != "" {
-				return nil, SecretError("refused: the patch adds a " + kind) // never print the line
+		if m := hunk.FindSubmatch(line); m != nil {
+			at, _ = strconv.Atoi(string(m[1]))
+			if left = 1; len(m[2]) > 0 {
+				left, _ = strconv.Atoi(string(m[2]))
 			}
 		}
+		if !bytes.HasPrefix(line, []byte("+")) {
+			continue
+		}
+		if kind := FindSecret(bytes.ReplaceAll(line[1:], []byte{0}, nil), known); kind != "" && (found == nil || kind == ownSecret) {
+			where := "" // never print the line
+			if file != "" && left > 0 {
+				where = fmt.Sprintf(" (%s, line %d)", file, at)
+			}
+			found = SecretError{"refused: the patch adds a " + kind + where, kind == ownSecret}
+			if kind == ownSecret {
+				break
+			}
+		}
+		if left > 0 {
+			at, left = at+1, left-1
+		} else if name, ok := bytes.CutPrefix(line, []byte("+++ b/")); ok {
+			file = string(name) // the names were looked at above
+		}
+	}
+	if found != nil {
+		return nil, found
 	}
 	slices.Sort(files)
 	return files, nil

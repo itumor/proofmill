@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -378,6 +379,13 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 		}
 		for _, x := range seen {
 			show(x)
+		}
+	}
+	if _, all := gather(recs); len(args) == 0 && slices.ContainsFunc(slices.Collect(maps.Values(all)), (*facts).stuck) {
+		for i := range s.Config.Routes { // a job that stopped is in none of the loops above, and its ticket may be closed
+			if _, asked := allowed[i]; !asked {
+				allowed[i] = s.Allowed(s.RouteEnv(i), "", "cancel")
+			}
 		}
 	}
 	for _, refused := range allowed {

@@ -13,6 +13,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
 )
 
@@ -408,6 +409,23 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		read(&p)
 		j.State, j.Reason, j.Plan, j.Lessons = "running", "", &p.Plan, p.Lessons
 		j.set(atPlan, "passed", p.Plan.Scope)
+	case "replan":
+		var p struct {
+			Plan, Limit int
+			Cause       string
+		}
+		read(&p)
+		note := fmt.Sprintf("new plan %d of %d", p.Plan, p.Limit)
+		j.Marks = [len(stations)]mark{atStart: j.Marks[atStart]}
+		j.set(atPlan, "now", note)
+		j.State, j.Reason = "running", "N"+note[1:]+", because no change for the old one got through: "+p.Cause
+		j.Rounds = append(j.Rounds, round{Try: note, Refused: p.Cause, At: r.At})
+	case "ticket.gone":
+		read(&d)
+		if j.State == "refused" || j.State == "failed" {
+			j.State, j.Reason = "closed", "Nobody has to do anything, because "+d.Reason+"."
+		}
+		return false
 	case "gate.plan":
 		read(&d)
 		if d.Wait {
@@ -553,6 +571,9 @@ func (j *row) end(r audit.Record, state string) {
 			j.Marks[atMerge] = mark{"person", note}
 		}
 	case "refused", "failed":
+		if results.Withdrawn(j.Reason) {
+			j.State = "closed"
+		}
 		if j.Marks[j.at].State != "failed" {
 			j.Marks[j.at] = mark{"failed", j.Reason}
 		}

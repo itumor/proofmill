@@ -90,6 +90,9 @@ func TestLine(t *testing.T) {
 		"CI fails, then build": {with(rec{"round", good}, rec{"ci", map[string]any{"ci": "failed"}}, rec{"recover", try("checks", 1)}, rec{"recover", try("build", 2)}), "pppn---", "running", "running", 0},
 		"forge again":          {with(rec{"round", good}, rec{"recover", try("request", 1)}), "pppppn-", "running", "running", 0},
 		"no try is left":       {with(rec{"recover", try("build", 3)}, rec{"job.failed", end("exit code 1 (no try is left, 3 of 3 are used)")}), "pppf---", "failed", "stopped", 0},
+		"a new plan":           {with(rec{"round", outside}, rec{"replan", map[string]any{"plan": 1, "limit": 2, "cause": "x"}}), "pn-----", "running", "running", 0},
+		"stopped, ticket gone": {with(rec{"round", bad}, rec{"job.refused", end("t failed")}, rec{"ticket.gone", ports.Decision{Reason: "somebody closed the ticket"}}), "ppppf--", "closed", "done", 0},
+		"ticket gone at work":  {with(rec{"job.failed", end("stopped: issue reached terminal state")}), "pppf---", "closed", "done", 0},
 		"a new run":            {with(rec{"round", bad}, rec{"job.refused", end("x")}, rec{"gate.start", yes}), "pn-----", "running", "running", 0},
 	} {
 		t.Run(name, func(t *testing.T) {

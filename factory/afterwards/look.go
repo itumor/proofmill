@@ -103,6 +103,19 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 	}
 	keys, all := gather(recs)
 	known := map[string]Asked{}
+	for key, f := range all {
+		if !f.stuck() {
+			continue
+		}
+		if (o.Job == "" || o.Job == key) && ctx.Err() == nil && !l.fresh(key) {
+			if err := l.stopped(ctx, key, f); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", key, err))
+			}
+		}
+		if a, ok := l.asked[key]; ok {
+			known[key] = a
+		}
+	}
 	for _, key := range keys {
 		if f := all[key]; (o.Job == "" || o.Job == key) && ctx.Err() == nil {
 			if err := l.job(ctx, recs, key, f); err != nil {
@@ -305,6 +318,13 @@ type facts struct {
 	again    bool // the last run of the job began after the merge, so a person had put the ticket back
 	opened   bool
 	failed   string // the last refusal of the tracker
+	halted   bool   // the last run stopped, and the log knows no end of the ticket since
+}
+
+// stuck reports whether the job stopped without a request, so that only its ticket can say whether
+// anybody still wants it. After a month nobody is asked any more.
+func (f *facts) stuck() bool {
+	return f.halted && len(f.requests) == 0 && f.ticket.Key != "" && time.Since(f.ended) < 30*24*time.Hour
 }
 
 func (f *facts) addresses() []string {
@@ -351,6 +371,7 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 		case json.Unmarshal(r.Detail, &d) != nil:
 		case strings.HasPrefix(r.Action, "job."):
 			f.ended, _ = time.Parse(time.RFC3339Nano, r.At)
+			f.halted = r.Action == "job.failed" || r.Action == "job.refused"
 			if len(d.Result.Requests) == 0 {
 				continue
 			}
@@ -370,6 +391,8 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 					f.reverts = append(f.reverts, request{repo: x.Repo, id: path.Base(x.URL), url: x.URL})
 				}
 			}
+		case r.Action == "gate.start", r.Action == "ticket.gone":
+			f.halted = false
 		case r.Action == "ticket.closed":
 			f.closed, f.failed = true, ""
 		case r.Action == "ticket.opened":
@@ -544,10 +567,43 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 	return l.Record(map[string]string{"close": "ticket.closed", "open": "ticket.opened"}[what], key, detail)
 }
 
-// tell gives the work to the tracker that the ticket came from. Two routes can lead to the same
-// repos, so the one whose labels the ticket had comes first, and the address of the ticket decides.
-// asked is false when no route may close this ticket.
-func (l *look) tell(ctx context.Context, what string, e ports.Ended, f *facts) (asked bool, kept string, secrets []string, err error) {
+// stopped asks the tracker about the ticket of a job that stopped. When somebody closed it, nobody has
+// to do anything for the job any more.
+func (l *look) stopped(ctx context.Context, key string, f *facts) error {
+	for _, i := range l.sources(f) {
+		conn := l.Config.Tracker(l.Config.Routes[i])
+		if conn.Type == "file" {
+			continue
+		}
+		in, _, err := ports.One[ports.Intake](l.RouteEnv(i), "intake")
+		w, can := in.(ports.Watcher)
+		if err == nil && !can { // an external program
+			continue
+		}
+		closed := false
+		if err == nil {
+			closed, err = w.Closed(ctx, f.ticket)
+		}
+		if errors.Is(err, ports.ErrOtherTicket) {
+			continue
+		}
+		if err != nil {
+			token, _ := config.Secret(conn.Token)
+			l.asked[key] = Asked{l.asked[key].At, short(err, []string{token})}
+			return err
+		}
+		l.asked[key] = Asked{At: time.Now().UTC()}
+		if !closed {
+			return nil
+		}
+		return l.Record("ticket.gone", key, map[string]any{"url": f.ticket.URL, "reason": "somebody closed the ticket"})
+	}
+	return nil
+}
+
+// sources returns the routes that the ticket of the job can come from. Two can lead to the same repos,
+// so the one whose labels the ticket had comes first, and the address of the ticket decides.
+func (l *look) sources(f *facts) []int {
 	var routes []int
 	for i, r := range l.Config.Routes {
 		if !slices.ContainsFunc(f.repos, func(repo string) bool { return !slices.Contains(r.To.Repos, repo) }) {
@@ -560,8 +616,14 @@ func (l *look) tell(ctx context.Context, what string, e ports.Ended, f *facts) (
 		}))
 	}
 	slices.SortStableFunc(routes, func(a, b int) int { return min(other(a), 1) - min(other(b), 1) })
+	return routes
+}
+
+// tell gives the work to the tracker that the ticket came from. asked is false when no route may close
+// this ticket.
+func (l *look) tell(ctx context.Context, what string, e ports.Ended, f *facts) (asked bool, kept string, secrets []string, err error) {
 	off := map[string]bool{} // places of tickets whose best route leaves them alone
-	for _, i := range routes {
+	for _, i := range l.sources(f) {
 		r := l.Config.Routes[i]
 		conn := l.Config.Tracker(r)
 		place := r.From.Connection + "\x00" + conn.Path

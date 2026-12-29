@@ -489,3 +489,41 @@ func TestItsOwnMergeCountsAtOnce(t *testing.T) {
 		t.Errorf("merged %v, recorded %q, the ticket is %s", x.pull(x.urls[0]).Merged, told, x.issue().State)
 	}
 }
+
+// A job that stopped without a request asks for a person only as long as its ticket is open.
+func TestTheTicketOfAStoppedJob(t *testing.T) {
+	stop := func(x *scene) {
+		x.add("gate.start", ports.Decision{Allow: true})
+		x.add("job.refused", obj{"result": obj{"state": "refused", "reason": "refused: x"}})
+	}
+	begin := func(t *testing.T) *scene {
+		x := newScene(t) // no repo, so no request
+		x.hub.Commit("acme/app", "main", map[string]string{"a": "1"})
+		stop(x)
+		return x
+	}
+	x := begin(t)
+	x.must()
+	if x.want("", "open", 0); x.asked()[jobName].At.IsZero() {
+		t.Error("nobody knows that the tracker was asked")
+	}
+	x.issue().State = "closed"
+	x.must()
+	x.must()
+	x.want("ticket.gone", "closed", 0)
+	stop(x) // somebody started it again
+	x.must()
+	x.want("ticket.gone ticket.gone", "closed", 0)
+
+	x = begin(t)
+	x.issue().State = "closed"
+	x.add("gate.start", ports.Decision{Allow: true}) // it is at work
+	x.must()
+	x.want("", "closed", 0)
+
+	x = begin(t)
+	x.hub.Issues["acme/app"] = nil
+	if err := x.look(Options{}); err == nil || x.asked()[jobName].Problem == "" || x.told() != "" {
+		t.Errorf("a ticket that nobody finds: %v, %q", err, x.told())
+	}
+}

@@ -246,7 +246,7 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	u.given, u.good = true, "" // what was proven on the old base does not count
 	u.round++
-	if state, err := j.write(ctx, u, ""); state == "refused" {
+	if state, err := j.write(ctx, u, "", false); state == "refused" {
 		return err.Error(), nil
 	} else if state != "" {
 		return "", err
