@@ -90,7 +90,7 @@ func run(ctx context.Context, listen, as, from string) error {
 		return err
 	}
 	settings := filepath.Join(dir, "factory.yaml")
-	load := func() (*config.Config, error) { return config.Load(settings) }
+	load := func() (*config.Config, error) { return config.Load(settings, config.ChangesFile(dir)) }
 	c, err := load()
 	if err != nil {
 		return err
