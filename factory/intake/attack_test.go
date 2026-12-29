@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func TestPlanInTheTextOfATicketFile(t *testing.T) {

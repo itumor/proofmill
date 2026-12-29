@@ -8,11 +8,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 const (
-	scriptedModelImportPath     = "github.com/sortie-ai/sortie/internal/agent/agenttest/fakemodel"
+	scriptedModelImportPath     = "github.com/itumor/proofmill/internal/agent/agenttest/fakemodel"
 	scriptedModelAssertFuncName = "AssertConformance"
 )
 
@@ -128,7 +128,7 @@ func TestKindsMissingScriptedModelCoverage(t *testing.T) {
 	root := t.TempDir()
 	writeFixtureFile(t, filepath.Join(root, "scripted-covered-dir"), "register.go", `package scriptedcovereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("scripted-covered-kind", newAdapter, registry.AgentMeta{RequiresCommand: true})
@@ -139,7 +139,7 @@ func init() {
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/fakemodel"
+	"github.com/itumor/proofmill/internal/agent/agenttest/fakemodel"
 )
 
 func TestIntegration_ScriptedModel(t *testing.T) {
@@ -148,7 +148,7 @@ func TestIntegration_ScriptedModel(t *testing.T) {
 `)
 	writeFixtureFile(t, filepath.Join(root, "scripted-uncovered-dir"), "register.go", `package scripteduncovereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("scripted-uncovered-kind", newAdapter, registry.AgentMeta{RequiresCommand: true})
@@ -178,7 +178,7 @@ func TestKindsMissingScriptedModelSSHVariant(t *testing.T) {
 	register := func(dir, kind string) {
 		writeFixtureFile(t, filepath.Join(root, dir), "register.go", `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("`+kind+`", newAdapter, registry.AgentMeta{RequiresCommand: true})
@@ -191,7 +191,7 @@ func init() {
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/fakemodel"
+	"github.com/itumor/proofmill/internal/agent/agenttest/fakemodel"
 )
 
 func TestIntegration_ScriptedModel(t *testing.T) {
@@ -229,7 +229,7 @@ func TestSpendRatchetViolations(t *testing.T) {
 	} {
 		writeFixtureFile(t, filepath.Join(root, tt.dir), "register.go", `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("`+tt.kind+`", newAdapter, registry.AgentMeta{RequiresCommand: true})
@@ -240,7 +240,7 @@ func init() {
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/fakemodel"
+	"github.com/itumor/proofmill/internal/agent/agenttest/fakemodel"
 )
 
 func TestIntegration_ScriptedModel(t *testing.T) {

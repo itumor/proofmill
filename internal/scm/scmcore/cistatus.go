@@ -9,7 +9,7 @@
 // classification, without depending on any forge adapter.
 package scmcore
 
-import "github.com/sortie-ai/sortie/internal/domain"
+import "github.com/itumor/proofmill/internal/domain"
 
 // CIGate is the merge-gate CI conclusion a source-control adapter's
 // auto-merge precondition read returns.

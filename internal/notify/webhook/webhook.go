@@ -9,11 +9,11 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/notify/notifyhttp"
-	"github.com/sortie-ai/sortie/internal/notify/render"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/notify/notifyhttp"
+	"github.com/itumor/proofmill/internal/notify/render"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 var _ domain.Notifier = (*notifier)(nil)

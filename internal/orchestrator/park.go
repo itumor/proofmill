@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/prompt"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/prompt"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // Park reason and unpark trigger values, shared by both parking triggers

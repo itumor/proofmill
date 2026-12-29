@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 // logHookLeftovers logs the INFO record naming a hook that exited on

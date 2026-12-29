@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 const collector = "otel/opentelemetry-collector:0.142.0"

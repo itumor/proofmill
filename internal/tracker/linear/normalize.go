@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/issuekit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/issuekit"
 )
 
 // graphQLResponse is the Linear GraphQL envelope. Data is decoded into a

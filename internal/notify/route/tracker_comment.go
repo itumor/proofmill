@@ -4,9 +4,9 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/notify/render"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/notify/render"
 )
 
 // trackerComment posts an event's public text as a comment on the

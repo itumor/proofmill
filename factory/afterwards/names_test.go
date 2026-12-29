@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 // The config says acme/app, and the forge writes the address as its owner spells the name.

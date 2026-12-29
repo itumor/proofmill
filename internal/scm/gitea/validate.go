@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // validateConfig checks Gitea-specific configuration constraints and

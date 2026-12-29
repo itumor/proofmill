@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
 )
 
 const planLines = "proofmill-plan:\n  scope: s\n  files: [a]\n  risk_class: code\n"

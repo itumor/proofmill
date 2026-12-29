@@ -3,7 +3,7 @@ package clientprotocol
 import (
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/agent/toolrelay"
+	"github.com/itumor/proofmill/internal/agent/toolrelay"
 )
 
 // capabilityState is the state of one capability record entry: trusted to the

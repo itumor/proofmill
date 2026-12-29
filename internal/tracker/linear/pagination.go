@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // maxPages bounds the cursor-pagination loop. At 50 items per page this allows

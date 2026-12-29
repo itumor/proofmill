@@ -13,13 +13,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/patch"
-	"github.com/sortie-ai/sortie/factory/plan/ask"
-	"github.com/sortie-ai/sortie/factory/plan/risk"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/router"
-	"github.com/sortie-ai/sortie/packs"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/plan/ask"
+	"github.com/itumor/proofmill/factory/plan/risk"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/packs"
 )
 
 //go:embed planner.md

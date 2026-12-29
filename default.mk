@@ -11,7 +11,7 @@
 # The directory that contains this file, which is also the repository root.
 TOP := $(dir $(lastword $(MAKEFILE_LIST)))
 
-MODULE := github.com/sortie-ai/sortie
+MODULE := github.com/itumor/proofmill
 BIN    := sortie
 
 .DEFAULT_GOAL := help

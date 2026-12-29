@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
 )
 
 // newGiteaClient builds an [httpkit.Client] for the Gitea REST API. baseURL is

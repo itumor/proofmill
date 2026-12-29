@@ -20,11 +20,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // tracker uses Sortie's own adapters for polling, paging and status changes. It adds what they

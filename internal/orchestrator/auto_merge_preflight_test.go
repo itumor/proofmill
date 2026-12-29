@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // preflightVerifierStub implements AutoMergeScopeVerifier with configurable

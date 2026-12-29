@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/itumor/proofmill/factory/audit"
 	"golang.org/x/crypto/bcrypt"
 )
 

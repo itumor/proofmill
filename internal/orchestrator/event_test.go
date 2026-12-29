@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 func eventTestSecret(t *testing.T) string {

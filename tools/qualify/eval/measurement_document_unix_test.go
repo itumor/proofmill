@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
-	"github.com/sortie-ai/sortie/tools/qualify/profile"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/profile"
 )
 
 func firstProfile(t *testing.T) profile.RuntimeProfile {

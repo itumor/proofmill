@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"net/url"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/trackermetrics"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/trackermetrics"
 )
 
 // collaboratorPermission is the part of the collaborator permission

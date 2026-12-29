@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/server"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/server"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // runHistorySource is what the run-history reader reads: the run history

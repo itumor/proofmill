@@ -4,8 +4,8 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // identifiesPass reports whether a rule and chain together identify a pass.

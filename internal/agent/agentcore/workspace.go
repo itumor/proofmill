@@ -4,8 +4,8 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 // ResolveWorkspace validates path for use as an agent workspace directory.

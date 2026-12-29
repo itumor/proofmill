@@ -5,10 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 func TestValidateConfig_TypeFaultNoDrift(t *testing.T) {

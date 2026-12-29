@@ -12,12 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/afterwards"
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/patch"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/afterwards"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // fake is every port that a replay needs. It writes one file, and the check says what verdict says.

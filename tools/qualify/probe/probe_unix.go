@@ -18,17 +18,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/launchtest"
-	"github.com/sortie-ai/sortie/internal/agent/clientprotocol"
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/agenttest/launchtest"
+	"github.com/itumor/proofmill/internal/agent/clientprotocol"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/waittest"
 
-	"github.com/sortie-ai/sortie/tools/qualify/e2e"
-	"github.com/sortie-ai/sortie/tools/qualify/eval"
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
-	"github.com/sortie-ai/sortie/tools/qualify/profile"
+	"github.com/itumor/proofmill/tools/qualify/e2e"
+	"github.com/itumor/proofmill/tools/qualify/eval"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/profile"
 )
 
 // requireTornDown fails t unless g's reap released it within the

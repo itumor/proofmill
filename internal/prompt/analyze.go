@@ -6,7 +6,7 @@ import (
 	"strings"
 	"text/template/parse"
 
-	"github.com/sortie-ai/sortie/internal/maputil"
+	"github.com/itumor/proofmill/internal/maputil"
 )
 
 // WarnKind classifies a template static analysis warning.

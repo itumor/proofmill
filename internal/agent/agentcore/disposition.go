@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // zeroWorkMessageStem is the shared diagnostic stem every adapter's

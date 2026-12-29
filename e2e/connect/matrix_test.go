@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/e2e/connect/stub"
+	"github.com/itumor/proofmill/e2e/connect/stub"
 )
 
 // source is a tracker with one ticket that has no plan, and target a forge with one repo.

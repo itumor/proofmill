@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/runstats"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/runstats"
 )
 
 type statsCall struct {

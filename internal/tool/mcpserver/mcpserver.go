@@ -13,7 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 const serverName = "sortie"

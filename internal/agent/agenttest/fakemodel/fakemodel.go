@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // Usage is the token accounting one answer reports.

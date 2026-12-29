@@ -15,16 +15,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	_ "github.com/sortie-ai/sortie/factory/engine" // linked in here, because factory/all imports this package
-	"github.com/sortie-ai/sortie/factory/gates/autonomy"
-	"github.com/sortie-ai/sortie/factory/patch"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/provider"
-	"github.com/sortie-ai/sortie/factory/router"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	_ "github.com/itumor/proofmill/factory/engine" // linked in here, because factory/all imports this package
+	"github.com/itumor/proofmill/factory/gates/autonomy"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/provider"
+	"github.com/itumor/proofmill/factory/router"
 )
 
 // Watcher looks at a merged commit (port after_merge). The revert is not a part of it: the router

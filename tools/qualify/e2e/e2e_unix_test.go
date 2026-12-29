@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/launchtest"
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/waittest"
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
-	"github.com/sortie-ai/sortie/tools/qualify/evidencetest"
+	"github.com/itumor/proofmill/internal/agent/agenttest/launchtest"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/waittest"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/evidencetest"
 )
 
 func TestHarnessContract(t *testing.T) {

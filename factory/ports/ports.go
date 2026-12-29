@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // Env is everything a provider gets when it is made.

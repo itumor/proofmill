@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
 )
 
 // botFlags resolves whether a GitLab account is a platform bot through the

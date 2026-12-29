@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 // ErrLimit is the cause of a context that Watch cancelled.

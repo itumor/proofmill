@@ -17,10 +17,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/adaptertest"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/adaptertest"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 func validConfig(endpoint string) map[string]any {

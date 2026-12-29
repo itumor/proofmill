@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
-	"github.com/sortie-ai/sortie/internal/scm/scmcore"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
+	"github.com/itumor/proofmill/internal/scm/scmcore"
 )
 
 // giteaPullRequest carries the fields of a Gitea pull request object consumed by

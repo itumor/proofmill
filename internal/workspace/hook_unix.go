@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 // RunHook executes a shell hook script in the specified workspace

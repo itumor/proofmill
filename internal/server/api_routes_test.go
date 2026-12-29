@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/sortie-ai/sortie/internal/runstats"
+	"github.com/itumor/proofmill/internal/runstats"
 )
 
 // apiRoute describes one pattern New registers, for the generated OpenAPI

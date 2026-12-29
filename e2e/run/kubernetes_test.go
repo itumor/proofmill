@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // The cluster comes from cluster.sh. Its kubeconfig file is the only one that the tests know.

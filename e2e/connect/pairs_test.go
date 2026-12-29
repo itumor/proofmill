@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/e2e/connect/stub"
+	"github.com/itumor/proofmill/e2e/connect/stub"
 )
 
 // two changes the same file in two repos.

@@ -3,8 +3,8 @@ package agentcore
 import (
 	"maps"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // RunUsage tracks normalized token usage across every turn of one agent

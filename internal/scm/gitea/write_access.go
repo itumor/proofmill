@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/trackermetrics"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/trackermetrics"
 )
 
 // CommentAuthorCanWrite reports whether the author of c can write to the

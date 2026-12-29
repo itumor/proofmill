@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // AssertDispositionContract fails t when the disposition an adapter

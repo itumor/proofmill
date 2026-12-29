@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/scm/scmcore"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/scm/scmcore"
 )
 
 // VerifyAutoMergeScopes reports whether the configured credential can

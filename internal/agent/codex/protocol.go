@@ -11,9 +11,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/agent/jsonrpc"
-	"github.com/sortie-ai/sortie/internal/logging"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/jsonrpc"
+	"github.com/itumor/proofmill/internal/logging"
 )
 
 // errConnectionLost marks a startup handshake error, for errors.Is, when

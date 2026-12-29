@@ -14,7 +14,7 @@ import (
 // leaf so importers do not inherit any other tool-module package.
 var evidenceImportManifest = map[string]string{}
 
-const evidenceSortieImportPrefix = "github.com/sortie-ai/sortie/"
+const evidenceSortieImportPrefix = "github.com/itumor/proofmill/"
 
 type evidenceImportsReporter interface {
 	Errorf(format string, args ...any)
@@ -134,7 +134,7 @@ func TestEvidenceImportManifestGuardCatchesRealBreaks(t *testing.T) {
 		fset := token.NewFileSet()
 		pf := mustParseEvidenceSrc(t, fset, "fixture.go", `package evidence
 
-import "github.com/sortie-ai/sortie/tools/qualify/profile"
+import "github.com/itumor/proofmill/tools/qualify/profile"
 
 var _ = profile.RuntimeProfile{}
 `)
@@ -158,7 +158,7 @@ import "time"
 var _ = time.Second
 `)
 		manifest := map[string]string{
-			"github.com/sortie-ai/sortie/tools/qualify/profile": "not imported by any fixture file, deliberately stale",
+			"github.com/itumor/proofmill/tools/qualify/profile": "not imported by any fixture file, deliberately stale",
 		}
 
 		reporter := &evidenceImportsFakeReporter{}

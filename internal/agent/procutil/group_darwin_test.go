@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // The exit is observed through the test's own kqueue, registered before the

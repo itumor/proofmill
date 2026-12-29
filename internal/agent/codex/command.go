@@ -1,10 +1,10 @@
 package codex
 
 import (
-	"github.com/sortie-ai/sortie/internal/agent/mcpconfig"
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/agent/mcpconfig"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // passthroughConfig holds Codex-specific settings extracted from the

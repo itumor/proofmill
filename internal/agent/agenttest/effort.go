@@ -5,8 +5,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // EffortProbe starts a session of the kind under test with settings, as a

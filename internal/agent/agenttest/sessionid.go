@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // AssertSessionIDContract fails t when result.SessionID names an

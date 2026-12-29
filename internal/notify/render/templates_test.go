@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func tplSource(role Role, locale string, templates any) Source {

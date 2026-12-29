@@ -19,12 +19,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 const defaultCommand = "claude"

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // DispatchConfig holds the parsed dispatch rule set and default

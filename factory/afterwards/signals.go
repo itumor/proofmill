@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/router"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
 )
 
 // CommitCI is an optional method of a forge: the pipelines of one commit on the base branch.

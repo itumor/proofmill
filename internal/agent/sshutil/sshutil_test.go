@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 func TestConnectionFailed(t *testing.T) {

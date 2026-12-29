@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 const hostVar = "SORTIE_TEST_HOST_VAR"

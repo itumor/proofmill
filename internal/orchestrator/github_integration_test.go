@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/prompt"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/storage/sqlite"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/prompt"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/storage/sqlite"
+	"github.com/itumor/proofmill/internal/waittest"
 
-	_ "github.com/sortie-ai/sortie/internal/agent/mock"
-	_ "github.com/sortie-ai/sortie/internal/scm/github"
+	_ "github.com/itumor/proofmill/internal/agent/mock"
+	_ "github.com/itumor/proofmill/internal/scm/github"
 )
 
 // skipUnlessGitHubE2E skips the test unless SORTIE_GITHUB_E2E=1 and the

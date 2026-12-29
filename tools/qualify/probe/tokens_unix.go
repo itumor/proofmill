@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sortie-ai/sortie/tools/qualify/eval"
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
-	"github.com/sortie-ai/sortie/tools/qualify/profile"
+	"github.com/itumor/proofmill/tools/qualify/eval"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/profile"
 )
 
 // protocolTokenInventory reads the token inventory from the raw wire,

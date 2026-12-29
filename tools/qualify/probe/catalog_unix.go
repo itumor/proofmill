@@ -19,14 +19,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/launchtest"
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest/launchtest"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/waittest"
 
-	"github.com/sortie-ai/sortie/tools/qualify/e2e"
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/e2e"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
 )
 
 // probeStartedMarker is the file every probe executable creates. It

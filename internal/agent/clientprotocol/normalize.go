@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 // nonTextChunkMessage stands in for a message chunk whose content block is

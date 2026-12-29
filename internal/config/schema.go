@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/maputil"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/maputil"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // FieldType classifies the expected YAML type for a config field.

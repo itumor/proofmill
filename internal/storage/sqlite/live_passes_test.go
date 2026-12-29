@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 func TestListLivePasses_MergesRetryEntriesInIssueThenKindOrder(t *testing.T) {

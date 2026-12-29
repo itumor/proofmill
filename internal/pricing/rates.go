@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/config"
+	"github.com/itumor/proofmill/internal/config"
 )
 
 const (

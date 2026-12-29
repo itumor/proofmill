@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 var notifierMinimalConfigs = map[string]map[string]any{

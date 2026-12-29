@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"syscall"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 // livenessChecked reports that remainingRuntime probes the process table.

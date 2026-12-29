@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 const (

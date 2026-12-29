@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/itumor/proofmill/factory/command"
 )
 
 func init() {

@@ -13,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // mcpCompletenessAgentRoot is the directory holding one package
@@ -32,11 +32,11 @@ var mcpCompletenessAgentRoot = func() string {
 // mcpCompletenessRegistryImportPath is the import path the directory
 // discovery step resolves the "registry" package qualifier from, per
 // file, rather than assuming the literal identifier "registry".
-const mcpCompletenessRegistryImportPath = "github.com/sortie-ai/sortie/internal/registry"
+const mcpCompletenessRegistryImportPath = "github.com/itumor/proofmill/internal/registry"
 
 // mcpCompletenessAgenttestImportPath is the import path a kind's test
 // file must import to call the shared conformance assertion.
-const mcpCompletenessAgenttestImportPath = "github.com/sortie-ai/sortie/internal/agent/agenttest"
+const mcpCompletenessAgenttestImportPath = "github.com/itumor/proofmill/internal/agent/agenttest"
 
 // mcpCompletenessAssertFuncName is the exported function name a
 // kind's test files must call at least once.
@@ -338,7 +338,7 @@ func writeFixtureFile(t *testing.T, dir, name, content string) {
 // string, mirroring claude-code/claude.
 const fixtureCoveredKindRegister = `package covereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.Register("covered-kind", newCoveredAdapter)
@@ -350,7 +350,7 @@ const fixtureCoveredKindTest = `package covereddir
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
 )
 
 func TestFixtureConformance(t *testing.T) {
@@ -362,7 +362,7 @@ func TestFixtureConformance(t *testing.T) {
 // directory whose test files never call AssertMCPInjection.
 const fixtureUncoveredKindRegister = `package uncovereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("uncovered-kind", newUncoveredAdapter, registry.AgentMeta{})
@@ -383,7 +383,7 @@ func TestFixtureSomethingElse(t *testing.T) {
 // helper no test runs.
 const fixtureHelperOnlyKindRegister = `package helperonlydir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("helper-only-kind", newHelperOnlyAdapter, registry.AgentMeta{})
@@ -395,7 +395,7 @@ const fixtureHelperOnlyKindTest = `package helperonlydir
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
 )
 
 func assertNothingRunsThis(t *testing.T) {

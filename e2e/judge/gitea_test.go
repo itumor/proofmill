@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 // forge is a real Gitea in a container that listens on this machine only.

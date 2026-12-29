@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/server"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/storage/sqlite"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/server"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/storage/sqlite"
 )
 
 type runRef struct {

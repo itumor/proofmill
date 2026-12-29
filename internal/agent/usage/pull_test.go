@@ -8,7 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/agent/usage"
 )
 
 func TestPuller_Pull(t *testing.T) {

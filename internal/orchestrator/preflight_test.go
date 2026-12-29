@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/pricing"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/pricing"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 type stubTrackerRegistry struct {

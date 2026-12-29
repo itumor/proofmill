@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
 )
 
 const seedSessionID = "seed-1"

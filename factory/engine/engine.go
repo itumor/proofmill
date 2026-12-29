@@ -14,9 +14,9 @@ package engine
 import (
 	"errors"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/provider"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/provider"
 )
 
 func init() {

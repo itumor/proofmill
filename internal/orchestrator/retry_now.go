@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/logging"
+	"github.com/itumor/proofmill/internal/logging"
 )
 
 // RetryNowStatus is what a request to run a scheduled retry now did.

@@ -10,15 +10,15 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/sortie-ai/sortie/internal/blockers"
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/notify/route"
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/workflow"
+	"github.com/itumor/proofmill/internal/blockers"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/notify/route"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/workflow"
 )
 
 const (

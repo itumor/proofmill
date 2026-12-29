@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // unrecordedRunsPageSize bounds how many run_history rows one page holds in

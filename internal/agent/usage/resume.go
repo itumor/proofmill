@@ -3,7 +3,7 @@ package usage
 import (
 	"maps"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // ResumeBaseline separates what a run added to a resumable session from

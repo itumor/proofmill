@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/runstats"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/storage/sqlite"
+	"github.com/itumor/proofmill/internal/runstats"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/storage/sqlite"
 )
 
 var fullCaps = storage.RunHistoryCapabilities{

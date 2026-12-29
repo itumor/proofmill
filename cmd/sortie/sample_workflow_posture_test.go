@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/workflow"
+	"github.com/itumor/proofmill/internal/workflow"
 )
 
 // publishedACPSampleAgentCommand loads the named sample workflow from

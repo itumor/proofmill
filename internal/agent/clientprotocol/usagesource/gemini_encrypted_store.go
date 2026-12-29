@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/scrypt"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
 )
 
 // The runtime derives its file key with Node's crypto.scryptSync, whose

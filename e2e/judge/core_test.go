@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 var withCI = with(shop, ".gitea/workflows/ci.yml", "on: push\n")

@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/pricing"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/pricing"
 )
 
 // Cost states served on running rows. An estimate is exact only in the

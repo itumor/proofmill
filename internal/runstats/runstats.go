@@ -12,7 +12,7 @@ package runstats
 import (
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // Report is the "sortie stats --format json" envelope. Every slice

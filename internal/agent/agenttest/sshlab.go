@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 //go:embed testdata/sshlab

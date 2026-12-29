@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 // rawEvent is the intermediate representation of a Claude Code JSONL

@@ -17,14 +17,14 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/dispositiontest"
-	"github.com/sortie-ai/sortie/internal/agent/jsonrpc"
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest/dispositiontest"
+	"github.com/itumor/proofmill/internal/agent/jsonrpc"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // nopWriteCloser is an io.WriteCloser that discards all writes.

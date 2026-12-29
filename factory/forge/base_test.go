@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // Gitea finds a request by both branches. After another branch became the default one, an open

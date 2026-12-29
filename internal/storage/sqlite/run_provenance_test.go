@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 func appendProvenanceRun(t *testing.T, s *Store, issueID string, attempt int, run storage.RunHistory) {

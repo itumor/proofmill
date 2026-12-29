@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/notify/route"
-	"github.com/sortie-ai/sortie/internal/storage/sqlite"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/notify/route"
+	"github.com/itumor/proofmill/internal/storage/sqlite"
 )
 
 type failingRecorder struct{}

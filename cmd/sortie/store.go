@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/sortie-ai/sortie/internal/storage/sqlite"
+	"github.com/itumor/proofmill/internal/storage/sqlite"
 )
 
 // openStore opens the database at path for writing and applies every pending

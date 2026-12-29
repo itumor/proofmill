@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 func TestSetProcessGroup_CreationFlags(t *testing.T) {

@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/agent/clientprotocol"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/clientprotocol"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/workspacekit"
 
-	"github.com/sortie-ai/sortie/tools/qualify/profile"
+	"github.com/itumor/proofmill/tools/qualify/profile"
 )
 
 const (

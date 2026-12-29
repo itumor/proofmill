@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // credentialEnvCompletenessRegisteredKinds snapshots registry.Agents.Kinds()

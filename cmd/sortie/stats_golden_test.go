@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/server"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/server"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 const goldenStatsDir = "testdata/golden_stats"

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/orchestrator"
 )
 
 const (

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 func startSupervised(t *testing.T, shell, agent, barrier string, stdin io.Reader, stdout *os.File) *exec.Cmd {

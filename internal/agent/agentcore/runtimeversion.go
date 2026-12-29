@@ -9,9 +9,9 @@ import (
 
 	"golang.org/x/mod/semver"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // RuntimeVersion is what a runtime's --version output reports.

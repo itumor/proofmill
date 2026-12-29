@@ -14,10 +14,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 type errWriter struct{ err error }

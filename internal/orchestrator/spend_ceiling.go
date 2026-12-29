@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/pricing"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/pricing"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // SpendWindow names a calendar window of the instance spend ceiling.

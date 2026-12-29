@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
-	"github.com/sortie-ai/sortie/tools/qualify/evidencetest"
-	"github.com/sortie-ai/sortie/tools/qualify/profile"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/evidencetest"
+	"github.com/itumor/proofmill/tools/qualify/profile"
 )
 
 // aggregateFixtureRecord mirrors evidencetest's unexported helper of the same

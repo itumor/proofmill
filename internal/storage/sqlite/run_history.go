@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 const reactionRecoveryMaxCandidates = 200

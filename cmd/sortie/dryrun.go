@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/orchestrator"
 )
 
 // runDryRun executes a single poll cycle in read-only mode: fetches

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
 )
 
 func TestNamesRuntimeMatchesTheGeminiCommandLine(t *testing.T) {

@@ -1,7 +1,7 @@
 package linear
 
 import (
-	"github.com/sortie-ai/sortie/internal/httpkit"
+	"github.com/itumor/proofmill/internal/httpkit"
 )
 
 // resolveEndpoint turns a configured endpoint into the base URL the Linear

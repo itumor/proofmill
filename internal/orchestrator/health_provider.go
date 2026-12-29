@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // canceled reports whether err stems from ctx being canceled, which only

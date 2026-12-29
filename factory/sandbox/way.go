@@ -19,11 +19,11 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/model"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/proxy"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/model"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/proxy"
 )
 
 // core is what every sandbox provider shares: the settings, the way out and the spending of each job.

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/scheduler/ledger"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 type states struct {

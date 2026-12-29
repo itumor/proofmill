@@ -3,7 +3,7 @@ package render
 import (
 	"slices"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // Role selects which view and which built-in rendering a destination uses.

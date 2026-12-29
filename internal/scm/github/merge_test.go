@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/adaptertest"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/adaptertest"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // TestGetReviewDecision_GraphQL_EnumMapping covers the four authoritative

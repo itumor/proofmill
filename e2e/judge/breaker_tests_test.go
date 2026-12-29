@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/patch"
-	"github.com/sortie-ai/sortie/factory/plan/risk"
-	"github.com/sortie-ai/sortie/packs"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/plan/risk"
+	"github.com/itumor/proofmill/packs"
 )
 
 // ---- sample repos ----

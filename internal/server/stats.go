@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/runstats"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/runstats"
 )
 
 const statsBoundRule = "must be an RFC 3339 timestamp, a date such as 2026-07-01, or a positive duration such as 24h"

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
 )
 
 // The printed settings, put into the config, have to name the same images without a digest.

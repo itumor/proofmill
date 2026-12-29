@@ -5,7 +5,7 @@ package probe
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
 )
 
 func TestGradePermissionLaunchSeparatesPermissionFromHumanInput(t *testing.T) {

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
-	_ "github.com/sortie-ai/sortie/internal/tracker/file"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+	_ "github.com/itumor/proofmill/internal/tracker/file"
 )
 
 func load(t *testing.T, dir string) (*config.Config, string) {

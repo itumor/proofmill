@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/config"
+	"github.com/itumor/proofmill/internal/config"
 )
 
 // TestActiveSCMReactionKinds pins activeSCMReactionKinds's roster: its

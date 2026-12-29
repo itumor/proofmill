@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // earlyExitAssertFuncName is the exported function name a kind
@@ -60,7 +60,7 @@ func TestKindsMissingEarlyExitCoverage(t *testing.T) {
 	root := t.TempDir()
 	writeFixtureFile(t, filepath.Join(root, "earlyexit-covered-dir"), "register.go", `package earlyexitcovereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("earlyexit-covered-kind", newAdapter, registry.AgentMeta{RequiresCommand: true})
@@ -71,7 +71,7 @@ func init() {
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/credentialtest"
+	"github.com/itumor/proofmill/internal/agent/agenttest/credentialtest"
 )
 
 func TestFixtureEarlyExitConformance(t *testing.T) {
@@ -80,7 +80,7 @@ func TestFixtureEarlyExitConformance(t *testing.T) {
 `)
 	writeFixtureFile(t, filepath.Join(root, "earlyexit-uncovered-dir"), "register.go", `package earlyexituncovereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("earlyexit-uncovered-kind", newAdapter, registry.AgentMeta{RequiresCommand: true})

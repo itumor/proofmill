@@ -7,7 +7,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
-	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/gates/policy"
 )
 
 // identity checks an ID token and returns the value of the login claim. The library checks the

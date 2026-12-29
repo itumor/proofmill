@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 type noopOutcomeRecorder struct{ storage.IssueOutcomeStore }

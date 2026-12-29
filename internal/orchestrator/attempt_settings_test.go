@@ -4,10 +4,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 var (

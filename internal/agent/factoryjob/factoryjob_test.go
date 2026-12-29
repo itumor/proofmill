@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/credentialtest"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest/credentialtest"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 type fake struct{}

@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/notify/render"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/notify/render"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // CompileTemplates compiles the templates and locale of the entry at index.

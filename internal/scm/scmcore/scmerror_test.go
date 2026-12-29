@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/scm/scmcore"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/scm/scmcore"
 )
 
 func TestToSCMError(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 // ErrNotGitWorkspace identifies a workspace that cannot provide a Git

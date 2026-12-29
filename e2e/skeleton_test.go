@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/sandbox"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/sandbox"
 )
 
 const (

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/itumor/proofmill/factory/command"
 )
 
 // Ports of the proxy inside its container.

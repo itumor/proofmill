@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // The answers follow the public API documentation of each tracker.

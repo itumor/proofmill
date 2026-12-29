@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/proxy"
-	"github.com/sortie-ai/sortie/internal/pricing"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/proxy"
+	"github.com/itumor/proofmill/internal/pricing"
 )
 
 // Upstream returns what the model proxy of a role needs, with the key. Only the sandbox provider

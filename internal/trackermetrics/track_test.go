@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // spyMetrics records calls to IncTrackerRequests and delegates all other

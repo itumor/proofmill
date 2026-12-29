@@ -6,7 +6,7 @@ import (
 	"slices"
 	"text/template"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/orchestrator"
 )
 
 // fallbackText stands in for a sentence whose template failed to render.

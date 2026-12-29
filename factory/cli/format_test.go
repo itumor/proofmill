@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/itumor/proofmill/factory/config"
 )
 
 func TestUpgradeKeepsACopy(t *testing.T) {

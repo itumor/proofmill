@@ -18,17 +18,17 @@ import (
 	"time"
 	"unicode"
 
-	proofmill "github.com/sortie-ai/sortie"
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/gates/policy"
-	"github.com/sortie-ai/sortie/factory/patch"
-	"github.com/sortie-ai/sortie/factory/plan/risk"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/scheduler/ledger"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/packs"
+	proofmill "github.com/itumor/proofmill"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/plan/risk"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/packs"
 )
 
 type Result struct {

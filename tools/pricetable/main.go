@@ -32,7 +32,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/pricing"
+	"github.com/itumor/proofmill/internal/pricing"
 )
 
 const (

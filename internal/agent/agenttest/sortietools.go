@@ -12,7 +12,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 const (
@@ -48,7 +48,7 @@ func NewSortieTools(t testing.TB, workspace string) SortieTools {
 
 	dir := t.TempDir()
 	sortie := filepath.Join(dir, "sortie")
-	build := exec.CommandContext(context.Background(), "go", "build", "-o", sortie, "github.com/sortie-ai/sortie/cmd/sortie") //nolint:gosec // G204: the output path is the test's own t.TempDir.
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", sortie, "github.com/itumor/proofmill/cmd/sortie") //nolint:gosec // G204: the output path is the test's own t.TempDir.
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build cmd/sortie: %v\n%s", err, out)
 	}

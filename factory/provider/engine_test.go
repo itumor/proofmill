@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/patch"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // engineRun lets a program return diff for a small source, and returns the source and the result.

@@ -4,12 +4,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
-	_ "github.com/sortie-ai/sortie/factory/gates"
-	"github.com/sortie-ai/sortie/factory/gates/autonomy"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	_ "github.com/itumor/proofmill/factory/gates"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // A revert takes the trust of the class back, once. A job that a person merged at level propose

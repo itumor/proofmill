@@ -18,17 +18,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/mcpconfig"
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/pricing"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/storage/sqlite"
-	"github.com/sortie-ai/sortie/internal/tool/mcpserver"
-	"github.com/sortie-ai/sortie/internal/tool/notify"
-	"github.com/sortie-ai/sortie/internal/tool/status"
-	"github.com/sortie-ai/sortie/internal/waittest"
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/agent/mcpconfig"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/pricing"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/storage/sqlite"
+	"github.com/itumor/proofmill/internal/tool/mcpserver"
+	"github.com/itumor/proofmill/internal/tool/notify"
+	"github.com/itumor/proofmill/internal/tool/status"
+	"github.com/itumor/proofmill/internal/waittest"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 var agentMessageEvents = []domain.EventType{domain.EventAgentMessage}

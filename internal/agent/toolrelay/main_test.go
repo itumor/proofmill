@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/agent/mcpconfig"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/mcpconfig"
 )
 
 const childScenario = "toolrelay.child"

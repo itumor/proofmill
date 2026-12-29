@@ -15,8 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 const maxAnswer = 1 << 20

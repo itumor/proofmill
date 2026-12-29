@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
 )
 
 func newTestJiraClient(t *testing.T, baseURL, email, token string) *httpkit.Client {

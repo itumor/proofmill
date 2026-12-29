@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/gates/policy"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // The stations that every job passes, in order.

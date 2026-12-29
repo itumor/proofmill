@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
 )
 
 // RunHostExchange runs cmd on the session's host as [LaunchTarget.RunHostCommand]

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 func TestCreditsRecordedPerTurn(t *testing.T) {

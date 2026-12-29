@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/itumor/proofmill/factory/config"
 )
 
 func with(m config.Model, prices map[string]any) *config.Config {

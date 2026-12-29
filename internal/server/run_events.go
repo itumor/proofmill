@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/sentence"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/sentence"
 )
 
 // recentEventsLimit is the most events recent_events serves.

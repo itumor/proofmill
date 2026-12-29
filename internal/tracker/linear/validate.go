@@ -4,8 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // validateConfig checks Linear-specific configuration constraints and

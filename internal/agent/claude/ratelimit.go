@@ -1,8 +1,8 @@
 package claude
 
 import (
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // rawRateLimitInfo is one rate-limit report. ResetsAt is Unix seconds; Utilization is

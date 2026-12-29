@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 // mcpParams returns a valid MCPConfigParams with the given workspace path.

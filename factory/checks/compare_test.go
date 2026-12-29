@@ -1,7 +1,7 @@
 package checks
 
 import (
-	"github.com/sortie-ai/sortie/packs"
+	"github.com/itumor/proofmill/packs"
 	"os/exec"
 	"strings"
 	"testing"

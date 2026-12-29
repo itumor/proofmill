@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/scm/cilog"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/scm/cilog"
 )
 
 const (

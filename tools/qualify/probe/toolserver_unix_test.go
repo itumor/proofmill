@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/mcpconfig"
-	"github.com/sortie-ai/sortie/tools/qualify/profile"
+	"github.com/itumor/proofmill/internal/agent/mcpconfig"
+	"github.com/itumor/proofmill/tools/qualify/profile"
 )
 
 type toolPolicyRule struct {

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/waittest"
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/waittest"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
 )
 
 // probePathFromArgs returns the probe executable named inside args, or "" when

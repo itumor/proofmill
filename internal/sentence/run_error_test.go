@@ -3,8 +3,8 @@ package sentence
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 func TestRunError(t *testing.T) {

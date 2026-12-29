@@ -3,8 +3,8 @@ package afterwards
 import (
 	"context"
 
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/mcp"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/mcp"
 )
 
 func init() {

@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/config"
+	"github.com/itumor/proofmill/internal/config"
 )
 
 func TestAdvisoryEqual(t *testing.T) {

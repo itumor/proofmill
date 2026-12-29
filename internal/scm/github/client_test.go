@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
 )
 
 func newTestClient(t *testing.T, baseURL string) *httpkit.Client {

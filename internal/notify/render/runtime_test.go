@@ -17,8 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/notify/render"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/notify/render"
 )
 
 type lockedLog struct {

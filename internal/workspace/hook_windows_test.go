@@ -18,9 +18,9 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 func requireHookError(t *testing.T, err error) *HookError {

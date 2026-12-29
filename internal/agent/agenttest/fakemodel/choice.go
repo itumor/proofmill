@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
 )
 
 // pathPropertyNames are the normalized names a tool's file path property may

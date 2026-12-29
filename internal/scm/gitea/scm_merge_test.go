@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/adaptertest"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/adaptertest"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // pr_merged.json is schema-inferred from the upstream MergedCommitID

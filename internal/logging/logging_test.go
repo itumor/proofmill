@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 func fixedLogRecord() slog.Record {

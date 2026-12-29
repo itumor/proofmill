@@ -18,18 +18,18 @@ import (
 	"syscall"
 	"time"
 
-	proofmill "github.com/sortie-ai/sortie"
-	_ "github.com/sortie-ai/sortie/factory/all" // every built-in provider
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/gates/policy"
-	"github.com/sortie-ai/sortie/factory/intake"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/router"
-	"github.com/sortie-ai/sortie/factory/web"
-	"github.com/sortie-ai/sortie/internal/agent/factoryjob"
-	"github.com/sortie-ai/sortie/packs"
+	proofmill "github.com/itumor/proofmill"
+	_ "github.com/itumor/proofmill/factory/all" // every built-in provider
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/intake"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/web"
+	"github.com/itumor/proofmill/internal/agent/factoryjob"
+	"github.com/itumor/proofmill/packs"
 )
 
 const usage = `usage: proofmill [flags] <command>

@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/waittest"
-	"github.com/sortie-ai/sortie/internal/workspace"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/waittest"
+	"github.com/itumor/proofmill/internal/workspace"
 )
 
 // mockSCMAdapter is a controllable SCMAdapter for review reconcile tests.

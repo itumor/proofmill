@@ -3,7 +3,7 @@ package agentcore
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func TestRunUsage_SnapshotZeroBeforeAnyCall(t *testing.T) {

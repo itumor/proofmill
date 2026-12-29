@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
 )
 
 type matchCase struct {

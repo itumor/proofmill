@@ -1,4 +1,4 @@
-module github.com/sortie-ai/sortie
+module github.com/itumor/proofmill
 
 go 1.26.2
 

@@ -5,10 +5,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
-const credentialCompletenessImportPath = "github.com/sortie-ai/sortie/internal/agent/agenttest/credentialtest"
+const credentialCompletenessImportPath = "github.com/itumor/proofmill/internal/agent/agenttest/credentialtest"
 
 const credentialCompletenessAssertFuncName = "AssertCredentialVerification"
 
@@ -31,7 +31,7 @@ func TestKindsMissingCredentialVerificationCoverage(t *testing.T) {
 	root := t.TempDir()
 	writeFixtureFile(t, filepath.Join(root, "covered-dir"), "register.go", `package covereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.Register("credential-covered-kind", newAdapter)
@@ -42,7 +42,7 @@ func init() {
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/credentialtest"
+	"github.com/itumor/proofmill/internal/agent/agenttest/credentialtest"
 )
 
 func TestFixtureCredentialConformance(t *testing.T) {
@@ -51,7 +51,7 @@ func TestFixtureCredentialConformance(t *testing.T) {
 `)
 	writeFixtureFile(t, filepath.Join(root, "uncovered-dir"), "register.go", `package uncovereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.Register("credential-uncovered-kind", newAdapter)

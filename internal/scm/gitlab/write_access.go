@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/trackermetrics"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/trackermetrics"
 )
 
 // developerAccessLevel is the lowest project access level that can push:

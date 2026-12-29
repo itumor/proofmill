@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sortie-ai/sortie/e2e/connect/stub"
+	"github.com/itumor/proofmill/e2e/connect/stub"
 )
 
 // Real services. Set the variables of a row to test it. The test only reads: doctor asks once for the

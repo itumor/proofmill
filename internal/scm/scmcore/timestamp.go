@@ -3,7 +3,7 @@ package scmcore
 import (
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // ParseTimestamp parses value as an RFC 3339 timestamp and returns it in

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/logging"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/logging"
 )
 
 // reconcileLabelFixCommands polls the label-event journal for each

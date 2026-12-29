@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/fakemodel"
+	"github.com/itumor/proofmill/internal/agent/agenttest/fakemodel"
 )
 
 const (

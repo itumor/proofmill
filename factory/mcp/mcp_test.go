@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
-	_ "github.com/sortie-ai/sortie/factory/gates"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	_ "github.com/itumor/proofmill/factory/gates"
 )
 
 func call(t *testing.T, e command.Env, lines ...string) string {

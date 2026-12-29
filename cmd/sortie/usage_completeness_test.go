@@ -8,7 +8,7 @@ import (
 // usageCompletenessAgenttestImportPath is the import path a kind's
 // test file must import to call the shared usage-reporting
 // conformance assertion.
-const usageCompletenessAgenttestImportPath = "github.com/sortie-ai/sortie/internal/agent/agenttest"
+const usageCompletenessAgenttestImportPath = "github.com/itumor/proofmill/internal/agent/agenttest"
 
 // usageCompletenessAssertFuncName is the exported function name a
 // kind's test files must call at least once.
@@ -39,7 +39,7 @@ func TestEveryAgentKindHasUsageReportingCoverage(t *testing.T) {
 // string, mirroring claude-code/claude.
 const fixtureUsageCoveredKindRegister = `package covereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.Register("covered-kind", newCoveredAdapter)
@@ -51,7 +51,7 @@ const fixtureUsageCoveredKindTest = `package covereddir
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
 )
 
 func TestFixtureConformance(t *testing.T) {
@@ -63,7 +63,7 @@ func TestFixtureConformance(t *testing.T) {
 // directory whose test files never call AssertUsageReporting.
 const fixtureUsageUncoveredKindRegister = `package uncovereddir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("uncovered-kind", newUncoveredAdapter, registry.AgentMeta{})
@@ -84,7 +84,7 @@ func TestFixtureSomethingElse(t *testing.T) {
 // helper no test runs.
 const fixtureUsageHelperOnlyKindRegister = `package helperonlydir
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("helper-only-kind", newHelperOnlyAdapter, registry.AgentMeta{})
@@ -96,7 +96,7 @@ const fixtureUsageHelperOnlyKindTest = `package helperonlydir
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
 )
 
 func assertNothingRunsThis(t *testing.T) {

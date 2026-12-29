@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 var unboundedRunEvents = storage.RunEventLimits{MaxAge: 100 * 365 * 24 * time.Hour, MaxBytes: math.MaxInt64, MaxExpiredRuns: 4}

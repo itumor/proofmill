@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // GitLab Community Edition 19.6.4, by digest.

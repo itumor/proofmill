@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/notify/route"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/workspace"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/notify/route"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/workspace"
 )
 
 // ReconcileStore is the persistence interface required by

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // TurnSpend is one turn's evidence for the shared spend rule. The zero

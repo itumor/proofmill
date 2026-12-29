@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
 )
 
 // The verdict is logged, not asserted: a not_qualified or unmeasured outcome

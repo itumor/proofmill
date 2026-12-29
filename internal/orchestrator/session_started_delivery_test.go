@@ -10,12 +10,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/notify/render"
-	"github.com/sortie-ai/sortie/internal/notify/route"
-	"github.com/sortie-ai/sortie/internal/prompt"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/notify/render"
+	"github.com/itumor/proofmill/internal/notify/route"
+	"github.com/itumor/proofmill/internal/prompt"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 type dispatchCommentProbe struct {

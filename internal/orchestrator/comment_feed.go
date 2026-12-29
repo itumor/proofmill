@@ -5,11 +5,11 @@ import (
 	"log/slog"
 	"slices"
 
-	"github.com/sortie-ai/sortie/internal/commentfeed"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/prompt"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/commentfeed"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/prompt"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // dispatchCommentRead wraps a dispatch's comment read so that a read of zero

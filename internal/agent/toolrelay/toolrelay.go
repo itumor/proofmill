@@ -27,11 +27,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/mcpconfig"
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/agent/sshutil"
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/tool/mcpserver"
+	"github.com/itumor/proofmill/internal/agent/mcpconfig"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/sshutil"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/tool/mcpserver"
 )
 
 const (

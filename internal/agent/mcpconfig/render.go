@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // ErrUnknownDialect reports that [Config.Render] was asked for a dialect it

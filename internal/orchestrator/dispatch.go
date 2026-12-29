@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // maxBlockerReadsPerPass bounds how many per-issue blocker reads one

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 // Several processes write to one log, as the panel and a run do.

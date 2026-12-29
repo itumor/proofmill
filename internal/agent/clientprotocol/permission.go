@@ -1,8 +1,8 @@
 package clientprotocol
 
 import (
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // outcomeSelected and outcomeCancelled are the two literal values the

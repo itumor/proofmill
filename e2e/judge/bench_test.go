@@ -20,14 +20,14 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/sortie-ai/sortie/factory/all"
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/router"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/packs"
+	_ "github.com/itumor/proofmill/factory/all"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/packs"
 )
 
 const alpine = "alpine:3.25"

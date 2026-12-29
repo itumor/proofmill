@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 // CheckNowStatus is what a request to check a pending pull request reaction

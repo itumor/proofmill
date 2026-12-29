@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sortie-ai/sortie/factory/patch"
+	"github.com/itumor/proofmill/factory/patch"
 )
 
 // plain matches the only files that a machine may merge: documents and program text. Everything

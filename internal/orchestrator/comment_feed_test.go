@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 func TestApplyQueuedAheadOfExit_RecordsGivenCommentsBeforeTheExit(t *testing.T) {

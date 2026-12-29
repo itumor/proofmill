@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // TurnSpend is one turn's tokens per model.

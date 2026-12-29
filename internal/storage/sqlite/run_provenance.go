@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // reportedUnitsOfRun is the scalar subquery that yields the distinct units

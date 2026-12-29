@@ -1,6 +1,6 @@
 package registry
 
-import "github.com/sortie-ai/sortie/internal/typeutil"
+import "github.com/itumor/proofmill/internal/typeutil"
 
 // ModelKey is the settings-block key that names the model.
 const ModelKey = "model"

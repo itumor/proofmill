@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // RunOutcome is how one attempt ended, grouped the way the dashboard groups a

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 // SlotScope names which agent slot limit held a candidate.

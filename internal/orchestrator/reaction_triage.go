@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/workspace"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/workspace"
 )
 
 // ReactionTriageDisposition is a triage command's answer.

@@ -3,7 +3,7 @@ package autonomy
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/itumor/proofmill/factory/config"
 )
 
 // The writer earned the trust, and then somebody else writes. The author of an external engine gets

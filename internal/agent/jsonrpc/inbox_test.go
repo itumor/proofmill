@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // TestInbox_PutNeverWaitsAndOrderHolds asserts that a large volume of

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/jsonrpc"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/agent/jsonrpc"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // childEnv, when set to "1" in the test binary's own environment,

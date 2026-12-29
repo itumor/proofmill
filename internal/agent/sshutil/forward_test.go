@@ -8,7 +8,7 @@ import (
 	"testing/iotest"
 	"testing/synctest"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 func forwardedLaunch() SSHLaunch {

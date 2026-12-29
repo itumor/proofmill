@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/clientprotocol/usagesource"
+	"github.com/itumor/proofmill/internal/agent/clientprotocol/usagesource"
 )
 
 const (

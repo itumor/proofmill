@@ -14,9 +14,9 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/pricing"
-	"github.com/sortie-ai/sortie/internal/prompt"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/pricing"
+	"github.com/itumor/proofmill/internal/prompt"
 )
 
 const debounceInterval = 50 * time.Millisecond

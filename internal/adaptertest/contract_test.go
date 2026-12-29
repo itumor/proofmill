@@ -22,19 +22,19 @@ import (
 // contractRegistryImportPath is the import path the checker resolves the
 // "registry" qualifier from per file, so an aliased import cannot evade
 // the check.
-const contractRegistryImportPath = "github.com/sortie-ai/sortie/internal/registry"
+const contractRegistryImportPath = "github.com/itumor/proofmill/internal/registry"
 
 // contractTrackermetricsImportPath is resolved per file so a Track call is
 // caught regardless of the local import alias.
-const contractTrackermetricsImportPath = "github.com/sortie-ai/sortie/internal/trackermetrics"
+const contractTrackermetricsImportPath = "github.com/itumor/proofmill/internal/trackermetrics"
 
 // contractDomainImportPath is resolved per file so the assertion naming the
 // tracker adapter type is found regardless of the local import alias.
-const contractDomainImportPath = "github.com/sortie-ai/sortie/internal/domain"
+const contractDomainImportPath = "github.com/itumor/proofmill/internal/domain"
 
 // contractProcutilImportPath is resolved per file so an aliased import
 // cannot evade rule STOPGRACE.
-const contractProcutilImportPath = "github.com/sortie-ai/sortie/internal/agent/procutil"
+const contractProcutilImportPath = "github.com/itumor/proofmill/internal/agent/procutil"
 
 // contractBanTable maps a name extracted into a shared package to its
 // owner; a top-level function re-declaring one is a violation. The owner
@@ -147,23 +147,23 @@ const (
 
 // contractWorkspacekitImportPath is resolved per file so an aliased or
 // dot import cannot evade rule ANCHOR.
-const contractWorkspacekitImportPath = "github.com/sortie-ai/sortie/internal/workspacekit"
+const contractWorkspacekitImportPath = "github.com/itumor/proofmill/internal/workspacekit"
 
 const (
-	contractTrackerFamilyPath = "github.com/sortie-ai/sortie/internal/tracker"
-	contractSCMFamilyPath     = "github.com/sortie-ai/sortie/internal/scm"
-	contractOrchestratorPath  = "github.com/sortie-ai/sortie/internal/orchestrator"
+	contractTrackerFamilyPath = "github.com/itumor/proofmill/internal/tracker"
+	contractSCMFamilyPath     = "github.com/itumor/proofmill/internal/scm"
+	contractOrchestratorPath  = "github.com/itumor/proofmill/internal/orchestrator"
 )
 
 const (
-	contractAgentFamilyPath  = "github.com/sortie-ai/sortie/internal/agent"
-	contractNotifyFamilyPath = "github.com/sortie-ai/sortie/internal/notify"
-	contractInternalPrefix   = "github.com/sortie-ai/sortie/internal/"
+	contractAgentFamilyPath  = "github.com/itumor/proofmill/internal/agent"
+	contractNotifyFamilyPath = "github.com/itumor/proofmill/internal/notify"
+	contractInternalPrefix   = "github.com/itumor/proofmill/internal/"
 )
 
 // contractLoggingImportPath is the one package rule HANDLER lets build
 // its own log/slog handler and write to the process's standard streams.
-const contractLoggingImportPath = "github.com/sortie-ai/sortie/internal/logging"
+const contractLoggingImportPath = "github.com/itumor/proofmill/internal/logging"
 
 // contractFamilyRoots is the ban surface both the adapter-to-adapter arm
 // of contractImportBanReason and the core-import rule match against.
@@ -190,31 +190,31 @@ type contractSharedPackage struct {
 // packages under its own path. An entry whose coreImportable is false
 // stays importable across family roots but not by the orchestrator.
 var contractSharedFamilyPackages = map[string]contractSharedPackage{
-	"github.com/sortie-ai/sortie/internal/scm/scmcore":                      {reason: "shared forge decision core; registers no kind and holds no adapter", coreImportable: true},
-	"github.com/sortie-ai/sortie/internal/scm/cilog":                        {reason: "shared CI log excerpt assembly for the forge CI providers; registers no kind and holds no adapter", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/agent/procutil":                   {reason: "shared subprocess group handling, Windows process containment, and bounded output capture; registers no kind and holds no adapter", coreImportable: true},
-	"github.com/sortie-ai/sortie/internal/agent/agentcore":                  {reason: "shared agent session, event, and disposition core; registers no kind and holds no adapter", coreImportable: true},
-	"github.com/sortie-ai/sortie/internal/agent/usage":                      {reason: "shared usage normalization and merge for provider usage windows, and spend accounting; registers no kind and holds no adapter", coreImportable: true},
-	"github.com/sortie-ai/sortie/internal/agent/clientprotocol/usagesource": {reason: "the protocol kind's per-runtime seam, keyed because internal/agent/opencode/retired_test.go imports it; registers no kind and holds no adapter", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/agent/mcpconfig":                  {reason: "shared MCP configuration parsing; registers no kind and holds no adapter", coreImportable: true},
-	"github.com/sortie-ai/sortie/internal/agent/sshutil":                    {reason: "shared SSH invocation helpers; registers no kind and holds no adapter", coreImportable: true},
-	"github.com/sortie-ai/sortie/internal/agent/toolrelay":                  {reason: "shared HTTP tool-server relay lifecycle and delivery decision; registers no kind and holds no adapter", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/agent/jsonrpc":                    {reason: "shared JSON-RPC framing (newline-delimited and Content-Length) and message delivery; registers no kind and holds no adapter", coreImportable: true},
-	"github.com/sortie-ai/sortie/internal/agent/agenttest":                  {reason: "shared agent-adapter test support; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/dispositiontest":  {reason: "shared turn-disposition conformance assertion, keyed separately because keys match exactly; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/credentialtest":   {reason: "shared credential-verification conformance assertion, keyed separately because keys match exactly; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/launchtest":       {reason: "shared launch-record bind, kill and release verdict for tests and the qualification tool, keyed separately because keys match exactly; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/fakemodel":        {reason: "shared scripted model endpoint and scripted-model conformance driver; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/notify/route":                     {reason: "shared notification routing for orchestrator events; registers no kind and holds no adapter", coreImportable: true},
-	"github.com/sortie-ai/sortie/internal/notify/notifyhttp":                {reason: "shared JSON-over-HTTP transport for the notifier kinds; registers no kind and holds no adapter", coreImportable: false},
-	"github.com/sortie-ai/sortie/internal/notify/render":                    {reason: "shared notification text rendering for every destination; registers no kind and holds no adapter", coreImportable: false},
+	"github.com/itumor/proofmill/internal/scm/scmcore":                      {reason: "shared forge decision core; registers no kind and holds no adapter", coreImportable: true},
+	"github.com/itumor/proofmill/internal/scm/cilog":                        {reason: "shared CI log excerpt assembly for the forge CI providers; registers no kind and holds no adapter", coreImportable: false},
+	"github.com/itumor/proofmill/internal/agent/procutil":                   {reason: "shared subprocess group handling, Windows process containment, and bounded output capture; registers no kind and holds no adapter", coreImportable: true},
+	"github.com/itumor/proofmill/internal/agent/agentcore":                  {reason: "shared agent session, event, and disposition core; registers no kind and holds no adapter", coreImportable: true},
+	"github.com/itumor/proofmill/internal/agent/usage":                      {reason: "shared usage normalization and merge for provider usage windows, and spend accounting; registers no kind and holds no adapter", coreImportable: true},
+	"github.com/itumor/proofmill/internal/agent/clientprotocol/usagesource": {reason: "the protocol kind's per-runtime seam, keyed because internal/agent/opencode/retired_test.go imports it; registers no kind and holds no adapter", coreImportable: false},
+	"github.com/itumor/proofmill/internal/agent/mcpconfig":                  {reason: "shared MCP configuration parsing; registers no kind and holds no adapter", coreImportable: true},
+	"github.com/itumor/proofmill/internal/agent/sshutil":                    {reason: "shared SSH invocation helpers; registers no kind and holds no adapter", coreImportable: true},
+	"github.com/itumor/proofmill/internal/agent/toolrelay":                  {reason: "shared HTTP tool-server relay lifecycle and delivery decision; registers no kind and holds no adapter", coreImportable: false},
+	"github.com/itumor/proofmill/internal/agent/jsonrpc":                    {reason: "shared JSON-RPC framing (newline-delimited and Content-Length) and message delivery; registers no kind and holds no adapter", coreImportable: true},
+	"github.com/itumor/proofmill/internal/agent/agenttest":                  {reason: "shared agent-adapter test support; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
+	"github.com/itumor/proofmill/internal/agent/agenttest/dispositiontest":  {reason: "shared turn-disposition conformance assertion, keyed separately because keys match exactly; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
+	"github.com/itumor/proofmill/internal/agent/agenttest/credentialtest":   {reason: "shared credential-verification conformance assertion, keyed separately because keys match exactly; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
+	"github.com/itumor/proofmill/internal/agent/agenttest/launchtest":       {reason: "shared launch-record bind, kill and release verdict for tests and the qualification tool, keyed separately because keys match exactly; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
+	"github.com/itumor/proofmill/internal/agent/agenttest/fakemodel":        {reason: "shared scripted model endpoint and scripted-model conformance driver; registers no kind and holds no adapter; its non-test files import testing, so production code must not reach it", coreImportable: false},
+	"github.com/itumor/proofmill/internal/notify/route":                     {reason: "shared notification routing for orchestrator events; registers no kind and holds no adapter", coreImportable: true},
+	"github.com/itumor/proofmill/internal/notify/notifyhttp":                {reason: "shared JSON-over-HTTP transport for the notifier kinds; registers no kind and holds no adapter", coreImportable: false},
+	"github.com/itumor/proofmill/internal/notify/render":                    {reason: "shared notification text rendering for every destination; registers no kind and holds no adapter", coreImportable: false},
 }
 
 // contractPackageBannedImports maps one package's import path to the
 // import prefixes that package alone may not reach, with a reason per
 // entry.
 var contractPackageBannedImports = map[string]map[string]string{
-	"github.com/sortie-ai/sortie/internal/scm/gitea": {
+	"github.com/itumor/proofmill/internal/scm/gitea": {
 		"code.gitea.io/sdk": "the adapter speaks the REST API directly; the vendor SDK is not a dependency of this project",
 	},
 }
@@ -2433,7 +2433,7 @@ const runtime = "copilot-cli"
 
 const runtime = "cursor"
 `
-	const seamImportPath = "github.com/sortie-ai/sortie/internal/agent/clientprotocol/usagesource"
+	const seamImportPath = "github.com/itumor/proofmill/internal/agent/clientprotocol/usagesource"
 
 	tests := []struct {
 		name       string
@@ -2458,14 +2458,14 @@ const runtime = "cursor"
 		{
 			name:       "a package beside the seam may not name an anchored runtime",
 			dirName:    "procutil",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/procutil",
+			importPath: "github.com/itumor/proofmill/internal/agent/procutil",
 			src:        src,
 			wantAny:    true,
 		},
 		{
 			name:       "clientprotocol itself may not name an anchored runtime",
 			dirName:    "clientprotocol",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/clientprotocol",
+			importPath: "github.com/itumor/proofmill/internal/agent/clientprotocol",
 			src:        src,
 			wantAny:    true,
 		},
@@ -2578,7 +2578,7 @@ const cmd = "gemini --acp"
 
 	t.Run("a kind-anchored profile-declared token in a package outside internal/agent still passes", func(t *testing.T) {
 		anchoredKindImportPaths := map[string][]string{
-			"github.com/sortie-ai/sortie/internal/agent/fixtureruntime": {"fixtureruntime"},
+			"github.com/itumor/proofmill/internal/agent/fixtureruntime": {"fixtureruntime"},
 		}
 		if !contractTokenIsKindAnchored("fixtureruntime", anchoredKindImportPaths) {
 			t.Fatal("contractTokenIsKindAnchored(\"fixtureruntime\", ...) = false, want true: fixtureruntime's own kind package anchors it")
@@ -2897,9 +2897,9 @@ var contractCaptureTeardownRoots = []struct {
 	dir        string
 	importPath string
 }{
-	{filepath.Join("..", "..", "cmd"), "github.com/sortie-ai/sortie/cmd"},
-	{filepath.Join("..", "..", "internal"), "github.com/sortie-ai/sortie/internal"},
-	{filepath.Join("..", "..", "tools", "qualify"), "github.com/sortie-ai/sortie/tools/qualify"},
+	{filepath.Join("..", "..", "cmd"), "github.com/itumor/proofmill/cmd"},
+	{filepath.Join("..", "..", "internal"), "github.com/itumor/proofmill/internal"},
+	{filepath.Join("..", "..", "tools", "qualify"), "github.com/itumor/proofmill/tools/qualify"},
 }
 
 // contractWalkCaptureAndTeardown walks both roots through contractWalkRoot
@@ -2980,24 +2980,24 @@ func contractEnclosingFuncName(file *ast.File, pos token.Pos) string {
 // functions that legitimately build a .sortie-relative path outside
 // workspacekit.
 var contractAnchorSortieDirSites = []contractSiteEntry{
-	{importPath: "github.com/sortie-ai/sortie/internal/workspace", name: "handoffEvidencePathspecs", reason: "Git pathspec"},
-	{importPath: "github.com/sortie-ai/sortie/internal/orchestrator", name: "GenerateMCPConfig", reason: "returned path"},
-	{importPath: "github.com/sortie-ai/sortie/internal/agent/mcpconfig", name: "Parse", reason: "location check"},
-	{importPath: "github.com/sortie-ai/sortie/internal/orchestrator", name: "RunWorkerAttempt", reason: "exported summary path"},
-	{importPath: "github.com/sortie-ai/sortie/tools/qualify/probe", name: "writeToolServerMCPConfig", reason: "fixture path"},
-	{importPath: "github.com/sortie-ai/sortie/internal/agent/agenttest", name: "NewSortieTools", reason: "returned path"},
-	{importPath: "github.com/sortie-ai/sortie/internal/agent/claude", name: "writeDerivedConfig", reason: "returned path"},
-	{importPath: "github.com/sortie-ai/sortie/internal/agent/agenttest", name: "WriteSeededMCPConfig", reason: "returned path"},
-	{importPath: "github.com/sortie-ai/sortie/internal/agent/agenttest", name: "assertMalformedMCPConfigRejected", reason: "fixture path"},
+	{importPath: "github.com/itumor/proofmill/internal/workspace", name: "handoffEvidencePathspecs", reason: "Git pathspec"},
+	{importPath: "github.com/itumor/proofmill/internal/orchestrator", name: "GenerateMCPConfig", reason: "returned path"},
+	{importPath: "github.com/itumor/proofmill/internal/agent/mcpconfig", name: "Parse", reason: "location check"},
+	{importPath: "github.com/itumor/proofmill/internal/orchestrator", name: "RunWorkerAttempt", reason: "exported summary path"},
+	{importPath: "github.com/itumor/proofmill/tools/qualify/probe", name: "writeToolServerMCPConfig", reason: "fixture path"},
+	{importPath: "github.com/itumor/proofmill/internal/agent/agenttest", name: "NewSortieTools", reason: "returned path"},
+	{importPath: "github.com/itumor/proofmill/internal/agent/claude", name: "writeDerivedConfig", reason: "returned path"},
+	{importPath: "github.com/itumor/proofmill/internal/agent/agenttest", name: "WriteSeededMCPConfig", reason: "returned path"},
+	{importPath: "github.com/itumor/proofmill/internal/agent/agenttest", name: "assertMalformedMCPConfigRejected", reason: "fixture path"},
 }
 
 // contractWorkdirSites pairs each exec.Cmd.Dir assignment rule WORKDIR
 // permits with the workspace verification that precedes it.
 var contractWorkdirSites = []contractSiteEntry{
-	{importPath: "github.com/sortie-ai/sortie/internal/agent/agentcore", name: "LaunchTarget.BindWorkspace", reason: "workspace verified before launch"},
-	{importPath: "github.com/sortie-ai/sortie/internal/workspace", name: "GitCommand", reason: "workspace verified before launch"},
-	{importPath: "github.com/sortie-ai/sortie/internal/workspace", name: "RunHook", reason: "workspace verified before launch"},
-	{importPath: "github.com/sortie-ai/sortie/internal/orchestrator", name: "runSingleVerification", reason: "workspace verified before launch"},
+	{importPath: "github.com/itumor/proofmill/internal/agent/agentcore", name: "LaunchTarget.BindWorkspace", reason: "workspace verified before launch"},
+	{importPath: "github.com/itumor/proofmill/internal/workspace", name: "GitCommand", reason: "workspace verified before launch"},
+	{importPath: "github.com/itumor/proofmill/internal/workspace", name: "RunHook", reason: "workspace verified before launch"},
+	{importPath: "github.com/itumor/proofmill/internal/orchestrator", name: "runSingleVerification", reason: "workspace verified before launch"},
 }
 
 var contractLifecycleSites = []contractSiteEntry{}
@@ -3756,7 +3756,7 @@ func TestContractCaptureAndTeardown(t *testing.T) {
 			}
 		}
 		inHandlerScope := strings.HasPrefix(w.pkg.importPath, contractInternalPrefix) ||
-			strings.HasPrefix(w.pkg.importPath, "github.com/sortie-ai/sortie/cmd")
+			strings.HasPrefix(w.pkg.importPath, "github.com/itumor/proofmill/cmd")
 		if inHandlerScope && !contractExempt(w.pkg.dirName, ruleHANDLER) && !contractPackageImportsTesting(w.pkg.files) {
 			declaresPrint := contractPackageDeclares(w.pkg.files, "print")
 			declaresPrintln := contractPackageDeclares(w.pkg.files, "println")
@@ -3813,7 +3813,7 @@ func buildSSHRemoteCommand(cmd string, env map[string]string) string {
 				t.Fatalf("parser.ParseFile: %v", err)
 			}
 
-			pkg := contractPackage{dirName: "fixture", importPath: "github.com/sortie-ai/sortie/internal/agent/fixture", files: []*ast.File{file}}
+			pkg := contractPackage{dirName: "fixture", importPath: "github.com/itumor/proofmill/internal/agent/fixture", files: []*ast.File{file}}
 			got := checkAdapterContractPackage(fset, pkg)
 			if !slices.ContainsFunc(got, func(v contractViolation) bool {
 				return strings.Contains(v.text, tt.wantSubstr)
@@ -3842,13 +3842,13 @@ func TestCheckAdapterContract_DetectsViolations(t *testing.T) {
 		{
 			name:       "a non-test file referencing procutil.DefaultStopGrace directly is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func grace() time.Duration {
@@ -3867,14 +3867,14 @@ func grace() time.Duration {
 			// instead of one.
 			name:       "a non-test file dot-importing procutil is rejected once, on the import",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"time"
 
-	. "github.com/sortie-ai/sortie/internal/agent/procutil"
-	other "github.com/sortie-ai/sortie/internal/agent/agentcore"
+	. "github.com/itumor/proofmill/internal/agent/procutil"
+	other "github.com/itumor/proofmill/internal/agent/agentcore"
 )
 
 func grace(ms int) time.Duration {
@@ -3893,13 +3893,13 @@ func plain() time.Duration {
 		{
 			name:       "a shadowing local named DefaultStopGrace is not a violation",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func grace(ms int) time.Duration {
@@ -3912,14 +3912,14 @@ func grace(ms int) time.Duration {
 		{
 			name:       "an unrelated package's DefaultStopGrace is not a violation",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	other "github.com/sortie-ai/sortie/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	other "github.com/itumor/proofmill/internal/agent/agentcore"
 )
 
 func grace(ms int) time.Duration {
@@ -3932,13 +3932,13 @@ func grace(ms int) time.Duration {
 		{
 			name:       "a package resolving its grace through procutil.StopGrace is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func grace(ms int) time.Duration {
@@ -3950,7 +3950,7 @@ func grace(ms int) time.Duration {
 		{
 			name:       "a re-declared ban-table name is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
 func withRetry() error { return nil }
@@ -3960,7 +3960,7 @@ func withRetry() error { return nil }
 		{
 			name:       "a re-declared release name is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 func release() {}
@@ -3971,10 +3971,10 @@ func release() {}
 		{
 			name:       "a tracker-registering package's method with no trackermetrics.Track call is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Trackers.RegisterWithMeta("fixture", newFixtureAdapter, registry.TrackerMeta{
@@ -3994,7 +3994,7 @@ func (a *fixtureAdapter) FetchIssueByID(ctx int, id string) (int, error) {
 		{
 			name:       "a direct call to IncTrackerRequests is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
 func record(metrics Metrics) {
@@ -4008,10 +4008,10 @@ func record(metrics Metrics) {
 			// both HOOK and BLOCKER fire.
 			name:       "a tracker kind registered through plain Register is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Trackers.Register("fixture", newFixtureAdapter)
@@ -4022,10 +4022,10 @@ func init() {
 		{
 			name:       "a RegisterWithMeta literal omitting ValidateTrackerConfig is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Trackers.RegisterWithMeta("fixture", newFixtureAdapter, registry.TrackerMeta{
@@ -4039,12 +4039,12 @@ func init() {
 		{
 			name:       "a fully compliant tracker-registering package is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
 import (
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/trackermetrics"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/trackermetrics"
 )
 
 func init() {
@@ -4065,12 +4065,12 @@ func (a *fixtureAdapter) FetchIssueByID(ctx int, id string) (int, error) {
 		{
 			name:       "only the tracker adapter type's RemoveLabel must be recorded by trackermetrics.Track",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
 import (
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 func init() {
@@ -4096,7 +4096,7 @@ func (a *fixtureSCMAdapter) RemoveLabel(ctx int, pr int, label string) error { r
 		{
 			name:       "a private labelVariants function is rejected in favor of issuekit.LabelVariants",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/fixture",
+			importPath: "github.com/itumor/proofmill/internal/scm/fixture",
 			src: `package fixture
 
 func labelVariants(stored []string, label string) []string { return nil }
@@ -4110,10 +4110,10 @@ func labelVariants(stored []string, label string) []string { return nil }
 			// BLOCKER both fire.
 			name:       "a package allowlisted for HOOK stays subject to BAN",
 			dirName:    "file",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/file",
+			importPath: "github.com/itumor/proofmill/internal/tracker/file",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Trackers.Register("fixture", newFixtureAdapter)
@@ -4126,70 +4126,70 @@ func withRetry() error { return nil }
 		{
 			name:       "the github SCM package importing a sibling SCM adapter package is rejected",
 			dirName:    "github",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/github",
+			importPath: "github.com/itumor/proofmill/internal/scm/github",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/gitlab"
+import "github.com/itumor/proofmill/internal/scm/gitlab"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "the gitea SCM package importing a sibling SCM adapter package is rejected",
 			dirName:    "gitea",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/gitea",
+			importPath: "github.com/itumor/proofmill/internal/scm/gitea",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/gitlab"
+import "github.com/itumor/proofmill/internal/scm/gitlab"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "the gitlab SCM package importing a sibling SCM adapter package is rejected",
 			dirName:    "gitlab",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/gitlab",
+			importPath: "github.com/itumor/proofmill/internal/scm/gitlab",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/gitea"
+import "github.com/itumor/proofmill/internal/scm/gitea"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "a tracker package importing a sibling tracker adapter package is rejected",
 			dirName:    "jira",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/jira",
+			importPath: "github.com/itumor/proofmill/internal/tracker/jira",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/tracker/linear"
+import "github.com/itumor/proofmill/internal/tracker/linear"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "an adapter package importing the orchestrator is rejected",
 			dirName:    "gitea",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/gitea",
+			importPath: "github.com/itumor/proofmill/internal/scm/gitea",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/orchestrator"
+import "github.com/itumor/proofmill/internal/orchestrator"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "an adapter package importing a shared family package is accepted",
 			dirName:    "gitea",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/gitea",
+			importPath: "github.com/itumor/proofmill/internal/scm/gitea",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/scmcore"
+import "github.com/itumor/proofmill/internal/scm/scmcore"
 `,
 			wantCount: 0,
 		},
 		{
 			name:       "an adapter package importing its own path is accepted",
 			dirName:    "gitea",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/gitea",
+			importPath: "github.com/itumor/proofmill/internal/scm/gitea",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/gitea"
+import "github.com/itumor/proofmill/internal/scm/gitea"
 `,
 			inTestFile: true,
 			wantCount:  0,
@@ -4197,10 +4197,10 @@ import "github.com/sortie-ai/sortie/internal/scm/gitea"
 		{
 			name:       "rule IMPORT reaches a package's test files",
 			dirName:    "gitlab",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/gitlab",
+			importPath: "github.com/itumor/proofmill/internal/scm/gitlab",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/github"
+import "github.com/itumor/proofmill/internal/scm/github"
 `,
 			inTestFile: true,
 			wantCount:  1,
@@ -4208,7 +4208,7 @@ import "github.com/sortie-ai/sortie/internal/scm/github"
 		{
 			name:       "gitea importing the banned vendor SDK is rejected",
 			dirName:    "gitea",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/gitea",
+			importPath: "github.com/itumor/proofmill/internal/scm/gitea",
 			src: `package fixture
 
 import "code.gitea.io/sdk/gitea"
@@ -4218,7 +4218,7 @@ import "code.gitea.io/sdk/gitea"
 		{
 			name:       "the per-package banned import table does not extend to a package it does not name",
 			dirName:    "gitlab",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/gitlab",
+			importPath: "github.com/itumor/proofmill/internal/scm/gitlab",
 			src: `package fixture
 
 import "code.gitea.io/sdk/gitea"
@@ -4228,30 +4228,30 @@ import "code.gitea.io/sdk/gitea"
 		{
 			name:       "a blank import of a sibling adapter package is rejected the same as a named import",
 			dirName:    "github",
-			importPath: "github.com/sortie-ai/sortie/internal/scm/github",
+			importPath: "github.com/itumor/proofmill/internal/scm/github",
 			src: `package fixture
 
-import _ "github.com/sortie-ai/sortie/internal/scm/gitea"
+import _ "github.com/itumor/proofmill/internal/scm/gitea"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "the HOOK allowlist entry for file does not exempt it from IMPORT",
 			dirName:    "file",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/file",
+			importPath: "github.com/itumor/proofmill/internal/tracker/file",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/tracker/jira"
+import "github.com/itumor/proofmill/internal/tracker/jira"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "a per_issue package that never references BlockersUnresolved is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Trackers.RegisterWithMeta("fixture", newFixtureAdapter, registry.TrackerMeta{
@@ -4265,10 +4265,10 @@ func init() {
 		{
 			name:       "a per_issue package that references BlockersUnresolved is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture",
+			importPath: "github.com/itumor/proofmill/internal/tracker/fixture",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Trackers.RegisterWithMeta("fixture", newFixtureAdapter, registry.TrackerMeta{
@@ -4286,43 +4286,43 @@ func markUnresolved(issue *domain.Issue) {
 		{
 			name:       "a notifier backend importing a sibling notifier backend is rejected",
 			dirName:    "slack",
-			importPath: "github.com/sortie-ai/sortie/internal/notify/slack",
+			importPath: "github.com/itumor/proofmill/internal/notify/slack",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/notify/webhook"
+import "github.com/itumor/proofmill/internal/notify/webhook"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "a notifier backend importing the orchestrator is rejected",
 			dirName:    "webhook",
-			importPath: "github.com/sortie-ai/sortie/internal/notify/webhook",
+			importPath: "github.com/itumor/proofmill/internal/notify/webhook",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/orchestrator"
+import "github.com/itumor/proofmill/internal/orchestrator"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "an agent kind package importing a sibling agent kind package is rejected",
 			dirName:    "codex",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/codex",
+			importPath: "github.com/itumor/proofmill/internal/agent/codex",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/claude"
+import "github.com/itumor/proofmill/internal/agent/claude"
 `,
 			wantCount: 1,
 		},
 		{
 			name:       "an agent kind package importing the permitted shared packages is accepted",
 			dirName:    "codex",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/codex",
+			importPath: "github.com/itumor/proofmill/internal/agent/codex",
 			src: `package fixture
 
 import (
-	"github.com/sortie-ai/sortie/internal/agent/agentcore"
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/dispositiontest"
+	"github.com/itumor/proofmill/internal/agent/agentcore"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest/dispositiontest"
 )
 `,
 			inTestFile: true,
@@ -4331,7 +4331,7 @@ import (
 		{
 			name:       "a package naming a foreign runtime in a single-word string literal is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 const backend = "gemini"
@@ -4345,7 +4345,7 @@ const backend = "gemini"
 			// equality would miss.
 			name:       "a package naming a foreign multi-word kind string is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 const backend = "claude-code"
@@ -4356,7 +4356,7 @@ const backend = "claude-code"
 		{
 			name:       "a package switching on agentInfo.Name is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 func check(agentInfo Info) bool {
@@ -4376,7 +4376,7 @@ func check(agentInfo Info) bool {
 			// presence from it once is legal.
 			name:       "a package deciding presence once from the wire type's own AgentInfo field is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 func present(resp InitializeResponse) bool {
@@ -4388,7 +4388,7 @@ func present(resp InitializeResponse) bool {
 		{
 			name:       "a package naming the runtime of its own directory is accepted",
 			dirName:    "claude",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/claude",
+			importPath: "github.com/itumor/proofmill/internal/agent/claude",
 			src: `package fixture
 
 const kind = "claude-code"
@@ -4400,7 +4400,7 @@ const kind = "claude-code"
 			// subtree exclusion covers it too.
 			name:       "a package under a kind package's own path naming that kind's registered string is accepted",
 			dirName:    "subpkg",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/claude/subpkg",
+			importPath: "github.com/itumor/proofmill/internal/agent/claude/subpkg",
 			src: `package fixture
 
 const kind = "claude-code"
@@ -4460,7 +4460,7 @@ func TestCheckContractCapture_DetectsViolations(t *testing.T) {
 		{
 			name:       "a chained CombinedOutput call is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
@@ -4478,7 +4478,7 @@ func run(ctx context.Context) ([]byte, error) {
 		{
 			name:       "a declared-then-called Run is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -4494,7 +4494,7 @@ func run() error {
 		{
 			name:       "a var-declared cmd's Output call is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -4511,7 +4511,7 @@ func run() ([]byte, error) {
 		{
 			name:       "a cmd parameter's Wait call is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -4526,7 +4526,7 @@ func run(cmd *exec.Cmd) error {
 		{
 			name:       "a struct field cmd's Start call is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -4545,7 +4545,7 @@ func (s *runner) run() error {
 		{
 			name:       "an indexed function's returned cmd is rejected, assigned and chained",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -4570,7 +4570,7 @@ func runChained(dir string) error {
 		{
 			name:       "an os.Process field's Wait call is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -4585,7 +4585,7 @@ func run(c *exec.Cmd) error {
 		{
 			name:       "os.StartProcess and a later Wait on its result are both rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os"
@@ -4600,7 +4600,7 @@ func run() error {
 		{
 			name:       "syscall.ForkExec is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "syscall"
@@ -4615,7 +4615,7 @@ func run() (int, error) {
 		{
 			name:       "a direct Stdout assignment is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
@@ -4633,7 +4633,7 @@ func run(cmd *exec.Cmd) {
 		{
 			name:       "a dot-import of os/exec is rejected once, on the import",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import . "os/exec"
@@ -4648,7 +4648,7 @@ func run() (*Cmd, error) {
 		{
 			name:       "a dot-import of os is rejected once, on the import",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import . "os"
@@ -4667,14 +4667,14 @@ func run() string {
 			// rule SINK.
 			name:       "a dot-import of procutil hiding an unbounded sink is rejected once, on the import",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"os"
 	"os/exec"
 
-	. "github.com/sortie-ai/sortie/internal/agent/procutil"
+	. "github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) error {
@@ -4683,12 +4683,12 @@ func run(cmd *exec.Cmd) error {
 }
 `,
 			wantCount:  1,
-			wantSubstr: "dot-imports github.com/sortie-ai/sortie/internal/agent/procutil",
+			wantSubstr: "dot-imports github.com/itumor/proofmill/internal/agent/procutil",
 		},
 		{
 			name:       "a sync.WaitGroup Wait in a file importing os/exec is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
@@ -4706,10 +4706,10 @@ func run(wg *sync.WaitGroup) {
 		{
 			name:       "Wait on a *procutil.Capture is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/procutil"
+import "github.com/itumor/proofmill/internal/agent/procutil"
 
 func run(c *procutil.Capture) {
 	c.Wait()
@@ -4720,7 +4720,7 @@ func run(c *procutil.Capture) {
 		{
 			name:       "Output on an unrelated type in a file that never imports os/exec is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 type buffer struct{}
@@ -4736,7 +4736,7 @@ func run(x *buffer) []byte {
 		{
 			name:       "StdinPipe is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -4751,7 +4751,7 @@ func run(cmd *exec.Cmd) error {
 		{
 			name:       "Signal on an *os.Process from os.FindProcess is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
@@ -4772,7 +4772,7 @@ func run(pid int) error {
 		{
 			name:       "a hand-wired exec.Cmd cancellation is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -4787,7 +4787,7 @@ func launch(cmd *exec.Cmd) {
 		{
 			name:       "a hand-wired exec.Cmd wait delay is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
@@ -4805,7 +4805,7 @@ func launch(cmd *exec.Cmd) {
 		{
 			name:       "a same-named field in a package that never touches os/exec is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 type request struct {
@@ -4823,7 +4823,7 @@ func configure(r *request) {
 		{
 			name:       "a hand-wired exec.Cmd cancellation under internal/workspace is rejected",
 			dirName:    "workspace",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
 import "os/exec"
@@ -4841,14 +4841,14 @@ func launch(cmd *exec.Cmd) {
 			// holds Wait open indefinitely.
 			name:       "an os.Pipe write end passed as a capture sink is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"os"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) error {
@@ -4866,14 +4866,14 @@ func run(cmd *exec.Cmd) error {
 		{
 			name:       "os.Stdout passed directly as a capture sink is rejected",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"os"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) error {
@@ -4886,14 +4886,14 @@ func run(cmd *exec.Cmd) error {
 		{
 			name:       "a bytes.Buffer capture sink is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"bytes"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) error {
@@ -4909,13 +4909,13 @@ func run(cmd *exec.Cmd) error {
 			// by name, not by structural inspection of its Write method.
 			name:       "a locally-declared bounded writer capture sink is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 type cappedWriter struct{ max int }
@@ -4933,13 +4933,13 @@ func run(cmd *exec.Cmd) error {
 		{
 			name:       "an explicit nil capture sink is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) error {
@@ -4952,13 +4952,13 @@ func run(cmd *exec.Cmd) error {
 		{
 			name:       "a CaptureParams literal naming neither Stdout nor Stderr is accepted",
 			dirName:    "fixture",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import (
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) error {
@@ -5018,7 +5018,7 @@ func TestCheckContractReaperLogger_DetectsViolations(t *testing.T) {
 import (
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) {
@@ -5036,7 +5036,7 @@ import (
 	"log/slog"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) {
@@ -5054,7 +5054,7 @@ import (
 	"log/slog"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) {
@@ -5071,7 +5071,7 @@ func run(cmd *exec.Cmd) {
 import (
 	"os/exec"
 
-	proc "github.com/sortie-ai/sortie/internal/agent/procutil"
+	proc "github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) {
@@ -5088,7 +5088,7 @@ func run(cmd *exec.Cmd) {
 import (
 	"os/exec"
 
-	. "github.com/sortie-ai/sortie/internal/agent/procutil"
+	. "github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) {
@@ -5106,7 +5106,7 @@ import (
 	"log/slog"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd, logger *slog.Logger) {
@@ -5122,7 +5122,7 @@ func run(cmd *exec.Cmd, logger *slog.Logger) {
 import (
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 type session struct {
@@ -5143,7 +5143,7 @@ import (
 	"log/slog"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/agent/procutil"
 )
 
 func run(cmd *exec.Cmd) {
@@ -5215,7 +5215,7 @@ import (
 	"context"
 	"os/exec"
 
-	"github.com/sortie-ai/sortie/internal/workspace"
+	"github.com/itumor/proofmill/internal/workspace"
 )
 
 func runVerification(ctx context.Context, command string) *exec.Cmd {
@@ -5240,7 +5240,7 @@ func runGitDiff(ctx context.Context, workspacePath string, args ...string) error
 
 	producerPkg := contractPackage{
 		dirName:    "workspace",
-		importPath: "github.com/sortie-ai/sortie/internal/workspace",
+		importPath: "github.com/itumor/proofmill/internal/workspace",
 		files:      []*ast.File{producerFile},
 	}
 	consumerPkg := contractPackage{
@@ -5294,7 +5294,7 @@ func GitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 import (
 	"context"
 
-	. "github.com/sortie-ai/sortie/internal/workspace"
+	. "github.com/itumor/proofmill/internal/workspace"
 )
 
 func runGitDiff(ctx context.Context, workspacePath string, args ...string) error {
@@ -5315,7 +5315,7 @@ func runGitDiff(ctx context.Context, workspacePath string, args ...string) error
 
 	producerPkg := contractPackage{
 		dirName:    "workspace",
-		importPath: "github.com/sortie-ai/sortie/internal/workspace",
+		importPath: "github.com/itumor/proofmill/internal/workspace",
 		files:      []*ast.File{producerFile},
 	}
 	consumerPkg := contractPackage{
@@ -5331,7 +5331,7 @@ func runGitDiff(ctx context.Context, workspacePath string, args ...string) error
 	if len(got) != 1 {
 		t.Fatalf("checkContractCapture() on a dot-importing caller of a cross-package constructor returned %d violations, want 1: %+v", len(got), got)
 	}
-	const wantSubstr = "dot-imports github.com/sortie-ai/sortie/internal/workspace"
+	const wantSubstr = "dot-imports github.com/itumor/proofmill/internal/workspace"
 	if !strings.Contains(got[0].text, wantSubstr) {
 		t.Errorf("violations = %+v, want one containing %q", got, wantSubstr)
 	}
@@ -5367,7 +5367,7 @@ import (
 	"context"
 	"os/exec"
 
-	ws "github.com/sortie-ai/sortie/internal/workspace"
+	ws "github.com/itumor/proofmill/internal/workspace"
 )
 
 func runVerification(ctx context.Context, command string) *exec.Cmd {
@@ -5392,7 +5392,7 @@ func runGitDiff(ctx context.Context, workspacePath string, args ...string) error
 
 	producerPkg := contractPackage{
 		dirName:    "workspace",
-		importPath: "github.com/sortie-ai/sortie/internal/workspace",
+		importPath: "github.com/itumor/proofmill/internal/workspace",
 		files:      []*ast.File{producerFile},
 	}
 	consumerPkg := contractPackage{
@@ -5442,7 +5442,7 @@ func GitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 import (
 	"context"
 
-	"github.com/sortie-ai/sortie/internal/workspace"
+	"github.com/itumor/proofmill/internal/workspace"
 )
 
 func runGitDiff(ctx context.Context, workspacePath string, args ...string) error {
@@ -5463,7 +5463,7 @@ func runGitDiff(ctx context.Context, workspacePath string, args ...string) error
 
 	producerPkg := contractPackage{
 		dirName:    "workspace",
-		importPath: "github.com/sortie-ai/sortie/internal/workspace",
+		importPath: "github.com/itumor/proofmill/internal/workspace",
 		files:      []*ast.File{producerFile},
 	}
 	consumerPkg := contractPackage{
@@ -5568,9 +5568,9 @@ func contractCheckStopGraceAllowlist(r contractIdentityReporter, found map[strin
 // CAPTURE, SINK, and TEARDOWN staleness guards each require at least
 // one evaluated, non-exempt file under.
 var contractCaptureTeardownEvaluationRoots = []string{
-	"github.com/sortie-ai/sortie/internal/agent",
-	"github.com/sortie-ai/sortie/internal/orchestrator",
-	"github.com/sortie-ai/sortie/internal/workspace",
+	"github.com/itumor/proofmill/internal/agent",
+	"github.com/itumor/proofmill/internal/orchestrator",
+	"github.com/itumor/proofmill/internal/workspace",
 }
 
 // contractCheckWideRuleEvaluated reports, for each of
@@ -5645,7 +5645,7 @@ func (f *contractStalenessFakeReporter) Errorf(format string, _ ...any) {
 func TestContractIdentityRule_StalenessGuardCatchesRealBreaks(t *testing.T) {
 	t.Run("zero packages evaluated under the agent family root", func(t *testing.T) {
 		walked := []contractWalkedPackage{
-			{pkg: contractPackage{dirName: "fixture", importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture"}},
+			{pkg: contractPackage{dirName: "fixture", importPath: "github.com/itumor/proofmill/internal/tracker/fixture"}},
 		}
 
 		reporter := &contractStalenessFakeReporter{}
@@ -5688,7 +5688,7 @@ func pickRuntimeName() string { return "gemini-cli" }
 
 	pkg := contractPackage{
 		dirName:    "clientprotocol",
-		importPath: "github.com/sortie-ai/sortie/internal/agent/clientprotocol",
+		importPath: "github.com/itumor/proofmill/internal/agent/clientprotocol",
 		testFiles:  []*ast.File{file},
 	}
 
@@ -5700,7 +5700,7 @@ func pickRuntimeName() string { return "gemini-cli" }
 	t.Run("the same literal in a package the extension does not cover passes", func(t *testing.T) {
 		otherPkg := contractPackage{
 			dirName:    "codex",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/codex",
+			importPath: "github.com/itumor/proofmill/internal/agent/codex",
 			testFiles:  []*ast.File{file},
 		}
 		if got := checkContractIdentity(fset, otherPkg); len(got) != 0 {
@@ -5767,7 +5767,7 @@ func TestContractStopGraceRule_AppliesAndStaysCurrent(t *testing.T) {
 func TestContractStopGraceRule_StalenessGuardCatchesRealBreaks(t *testing.T) {
 	t.Run("zero packages evaluated under the agent family root", func(t *testing.T) {
 		walked := []contractWalkedPackage{
-			{pkg: contractPackage{dirName: "fixture", importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture"}},
+			{pkg: contractPackage{dirName: "fixture", importPath: "github.com/itumor/proofmill/internal/tracker/fixture"}},
 		}
 
 		reporter := &contractStalenessFakeReporter{}
@@ -5835,7 +5835,7 @@ func TestContractCaptureAndTeardownRule_StalenessGuardCatchesRealBreaks(t *testi
 	for _, rule := range []contractRule{ruleCAPTURE, ruleSINK, ruleTEARDOWN, ruleREAPER, ruleANCHOR, ruleWORKDIR, ruleLIFECYCLE, ruleREADTIMEOUT, ruleUSAGESUM, ruleGROUPSIGNAL} {
 		t.Run(string(rule)+": zero files evaluated under a required root", func(t *testing.T) {
 			walked := []contractWalkedPackage{
-				{pkg: contractPackage{dirName: "fixture", importPath: "github.com/sortie-ai/sortie/internal/tracker/fixture"}},
+				{pkg: contractPackage{dirName: "fixture", importPath: "github.com/itumor/proofmill/internal/tracker/fixture"}},
 			}
 
 			reporter := &contractStalenessFakeReporter{}
@@ -6088,7 +6088,7 @@ func TestCheckContractAnchor_DetectsViolations(t *testing.T) {
 	}{
 		{
 			name:       "a direct os.OpenRoot call is rejected",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
 import "os"
@@ -6102,7 +6102,7 @@ func openWorkspace(path string) (*os.Root, error) {
 		},
 		{
 			name:       "a .sortie path literal outside the site table is rejected",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
 import "path/filepath"
@@ -6116,7 +6116,7 @@ func statusPath(ws string) string {
 		},
 		{
 			name:       "a .sortie substring with no path boundary is legal",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
 const suffix = "runtime.sortiex"
@@ -6125,10 +6125,10 @@ const suffix = "runtime.sortiex"
 		},
 		{
 			name:       "a workspacekit.SortieDir reference outside the site table is rejected",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
-import "github.com/sortie-ai/sortie/internal/workspacekit"
+import "github.com/itumor/proofmill/internal/workspacekit"
 
 func sortiePath(ws string) string {
 	return ws + "/" + workspacekit.SortieDir
@@ -6139,7 +6139,7 @@ func sortiePath(ws string) string {
 		},
 		{
 			name:       "a dot-imported os evades no check and is rejected at the import",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
 import . "os"
@@ -6153,10 +6153,10 @@ func openWorkspace(path string) (*Root, error) {
 		},
 		{
 			name:       "a dot-imported workspacekit is rejected at the import",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
-import . "github.com/sortie-ai/sortie/internal/workspacekit"
+import . "github.com/itumor/proofmill/internal/workspacekit"
 
 func sortiePath(ws string) string {
 	return ws + "/" + SortieDir
@@ -6167,10 +6167,10 @@ func sortiePath(ws string) string {
 		},
 		{
 			name:       "the handoffEvidencePathspecs site is exempt for its own package",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
-import "github.com/sortie-ai/sortie/internal/workspacekit"
+import "github.com/itumor/proofmill/internal/workspacekit"
 
 func handoffEvidencePathspecs(rel string) []string {
 	return []string{rel + "/" + workspacekit.SortieDir}
@@ -6180,10 +6180,10 @@ func handoffEvidencePathspecs(rel string) []string {
 		},
 		{
 			name:       "the same site.SortieDir reference is rejected outside its own package",
-			importPath: "github.com/sortie-ai/sortie/internal/orchestrator",
+			importPath: "github.com/itumor/proofmill/internal/orchestrator",
 			src: `package orchestrator
 
-import "github.com/sortie-ai/sortie/internal/workspacekit"
+import "github.com/itumor/proofmill/internal/workspacekit"
 
 func handoffEvidencePathspecs(rel string) []string {
 	return []string{rel + "/" + workspacekit.SortieDir}
@@ -6283,7 +6283,7 @@ func TestCheckContractWorkdir_DetectsViolations(t *testing.T) {
 	}{
 		{
 			name:       "a Dir assignment outside the site table is rejected",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -6297,7 +6297,7 @@ func run(cmd *exec.Cmd, dir string) {
 		},
 		{
 			name:       "an exec.Cmd composite literal carrying Dir is rejected",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -6311,7 +6311,7 @@ func build(dir string) *exec.Cmd {
 		},
 		{
 			name:       "a Dir key in a non-exec.Cmd composite literal is legal",
-			importPath: "github.com/sortie-ai/sortie/internal/workspace",
+			importPath: "github.com/itumor/proofmill/internal/workspace",
 			src: `package workspace
 
 import "os/exec"
@@ -6329,7 +6329,7 @@ func build(dir string) HookParams {
 		},
 		{
 			name:       "a file with no cmd producer import is untouched",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 type thing struct{ Dir string }
@@ -6342,7 +6342,7 @@ func run(t *thing, dir string) {
 		},
 		{
 			name:       "the BindWorkspace site is exempt for its own package and method",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/agentcore",
+			importPath: "github.com/itumor/proofmill/internal/agent/agentcore",
 			src: `package agentcore
 
 import "os/exec"
@@ -6358,7 +6358,7 @@ func (t LaunchTarget) BindWorkspace(cmd *exec.Cmd) error {
 		},
 		{
 			name:       "an Env assignment after calling BindWorkspace is rejected",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -6377,7 +6377,7 @@ func run(t target, cmd *exec.Cmd, env []string) {
 		},
 		{
 			name:       "an Env assignment before calling BindWorkspace is legal",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
 import "os/exec"
@@ -6490,10 +6490,10 @@ func TestCheckContractLifecycle_DetectsViolations(t *testing.T) {
 	}{
 		{
 			name:       "an aliased call and func value of the primitives beside a release func value are rejected",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
-import pu "github.com/sortie-ai/sortie/internal/agent/procutil"
+import pu "github.com/itumor/proofmill/internal/agent/procutil"
 
 var start = pu.StartWithOwnedPipes
 var release = pu.StartOutputRelease
@@ -6508,10 +6508,10 @@ func launch(cmd *exec.Cmd) {
 		},
 		{
 			name:       "a StartOutputRelease call in the same file releases the primitives",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
-import pu "github.com/sortie-ai/sortie/internal/agent/procutil"
+import pu "github.com/itumor/proofmill/internal/agent/procutil"
 
 func launch(cmd *exec.Cmd) {
 	pipes, _, _ := pu.StartWithOwnedPipes(ctx, cmd, nil)
@@ -6524,10 +6524,10 @@ func launch(cmd *exec.Cmd) {
 		},
 		{
 			name:       "a release in another function does not excuse the primitives",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
-import pu "github.com/sortie-ai/sortie/internal/agent/procutil"
+import pu "github.com/itumor/proofmill/internal/agent/procutil"
 
 func release() { pu.StartOutputRelease(pu.OutputReleaseParams{}) }
 
@@ -6539,10 +6539,10 @@ func launch(cmd *exec.Cmd) {
 		},
 		{
 			name:       "a dot import is rejected at the import",
-			importPath: "github.com/sortie-ai/sortie/internal/agent/fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
 			src: `package fixture
 
-import . "github.com/sortie-ai/sortie/internal/agent/procutil"
+import . "github.com/itumor/proofmill/internal/agent/procutil"
 
 func launch(cmd *exec.Cmd) {
 	StartReaper(cmd, nil)
@@ -6651,7 +6651,7 @@ func TestResolveContractImportName(t *testing.T) {
 
 	const src = `package fixture
 
-import r "github.com/sortie-ai/sortie/internal/registry"
+import r "github.com/itumor/proofmill/internal/registry"
 
 var _ = r.Trackers
 `
@@ -6756,7 +6756,7 @@ func TestCheckOrchestratorContract_DetectsViolations(t *testing.T) {
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/github"
+import "github.com/itumor/proofmill/internal/scm/github"
 `,
 			wantCount:  1,
 			wantReason: contractCoreRegistryReason,
@@ -6767,7 +6767,7 @@ import "github.com/sortie-ai/sortie/internal/scm/github"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import _ "github.com/sortie-ai/sortie/internal/scm/github"
+import _ "github.com/itumor/proofmill/internal/scm/github"
 `,
 			wantCount:  1,
 			wantReason: contractCoreRegistrationReason,
@@ -6778,7 +6778,7 @@ import _ "github.com/sortie-ai/sortie/internal/scm/github"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import _ "github.com/sortie-ai/sortie/internal/scm/github"
+import _ "github.com/itumor/proofmill/internal/scm/github"
 `,
 			inTestFile: true,
 			wantCount:  0,
@@ -6789,7 +6789,7 @@ import _ "github.com/sortie-ai/sortie/internal/scm/github"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/github"
+import "github.com/itumor/proofmill/internal/scm/github"
 `,
 			inTestFile: true,
 			wantCount:  1,
@@ -6801,7 +6801,7 @@ import "github.com/sortie-ai/sortie/internal/scm/github"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import _ "github.com/sortie-ai/sortie/internal/agent/mock"
+import _ "github.com/itumor/proofmill/internal/agent/mock"
 `,
 			inTestFile: true,
 			wantCount:  0,
@@ -6812,7 +6812,7 @@ import _ "github.com/sortie-ai/sortie/internal/agent/mock"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/scmcore"
+import "github.com/itumor/proofmill/internal/scm/scmcore"
 `,
 			wantCount: 0,
 		},
@@ -6822,7 +6822,7 @@ import "github.com/sortie-ai/sortie/internal/scm/scmcore"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/procutil"
+import "github.com/itumor/proofmill/internal/agent/procutil"
 `,
 			wantCount: 0,
 		},
@@ -6832,7 +6832,7 @@ import "github.com/sortie-ai/sortie/internal/agent/procutil"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/claude"
+import "github.com/itumor/proofmill/internal/agent/claude"
 `,
 			wantCount:  1,
 			wantReason: contractCoreRegistryReason,
@@ -6843,7 +6843,7 @@ import "github.com/sortie-ai/sortie/internal/agent/claude"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/notify/slack"
+import "github.com/itumor/proofmill/internal/notify/slack"
 `,
 			wantCount:  1,
 			wantReason: contractCoreRegistryReason,
@@ -6854,7 +6854,7 @@ import "github.com/sortie-ai/sortie/internal/notify/slack"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/tracker/jira"
+import "github.com/itumor/proofmill/internal/tracker/jira"
 `,
 			wantCount:  1,
 			wantReason: contractCoreRegistryReason,
@@ -6866,8 +6866,8 @@ import "github.com/sortie-ai/sortie/internal/tracker/jira"
 			src: `package fixture
 
 import (
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
 )
 `,
 			wantCount: 0,
@@ -6888,7 +6888,7 @@ import "net/http"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm"
+import "github.com/itumor/proofmill/internal/scm"
 `,
 			wantCount:  1,
 			wantReason: contractCoreRegistryReason,
@@ -6899,7 +6899,7 @@ import "github.com/sortie-ai/sortie/internal/scm"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scm/scmcore/inner"
+import "github.com/itumor/proofmill/internal/scm/scmcore/inner"
 `,
 			wantCount:  1,
 			wantReason: contractCoreRegistryReason,
@@ -6910,7 +6910,7 @@ import "github.com/sortie-ai/sortie/internal/scm/scmcore/inner"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/scmwatch"
+import "github.com/itumor/proofmill/internal/scmwatch"
 `,
 			wantCount: 0,
 		},
@@ -6920,7 +6920,7 @@ import "github.com/sortie-ai/sortie/internal/scmwatch"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/agenttest"
+import "github.com/itumor/proofmill/internal/agent/agenttest"
 `,
 			wantCount:  1,
 			wantReason: contractCoreTestSupportReason,
@@ -6931,7 +6931,7 @@ import "github.com/sortie-ai/sortie/internal/agent/agenttest"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/agenttest"
+import "github.com/itumor/proofmill/internal/agent/agenttest"
 `,
 			inTestFile: true,
 			wantCount:  0,
@@ -6942,7 +6942,7 @@ import "github.com/sortie-ai/sortie/internal/agent/agenttest"
 			importPath: contractOrchestratorPath,
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/agentcore"
+import "github.com/itumor/proofmill/internal/agent/agentcore"
 `,
 			wantCount: 0,
 		},
@@ -6993,7 +6993,7 @@ func TestContractPackageRegistersKind(t *testing.T) {
 			name: "a package registering through registry.Agents.Register",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.Register("fixture", newFixtureAgent)
@@ -7005,7 +7005,7 @@ func init() {
 			name: "a package registering through registry.Notifiers.RegisterWithMeta",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Notifiers.RegisterWithMeta("fixture", newFixtureNotifier, registry.NotifierMeta{})
@@ -7017,7 +7017,7 @@ func init() {
 			name: "a package registering through an aliased registry import",
 			src: `package fixture
 
-import reg "github.com/sortie-ai/sortie/internal/registry"
+import reg "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	reg.SCMAdapters.Register("fixture", newFixtureSCMAdapter)
@@ -7029,7 +7029,7 @@ func init() {
 			name: "a package that imports the registry and calls neither method",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 var _ = registry.TrackerMeta{}
 `,
@@ -7076,7 +7076,7 @@ func TestContractAgentRegisteredKinds(t *testing.T) {
 			name: "live registration",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Agents.RegisterWithMeta("live-kind", newFixtureAgent, registry.AgentMeta{})
@@ -7088,7 +7088,7 @@ func init() {
 			name: "retired registration alone",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.RetiredAgents.Register("retired-only-kind", registry.RetiredAgent{})
@@ -7100,7 +7100,7 @@ func init() {
 			name: "live and retired registrations of one kind",
 			src: `package fixture
 
-import reg "github.com/sortie-ai/sortie/internal/registry"
+import reg "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	reg.Agents.Register("both-kind", newFixtureAgent)
@@ -7113,7 +7113,7 @@ func init() {
 			name: "another registry is not an agent kind",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.Trackers.Register("tracker-kind", newFixtureTracker)
@@ -7124,7 +7124,7 @@ func init() {
 			name: "retired registration without a literal kind is reported",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.RetiredAgents.Register(kindName, registry.RetiredAgent{})
@@ -7163,7 +7163,7 @@ func TestContractTokenIsKindAnchored_RetiredOnlyKind(t *testing.T) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "retired.go", `package fixture
 
-import "github.com/sortie-ai/sortie/internal/registry"
+import "github.com/itumor/proofmill/internal/registry"
 
 func init() {
 	registry.RetiredAgents.Register("retired-only-kind", registry.RetiredAgent{})
@@ -7176,7 +7176,7 @@ func init() {
 	if len(errs) != 0 {
 		t.Fatalf("contractAgentRegisteredKinds() errors = %v", errs)
 	}
-	kindImportPaths := map[string][]string{"github.com/sortie-ai/sortie/internal/agent/fixturekind": kinds}
+	kindImportPaths := map[string][]string{"github.com/itumor/proofmill/internal/agent/fixturekind": kinds}
 
 	if !contractTokenIsKindAnchored("retired-only-kind", kindImportPaths) {
 		t.Error(`contractTokenIsKindAnchored("retired-only-kind", ...) = false, want true: a retired registration anchors its kind to its package`)
@@ -7580,7 +7580,7 @@ func TestCheckContractMCPModel_DetectsViolations(t *testing.T) {
 			name: "an adapter loading the server model and rendering it",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/mcpconfig"
+import "github.com/itumor/proofmill/internal/agent/mcpconfig"
 
 func place(p string) {
 	c, _ := mcpconfig.Load(p)
@@ -7597,7 +7597,7 @@ func place(p string) {
 import (
 	"os"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func read(params domain.StartSessionParams) { _, _ = os.ReadFile(params.MCPConfigPath) }
@@ -7610,7 +7610,7 @@ func read(params domain.StartSessionParams) { _, _ = os.ReadFile(params.MCPConfi
 			mcpconfigSrc: "package mcpconfig\n\ntype Dispatch struct{}\n",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/mcpconfig"
+import "github.com/itumor/proofmill/internal/agent/mcpconfig"
 
 var _ mcpconfig.Dispatch
 `,
@@ -7622,7 +7622,7 @@ var _ mcpconfig.Dispatch
 			dirName: "agentcore",
 			src: `package fixture
 
-import "github.com/sortie-ai/sortie/internal/agent/mcpconfig"
+import "github.com/itumor/proofmill/internal/agent/mcpconfig"
 
 func Open() mcpconfig.Config { return mcpconfig.Config{} }
 `,
@@ -7634,8 +7634,8 @@ func Open() mcpconfig.Config { return mcpconfig.Config{} }
 			src: `package fixture
 
 import (
-	"github.com/sortie-ai/sortie/internal/agent/mcpconfig"
-	"github.com/sortie-ai/sortie/internal/agent/toolrelay"
+	"github.com/itumor/proofmill/internal/agent/mcpconfig"
+	"github.com/itumor/proofmill/internal/agent/toolrelay"
 )
 
 var (

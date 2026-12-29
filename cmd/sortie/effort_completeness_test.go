@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 const effortCompletenessAssertFuncName = "AssertEffortForwarding"
@@ -116,7 +116,7 @@ func TestCheckEffortCoverage_NegativeControl(t *testing.T) {
 	t.Parallel()
 
 	registerSource := func(pkg, kind, extra string) string {
-		return "package " + pkg + "\n\nimport \"github.com/sortie-ai/sortie/internal/registry\"\n\nfunc init() {\n\tregistry.Agents.Register(\"" + kind + "\", newAdapter)\n}\n" + extra
+		return "package " + pkg + "\n\nimport \"github.com/itumor/proofmill/internal/registry\"\n\nfunc init() {\n\tregistry.Agents.Register(\"" + kind + "\", newAdapter)\n}\n" + extra
 	}
 	root := t.TempDir()
 	writeFixtureFile(t, filepath.Join(root, "covered-dir"), "register.go", registerSource("covereddir", "forwarded-covered-fixture", ""))
@@ -125,7 +125,7 @@ func TestCheckEffortCoverage_NegativeControl(t *testing.T) {
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
 )
 
 func TestFixtureEffortForwarding(t *testing.T) {
@@ -139,7 +139,7 @@ func TestFixtureEffortForwarding(t *testing.T) {
 	writeFixtureFile(t, filepath.Join(root, "reader-dir"), "register.go", registerSource("readerdir", "not-forwarded-reader-fixture", "\nvar _ = registry.EffortSetting\n"))
 	writeFixtureFile(t, filepath.Join(root, "key-dir"), "register.go", registerSource("keydir", "not-forwarded-key-fixture", "\nvar _ = registry.EffortKey\n"))
 	writeFixtureFile(t, filepath.Join(root, "test-only-dir"), "register.go", registerSource("testonlydir", "not-forwarded-test-only-fixture", ""))
-	writeFixtureFile(t, filepath.Join(root, "test-only-dir"), "register_test.go", "package testonlydir\n\nimport (\n\t\"testing\"\n\n\t\"github.com/sortie-ai/sortie/internal/registry\"\n)\n\nfunc TestFixtureReadsKey(t *testing.T) {\n\t_ = registry.EffortKey\n}\n")
+	writeFixtureFile(t, filepath.Join(root, "test-only-dir"), "register_test.go", "package testonlydir\n\nimport (\n\t\"testing\"\n\n\t\"github.com/itumor/proofmill/internal/registry\"\n)\n\nfunc TestFixtureReadsKey(t *testing.T) {\n\t_ = registry.EffortKey\n}\n")
 
 	declarations := map[string]registry.EffortForwarding{
 		"forwarded-covered-fixture":       registry.EffortForwarded,

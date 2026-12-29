@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
-	"github.com/sortie-ai/sortie/internal/issuekit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
+	"github.com/itumor/proofmill/internal/issuekit"
 )
 
 // gitlabLabel is one entry of the project label catalog. Only Name is

@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/orchestrator"
 )
 
 func TestIssueCost(t *testing.T) {

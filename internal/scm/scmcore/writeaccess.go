@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // WriteAccessLookup answers, without caching, whether the account behind

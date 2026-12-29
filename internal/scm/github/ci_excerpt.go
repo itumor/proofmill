@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/scm/cilog"
-	"github.com/sortie-ai/sortie/internal/scm/scmcore"
+	"github.com/itumor/proofmill/internal/scm/cilog"
+	"github.com/itumor/proofmill/internal/scm/scmcore"
 )
 
 const (

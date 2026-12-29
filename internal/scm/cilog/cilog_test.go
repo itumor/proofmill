@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/sortie-ai/sortie/internal/scm/cilog"
+	"github.com/itumor/proofmill/internal/scm/cilog"
 )
 
 const (

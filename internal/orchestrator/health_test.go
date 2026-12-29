@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 type observedCall func(ctx context.Context, scm domain.SCMAdapter, ci domain.CIStatusProvider) error

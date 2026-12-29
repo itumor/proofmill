@@ -7,22 +7,22 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/mcpconfig"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/agent/mcpconfig"
+	"github.com/itumor/proofmill/internal/registry"
 
 	// Trigger adapter init() registrations.
-	_ "github.com/sortie-ai/sortie/internal/agent/claude"
-	_ "github.com/sortie-ai/sortie/internal/agent/clientprotocol"
-	_ "github.com/sortie-ai/sortie/internal/agent/codex"
-	_ "github.com/sortie-ai/sortie/internal/agent/copilot"
-	_ "github.com/sortie-ai/sortie/internal/agent/mock"
-	_ "github.com/sortie-ai/sortie/internal/agent/opencode"
-	_ "github.com/sortie-ai/sortie/internal/scm/gitea"
-	_ "github.com/sortie-ai/sortie/internal/scm/github"
-	_ "github.com/sortie-ai/sortie/internal/scm/gitlab"
-	_ "github.com/sortie-ai/sortie/internal/tracker/file"
-	_ "github.com/sortie-ai/sortie/internal/tracker/jira"
-	_ "github.com/sortie-ai/sortie/internal/tracker/linear"
+	_ "github.com/itumor/proofmill/internal/agent/claude"
+	_ "github.com/itumor/proofmill/internal/agent/clientprotocol"
+	_ "github.com/itumor/proofmill/internal/agent/codex"
+	_ "github.com/itumor/proofmill/internal/agent/copilot"
+	_ "github.com/itumor/proofmill/internal/agent/mock"
+	_ "github.com/itumor/proofmill/internal/agent/opencode"
+	_ "github.com/itumor/proofmill/internal/scm/gitea"
+	_ "github.com/itumor/proofmill/internal/scm/github"
+	_ "github.com/itumor/proofmill/internal/scm/gitlab"
+	_ "github.com/itumor/proofmill/internal/tracker/file"
+	_ "github.com/itumor/proofmill/internal/tracker/jira"
+	_ "github.com/itumor/proofmill/internal/tracker/linear"
 )
 
 func assertMCPDialectDeclaration(t *testing.T, kind string, meta registry.AgentMeta) {

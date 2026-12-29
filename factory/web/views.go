@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/gates/autonomy"
-	"github.com/sortie-ai/sortie/factory/gates/policy"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
+	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 func (s *server) show(v *visit, page, title string, data map[string]any) {

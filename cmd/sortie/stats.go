@@ -13,13 +13,13 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/runstats"
-	"github.com/sortie-ai/sortie/internal/server"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/workflow"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/runstats"
+	"github.com/itumor/proofmill/internal/server"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/workflow"
 )
 
 // statsNow follows the serverShutdownTimeout precedent for a

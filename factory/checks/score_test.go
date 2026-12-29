@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // reviewer answers each case with a function of its number. Cases 1 to 10 have a defect in line 20.

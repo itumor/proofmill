@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 // The types below are the part of the OTLP/HTTP JSON encoding that one trace for each run needs.

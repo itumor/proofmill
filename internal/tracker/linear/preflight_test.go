@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // fastBackoff replaces the preflight backoff with near-zero delays for the

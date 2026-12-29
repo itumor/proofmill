@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	proofmill "github.com/sortie-ai/sortie"
-	"github.com/sortie-ai/sortie/factory/cli" // also registers agent kind "proofmill"
+	proofmill "github.com/itumor/proofmill"
+	"github.com/itumor/proofmill/factory/cli" // also registers agent kind "proofmill"
 )
 
 // isProofmill also takes the name of a release file, such as proofmill_0.1.0_linux_amd64.

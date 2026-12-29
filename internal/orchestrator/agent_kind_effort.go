@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"strconv"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // AgentKindEffortAdvisories returns one advisory per distinct agent kind

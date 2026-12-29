@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/notify/render"
+	"github.com/itumor/proofmill/internal/notify/render"
 )
 
 const acknowledgementFile = "accepted-template-changes.txt"

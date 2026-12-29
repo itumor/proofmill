@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 func TestEnforceInFlightMoneyCeiling_StopAndExit(t *testing.T) {

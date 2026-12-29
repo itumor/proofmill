@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
-	_ "github.com/sortie-ai/sortie/factory/gates"
-	"github.com/sortie-ai/sortie/factory/ports"
-	_ "github.com/sortie-ai/sortie/factory/provider"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	_ "github.com/itumor/proofmill/factory/gates"
+	"github.com/itumor/proofmill/factory/ports"
+	_ "github.com/itumor/proofmill/factory/provider"
 )
 
 // telling is a forge that says how its requests landed, as GitHub, GitLab and Gitea do.

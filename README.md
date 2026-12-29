@@ -15,7 +15,7 @@ You need curl, make, git 2.41 or later, [Go](https://go.dev/dl/) 1.21 or later, 
 **1. Build it.**
 
 ```bash
-git clone <address of this repo> proofmill && cd proofmill
+git clone https://github.com/itumor/proofmill.git proofmill && cd proofmill
 ```
 
 ```bash

@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 func mustClient(t *testing.T, opts ClientOptions) *Client {

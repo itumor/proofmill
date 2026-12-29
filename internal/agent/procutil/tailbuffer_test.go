@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 // randomTailBufferSecret returns a fresh registered-secret value unique to

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
 )
 
 func readJournal(t *testing.T, path string) []evidence.JournalEntry {

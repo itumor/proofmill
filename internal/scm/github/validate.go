@@ -4,7 +4,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // validateConfig checks GitHub-specific configuration constraints and

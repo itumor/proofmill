@@ -3,8 +3,8 @@ package copilot
 import (
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // passthroughConfig holds the settings of the retired copilot-cli kind's

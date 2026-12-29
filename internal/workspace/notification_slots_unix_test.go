@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 func assertReserveRefusedNoSlot(t *testing.T, workspacePath, target string) {

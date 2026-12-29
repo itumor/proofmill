@@ -16,8 +16,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/toolrelay"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/toolrelay"
+	"github.com/itumor/proofmill/internal/domain"
 
 	"gopkg.in/yaml.v3"
 )

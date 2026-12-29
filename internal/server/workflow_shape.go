@@ -1,8 +1,8 @@
 package server
 
 import (
-	"github.com/sortie-ai/sortie/internal/orchestrator"
-	"github.com/sortie-ai/sortie/internal/pricing"
+	"github.com/itumor/proofmill/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/pricing"
 )
 
 // configResponse is the JSON wire format of the config member of

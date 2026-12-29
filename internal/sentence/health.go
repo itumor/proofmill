@@ -1,6 +1,6 @@
 package sentence
 
-import "github.com/sortie-ai/sortie/internal/orchestrator"
+import "github.com/itumor/proofmill/internal/orchestrator"
 
 // pollOutcomePreflightFailed is the poll outcome of a tick that stopped at the
 // dispatch preflight; every other failing outcome is a tracker read failure.

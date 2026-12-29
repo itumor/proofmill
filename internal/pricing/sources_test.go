@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/config"
+	"github.com/itumor/proofmill/internal/config"
 )
 
 type downloadHistory string

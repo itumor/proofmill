@@ -19,8 +19,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/tool/toolresult"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/tool/toolresult"
 )
 
 var _ domain.AgentTool = (*StatusTool)(nil)

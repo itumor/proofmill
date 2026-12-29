@@ -27,7 +27,7 @@ build_fixture_repo() {
 	cat >"${_dir}/internal/agent/clientprotocol/generate.go" <<EOF
 package clientprotocol
 
-//go:generate go run github.com/sortie-ai/sortie/internal/agent/clientprotocol/schemagen testdata/${_tag} wire_gen.go
+//go:generate go run github.com/itumor/proofmill/internal/agent/clientprotocol/schemagen testdata/${_tag} wire_gen.go
 EOF
 	cat >"${_dir}/internal/agent/clientprotocol/testdata/${_tag}/PROVENANCE.txt" <<EOF
 Upstream repository: https://github.com/agentclientprotocol/agent-client-protocol

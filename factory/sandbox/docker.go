@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/proxy"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/proxy"
 )
 
 func init() {

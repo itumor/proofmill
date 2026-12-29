@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/e2e/connect/stub"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/registry"
-	_ "github.com/sortie-ai/sortie/internal/tracker/jira"
+	"github.com/itumor/proofmill/e2e/connect/stub"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
+	_ "github.com/itumor/proofmill/internal/tracker/jira"
 )
 
 // Contract tests for Jira Data Center (feature 16), written from Atlassian's public pages:

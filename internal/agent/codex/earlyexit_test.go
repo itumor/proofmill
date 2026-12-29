@@ -3,8 +3,8 @@ package codex
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest/credentialtest"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/agenttest/credentialtest"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func TestEarlyExitConformance(t *testing.T) {

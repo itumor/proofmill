@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/workspace"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/workspace"
 )
 
 // handoffEvidenceTimeout bounds a single workspace evidence inspection.

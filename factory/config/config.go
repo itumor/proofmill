@@ -22,8 +22,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	proofmill "github.com/sortie-ai/sortie"
-	"github.com/sortie-ai/sortie/factory/contract"
+	proofmill "github.com/itumor/proofmill"
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 type Connection struct {

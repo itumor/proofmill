@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
-	"github.com/sortie-ai/sortie/tools/qualify/profile"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/profile"
 )
 
 // ClassifyRecord matches one record against the closed tuple table and

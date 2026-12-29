@@ -137,3 +137,6 @@ Several sessions fixed the same mistakes in their own way. Kept is one parser fo
 
 ## D26. A list of a forge is not the truth
 GitLab's list of requests can show an old commit for minutes. The factory uses a list only to find a request, and then reads the request itself.
+
+## D27. The source is public, and nothing else
+The owner decided to publish the source at `github.com/itumor/proofmill`, with the whole history: it keeps the credit of Sortie's authors, and later merges from Sortie stay possible. The Go module has that path now, so `go install` cannot fetch Sortie by mistake. A release, its key and an image are a later decision.

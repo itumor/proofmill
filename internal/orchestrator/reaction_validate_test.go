@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // assertNoMessageContains fails the test if any diag's Message contains substr.

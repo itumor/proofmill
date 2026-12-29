@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
 )
 
 func TestSSHStandIn(t *testing.T) {

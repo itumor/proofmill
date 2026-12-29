@@ -16,7 +16,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 const (

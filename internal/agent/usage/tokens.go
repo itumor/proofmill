@@ -3,7 +3,7 @@ package usage
 import (
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // Add returns the componentwise sum of a and b, with TotalTokens

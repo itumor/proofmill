@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
 )
 
 func init() {

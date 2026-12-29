@@ -10,10 +10,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/waittest"
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/waittest"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
 )
 
 func startStrangerGroup(t *testing.T) int {

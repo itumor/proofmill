@@ -9,11 +9,11 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/provider"
-	"github.com/sortie-ai/sortie/factory/proxy"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/provider"
+	"github.com/itumor/proofmill/factory/proxy"
 )
 
 // exchange runs cmd, which runs script in the sandbox: files go in on standard input and come back

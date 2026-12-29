@@ -7,10 +7,10 @@
 | 2. Five workstreams | **done**: Connect, Run, Judge, Govern and Learn are joined |
 | 3. Join and attack | **done**: whole jobs between trackers and forges are proven; four attackers found 33 holes. 31 are closed, two are written limits (`docs/factory/security`) |
 | 4. Prove autonomy | **UNPROVEN**: the exam is ready and tried with a stub model (`RESULTS.md`). It needs `PROOFMILL_ANTHROPIC_KEY` |
-| 5. Usable by strangers | done on this machine: a fresh agent finished the quickstart in a clean container with only the README, in ten minutes. Nothing is published; `docs/factory/guides/publish.md` says what that would do |
+| 5. Usable by strangers | done on this machine: a fresh agent finished the quickstart in a clean container with only the README, in ten minutes. The source is published at `github.com/itumor/proofmill`; there is no release and no image yet, see `docs/factory/guides/publish.md` |
 | 6. Proof round | **done**: each feature tried again as a user by five sessions, about 80 mistakes fixed, everything run again on the joined code: `docs/factory/proof/REPORT.md` |
 
-Next step: a model key for the exam, then one real issue of this repo at level `propose`. Then the decision about publishing.
+Next step: a model key for the exam, then one real issue of this repo at level `propose`. Then the decision about a first release.
 
 Commands: `make factory-test` (ours, needs Docker), `make test` (Sortie and ours; run it in a Linux container, because some of Sortie's own tests fail on macOS), `make demo`, `make demo-clean`, `python3 contracts/check.py`.
 

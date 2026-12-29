@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/e2e/connect/stub"
+	"github.com/itumor/proofmill/e2e/connect/stub"
 )
 
 // Feature 1: the same event three times is one job, for every tracker, judged by the forge.

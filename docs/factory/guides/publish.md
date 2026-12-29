@@ -1,20 +1,20 @@
 # What publishing would do
 
-For the owner of the project. **Nothing here has been done.** Each step makes something public or needs an account, so a person does it. Steps 1 to 3 stay on your machine.
+For the owner of the project. The source goes to `github.com/itumor/proofmill` with its whole history. **Steps 3 and 4 are not done beyond that:** there is no release, no signed file and no image. Each of them makes something public or needs an account, so a person decides it.
 
 ## 1. Choose the names
 
 | What | Now | Where to change it |
 |---|---|---|
 | Name of the product | `proofmill` | `Name` in `embed.go`; the docs and `examples/` name it too. Search first whether somebody else uses it for software |
-| Go module | `github.com/sortie-ai/sortie`, the path of the project below it | see the command below. It must change, or `go install` would fetch Sortie |
+| Go module | `github.com/itumor/proofmill`, changed from the path of Sortie | the command below shows how it was done; use it again when the address changes |
 | Author of the commits | `proofmill <proofmill@localhost>` | the history keeps it; set your own from now on |
 
 ```bash
 git grep -lz 'github.com/sortie-ai/sortie' -- '*.go' go.mod | xargs -0 perl -pi -e 's{(?<!://)github\.com/sortie-ai/sortie(?=["/\s])}{github.com/OWNER/proofmill}g'
 ```
 
-After that, `go build ./... && make factory-test`. Later merges from Sortie need the same command on their side first.
+The same path stands in `tools/qualify/go.mod`, `default.mk`, `.golangci.yml` and `tests/scripts/protocol-pin.sh`. After that, `go build ./... && make factory-test`. Later merges from Sortie need the same change on their side first.
 
 ## 2. Look at what would become visible
 
@@ -68,5 +68,4 @@ Do not publish the harness images. OpenCode and Codex have licences that allow i
 ## 5. Afterwards
 
 - Run the quickstart of the README from the public address on a clean machine.
-- Put the real address into the README, step 1 of the quickstart.
 - Tell the Sortie project about it, as good manners, and offer the fixes that you made in its files.

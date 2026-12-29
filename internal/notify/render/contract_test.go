@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/notify/render"
+	"github.com/itumor/proofmill/internal/notify/render"
 )
 
 var updateContract = flag.Bool("update", false, "rewrite the generated notification template contract files")

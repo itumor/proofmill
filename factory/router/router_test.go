@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	_ "github.com/sortie-ai/sortie/factory/all"
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/router"
+	_ "github.com/itumor/proofmill/factory/all"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
 )
 
 const text = `version: 1

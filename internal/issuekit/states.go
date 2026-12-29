@@ -3,8 +3,8 @@ package issuekit
 import (
 	"sync/atomic"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // StateSource hands a tracker adapter the workflow's state vocabulary. An

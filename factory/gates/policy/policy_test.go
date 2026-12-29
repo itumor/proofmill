@@ -2,15 +2,15 @@ package policy
 
 import (
 	"encoding/json"
-	"github.com/sortie-ai/sortie/factory/contract"
+	"github.com/itumor/proofmill/factory/contract"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 func TestAuthorizeWithPeople(t *testing.T) {

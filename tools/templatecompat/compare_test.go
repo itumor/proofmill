@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/notify/render"
+	"github.com/itumor/proofmill/internal/notify/render"
 )
 
 func baseListing() render.Listing {

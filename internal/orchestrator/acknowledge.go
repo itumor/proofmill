@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // AcknowledgeStatus is what a request to acknowledge an attention item did.

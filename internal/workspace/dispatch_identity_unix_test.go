@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/waittest"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 func TestReadDispatchSessionID_FIFOAtRecordPath(t *testing.T) {

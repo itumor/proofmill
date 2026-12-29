@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 var observedAt = time.Date(2026, 10, 28, 14, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))

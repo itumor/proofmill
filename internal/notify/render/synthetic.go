@@ -3,7 +3,7 @@ package render
 import (
 	"slices"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func syntheticView(role Role, event domain.EventType, caseName string, profile Profile) map[string]any {

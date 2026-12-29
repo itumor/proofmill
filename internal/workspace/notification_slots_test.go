@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 type recordingHandler struct {

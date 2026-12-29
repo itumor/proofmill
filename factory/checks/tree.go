@@ -12,9 +12,9 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/sortie-ai/sortie/factory/patch"
-	"github.com/sortie-ai/sortie/factory/plan/risk"
-	"github.com/sortie-ai/sortie/packs"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/plan/risk"
+	"github.com/itumor/proofmill/packs"
 )
 
 // runDir is where a check finds its pack, the change and the place for its output.

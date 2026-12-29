@@ -5,7 +5,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/agent/usage"
 )
 
 // DefaultName is the key of the declaration that measures a runtime with no

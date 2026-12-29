@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/orchestrator"
 )
 
 var attentionAt = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)

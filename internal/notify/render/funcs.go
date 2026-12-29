@@ -9,7 +9,7 @@ import (
 	"golang.org/x/text/feature/plural"
 	"golang.org/x/text/language"
 
-	"github.com/sortie-ai/sortie/internal/pricing"
+	"github.com/itumor/proofmill/internal/pricing"
 )
 
 const (

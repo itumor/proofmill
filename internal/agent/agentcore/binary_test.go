@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func TestResolveBinary(t *testing.T) {

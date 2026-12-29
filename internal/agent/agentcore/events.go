@@ -3,8 +3,8 @@ package agentcore
 import (
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 // EmitSessionStarted emits an EventSessionStarted event with the given agent

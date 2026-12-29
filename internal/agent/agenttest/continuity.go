@@ -3,7 +3,7 @@ package agenttest
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // ContinuityStart starts a session of the kind under test through its own

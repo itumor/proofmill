@@ -12,13 +12,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/gates/policy"
-	"github.com/sortie-ai/sortie/factory/intake"
-	"github.com/sortie-ai/sortie/factory/ports"
-	_ "github.com/sortie-ai/sortie/internal/scm/gitea"
-	_ "github.com/sortie-ai/sortie/internal/scm/gitlab"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/intake"
+	"github.com/itumor/proofmill/factory/ports"
+	_ "github.com/itumor/proofmill/internal/scm/gitea"
+	_ "github.com/itumor/proofmill/internal/scm/gitlab"
 )
 
 // place is one project on a real server that has the tickets and the code.

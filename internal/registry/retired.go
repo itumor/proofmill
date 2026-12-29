@@ -1,6 +1,6 @@
 package registry
 
-import "github.com/sortie-ai/sortie/internal/domain"
+import "github.com/itumor/proofmill/internal/domain"
 
 // RetiredAgent declares that an agent kind has no adapter and that a
 // configuration naming it converts onto Replacement at load.

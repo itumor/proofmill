@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // skipUnlessGitHubIntegration skips the test unless SORTIE_GITHUB_TEST=1.

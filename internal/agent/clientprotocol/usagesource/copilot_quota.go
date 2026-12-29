@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/agent/usage"
+	"github.com/itumor/proofmill/internal/agent/usage"
 )
 
 // CopilotSource declares the quota windows both pull routes report: the share

@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 
-	"github.com/sortie-ai/sortie/internal/agent/jsonrpc"
-	"github.com/sortie-ai/sortie/internal/redact"
+	"github.com/itumor/proofmill/internal/agent/jsonrpc"
+	"github.com/itumor/proofmill/internal/redact"
 )
 
 // quoteJSONRPCError renders e for display only; no behavior may depend

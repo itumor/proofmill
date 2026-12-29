@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 func writeConfig(t *testing.T, content string) string {

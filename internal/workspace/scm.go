@@ -6,8 +6,8 @@ import (
 	"io/fs"
 	"log/slog"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 // scmMetadataMaxBytes is the maximum number of bytes read from the SCM

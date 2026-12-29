@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 func fixtureEffortLookup(kind string) (registry.AgentMeta, bool) {

@@ -46,7 +46,7 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/sortie-ai/sortie
+        - github.com/itumor/proofmill
 
 issues:
   max-issues-per-linter: 0

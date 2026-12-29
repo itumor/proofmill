@@ -17,7 +17,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/notify/render"
+	"github.com/itumor/proofmill/internal/notify/render"
 )
 
 const listingPath = "docs/notification-templates.json"

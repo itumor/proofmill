@@ -26,11 +26,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/patch"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/factory/provider"
-	"github.com/sortie-ai/sortie/factory/router"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/provider"
+	"github.com/itumor/proofmill/factory/router"
 )
 
 const (

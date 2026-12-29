@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/notify/render"
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/notify/render"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 const operatorHeader = "[INFO] PROJ-1: session.started\nSortie session started."

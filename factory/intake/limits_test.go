@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/e2e/connect/stub"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/internal/domain"
-	_ "github.com/sortie-ai/sortie/internal/scm/github"
-	_ "github.com/sortie-ai/sortie/internal/tracker/jira"
+	"github.com/itumor/proofmill/e2e/connect/stub"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/internal/domain"
+	_ "github.com/itumor/proofmill/internal/scm/github"
+	_ "github.com/itumor/proofmill/internal/tracker/jira"
 )
 
 // Jira Cloud returns the newest hundred changes and calls their number the total. Whoever rewrote

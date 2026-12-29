@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func builtin(n domain.Notification) Text {

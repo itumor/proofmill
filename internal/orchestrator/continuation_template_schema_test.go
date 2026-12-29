@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/prompt"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/prompt"
 )
 
 // TestContinuationBuilderFieldsMatchSchema verifies that every field the

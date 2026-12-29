@@ -5,15 +5,15 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/tool/budget"
-	"github.com/sortie-ai/sortie/internal/tool/history"
-	"github.com/sortie-ai/sortie/internal/tool/notify"
-	"github.com/sortie-ai/sortie/internal/tool/status"
-	"github.com/sortie-ai/sortie/internal/tool/trackerapi"
-	"github.com/sortie-ai/sortie/internal/workspace"
-	"github.com/sortie-ai/sortie/internal/workspacekit"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/tool/budget"
+	"github.com/itumor/proofmill/internal/tool/history"
+	"github.com/itumor/proofmill/internal/tool/notify"
+	"github.com/itumor/proofmill/internal/tool/status"
+	"github.com/itumor/proofmill/internal/tool/trackerapi"
+	"github.com/itumor/proofmill/internal/workspace"
+	"github.com/itumor/proofmill/internal/workspacekit"
 )
 
 // SessionToolParams contains the inputs that determine a session's tools.

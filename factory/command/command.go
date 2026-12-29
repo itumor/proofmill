@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/itumor/proofmill/factory/config"
 )
 
 // Env is what a subcommand gets.

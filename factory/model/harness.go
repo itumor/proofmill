@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/itumor/proofmill/factory/config"
 )
 
 // images are the names that deploy/harness builds. Claude Code has none: its licence is a contract

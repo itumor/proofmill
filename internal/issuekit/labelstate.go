@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // LabelStates is one snapshot of the state vocabulary a label-modelled

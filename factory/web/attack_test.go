@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/sortie-ai/sortie/factory/audit"
+	"github.com/itumor/proofmill/factory/audit"
 )
 
 // A viewer sends one byte that is no UTF-8 as the name of a job. The refusal is recorded. The JSON

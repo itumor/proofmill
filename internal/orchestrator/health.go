@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/workflow"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/workflow"
 )
 
 // Poll outcomes reported by [SnapshotPollHealth.Outcome].

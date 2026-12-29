@@ -13,8 +13,8 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/policy"
 )
 
 // login is an unfinished login. It lives in a signed cookie of the browser and not here, so that

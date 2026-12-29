@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func buildView(role Role, n domain.Notification) (map[string]any, error) {

@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/plan/ask"
-	"github.com/sortie-ai/sortie/factory/ports"
-	"github.com/sortie-ai/sortie/packs"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/plan/ask"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/packs"
 )
 
 //go:embed review.md

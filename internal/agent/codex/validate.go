@@ -1,7 +1,7 @@
 package codex
 
 import (
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 // validateConfig checks codex-specific configuration constraints and

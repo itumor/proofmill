@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/pricing"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/pricing"
 )
 
 // startedBody is the text of every session dispatch, for every agent kind

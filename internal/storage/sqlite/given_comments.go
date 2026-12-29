@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 var _ storage.GivenCommentStore = (*Store)(nil)

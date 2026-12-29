@@ -3,11 +3,11 @@ package main
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/registry"
+	"github.com/itumor/proofmill/internal/registry"
 )
 
 const (
-	usageLimitCompletenessImportPath     = "github.com/sortie-ai/sortie/internal/agent/agenttest"
+	usageLimitCompletenessImportPath     = "github.com/itumor/proofmill/internal/agent/agenttest"
 	usageLimitCompletenessAssertFuncName = "AssertUsageLimitRefusal"
 )
 

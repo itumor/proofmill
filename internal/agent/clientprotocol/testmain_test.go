@@ -3,7 +3,7 @@ package clientprotocol
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/agenttest"
+	"github.com/itumor/proofmill/internal/agent/agenttest"
 )
 
 // fakeRuntimeScenarios collects every [agenttest.Scenario] this

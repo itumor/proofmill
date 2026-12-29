@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/e2e/govern/op"
-	"github.com/sortie-ai/sortie/factory/audit"
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/contract"
-	"github.com/sortie-ai/sortie/factory/gates/policy"
+	"github.com/itumor/proofmill/e2e/govern/op"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/gates/policy"
 )
 
 const people = `

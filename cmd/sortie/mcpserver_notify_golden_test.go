@@ -16,8 +16,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 var recordGolden = flag.Bool("record-golden", false, "rewrite the golden fixtures instead of comparing against them")

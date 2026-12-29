@@ -1,8 +1,8 @@
 package claude
 
 import (
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // nonAskingPermissionModes is the allowlist of claude-code.permission_mode

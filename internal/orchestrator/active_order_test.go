@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func TestActiveOrderKeepsFirstPlaceAndHoldsOnlyListedIssues(t *testing.T) {

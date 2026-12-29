@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/logging"
-	"github.com/sortie-ai/sortie/internal/scm/scmcore"
-	"github.com/sortie-ai/sortie/internal/storage"
-	"github.com/sortie-ai/sortie/internal/workspace"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/logging"
+	"github.com/itumor/proofmill/internal/scm/scmcore"
+	"github.com/itumor/proofmill/internal/storage"
+	"github.com/itumor/proofmill/internal/workspace"
 )
 
 // reviewPendingBackoffBase is the base interval for review-pending

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/e2e/connect/stub"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/e2e/connect/stub"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 func connect(t *testing.T, typ, url, token string) *Forge {

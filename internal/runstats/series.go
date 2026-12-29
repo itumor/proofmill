@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 // statusRunning is the status a running session's turns carry.

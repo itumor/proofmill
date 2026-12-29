@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"net/url"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
-	"github.com/sortie-ai/sortie/internal/issuekit"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
+	"github.com/itumor/proofmill/internal/issuekit"
 )
 
 // issueLabelsPageSize is the largest page the issue labels route serves.

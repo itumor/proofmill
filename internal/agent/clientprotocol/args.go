@@ -3,7 +3,7 @@ package clientprotocol
 import (
 	"strconv"
 
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 const argsKey = "args"

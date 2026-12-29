@@ -3,8 +3,8 @@ package usagesource_test
 import (
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/clientprotocol/usagesource"
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/agent/clientprotocol/usagesource"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func TestSessionErrorRefusal(t *testing.T) {

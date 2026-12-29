@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/e2e/connect/stub"
-	"github.com/sortie-ai/sortie/factory/config"
-	"github.com/sortie-ai/sortie/factory/forge"
-	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/itumor/proofmill/e2e/connect/stub"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/forge"
+	"github.com/itumor/proofmill/factory/ports"
 )
 
 // ticketFile returns the plan of body as a ticket file.

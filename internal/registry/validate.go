@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 // DiagSeverity is the severity level of a [ValidationDiag].

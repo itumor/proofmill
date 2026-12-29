@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/tools/qualify/eval"
-	"github.com/sortie-ai/sortie/tools/qualify/evidence"
-	"github.com/sortie-ai/sortie/tools/qualify/evidencetest"
-	"github.com/sortie-ai/sortie/tools/qualify/profile"
+	"github.com/itumor/proofmill/tools/qualify/eval"
+	"github.com/itumor/proofmill/tools/qualify/evidence"
+	"github.com/itumor/proofmill/tools/qualify/evidencetest"
+	"github.com/itumor/proofmill/tools/qualify/profile"
 )
 
 const stalenessProfilesDir = "../profiles"

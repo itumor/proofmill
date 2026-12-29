@@ -19,7 +19,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // rateKeys lists the four recognized token-rate keys, in the order

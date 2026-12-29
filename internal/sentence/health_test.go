@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/orchestrator"
+	"github.com/itumor/proofmill/internal/orchestrator"
 )
 
 func TestPollHealth(t *testing.T) {

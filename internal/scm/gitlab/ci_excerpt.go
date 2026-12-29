@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sortie-ai/sortie/internal/scm/cilog"
+	"github.com/itumor/proofmill/internal/scm/cilog"
 )
 
 // sectionMarkerPattern matches a section_start or section_end marker. A

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 func TestToolTracker_BeginEnd_Roundtrip(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/storage"
+	"github.com/itumor/proofmill/internal/storage"
 )
 
 var _ storage.RunTurnStore = (*Store)(nil)

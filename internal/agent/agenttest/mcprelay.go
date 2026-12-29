@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // MCPRelayScenario names the built-in [Scenario] that stands in for an MCP

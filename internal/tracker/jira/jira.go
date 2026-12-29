@@ -24,12 +24,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sortie-ai/sortie/internal/domain"
-	"github.com/sortie-ai/sortie/internal/httpkit"
-	"github.com/sortie-ai/sortie/internal/issuekit"
-	"github.com/sortie-ai/sortie/internal/registry"
-	"github.com/sortie-ai/sortie/internal/trackermetrics"
-	"github.com/sortie-ai/sortie/internal/typeutil"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/httpkit"
+	"github.com/itumor/proofmill/internal/issuekit"
+	"github.com/itumor/proofmill/internal/registry"
+	"github.com/itumor/proofmill/internal/trackermetrics"
+	"github.com/itumor/proofmill/internal/typeutil"
 )
 
 func init() {

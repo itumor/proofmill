@@ -17,9 +17,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sortie-ai/sortie/internal/agent/procutil"
-	"github.com/sortie-ai/sortie/internal/redact"
-	"github.com/sortie-ai/sortie/internal/waittest"
+	"github.com/itumor/proofmill/internal/agent/procutil"
+	"github.com/itumor/proofmill/internal/redact"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // hookLogBuffer is a bytes.Buffer guarded by a mutex, for capturing

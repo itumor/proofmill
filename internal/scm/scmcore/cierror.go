@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/itumor/proofmill/internal/domain"
 )
 
 // trackerToCIKind maps a tracker-layer error category onto the matching CI

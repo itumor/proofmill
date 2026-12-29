@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	proofmill "github.com/sortie-ai/sortie"
-	"github.com/sortie-ai/sortie/factory/command"
-	"github.com/sortie-ai/sortie/factory/contract"
+	proofmill "github.com/itumor/proofmill"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 //go:embed guide.md

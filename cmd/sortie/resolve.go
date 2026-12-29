@@ -7,8 +7,8 @@ import (
 	"net"
 	"path/filepath"
 
-	"github.com/sortie-ai/sortie/internal/config"
-	"github.com/sortie-ai/sortie/internal/logging"
+	"github.com/itumor/proofmill/internal/config"
+	"github.com/itumor/proofmill/internal/logging"
 )
 
 func resolveWorkflowPath(args []string) (string, error) {
