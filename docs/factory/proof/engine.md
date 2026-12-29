@@ -25,8 +25,8 @@ the docs and the program.
 | Compose without internet | `TestComposeWithoutInternet` | job done | a call to another host is seen and fails | proven |
 | Chart: job, `Forbid`, limits, refused secrets, upgrade, rollback, uninstall keeps the volume | by hand on kind, `TestChart` | issue to request in 43 s | issue without label untouched | proven |
 | Every command of upgrade, air-gapped, publish and Self-host | run as written | several did not work, see below | | fixed |
-| Release: same bytes twice, sums, signature | @RELEASE@ |
-| Upgrade from layout 1 and back | @UPGRADE@ |
+| Release: same bytes twice, sums, signature | two real builds in two clones, the second with another language, time zone, umask, `tar.umask` and `core.autocrlf` | all 11 files the same, one signature fits both, Helm accepts the chart, the program starts as `proofmill` | a changed program and a changed list are refused by the check in the guide | fixed |
+| Upgrade from layout 1 and back | jobs with the build `6dc48e77` (layout 1), then with `a17b0076` (layout 2), and back with the copy | no second request in either direction, `audit verify` says `valid`, a kill during the copy recovers | going back without the folder step: the old build works on with old state and says nothing (the guide says so now) | fixed; `helm rollback` with a changed layout UNPROVEN |
 
 ## Mistakes
 
@@ -39,6 +39,7 @@ the docs and the program.
 | Tests of one worktree used the image of another | `83b55b3f` | the image is named by its ID |
 | `scripts/release.sh` was not executable; Helm refused the chart; the tag command signed with GPG; a failed build blocked the next | `2cf9c7e3` | `TestRelease` |
 | Kubernetes: a worker with a process in the background lost its work after ten minutes; another policy opened a way out; "did not start in time" without a reason; `<nil>` in `doctor` | `5e151a2d` | `TestSandboxKubernetes`, `TestAnotherPolicyOpensTheWay`, `TestWhyAPodDidNotStart` |
+| `SHA256SUMS` and the chart differed with the language and the git settings of the machine; the quickstart did not start offline although its images were there; a copy that failed on a full disk stayed | `d0478746` | `TestRelease`, `TestQuickstartOffline`, `TestAFailedCopyStopsTheUpgrade` |
 | Two mistakes that this branch had made itself, found by its own last rerun: a stopped job left its plan behind although the plan stood in the ticket; a free model call answered 502 to a client that only closed its sending side | `6b79c9e0` | `TestSecondRouterStopAndRole`, `TestSandboxModelProxy` (both unchanged), `TestAClientThatOnlyListensGetsItsAnswer` |
 | `doctor` was content with a data folder that no run accepts; more tickets than `parallel` waited 30 seconds for a free place; a model address without `http://` was called missing (all three found by the attacker) | `9b70b563` | `TestDoctorLooksAtTheDataFolder`, `TestAFreePlaceIsFilledSoon` |
 | A downloaded `proofmill_0.1.0_linux_amd64` started as Sortie; `ca_file` was looked up in the current folder | `6d911ea0` | `TestNameOfTheProgram`, `TestCAFileIsNextToTheConfig` |
