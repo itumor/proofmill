@@ -433,7 +433,11 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	text := j.ticket
 	text.Labels = nil // people sort tickets with labels, and an approval does not name them
 	limits := maps.Clone(j.cfg.Limits)
-	delete(limits, "transcript_days") // it changes no result
+	if _, set := limits["transcript_days"]; set { // it changes no result
+		if delete(limits, "transcript_days"); len(limits) == 0 {
+			limits = nil // the same as a file without limits
+		}
+	}
 	route := j.route
 	route.ResolveConflicts = false // it makes no new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, j.cfg.Features, j.cfg.Models, limits, j.cfg.ExtraProtected)
