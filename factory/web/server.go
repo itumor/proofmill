@@ -344,7 +344,7 @@ func (s *server) answer(v *visit) {
 		s.fail(v.w, err)
 		return
 	}
-	http.Redirect(v.w, v.r, "/approvals", http.StatusSeeOther)
+	http.Redirect(v.w, v.r, "/job?key="+url.QueryEscape(w.Job), http.StatusSeeOther) // it says what comes next
 }
 
 func (s *server) reverted(v *visit) {

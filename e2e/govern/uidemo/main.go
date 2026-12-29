@@ -32,6 +32,7 @@ routes:
 features:
   intake: { on: true }
   plan: { on: true }
+  model_choice: { on: true }
   request: { on: true }
   tests: { on: true }
   review_agent: { on: true }
@@ -45,6 +46,7 @@ limits: { usd_per_run: 3, usd_per_day: 20 }
 `
 
 const people = `
+plan_approval: [network_exposure, identity_access, secrets, production_database, data_deletion]
 people:
   - { id: vera@example.com, role: viewer }
   - { id: otto@example.com, role: operator }

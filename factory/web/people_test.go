@@ -71,9 +71,12 @@ func TestAskedAgain(t *testing.T) {
 // On a phone the chart must start at today, and every page must be in sight in the menu.
 func TestPhoneStyles(t *testing.T) {
 	css, _ := os.ReadFile("style.css")
-	_, phone, _ := strings.Cut(string(css), "@media (max-width: 48rem)")
-	if strings.Contains(phone, "nowrap; order: 3; overflow-x: auto") || !strings.Contains(string(css), ".scroll { direction: rtl;") {
+	wide, phone, _ := strings.Cut(string(css), "@media (max-width: 48rem)")
+	if strings.Contains(phone, "nowrap; order: 3; overflow-x: auto") || !strings.Contains(phone, ".scroll { direction: rtl;") {
 		t.Error("the menu or the chart hides its end on a phone")
+	}
+	if strings.Contains(wide, "direction: rtl") {
+		t.Error("a wide screen has the chart at the wrong side")
 	}
 }
 
