@@ -445,6 +445,13 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		fmt.Printf("%-14s %s\n", port, state)
 	}
 	problems := problems(ctx, c, data, offline)
+	login, wrong := web.LoginNote(c, data, offline)
+	if login != "" {
+		fmt.Println("note:", login)
+	}
+	if wrong != "" {
+		problems = append(problems, wrong)
+	}
 	if len(c.Problems()) == 0 && c.Feature("model_choice").On {
 		for _, x := range ports.Reach(ports.Env{Config: c}) {
 			who := "the " + x.Role + " reaches its model"

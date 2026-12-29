@@ -130,6 +130,11 @@ func overlay(path string, doc any, homes map[string]string, below map[string]flo
 			}
 			theirs, _ := base[key].([]any)
 			out[key] = append(slices.Clone(theirs), ours...)
+		case "panel":
+			if base[key] != nil && !reflect.DeepEqual(base[key], top[key]) {
+				refuse("panel is defined in the base and cannot change")
+			}
+			out[key] = top[key]
 		default:
 			out[key] = top[key] // the schema refuses what it does not know
 		}

@@ -167,7 +167,7 @@ Decides who may start and approve, and what may merge alone. Off only with the s
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
-| `policy` | text |  | File with people, roles, approval rules and login, relative to this file. Without it the builtin rules apply and nobody can log in. |
+| `policy` | text |  | File with people, roles, approval rules and login, relative to this file. Without it the builtin rules apply, and the panel asks for the password of `panel.login`. |
 
 ### audit
 
@@ -229,6 +229,16 @@ What the factory may use. A run that is under way takes a new value for its next
 ## extra_protected_classes
 
 Adds to the built-in protected classes. Nothing here can remove one.
+
+## panel
+
+The web panel.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `login` | entries |  | The login with a user name and a password: one person with the role admin. It counts when the policy file names no login server and the panel runs without `--local`. |
+| `login.user` | text | `admin` | The user name. The log names this person with it. |
+| `login.password` | text |  | The password, at least 12 characters. Without it the first start of the panel makes one, prints it once and keeps a hash of it, and `proofmill panel password` sets another one. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
 
 ## External programs
 

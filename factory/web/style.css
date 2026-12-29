@@ -207,6 +207,10 @@ h3 a { font-weight: 400; margin-left: .75rem; }
 .laid p { margin: 0; max-width: 44rem; }
 .narrow fieldset { margin-bottom: 1.5rem; }
 
+.door { max-width: 28rem; }
+.door .brand { margin: 0; }
+.door fieldset { margin-bottom: 1rem; padding-top: 1.25rem; }
+
 @media (max-width: 76rem) { .line thead th { font-size: 1rem; } .line th:first-child, .line th:last-child { width: 22%; } }
 @media (max-width: 62rem) {
   .line, .line tbody, .line tr, .line th, .line td { display: block; width: auto; }

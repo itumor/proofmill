@@ -176,3 +176,15 @@ How a role reaches its model was already a provider of the feature `model_choice
 - **The transcript is a second archive behind the files of the job.** Its place in the stream says what it is, so no file of a repo can pose as it. With a secret in it, it is thrown away as a whole and not blacked out, because nobody can be sure of what is left. No error of a transcript stops a job.
 - **`open` starts in an empty folder and leaves out the permission mode of the sandbox.** A checkout would bring settings and hooks of the repo into a session with the rights of the person. A session that is there already is never touched.
 - **The panel has no button for it.** `claude --desktop` needs a terminal and a login, and a page that starts programs would be one more way in.
+
+## D33. The panel has a login with one password
+A person who wants to come back tomorrow had neither the link of `--local` nor a login server. So the panel asks for a user name and a password when the policy file names no login server. There is one user, the admin, with the rights and the path of `--local`. More users, roles and a second factor are what a login server is for.
+
+- **No default password.** The source is public, so a default would be known to everybody. The first start makes one, prints it once, and keeps a bcrypt hash in `panel-login.json`, mode 0600. Beside it stands a random key that signs the cookie of a known browser. It is not made from the password, or a stolen cookie would be a way to try passwords at home.
+- **At least 12 characters, also for a password in the settings.** The panel does not start with a shorter one.
+- **The policy file has the last word.** A login server in it ends the password login at once, also in a running panel. A panel that started with a login server has to start again before it takes a password, so that an edit of the policy file alone opens no second way in.
+- **A session belongs to the password.** It carries a print of name and password, and each request compares it. The hash in the data folder is read each time, a password that the settings name every 30 seconds, because it may come from a command.
+- **Wrong tries wait, and nobody is locked out.** Buckets in memory: 5 for each address and one more every 30 seconds, 20 for the whole panel and one more every 5 seconds. A lock would give every stranger the power to keep the admin out. Behind a proxy all visitors share an address, and `X-Forwarded-For` is what the caller writes, so a browser that logged in before has 10 tries of its own. What stays: during an attack without a pause a new browser may not get a turn, and the guide names three ways around it.
+- **The log gets one record for a series of wrong tries,** when it is over or after ten minutes. It only grows, and anybody could fill it.
+- **`stty` hides the password in the terminal.** Every system on which the factory runs has it, also the image, and no new module is needed.
+- **The chart takes a password only from the Secret.** One that the panel makes would stand in the log of the pod.

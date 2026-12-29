@@ -131,6 +131,10 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	if p.Login.Issuer == "" || s.provider == nil {
+		s.loginPage(w, r, p)
+		return
+	}
 	c, err := s.oauth(p)
 	if err != nil {
 		s.fail(w, err)
@@ -168,7 +172,7 @@ func (s *server) enterOnce(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) callback(w http.ResponseWriter, r *http.Request) {
-	if s.local {
+	if s.provider == nil {
 		s.say(w, http.StatusNotFound, "This panel has no login server.")
 		return
 	}
@@ -216,7 +220,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.remember(w, session{id, p.Login.Issuer, p.Login.Claim, time.Now().Add(sessionAge)})
+	s.remember(w, session{id: id, issuer: p.Login.Issuer, claim: p.Login.Claim, expires: time.Now().Add(sessionAge)})
 	http.Redirect(w, r, inside(l.Return), http.StatusSeeOther)
 }
 
@@ -234,9 +238,13 @@ func (s *server) remember(w http.ResponseWriter, one session) {
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	delete(s.sessions, s.read(r, "session"))
-	s.mu.Unlock()
+	s.forget(r)
 	http.SetCookie(w, s.cookie("session", "", -time.Second))
 	s.say(w, http.StatusOK, "You are logged out.")
+}
+
+func (s *server) forget(r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, s.read(r, "session"))
 }
