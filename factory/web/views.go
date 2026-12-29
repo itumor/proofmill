@@ -104,8 +104,12 @@ func (s *server) queue(v *visit) {
 	if tabs[1].N > 0 {
 		title += ", " + count(tabs[1].N, "waits", "wait")
 	}
-	s.show(v, "queue", title, map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
-		"Any": len(all) > 0, "Running": running, "Last": last, "MayStart": s.start != nil && v.may(ports.AuthRequest{Action: "start"}).Allow})
+	data := map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
+		"Any": len(all) > 0, "Running": running, "Last": last, "MayStart": s.start != nil && v.may(ports.AuthRequest{Action: "start"}).Allow}
+	if group == "" && q == "" {
+		s.need(v, data)
+	}
+	s.show(v, "queue", title, data)
 }
 
 type line struct {
@@ -142,9 +146,11 @@ func (s *server) job(v *visit) {
 	if l, ok := trace.Now(s.env.Data, key); ok && list[i].Group() == "running" {
 		live = &l
 	}
-	s.show(v, "job", "Job "+key, map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations, "Merges": merges, "TicketProblem": asked[key].Problem,
+	data := map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations, "Merges": merges, "TicketProblem": asked[key].Problem,
 		"MayCheck":  unsettled && len(merges) > 0 && v.may(ports.AuthRequest{Action: "start"}).Allow,
-		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
+		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow}
+	s.fate(v, key, data)
+	s.show(v, "job", "Job "+key, data)
 }
 
 func (s *server) approvals(v *visit) {

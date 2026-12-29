@@ -61,6 +61,7 @@ type Pull struct {
 	State                    string
 	Merged                   bool
 	Method                   string
+	MergedAt, MergeSHA       string // the time and the commit of the merge
 	Draft                    bool
 	Labels                   []string
 	computed                 string // the commits for which mergeable was asked before
@@ -175,7 +176,8 @@ func (g *GitHub) json(p *Pull, one bool) map[string]any {
 		"head": map[string]any{"ref": p.HeadRef, "sha": g.head(p), "label": p.HeadOwner + ":" + p.HeadRef,
 			"repo": map[string]any{"full_name": p.HeadOwner + "/" + path.Base(p.repo)}}, "base": map[string]any{"ref": p.Base}, "merged_at": nil}
 	if p.Merged {
-		out["merged_at"] = "2026-01-01T00:00:00Z"
+		out["merged_at"] = cmp.Or(p.MergedAt, "2026-01-01T00:00:00Z")
+		out["merge_commit_sha"] = text(p.MergeSHA)
 	}
 	if one { // the list has neither field
 		out["merged"], out["mergeable"], out["merged_by"] = p.Merged, nil, nil
@@ -416,7 +418,7 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				merged = g.Git(repo, args...)
 			}
 			g.Git(repo, "update-ref", "refs/heads/"+pull.Base, merged)
-			pull.State, pull.Merged, pull.Method = "closed", true, method
+			pull.State, pull.Merged, pull.Method, pull.MergeSHA = "closed", true, method, merged
 			reply(200, map[string]any{"merged": true, "sha": merged, "message": "Pull Request successfully merged"})
 		}
 	case len(rest) == 3 && rest[0] == "collaborators":
