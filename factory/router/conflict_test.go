@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/itumor/proofmill/factory/config"
@@ -181,6 +182,47 @@ func TestAConflictDuringARun(t *testing.T) {
 	}
 }
 
+// A person changes a switch while a job waits for the forge.
+func TestASwitchDuringARun(t *testing.T) {
+	for name, c := range map[string]struct {
+		auto, off bool
+		seen      string
+	}{
+		"nobody changes it":            {false, false, "found solved"},
+		"auto mode turns it on too":    {true, false, "found solved"},
+		"turned off counts at once":    {false, true, ""},
+		"auto mode off counts as well": {true, true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &plant{writes: []string{"ours\n", "ours\ntheirs\n"}, cfg: &config.Config{}}
+			clashing(t, p)
+			route := config.Route{ResolveConflicts: !c.auto, AutoMode: c.auto}
+			route.To.Repos = []string{"a/app"}
+			p.cfg.Routes = []config.Route{{}, route}
+			r := p.router(t)
+			r.route, r.data = route, filepath.Join(p.dir, p.cfg.Folder(1))
+			var now atomic.Pointer[config.Config]
+			now.Store(p.cfg)
+			r.Newest = now.Load
+			clash := p.then
+			p.then = func() {
+				if c.off {
+					next := *p.cfg
+					next.Routes = slices.Clone(next.Routes)
+					next.Routes[1].ResolveConflicts, next.Routes[1].AutoMode = false, false
+					now.Store(&next)
+				}
+				clash()
+			}
+			r.Do(t.Context(), domain.Issue{Identifier: "1"})
+			if seen, _ := p.conflicts(t); r.Results()[0].State != "opened" || strings.Join(seen, " ") != c.seen {
+				t.Errorf("%+v, records %q", r.Results()[0], seen)
+			}
+		})
+	}
+}
+
 // The writer sees the files in conflict and nothing else.
 func TestTheWriterGetsOnlyTheConflict(t *testing.T) {
 	p := clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n"}})
@@ -346,6 +388,20 @@ func TestAConflictOfAnOpenRequest(t *testing.T) {
 		p.gates = &no{}
 		if got := p.mend(t.Context(), t); len(got) != 1 || got[0].State != "opened" || !strings.Contains(got[0].Reason, "a person said no") || len(p.fed) != 1 {
 			t.Errorf("a policy that changed: %+v", got)
+		}
+	})
+	t.Run("stopped", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n")
+		if got := p.mend(t.Context(), t); len(got) != 1 { // the control, which also writes what the last look saw
+			t.Fatalf("%+v", got)
+		}
+		p.push(t, "main", "x", "changed\n")
+		before, runs := p.head(), len(p.fed)
+		p.log.Append("test", "request.state", "T-1", map[string]any{"repo": "a/app", "url": "plant:1", "state": "open", "conflict": true})
+		r := p.router(t)
+		if err := r.Mend(t.Context(), func() (func(), bool) { return nil, false }); err != nil || len(r.Results()) != 0 || p.head() != before || len(p.fed) != runs || files(t, p) != 1 {
+			t.Errorf("a stop holds nothing: %v, %+v", err, r.Results())
 		}
 	})
 	t.Run("switched off", func(t *testing.T) {

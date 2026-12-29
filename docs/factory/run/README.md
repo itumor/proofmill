@@ -121,6 +121,9 @@ within a few minutes.
 Each attempt is one try of the job, also when git solves it alone, and what the writer costs counts for
 `usd_per_day` and for `usd_per_run` of that run. With `recover: 0` no conflict is solved.
 
+Turning the switch off counts at once, also for a job that waits for its CI. An attempt that has begun goes on to
+its end. After `stop` no open request is taken up any more, and `stop --now` ends an attempt under way.
+
 **A person goes on** when somebody else pushed to the branch, no try is left, the policy does not allow the plan any
 more, a file in conflict is no text, or the base moved files of the change to another place. The request stays as it
 was, the job ends as `opened` with the reason, and the factory does not touch this conflict again.

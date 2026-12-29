@@ -594,5 +594,20 @@ func (j *job) shown(ctx context.Context, u *unit, id string) (s ports.RequestSta
 }
 
 func (j *job) inConflict(u *unit, s ports.RequestState) bool {
-	return s.Conflict && s.State == "open" && j.route.Conflicts() && !u.calm
+	return s.Conflict && s.State == "open" && !u.calm && j.solves()
+}
+
+// solves reports whether the factory may solve conflicts now. Turning the switch off counts at once,
+// also for a job that waits for its CI. Turning it on counts from the next job.
+func (j *job) solves() bool {
+	if !j.route.Conflicts() || j.top.Newest == nil {
+		return j.route.Conflicts()
+	}
+	c := j.top.Newest()
+	for i, r := range c.Routes {
+		if c.Folder(i) == filepath.Base(j.data) {
+			return r.Conflicts()
+		}
+	}
+	return false // somebody took the route away
 }
