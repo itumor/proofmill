@@ -148,18 +148,18 @@ func (f *files) Workflow(dir string) (map[string]any, error) {
 func (f *files) Ticket(_ context.Context, issue domain.Issue) (contract.Ticket, *contract.Plan, error) {
 	t, ok := f.tickets[issue.Identifier]
 	if !ok {
-		return contract.Ticket{}, nil, fmt.Errorf("no ticket %s", issue.Identifier)
+		return contract.Ticket{}, nil, ports.Final(fmt.Errorf("no ticket %s", issue.Identifier))
 	}
 	out := contract.Ticket{Key: t.Key, Title: t.Title, Body: t.Body, Author: t.Author, URL: "file:" + t.file, Labels: t.Labels}
 	written, err := planInText(t.Body)
 	if err != nil {
-		return out, nil, err
+		return out, nil, ports.Final(err)
 	}
 	if t.Plan != nil && written != nil {
-		return out, nil, errors.New("the ticket has more than one plan")
+		return out, nil, ports.Final(errors.New("the ticket has more than one plan"))
 	}
 	p, err := cmp.Or(t.Plan, written).plan(f.repos)
-	return out, p, err
+	return out, p, ports.Final(err)
 }
 
 // schedule repeats a ticket. Times are UTC, and weeks start on Monday.

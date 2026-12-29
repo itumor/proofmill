@@ -1,0 +1,162 @@
+package router
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/ports"
+)
+
+// recoverWait is the pause before the first new try of a job. Each further pause is twice as long.
+var recoverWait = 10 * time.Second
+
+// Errors of providers arrive as text, also those of external programs and of git. These come back
+// with every try: a refused login or token, a wrong address or name, a command that the image does not
+// have, a missing image, a branch to which somebody else pushed, and the limit of the proxy. A server that asks to slow down may answer 403 as well.
+// ponytail: a text that is missing here costs some tries and no more. Mark the error with ports.Final
+// where it arises when that matters.
+var (
+	hopeless = regexp.MustCompile(`(?i)\b40[0134] (bad request|unauthorized|forbidden|not found)|(answered with status|returned error:) 40[0134]\b|` +
+		`authentication failed|could not read (username|password)|ended with exit code 12[67]\b|no such image|repository '[^']*' not found|\[rejected\]|reached its spending limit`)
+	slower = regexp.MustCompile(`(?i)rate limit|slow down|too many requests`)
+)
+
+// mayPass reports whether another try can help after err.
+func mayPass(ctx context.Context, err error) bool {
+	for _, never := range []error{audit.ErrLimit, ports.ErrNotFound, exec.ErrNotFound, fs.ErrNotExist} {
+		if errors.Is(err, never) {
+			return false
+		}
+	}
+	return ctx.Err() == nil && !ports.IsFinal(err) && (!hopeless.MatchString(err.Error()) || slower.MatchString(err.Error()))
+}
+
+// attempt runs a step of the job, and again while its error may pass and a try is left. do must be
+// safe to repeat. A refusal is no error of a step, so it never comes here.
+func (j *job) attempt(ctx context.Context, step string, do func() error) error {
+	for {
+		err := do()
+		if err == nil || !mayPass(ctx, err) {
+			return err
+		}
+		if ok, bad := j.again(ctx, step, "", err.Error()); bad != nil {
+			return errors.Join(err, bad)
+		} else if !ok {
+			return ports.Final(fmt.Errorf("%w%s", err, j.used())) // an attempt around this one must not start over
+		}
+		if !j.pause(ctx) {
+			return err
+		}
+	}
+}
+
+// again takes one more try of the job and records it. It says no when none is left. All steps share
+// one number, so a job cannot go on for ever by failing somewhere else each time.
+func (j *job) again(ctx context.Context, step, repo, cause string) (bool, error) {
+	limit := j.cfg.Tries(j.route)
+	if err := context.Cause(ctx); err != nil {
+		return false, err // somebody stopped the job, which says nothing about its tries
+	}
+	if j.tries >= limit {
+		return false, nil
+	}
+	j.tries++
+	detail := map[string]any{"step": step, "try": j.tries, "limit": limit, "cause": j.withheld(cause)}
+	if repo != "" {
+		detail["repo"] = repo
+	}
+	return true, j.record("recover", j.res.Ticket, detail)
+}
+
+// pause waits before a try, a little longer each time. It says no when the job was stopped.
+func (j *job) pause(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(recoverWait << min(max(j.tries-1, 0), 5)):
+		return true
+	}
+}
+
+// used says in the reason of a job that it tried, and how often.
+func (j *job) used() string {
+	if limit := j.cfg.Tries(j.route); limit > 0 {
+		return fmt.Sprintf(" (no try is left, %d of %d are used)", j.tries, limit)
+	}
+	return ""
+}
+
+// withheld makes a cause fit for the log: one short line without a secret.
+func (j *job) withheld(cause string) string {
+	var known []string
+	if j.forge != nil {
+		for _, repo := range j.route.To.Repos {
+			_, _, secrets := j.forge.Remote(repo)
+			known = append(known, secrets...)
+		}
+	}
+	if kind := patch.FindSecret([]byte(cause), known); kind != "" {
+		return "[text withheld: it contains a " + kind + "]"
+	}
+	cause = oneLine(Visible(cause))
+	if len(cause) > 500 {
+		cause = strings.ToValidUTF8(cause[:500], "") + " ..."
+	}
+	return cause
+}
+
+// revive makes the unit of a repair from finished work, when an earlier run opened the request and
+// its clone is gone. An empty state means that the writer may go on. The policy and the route may
+// have changed since, so they are asked again.
+func (j *job) revive(ctx context.Context, b *box, i int) (*unit, string, error) {
+	old := b.Units[i]
+	at := slices.IndexFunc(b.Plan.Changes, func(c contract.Change) bool { return c.Repo == old.Repo })
+	if at < 0 || !slices.Contains(j.route.To.Repos, old.Repo) {
+		return nil, "refused", fmt.Errorf("the CI of %s fails, and %s is not in the route any more, so nobody repairs it", j.res.Requests, old.Repo)
+	}
+	j.ticket = b.Ticket // the plan was made for this text
+	if len(j.plan.Changes) == 0 {
+		j.plan = b.Plan
+		if state, err := j.approved(ctx, b.Ticket); state != "" {
+			return nil, state, err
+		}
+	}
+	var err error
+	if j.tmp == "" {
+		if j.tmp, err = os.MkdirTemp("", "proofmill-job-"); err != nil {
+			return nil, "failed", err
+		}
+	}
+	u := &unit{repo: old.Repo, base: old.Base, clone: filepath.Join(j.tmp, fmt.Sprintf("clone-%d", i)), scope: b.Plan.Changes[at].Files,
+		patch: old.Patch, round: j.tries, pushed: old.Commit, red: true}
+	u.url, u.env, u.secrets = j.forge.Remote(u.repo)
+	u.tree = u.clone
+	for _, e := range old.Evidence {
+		if e.Name != forgeCI {
+			u.evidence = append(u.evidence, e)
+		}
+	}
+	u.good, u.proof = patch.Sum(u.patch), slices.Clone(u.evidence)
+	if err := os.CopyFS(filepath.Join(u.clone, ".git"), os.DirFS(filepath.Join(j.ledger.Outbox(j.ticket.Key), old.Git))); err != nil {
+		return nil, "failed", err
+	}
+	if _, err := patch.Git(ctx, u.clone, nil, nil, "reset", "--quiet", "--hard", "HEAD"); err != nil {
+		return nil, "failed", err
+	}
+	if u.files, err = patch.Apply(ctx, u.clone, u.patch, u.scope, u.secrets); err != nil {
+		return nil, "failed", err
+	}
+	return u, "", nil
+}

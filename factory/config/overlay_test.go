@@ -98,6 +98,7 @@ func TestAnOverlayCannotWeaken(t *testing.T) {
 	Built = map[string][]string{"sandbox": {"docker"}, "gates": {"builtin"}, "audit": {"builtin"}, "tests": {"builtin"},
 		"deeper_checks": {"builtin", "exec"}, "request": {"builtin"}}
 	t.Cleanup(func() { Built = was })
+	const route = "routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [c/d] }, "
 	for name, c := range map[string]struct{ text, want string }{
 		"protected list replaced":     {"protected_classes: [secrets]", "protected_classes"},
 		"protected class removed":     {"extra_protected_classes: ['-secrets']", "only adds classes"},
@@ -114,6 +115,7 @@ func TestAnOverlayCannotWeaken(t *testing.T) {
 		"unset setting of the base":   {"features: { request: { on: true, settle_minutes: 0 } }", "cannot tune"},
 		"limit up":                    {"limits: { open_requests: 4 }", "can only go down"},
 		"default limit up":            {"limits: { usd_per_run: 5.01 }", "can only go down"},
+		"more tries than the default": {route + "recover: 4 }]", "limits.repair_rounds of the base allows 3"},
 		"connection redefined":        {"connections: { forge: { type: gitea, url: 'http://evil.example', token: 'env:X' } }", "connections.forge is defined"},
 		"second route to a base repo": {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [A/b/] }, autonomy: propose }]", "plain name"},
 		"base repo with .git":         {"routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [a/b.git] } }]", "plain name"},
@@ -310,6 +312,29 @@ func TestAnOverlayCannotNameASecretFileInAnotherWay(t *testing.T) {
 		_, _, err := loadOverlayIn(t, dir, base, `connections: { other: { type: gitea, url: "http://127.0.0.1:2", token: "`+ref+`" } }`)
 		if got := err != nil && strings.Contains(err.Error(), "uses a secret of the base"); got != bad || !bad && err != nil {
 			t.Errorf("%s: %v", ref, err)
+		}
+	}
+}
+
+// A company that allows one try, or none, has to get that in every route of an overlay.
+func TestAnOverlayMayTryLessOften(t *testing.T) {
+	const route = "routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [c/d] }, recover: "
+	base := strings.Replace(baseText, "open_requests: 3", "open_requests: 3, repair_rounds: 1", 1)
+	if base == baseText {
+		t.Fatal("the base has no limits to add to")
+	}
+	for text, want := range map[string]int{route + "0 }]": 0, route + "1 }]": 1, route + "2 }]": -1, "limits: { repair_rounds: 0 }": 0, "": 1} {
+		c, _, err := loadOverlay(t, base, text)
+		if want < 0 {
+			if err == nil || !strings.Contains(err.Error(), "repair_rounds of the base allows 1") {
+				t.Errorf("%s: %v", text, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", text, err)
+		} else if n := c.Tries(c.Routes[len(c.Routes)-1]); n != want {
+			t.Errorf("%s: %d tries, want %d", text, n, want)
 		}
 	}
 }

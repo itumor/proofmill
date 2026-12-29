@@ -161,6 +161,8 @@ across restarts; concurrent jobs during a resume with the scheduler off.
 request is pushed by the next run. When two routes list one ticket, the second one waits while the first has
 finished work, and says that a ticket belongs to one route. `open_requests` no longer needs the CI of a request.
 
+(Later the first of these changed: a next run repairs a red CI with the tries that are left, see D29.)
+
 Two things stay as they are. After a run that could not read the CI, nobody repairs a red one: the clone is gone, and
 the job says so. And finished work of a development version without a stored plan is asked with an empty one, which no
 release has ever written.

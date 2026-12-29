@@ -564,6 +564,40 @@ func TestCrashAfterEditAfterCrash(t *testing.T) {
 }
 
 // The router dies when the request is open. The next run does not hide what the CI says about it.
+// With tries left, the next run repairs what the killed one could not, on the same request.
+func TestARepairAfterACrash(t *testing.T) {
+	t.Parallel()
+	f := startForge(t)
+	repo := f.repo(t, 1)
+	f.ciFile(t, repo)
+	var pushes atomic.Int32
+	reached, over := make(chan struct{}), make(chan struct{})
+	front := between(t, f, func(w http.ResponseWriter, r *http.Request, pass http.Handler) bool {
+		switch {
+		case opening(r):
+			f.reports(t, repo, "failure", r)
+			pass.ServeHTTP(httptest.NewRecorder(), r)
+			close(reached)
+			<-over
+		case pushing(r) && pushes.Add(1) == 2:
+			pass.ServeHTTP(w, r)
+			f.status(t, repo, "success")
+		default:
+			return false
+		}
+		return true
+	})
+	t.Cleanup(func() { close(over) })
+	x := newFactory(t, f, front, repo, marking, "", "")
+	x.ticket(t, 1, ticket(1, "wrong result"))
+	x.killAt(t, reached)
+	out, err := x.run(t)
+	lines := strings.Count(f.file(t, repo, "proofmill/T-1", program(1)), "# again")
+	if _, p := f.seen(t, repo); err != nil || len(p) != 1 || p[0].State != "open" || x.rounds(t) != 2 || lines != 2 {
+		t.Errorf("%v %s: %d requests, %d rounds, %d lines", err, out, len(p), x.rounds(t), lines)
+	}
+}
+
 func TestCIAfterCrash(t *testing.T) {
 	t.Parallel()
 	f := startForge(t)
@@ -575,7 +609,7 @@ func TestCIAfterCrash(t *testing.T) {
 			if c := f.api(t, "POST", "/repos/factory/"+repo+"/contents/.drone.yml", map[string]any{"branch": "main", "content": "e30=", "message": "ci"}, nil); c != 201 {
 				t.Fatal("CI file:", c)
 			}
-			x := newFactory(t, f, front, repo, repair, "", "")
+			x := newFactory(t, f, front, repo, repair, "", "limits: { repair_rounds: 0 }\n") // nothing repairs the CI here
 			x.ticket(t, 1, ticket(1, "wrong result"))
 			x.killAt(t, reached)
 			var b struct{ Commit struct{ ID string } }

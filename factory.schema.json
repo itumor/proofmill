@@ -257,6 +257,12 @@
             "type": "boolean",
             "default": true,
             "description": "Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`."
+          },
+          "recover": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "How often a job of this project may try again after a failure, all steps together. `0` turns it off. Without it, `limits.repair_rounds` counts, which is 3 when nothing is set."
           }
         }
       },
@@ -1003,8 +1009,8 @@
         "repair_rounds": {
           "type": "integer",
           "minimum": 0,
-          "default": 2,
-          "description": "How often a worker may try again after a failed check."
+          "default": 3,
+          "description": "How often a job may try again after a failure, for every route without a number of its own in `recover`."
         },
         "usd_per_run": {
           "type": "number",

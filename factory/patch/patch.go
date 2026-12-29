@@ -125,6 +125,11 @@ func Class(files []string) string {
 	return ""
 }
 
+// SecretError says that the change holds a secret. No writer gets a second try then.
+type SecretError string
+
+func (e SecretError) Error() string { return string(e) }
+
 // Apply stages p on the clean clone and checks the result, not the text of the patch.
 // It returns the changed files. An error means refused.
 func Apply(ctx context.Context, clone string, p []byte, scope, known []string) ([]string, error) {
@@ -155,7 +160,7 @@ func Apply(ctx context.Context, clone string, p []byte, scope, known []string) (
 			return nil, fmt.Errorf("refused: %q is outside the plan", file)
 		}
 		if kind := FindSecret([]byte(file), known); kind != "" {
-			return nil, fmt.Errorf("refused: a file name contains a %s", kind)
+			return nil, SecretError("refused: a file name contains a " + kind)
 		}
 		files = append(files, file)
 	}
@@ -169,7 +174,7 @@ func Apply(ctx context.Context, clone string, p []byte, scope, known []string) (
 	for _, line := range bytes.Split(text, []byte("\n")) { // without zero bytes, UTF-16 reads like ASCII
 		if bytes.HasPrefix(line, []byte("+")) {
 			if kind := FindSecret(bytes.ReplaceAll(line[1:], []byte{0}, nil), known); kind != "" {
-				return nil, fmt.Errorf("refused: the patch adds a %s", kind) // never print the line
+				return nil, SecretError("refused: the patch adds a " + kind) // never print the line
 			}
 		}
 	}

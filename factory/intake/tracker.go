@@ -271,11 +271,11 @@ func (t *tracker) Ticket(ctx context.Context, issue domain.Issue) (contract.Tick
 	out := contract.Ticket{Title: issue.Title, Body: issue.Description, URL: issue.URL, Labels: issue.Labels}
 	var err error
 	if out.Key, err = t.key(issue.Identifier); err != nil {
-		return out, nil, err
+		return out, nil, ports.Final(err)
 	}
 	for _, l := range t.labels {
 		if t.conn.Type == "gitea" && !slices.ContainsFunc(issue.Labels, func(have string) bool { return strings.EqualFold(have, l) }) {
-			return out, nil, fmt.Errorf("the ticket has no label %s", l)
+			return out, nil, ports.Final(fmt.Errorf("the ticket has no label %s", l))
 		}
 	}
 	if out.Author, err = t.author(ctx, issue); err != nil {
@@ -286,10 +286,10 @@ func (t *tracker) Ticket(ctx context.Context, issue domain.Issue) (contract.Tick
 	}
 	text, err := planInText(issue.Description)
 	if err != nil {
-		return out, nil, err
+		return out, nil, ports.Final(err)
 	}
 	p, err := text.plan(t.repos)
-	return out, p, err
+	return out, p, ports.Final(err)
 }
 
 // ByKey reads the ticket of an earlier job. The job has the name that key made, and the tracker does
@@ -555,6 +555,7 @@ func fetch(ctx context.Context, method, address, auth string, body []byte) ([]by
 				if busy, delay = ports.Busy(resp, b, try); !busy {
 					return nil, err
 				}
+				err = fmt.Errorf("%s: the tracker is busy and asks to slow down", resp.Status)
 			}
 		}
 		if try == 4 {

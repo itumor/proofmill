@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"os/exec"
@@ -56,6 +57,9 @@ type Route struct {
 	// Whether the ticket is closed after the merge; see Closes. It is left out when it is not set, so that
 	// finished work of an older version keeps its print.
 	CloseTicket *bool `json:"close_ticket,omitempty"`
+	// How often a job tries again after a failure. Without it, limits.repair_rounds counts. It is left
+	// out when it is not set, so that finished work of an older version keeps its print.
+	Recover *int `json:"recover,omitempty"`
 }
 
 // Closes says whether the ticket of a job is closed when all its requests are merged.
@@ -200,7 +204,34 @@ func (c *Config) Limit(name string) float64 {
 	if v, ok := c.Limits[name]; ok {
 		return v
 	}
-	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 2, "usd_per_run": 5, "usd_per_day": 20}[name]
+	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20}[name]
+}
+
+// MaxRecover is the highest number of tries that a project can set.
+const MaxRecover = 5
+
+// Tries says how often a job of r may try again after a failure, all steps together.
+func (c *Config) Tries(r Route) int {
+	if r.Recover != nil {
+		return *r.Recover
+	}
+	return int(c.Limit("repair_rounds"))
+}
+
+// recovers checks the number of tries of each route before the schema does, because the message of
+// the schema does not say what is right.
+func recovers(doc any) error {
+	top, _ := doc.(map[string]any)
+	routes, _ := top["routes"].([]any)
+	for i, route := range routes {
+		r, _ := route.(map[string]any)
+		if v, set := r["recover"]; set {
+			if n, ok := number(v); !ok || n != math.Trunc(n) || n < 0 || n > MaxRecover {
+				return fmt.Errorf("factory.yaml: recover of route %d must be a whole number from 0 to %d", i+1, MaxRecover)
+			}
+		}
+	}
+	return nil
 }
 
 // Load reads and validates the file. It resolves no secret and opens no connection.
@@ -215,6 +246,9 @@ func Load(path string) (*Config, error) {
 	}
 	homes := map[string]string{}
 	if doc, err = overlay(path, doc, homes); err != nil {
+		return nil, err
+	}
+	if err := recovers(doc); err != nil {
 		return nil, err
 	}
 	if err := contract.ValidateJSON("factory.yaml", proofmill.ConfigSchema, "", doc); err != nil {

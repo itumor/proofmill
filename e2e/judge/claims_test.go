@@ -99,8 +99,8 @@ func TestReviewerWithAnotherName(t *testing.T) {
 }
 
 func TestRepairRoundsWithoutASetting(t *testing.T) {
-	if n := (&config.Config{}).Limit("repair_rounds"); n != 2 {
-		t.Errorf("%v repair rounds, the docs say 2", n)
+	if n := (&config.Config{}).Limit("repair_rounds"); n != 3 {
+		t.Errorf("%v repair rounds, the docs say 3", n)
 	}
 }
 

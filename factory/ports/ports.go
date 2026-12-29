@@ -121,6 +121,23 @@ var ErrNotFound = errors.New("not found")
 // missing, a cluster is away. It costs nothing, so it is no failed try of the ticket.
 var ErrNotStarted = errors.New("the sandbox did not start")
 
+// final is an error that another try cannot change.
+type final struct{ error }
+
+func (f final) Unwrap() error { return f.error }
+
+// Final marks an error that comes back with every try, such as a mistake in the settings, so that
+// the router does not try the step again. The text stays the same.
+func Final(err error) error {
+	if err == nil {
+		return nil
+	}
+	return final{err}
+}
+
+// IsFinal reports whether err, or an error in it, is marked with Final.
+func IsFinal(err error) bool { return errors.As(err, new(final)) }
+
 // Cleaner is a sandbox that can remove what a killed router left behind for its data folder.
 type Cleaner interface{ Clean() error }
 

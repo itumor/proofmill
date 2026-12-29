@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -34,6 +35,9 @@ func TestLine(t *testing.T) {
 	back := rec{"request.state", map[string]any{"url": "u9", "state": "merged", "reverts": true}}
 	open := rec{"job.opened", map[string]any{"result": map[string]any{"requests": []string{"u1"}}}}
 	two := rec{"job.opened", map[string]any{"result": map[string]any{"requests": []string{"u1", "u2"}}}}
+	try := func(step string, n int) any {
+		return map[string]any{"step": step, "try": n, "limit": 3, "cause": "exit code 1"}
+	}
 	start := []rec{{"gate.start", yes}, {"plan", plan}, {"gate.plan", yes}}
 	with := func(more ...rec) []rec { return append(append([]rec{}, start...), more...) }
 	for name, c := range map[string]struct {
@@ -76,6 +80,14 @@ func TestLine(t *testing.T) {
 		"both merged":          {with(rec{"round", good}, two, at("u1", "merged"), at("u2", "merged")), "ppppppp", "merged", "done", 0},
 		"taken back":           {with(rec{"round", good}, open, at("u1", "merged"), back), "ppppppf", "reverted", "stopped", 0},
 		"merged, a new run":    {with(rec{"round", good}, open, at("u1", "merged"), rec{"gate.start", yes}), "pn-----", "running", "running", 0},
+		"planner again":        {[]rec{{"gate.start", yes}, {"recover", try("plan", 1)}}, "pn-----", "running", "running", 0},
+		"planner done":         {[]rec{{"gate.start", yes}, {"recover", try("plan", 1)}, {"plan", plan}}, "ppn----", "running", "running", 0},
+		"writer again":         {with(rec{"recover", try("build", 1)}), "pppn---", "running", "running", 0},
+		"reviewer again":       {with(rec{"recover", try("checks", 1)}), "pppnn--", "running", "running", 0},
+		"checks fail, try":     {with(rec{"round", bad}, rec{"recover", try("checks", 1)}), "pppnf--", "running", "running", 0},
+		"CI fails, then build": {with(rec{"round", good}, rec{"ci", map[string]any{"ci": "failed"}}, rec{"recover", try("checks", 1)}, rec{"recover", try("build", 2)}), "pppn---", "running", "running", 0},
+		"forge again":          {with(rec{"round", good}, rec{"recover", try("request", 1)}), "pppppn-", "running", "running", 0},
+		"no try is left":       {with(rec{"recover", try("build", 3)}, rec{"job.failed", end("exit code 1 (no try is left, 3 of 3 are used)")}), "pppf---", "failed", "stopped", 0},
 		"a new run":            {with(rec{"round", bad}, rec{"job.refused", end("x")}, rec{"gate.start", yes}), "pn-----", "running", "running", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -101,6 +113,44 @@ func TestLine(t *testing.T) {
 				t.Errorf("%s %s %s, %d again; want %s %s %s, %d", marks, j.State, j.Group(), j.Rework(), c.marks, c.state, c.group, c.rework)
 			}
 		})
+	}
+}
+
+// People have to see that the factory tries again, how often, and why.
+func TestTriesAreShown(t *testing.T) {
+	p := newPanel(t)
+	c, _, _ := p.login("vera@example.com", nil, nil)
+	page := func(path string) string {
+		resp, err := c.Get(p.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	add := func(action string, detail any) { p.s.log.Append("x", action, "J-1", detail) }
+	try := func(step string, n int, cause string) {
+		add("recover", map[string]any{"step": step, "repo": "a/b", "try": n, "limit": 3, "cause": cause})
+	}
+	add("gate.start", ports.Decision{Allow: true})
+	try("plan", 1, "the model server <b>does</b> not answer")
+	for _, path := range []string{"/", "/job?key=J-1"} {
+		if got := page(path); !strings.Contains(got, "Try 1 of 3, because this failed: the model server &lt;b&gt;does&lt;/b&gt; not answer") {
+			t.Errorf("%s does not show the try:\n%s", path, got)
+		}
+	}
+	add("gate.plan", ports.Decision{Allow: true})
+	add("round", map[string]any{"repo": "a/b", "files": []string{"x"}})
+	add("ci", map[string]any{"repo": "a/b", "ci": "failed"})
+	try("checks", 2, "the CI of the request fails")
+	if got := page("/"); !strings.Contains(got, "The writer repairs the change, try 2 of 3, because this failed: the CI of the request fails") {
+		t.Error("the page does not show the repair:\n", got)
+	}
+	add("round", map[string]any{"repo": "a/b", "round": 1, "files": []string{"x"}, "same": true})
+	got := page("/job?key=J-1")
+	if strings.Contains(got, "because this failed: the CI") || !strings.Contains(got, "were not repeated") || !strings.Contains(got, "try 1 of 3 at Plan, because this failed") {
+		t.Error("the page of the job is wrong after the repair:\n", got)
 	}
 }
 

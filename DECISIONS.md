@@ -89,7 +89,7 @@ Checks see the patched files as a copy in a sandbox. What the router commits is 
 
 ## D15. What joining Run, Judge and Govern changed
 - **A waiting ticket keeps its plan.** A person approves one exact plan, so the ledger stores it, and the factory does not ask a model for a new one in the next run.
-- **A request that was open when the router stopped is followed to its end.** The next run reads the forge's CI for it. When the CI fails then, no repair round is left, and a person takes over.
+- **A request that was open when the router stopped is followed to its end.** The next run reads the forge's CI for it. When the CI fails then, no repair round is left, and a person takes over. (D29 changed the last sentence.)
 - **`limits.open_requests` counts the open requests in the repos of a route**, whichever route opened them. A job for several repos may go over it by the number of its repos minus one.
 - **`undo` takes trust away.** A revert puts the change class back to `shadow`. Only `undo --practised` counts as the practised revert that `auto` needs.
 - **Only the forge layer marks a draft**, because each forge does it in its own way. An external forge gets the field `draft`.
@@ -146,7 +146,15 @@ A project can be set up in the panel, and `factory.yaml` stays the one place tha
 
 A project may name its own place of the tickets (`from.path`), so that one connection serves many projects. `--local` lets one person in without a login server, by a link that works once: whoever reads that terminal can change the files anyway.
 
-## D29. The factory closes a ticket itself, and only looks at the merge
+## D29. A job recovers by itself, with one number
+A step that fails is tried again, because most failures of a first real job were chance: a busy server, a CI that broke once. Each project has one number, `recover`, and all steps of a job share it. A number for each step would allow many times as many paid runs, and nobody could say how many. `limits.repair_rounds` stays as the default for all routes, and is 3 now instead of 2.
+
+- **Everything that is not known to be hopeless is tried again.** The other way round, each error text that nobody thought of would end a job. A wrong guess costs a few tries, and the spending limit still holds. A provider that knows better marks its error with `ports.Final`. A refused login is found in the text, because git and external programs give nothing else.
+- **A secret in the change ends the job.** Before, the writer got a second try. A writer that had a secret once should be looked at by a person. A file outside the plan still goes back to the writer.
+- **The same patch is not checked twice.** After a CI that failed by chance, the evidence for exactly these bytes on the same base counts again.
+- **A restart goes on with a repair of the CI.** The finished work holds all that is needed. The policy and the route are asked again first, and the tries that were used before still count. If somebody else changed or closed the request, a person goes on.
+
+## D30. The factory closes a ticket itself, and only looks at the merge
 Closing words in a request would leave the closing to the forge: it works on GitHub, GitLab and Gitea only, closes at the first of several merges, and lets the text of a model name any issue. So the router still breaks such words, and the factory closes exactly the ticket of the job through the API of the tracker, after every request is merged. One step asks the forge, for `run`, `after-merge`, the panel and autonomy alike, and writes a record only when something changed. The time of the last question is in `asked.json` beside the log, because an answer without news is no event.
 
 The comment comes first and the status second. Then the comment is the mark of a call that was cut off, and a closed ticket without it was closed by a person. When it is not sure who touched a ticket, it stays open: one click closes it, and a ticket closed by mistake is seen by nobody. A merged revert opens it in "review" and not in "to do", or the factory would build the same change again.
