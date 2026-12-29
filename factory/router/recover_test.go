@@ -63,6 +63,7 @@ type plant struct {
 	log       *audit.Log
 	cfg       *config.Config
 	gates     ports.Gates
+	origin    *contract.Origin
 	fed       []string // the feedback that the writer got
 	heads     []string
 	looked    int // for finished work
@@ -82,7 +83,7 @@ type plant struct {
 }
 
 func (p *plant) Ticket(context.Context, domain.Issue) (contract.Ticket, *contract.Plan, error) {
-	return contract.Ticket{Key: "T-1", Title: "one", Author: "ann", URL: "file:1"}, nil, p.intake.do()
+	return contract.Ticket{Key: "T-1", Title: "one", Author: "ann", URL: "file:1", Origin: p.origin}, nil, p.intake.do()
 }
 
 func (p *plant) Plan(context.Context, ports.PlanIn) (contract.Plan, contract.Usage, error) {

@@ -115,6 +115,7 @@ type Job struct {
 	recovered     bool
 	restarted     bool
 	red           bool
+	atOnce        bool            // the request was opened to merge without a person and without trust
 	guess         float64         // the part of USD that is an estimate
 	lost          float64         // booked for the last worker, which did not say what it used
 	kept          map[string]bool // the requests whose conflict the factory leaves to a person
@@ -279,6 +280,11 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		read(&f)
 		j.seen[f.URL] = f
 		return f.State != "open"
+	case "autonomy.opened":
+		var o struct{ Level string }
+		read(&o)
+		j.atOnce = o.Level == "auto_now"
+		return false // the request itself is in another record
 	case "autonomy.outcome":
 		var o struct {
 			Repo, ID string
@@ -503,6 +509,9 @@ func (j *Job) waits(c *config.Config) {
 	case "opened", "exists":
 		j.at, j.Step = atMerge, atMerge
 		j.Next = "Read the request, and merge or close it."
+		if j.atOnce && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.MayMerge() == 2 }) {
+			j.Next = "The factory merges it when everything passes. The page of the job says what speaks against that."
+		}
 		if len(j.Requests) == 0 {
 			return
 		}

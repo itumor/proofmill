@@ -138,7 +138,8 @@ func (s *server) job(v *visit) {
 	asked := afterwards.AskedOf(s.env.Data)
 	merges := list[i].merges(asked, time.Now())
 	unsettled := asked[key].Problem != "" || slices.ContainsFunc(merges, func(m merge) bool { return m.State != "merged" })
-	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done) })
+	waits := len(merges) > 0 && !slices.ContainsFunc(merges, func(m merge) bool { return m.State != "open" && m.State != "closed" }) // nothing of it is merged
+	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done && !waits) })
 	var live *trace.Live
 	if l, ok := trace.Now(s.env.Data, key); ok && list[i].Group() == "running" {
 		live = &l
@@ -430,7 +431,7 @@ func (s *server) setup(v *visit) {
 	rev, broken := s.revision, s.broken
 	s.mu.Unlock()
 	names, laid := s.laid(c)
-	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "MayAsk": s.mayAsk(v), "Features": features, "Models": models, "Ways": ways(c),
+	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "Extends": c.Extends(), "MayAsk": s.mayAsk(v), "Features": features, "Models": models, "Ways": ways(c),
 		"Limits": limits, "Laid": laid, "LaidNames": strings.Join(names, ", "), "Misfit": laid && broken, "Revision": rev})
 }
 

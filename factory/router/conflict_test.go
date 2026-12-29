@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/internal/domain"
@@ -597,4 +598,50 @@ func (w *watched) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	b, _ := os.ReadFile(filepath.Join(r.Source, "x"))
 	w.x = string(b)
 	return w.builder.Run(ctx, r)
+}
+
+// asks remembers whom the gates were told that the ticket comes from.
+type asks struct {
+	yes
+	people []string
+}
+
+func (a *asks) Approved(ctx context.Context, t contract.Ticket, p contract.Plan) (ports.Decision, error) {
+	who := "nobody"
+	if t.Origin != nil {
+		who = strings.Join(t.Origin.People, " ")
+	}
+	a.people = append(a.people, who)
+	return a.yes.Approved(ctx, t, p)
+}
+
+// Without the origin a request never merges by itself after a later run.
+func TestFinishedWorkKeepsTheOriginOfItsTicket(t *testing.T) {
+	origin := &contract.Origin{People: []string{"ann", "bob"}}
+	t.Run("a conflict later", func(t *testing.T) {
+		t.Parallel()
+		a := &asks{}
+		p := clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n"}, then: func() {}, gates: a, origin: origin})
+		p.run(t.Context(), t)
+		p.push(t, "main", "x", "theirs\n")
+		if got := p.mend(t.Context(), t); len(got) != 1 || got[0].Reason != "" || strings.Join(a.people, ", ") != "ann bob, ann bob" {
+			t.Errorf("%+v, asked for %q", got, a.people)
+		}
+	})
+	t.Run("a push that failed", func(t *testing.T) {
+		t.Parallel()
+		a := &asks{}
+		p := clashing(t, &plant{writes: []string{"ours\n"}, then: func() {}, gates: a, origin: origin})
+		hook := filepath.Join(p.repo, "hooks", "pre-receive")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(hook), 0o700), os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		if r := p.run(t.Context(), t); r.State != "failed" {
+			t.Fatalf("control: the push has to fail: %+v", r)
+		}
+		os.Remove(hook)
+		if r := p.run(t.Context(), t); r.State != "opened" || strings.Join(a.people, ", ") != "ann bob, ann bob" {
+			t.Errorf("%+v, asked for %q", r, a.people)
+		}
+	})
 }

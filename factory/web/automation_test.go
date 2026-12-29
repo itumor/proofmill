@@ -152,15 +152,15 @@ func TestMergingAgainIsForAdmins(t *testing.T) {
 	}
 	for _, who := range []string{"vera", "otto", "paul"} {
 		c, _, _ := p.login(who+"@example.com", nil, nil)
-		if code, text := p.get(c, at); code != 200 || !strings.Contains(text, "the main branch &lt;b&gt;broke") {
+		if code, text := p.get(c, at); code != 200 || !strings.Contains(text, "he main branch &lt;b&gt;broke") {
 			t.Error(who, "does not see why:", code)
 		}
 		if code, _ := p.post(c, at, p.flip("merge-again")); code != 403 || !off() {
 			t.Error(who, code)
 		}
 	}
-	if _, text := p.get(admin, at); !strings.Contains(text, button) {
-		t.Error("an admin finds no button")
+	if _, text := p.get(admin, at); !strings.Contains(text, button) || !strings.Contains(text, "at once now.</b> The main branch") {
+		t.Error("an admin finds no button, or the reason starts with a small letter")
 	}
 	if code, _ := p.post(admin, at, p.flip("merge-again")); code >= 400 || off() {
 		t.Error("an admin:", code)

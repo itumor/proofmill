@@ -470,3 +470,22 @@ func TestAMergeCountsOnce(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// After its own merge the factory knows the new state, so an answer from before the merge does not count.
+func TestItsOwnMergeCountsAtOnce(t *testing.T) {
+	registered(t)
+	x := newScene(t, "acme/app")
+	earned(t, x, "acme/app")
+	if err := x.look(Options{Age: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if state := x.issue().State; x.pull(x.urls[0]).Merged || state != "open" {
+		t.Fatal("control: merged before the sweep, the ticket is", state)
+	}
+	if err := x.look(Options{Age: time.Hour, Merge: true}); err != nil {
+		t.Fatal(err)
+	}
+	if told := x.told(); !x.pull(x.urls[0]).Merged || !strings.Contains(told, "open") || !strings.Contains(told, "merged") || x.issue().State != "closed" {
+		t.Errorf("merged %v, recorded %q, the ticket is %s", x.pull(x.urls[0]).Merged, told, x.issue().State)
+	}
+}

@@ -43,6 +43,7 @@ func (s Sweeper) now(ctx context.Context, u *Unit, st ports.RequestState) (strin
 	if i < 0 || state.Units[i].Done {
 		return "", nil
 	}
+	u = state.Units[i] // the evidence may be newer too
 	if why := s.against(state, u, st); why != "" {
 		return hold(why)
 	}

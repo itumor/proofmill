@@ -82,7 +82,7 @@ These eight add up to all tickets. The other numbers:
 | Number | What it means |
 |---|---|
 | got a request | tickets with at least one request, whatever happened to it later |
-| how they got it | at the first try; after the writer repaired its change; after Auto-recover tried a step again; after a stop, in a later run; or with checks that stayed red. A ticket for which several apply counts as a later run first, then as red checks, as a repair, and as a new try, so they add up too |
+| how they got it | at the first try; after the writer repaired its change; after a step was tried again; after a stop, in a later run; or with checks that stayed red. A ticket for which several apply counts as a later run first, then as red checks, as a repair, and as a new try, so they add up too |
 | from start to request | the median, from the first record of the ticket to the first request |
 | from request to merge | the median. It measures people more than the factory |
 | cost for each merged change | what the merged tickets cost, divided by their number. What failed is not in it |
