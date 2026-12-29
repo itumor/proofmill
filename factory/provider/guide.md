@@ -165,6 +165,8 @@ What the contract alone does not say:
   areas overlap is your decision.
 - **sandbox**: `repo` says which repo the archive holds. A plan can name several, with one call for each.
   `image` and `command` are the worker of the config. A program with a worker of its own may ignore them.
+  `limits` come from the `limits` of the config. `limits.usd` is a number, or the word `none` when the config
+  sets no limit. Stop with an error when you do not know the word.
 - **request**: the branch is pushed before `open` is called, and `head` is the commit id that the forge
   shows for it. The address that `open` returns has to be on the host of the connection's `url`, and
   its last part has to be the number of the request. `undo` and `after-merge` read it from there.

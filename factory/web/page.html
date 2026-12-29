@@ -139,7 +139,7 @@
 {{define "money"}}<td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td>{{end}}
 
 {{define "cost"}}{{template "top" .}}
-<p>A job stops at {{usd .PerRun}} US dollars, and all jobs of a day (UTC) at {{usd .PerDay}}.</p>
+<p>{{if endless .PerRun}}A single job has no limit{{else}}A job stops at {{usd .PerRun}} US dollars{{end}}, and {{if endless .PerDay}}all jobs of a day (UTC) have no limit{{else}}all jobs of a day (UTC) stop at {{usd .PerDay}} US dollars{{end}}.</p>
 {{if .Days}}{{with .Chart}}<div class="scroll" tabindex="0" role="group" aria-label="Chart of the cost by day. The table below has the same numbers.">
 <svg class="chart" viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" aria-hidden="true" focusable="false">
 {{range .Ticks}}<line class="grid" x1="48" x2="750" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="42" y="{{.Y}}" dy="4">{{usd .USD}}</text>{{end}}
@@ -269,7 +269,7 @@
 {{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
 <p>{{.When}}</p>
 <form method="post" action="/setup/limits" class="fields narrow"><input type="hidden" name="revision" value="{{.Revision}}">
-{{range .Rows}}<p><label for="{{.Name}}">{{.Text}}</label><input id="{{.Name}}" name="{{.Name}}" value="{{.Value}}" type="number" min="{{number .Min}}" max="{{number .Max}}" step="{{if .Whole}}1{{else}}any{{end}}" inputmode="{{if .Whole}}numeric{{else}}decimal{{end}}" placeholder="{{.Default}}" aria-describedby="h-{{.Name}}"><small id="h-{{.Name}}">{{if eq .Name "open_requests"}}Above it a job waits until a person merges one. {{else if eq .Name "repair_rounds"}}How often the writer may try again after a failed check. {{else if eq .Name "usd_per_run"}}A job over it is stopped. {{else if eq .Name "usd_per_day"}}For all jobs of a day together. {{end}}Empty means {{.Default}}.</small></p>
+{{range .Rows}}<p><label for="{{.Name}}">{{.Text}}</label><input id="{{.Name}}" name="{{.Name}}" value="{{.Value}}" type="number" min="{{number .Min}}" max="{{number .Max}}" step="{{if .Whole}}1{{else}}any{{end}}" inputmode="{{if .Whole}}numeric{{else}}decimal{{end}}" placeholder="{{.Default}}" aria-describedby="h-{{.Name}}"><small id="h-{{.Name}}">{{.Hint}} Empty means {{.Default}}.</small>{{if .None}}<label class="free"><input type="checkbox"{{if .Free}} checked{{end}} name="none_{{.Name}}" value="on"> No limit<span class="hidden"> for: {{.Text}}</span></label>{{end}}</p>
 {{end}}<div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a></div>
 </form>
 {{template "bottom"}}{{end}}

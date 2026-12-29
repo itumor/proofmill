@@ -124,8 +124,15 @@ What the page does not do, on purpose:
 
 **Setup, Change the models** sets for each role the program, the provider, the name of the model, the
 address of the server and the **name** of the variable that holds the key. The page offers only the pairs
-that work together, and never asks for a key. **Setup, Change the limits** sets the five values of `limits`.
+that work together, and never asks for a key. **Setup, Change the limits** sets the values of `limits`.
 An empty field means the default, which the page shows.
+
+**No limit** is a choice for the jobs at the same time, the open requests and both amounts of money. In the
+file it is the word `none`, such as `usd_per_day: none`. The review says what you give up. Without both
+amounts nothing in the factory stops the cost, so set a limit at the provider of the model. Repair rounds
+always have a limit, because a change that can never pass would go round for ever. The same page sets the
+CPUs, the memory and the minutes of a worker and of a check. They have no "no limit", because one job could
+then take the whole machine.
 
 A change counts from the next job, also in a run that is under way; nothing has to start again. A job that
 has started keeps its models and its limits to the end. Three things to know:
@@ -139,7 +146,9 @@ has started keeps its models and its limits to the end. Three things to know:
 The rules are those of the projects: only an admin, a review first, `config.changed` in the log with the old
 and the new values, and the file before the change in `settings/`. A key stays with its server: when the
 provider or the address changes to another server, name another variable. In a file that `extends` a company
-file, the limits only go down and the models of the company file stay.
+file, the limits only go down and the models of the company file stay. That is also so for `none`, and for a
+limit that the company file does not name: its default is then the most. A company with big repos raises
+`worker_memory_mb` in its own file.
 
 **Where nobody can write `factory.yaml`,** as in the ConfigMap of the chart, the panel keeps the changed
 values in `changes.yaml` in the data folder. Each command lays them over `factory.yaml`, under the same
@@ -190,4 +199,4 @@ timer.
   planner of your own, can go over the limit with its last call, and with `parallel` jobs each of
   them can. A job over `usd_per_run` is tried three times, and then again only after a change of the
   ticket or the config. A model call without a price also stops it, because the limit cannot be
-  checked.
+  checked, unless both limits are `none`.

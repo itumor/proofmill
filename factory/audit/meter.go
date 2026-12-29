@@ -61,6 +61,7 @@ type meter struct {
 
 // Watch starts the meter of one run. The returned context ends with ErrLimit as its cause as soon
 // as the run costs more than run, or all runs of this day (UTC) more than day, in US dollars.
+// Infinity is no limit.
 // Call done when the run is over.
 func Watch(ctx context.Context, log *Log, actor, job string, run, day float64) (watched context.Context, done func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -124,7 +125,7 @@ func (m *meter) book(role, model string, u contract.Usage, known bool) error {
 	switch {
 	case err != nil:
 		return m.halt(fmt.Errorf("%w: usage cannot be recorded: %w", ErrLimit, err))
-	case !known:
+	case !known && !(math.IsInf(m.run, 1) && math.IsInf(m.day, 1)):
 		return m.halt(fmt.Errorf("%w: a model call has no price, so the limits cannot be checked", ErrLimit))
 	case m.usd > m.run:
 		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)", ErrLimit, m.usd, m.run))

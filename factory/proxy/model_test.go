@@ -20,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 const fakeKey = "sk-" + "FAKE-never-a-real-key-0123456789"
@@ -350,5 +352,31 @@ func TestSignSession(t *testing.T) {
 	signAWS(r, nil, "AKIDEXAMPLE", "fake/secret", "fake-session", "us-east-1", "service", time.Now())
 	if r.Header.Get("X-Amz-Security-Token") != "fake-session" || !strings.Contains(r.Header.Get("Authorization"), "x-amz-security-token") {
 		t.Error(r.Header)
+	}
+}
+
+func TestNoLimit(t *testing.T) {
+	up := Upstream{Provider: "anthropic", Key: fakeKey, Model: "m", Price: Price{Input: 1, Output: 10}, LimitUSD: contract.NoLimit}
+	b, err := json.Marshal(up)
+	if err != nil || !strings.Contains(string(b), `"limit_usd":"none"`) {
+		t.Fatalf("%s %v", b, err)
+	}
+	var there Upstream // as the proxy reads it
+	if err := json.Unmarshal(b, &there); err != nil {
+		t.Fatal(err)
+	}
+	proxy, _, events := serve(t, there, "application/json", `{"usage":{"input_tokens":0,"output_tokens":500000000}}`)
+	for range 2 {
+		if code, body := post(t, proxy+"/v1/messages", `{"max_tokens":450,"messages":[]}`); code != 200 {
+			t.Error(code, body)
+		}
+	}
+	if e := events(); len(e) != 2 || e[1].USD < 4999 {
+		t.Errorf("%+v", e)
+	}
+	for _, bad := range []string{`"all"`, `"inf"`, `[]`} {
+		if json.Unmarshal([]byte(`{"limit_usd":`+bad+`}`), &there) == nil {
+			t.Error("read as an amount:", bad)
+		}
 	}
 }

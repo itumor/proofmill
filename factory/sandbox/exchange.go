@@ -123,7 +123,7 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 		if m := way.Model; m != nil {
 			free := m.Price == (proxy.Price{})
 			if !free {
-				most = m.LimitUSD
+				most = float64(m.LimitUSD)
 			}
 			book = func(u contract.Usage) error {
 				u.Measured = u.Measured || free // it costs nothing, also when its server counts no tokens

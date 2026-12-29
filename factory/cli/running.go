@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,7 +67,7 @@ func (l *running) newest() *config.Config {
 
 // shown is what the log says about the settings. The key of a model is not in it.
 func shown(c *config.Config) map[string]any {
-	limits, models := map[string]float64{}, map[string]string{}
+	limits, models := config.Limits{}, map[string]string{}
 	for _, r := range config.Ranges {
 		limits[r.Name] = c.Limit(r.Name)
 	}
@@ -126,6 +127,17 @@ func follow(ctx context.Context, l *running, c *config.Config, flow string) {
 	}
 }
 
+// places is how many jobs the orchestrator starts at a time. It knows no word for no limit.
+func places(c *config.Config) int { return int(min(c.Limit("parallel"), 1_000_000)) }
+
+// ceiling is an amount for the orchestrator, to which 0 means no limit.
+func ceiling(c *config.Config, name string) float64 {
+	if v := c.Limit(name); !math.IsInf(v, 1) {
+		return v
+	}
+	return 0
+}
+
 // limit writes the limits of c into the orchestrator's own config. The router enforces the money, for
 // each job with the limits that it began with. The orchestrator only stands behind that, so its
 // amounts never go down while jobs from before may still run.
@@ -146,10 +158,14 @@ func limit(flow string, c *config.Config) error {
 	if !ok {
 		return errors.New("the orchestrator's config has no agent")
 	}
-	agent["max_concurrent_agents"] = int(c.Limit("parallel"))
+	agent["max_concurrent_agents"] = places(c)
 	for key, name := range map[string]string{"max_cost_usd": "usd_per_run", "max_daily_cost_usd": "usd_per_day"} {
 		was, _ := agent[key].(float64)
-		agent[key] = max(was, c.Limit(name))
+		if now := ceiling(c, name); was == 0 || now == 0 {
+			agent[key] = 0
+		} else {
+			agent[key] = max(was, now)
+		}
 	}
 	if b, err = json.MarshalIndent(front, "", "  "); err != nil {
 		return err

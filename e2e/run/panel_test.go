@@ -54,6 +54,9 @@ var (
 func filled(page string) url.Values {
 	v := url.Values{}
 	for _, m := range input.FindAllStringSubmatch(page, -1) {
+		if strings.Contains(m[0], `type="checkbox"`) && !strings.Contains(m[0], " checked") {
+			continue
+		}
 		v.Add(m[1], html.UnescapeString(m[2]))
 	}
 	for _, m := range choice.FindAllStringSubmatch(page, -1) {
@@ -152,14 +155,25 @@ limits: { parallel: 1, repair_rounds: 0, usd_per_run: 1000, usd_per_day: 1000 }
 	if n := working(x.workers(t)); n != 1 || calls("second-model") != 0 {
 		t.Fatal("control: only one job may run by now:", n)
 	}
-	if review := me.change(t, "/setup/limits", "parallel", "2"); !strings.Contains(review, "from its next job on") {
-		t.Error("the review does not say from when it counts:", review)
+	review := me.change(t, "/setup/limits", "parallel", "2", "none_usd_per_run", "on", "none_usd_per_day", "on", "none_open_requests", "on",
+		"worker_memory_mb", "1536", "worker_cpus", "0.5")
+	for _, want := range []string{"from its next job on", "no limit", "nothing in the factory stops the cost"} {
+		if !strings.Contains(review, want) {
+			t.Error("the review does not say", want, review)
+		}
 	}
 	until(t, func() bool { return working(x.workers(t)) == 2 })
 	if old, now := calls("first-model"), calls("second-model"); old != 1 || now != 1 {
 		t.Errorf("%d calls with the old model and %d with the new one", old, now)
 	}
-	me.change(t, "/setup/limits", "parallel", "3", "usd_per_run", "1.5")
+	sizes := map[string]int{}
+	for _, id := range x.workers(t) {
+		sizes[docker(t, "inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}", id)]++
+	}
+	if sizes["1073741824 1000000000"] != 1 || sizes["1610612736 500000000"] != 1 {
+		t.Error("one worker has the old size and one the new:", sizes)
+	}
+	me.change(t, "/setup/limits", "parallel", "3", "none_usd_per_run", "", "usd_per_run", "1.5")
 	refused := `"reason":"[^"]*limit of 1.50 USD`
 	record := func() string { b, _ := os.ReadFile(filepath.Join(x.dir, "data", "audit.jsonl")); return string(b) }
 	until(t, func() bool { return regexp.MustCompile(refused).MatchString(record()) })
@@ -179,7 +193,7 @@ limits: { parallel: 1, repair_rounds: 0, usd_per_run: 1000, usd_per_day: 1000 }
 		t.Errorf("%d and %d calls, so no job spent more than the new limit", old, now)
 	}
 	log := record()
-	for _, want := range []string{`"config.changed"`, `"config.used"`, `"usd_per_run":1.5`, "second-model", "local:"} {
+	for _, want := range []string{`"config.changed"`, `"config.used"`, `"usd_per_run":1.5`, `"usd_per_run":"none"`, "second-model", "local:"} {
 		if !strings.Contains(log, want) {
 			t.Error("the log lacks", want)
 		}

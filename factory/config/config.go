@@ -116,7 +116,7 @@ type Config struct {
 	Routes         []Route               `json:"routes"`
 	Features       map[string]Feature    `json:"features"`
 	Models         map[string]Model      `json:"models"`
-	Limits         map[string]float64    `json:"limits"`
+	Limits         Limits                `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
 	Dir            string                `json:"-"` // folder of the file, base for relative paths
 	changed        []string              // settings that come from the changes file
@@ -191,12 +191,48 @@ func (c *Config) Feature(port string) Feature {
 	return f
 }
 
+// Limits holds the limits by name. No limit is infinity, and the word none in a file.
+type Limits map[string]float64
+
+func (l Limits) MarshalJSON() ([]byte, error) {
+	out := map[string]contract.Amount{}
+	for name, v := range l {
+		out[name] = contract.Amount(v)
+	}
+	return json.Marshal(out)
+}
+
+func (l *Limits) UnmarshalJSON(b []byte) error {
+	var in map[string]contract.Amount
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*l = Limits{}
+	for name, v := range in {
+		(*l)[name] = float64(v)
+	}
+	return nil
+}
+
+// WorkerLimits is what one container with a model may use: the planner, the writer or the reviewer.
+func (c *Config) WorkerLimits() contract.Limits {
+	return contract.Limits{CPU: c.Limit("worker_cpus"), MemoryMB: int(c.Limit("worker_memory_mb")), TimeoutS: 60 * int(c.Limit("worker_minutes")),
+		USD: contract.Amount(c.Limit("usd_per_run"))}
+}
+
+// Peak is the most that one job uses at a time, without the small proxies: its worker, or two checks
+// side by side.
+func (c *Config) Peak() (cpus, mb float64) {
+	return max(c.Limit("worker_cpus"), 2*c.Limit("check_cpus")), max(c.Limit("worker_memory_mb"), 2*c.Limit("check_memory_mb"))
+}
+
 // Limit returns a limit, or the default that factory.schema.json documents.
 func (c *Config) Limit(name string) float64 {
 	if v, ok := c.Limits[name]; ok {
 		return v
 	}
-	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 2, "usd_per_run": 5, "usd_per_day": 20}[name]
+	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 2, "usd_per_run": 5, "usd_per_day": 20,
+		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "check_cpus": 2, "check_memory_mb": 2048}[name]
 }
 
 // Load reads and validates the file, with the changes from the panel laid over it. It resolves no

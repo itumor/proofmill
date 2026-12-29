@@ -210,11 +210,16 @@ What the factory may use. A run that is under way takes a new value for its next
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
-| `parallel` | whole number, 1 or more | `4` | Jobs at the same time. |
-| `open_requests` | whole number, 1 or more | `10` | Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. |
+| `parallel` | whole number, 1 or more or `none` | `4` | Jobs at the same time. `none` is no limit: then this machine or cluster must carry every job that waits. |
+| `open_requests` | whole number, 1 or more or `none` | `10` | Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. `none` is no limit. |
 | `repair_rounds` | whole number, 0 or more | `2` | How often a worker may try again after a failed check. |
-| `usd_per_run` | number, 0 or more | `5` | US dollars for one job. A job over it is stopped. |
-| `usd_per_day` | number, 0 or more | `20` | US dollars for all jobs of a day. |
+| `usd_per_run` | number, 0 or more or `none` | `5` | US dollars for one job. A job over it is stopped. `none` is no limit. |
+| `usd_per_day` | number, 0 or more or `none` | `20` | US dollars for all jobs of a day. `none` is no limit. |
+| `worker_cpus` | number, 0.1 or more | `1` | CPUs of one worker with a model: the planner, the writer or the reviewer. |
+| `worker_memory_mb` | whole number, 256 or more | `1024` | Memory of such a worker in MB. Half of it is the largest size of its `/tmp`. A writer that compiles a big repo needs more than the default. |
+| `worker_minutes` | whole number, 1 or more | `10` | Minutes after which such a worker is stopped, up to 480. |
+| `check_cpus` | number, 0.1 or more | `2` | CPUs of one check. A job runs up to two checks side by side. |
+| `check_memory_mb` | whole number, 256 or more | `2048` | Memory of one check in MB. |
 
 ## extra_protected_classes
 

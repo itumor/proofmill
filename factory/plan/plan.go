@@ -146,7 +146,7 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	text.WriteString(packs.Text(p.packs, "plan"))
 
 	used, err = ask.Do(ctx, ask.Question{Sandbox: box, Worker: w, Role: role, Ticket: in.Ticket, Dir: dir, Prompt: text.String(), Answer: "plan.json",
-		Limits: contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: p.env.Config.Limit("usd_per_run")},
+		Limits: p.env.Config.WorkerLimits(),
 		Take: func(b []byte) error {
 			out = contract.Plan{}
 			if err := ask.JSON(b, &out); err != nil {

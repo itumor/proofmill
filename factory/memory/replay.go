@@ -217,7 +217,7 @@ func (d desk) once(ctx context.Context, r replay, lessons []ports.Lesson, dir st
 		return false, used, err
 	}
 	o, err := writer.Run(ctx, ports.Run{Image: w.Image, Source: clone, Plan: p, Ticket: r.Ticket, Command: w.Command, Role: "writer", Result: tree,
-		Limits: contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: d.Config.Limit("usd_per_run")}})
+		Limits: d.Config.WorkerLimits()})
 	used = used.Add(o.Usage)
 	if err != nil || o.ExitCode != 0 {
 		return false, used, err

@@ -546,9 +546,9 @@ func (j *job) room(ctx context.Context) (string, error) {
 		}
 		r.counted = true
 	}
-	if limit := int(j.cfg.Limit("open_requests")); r.taken >= limit {
+	if limit := j.cfg.Limit("open_requests"); float64(r.taken) >= limit {
 		j.settled = true // nothing happened to the ticket, and a later run looks again
-		return "waiting", fmt.Errorf("%d requests wait for a merge, which is the limit open_requests", limit)
+		return "waiting", fmt.Errorf("%.0f requests wait for a merge, which is the limit open_requests", limit)
 	}
 	r.taken++
 	j.place = true
@@ -735,7 +735,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string) (string, erro
 	if strings.HasPrefix(j.route.Engine, "exec:") {
 		w.Model = j.route.Engine
 	}
-	limits := contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: j.cfg.Limit("usd_per_run")}
+	limits := j.cfg.WorkerLimits()
 	rounds := int(j.cfg.Limit("repair_rounds"))
 	if u.tree == "" {
 		u.tree = u.clone
