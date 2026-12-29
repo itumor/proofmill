@@ -104,6 +104,10 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 		}
 		t.status[k] = s
 	}
+	// With another name for "todo" the first label of the route is a label like the others.
+	if all := e.Route.From.Labels; len(t.labels) < len(all) && t.status["todo"] != all[0] {
+		t.labels = all
+	}
 	base := strings.TrimRight(conn.URL, "/")
 	t.endpoint = base
 	switch conn.Type {

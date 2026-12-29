@@ -23,9 +23,9 @@ routes:
 | `github` | `owner/repo` | search terms, for example `milestone:"1.0"` | personal access token. For an Enterprise Server set `url` to its address |
 | `gitlab` | full path with all groups | `milestone=1.0&assignee_username=ann` | token with scope `api` |
 | `gitea` | `owner/repo` | list parameters | token |
-| `file` | folder with one YAML or JSON file for each ticket; `key`, `title` and `author` are needed | | none |
+| `file` | folder with one YAML or JSON file for each ticket; `key`, `title` and `author` are needed, `body`, `labels`, `plan` and `schedule` are optional | | none |
 
-**Labels.** A ticket must have all labels of the route. On Gitea they must be labels of the repo itself: its search ignores labels of the organization, so the factory refuses them after the first one. On GitHub, GitLab and Gitea a status is a label too, and the first label of the route means "to do". After the job it is replaced by `proofmill-review`. A ticket that has both counts as reviewed: to put one back, remove `proofmill-review` too. Other labels change nothing in the job, also not a plan that waits for approval.
+**Labels.** A ticket must have all labels of the route. On Gitea they must be labels of the repo itself: its search ignores labels of the organization, so the factory refuses them after the first one. On GitHub, GitLab and Gitea a status is a label too, and the first label of the route means "to do". If `statuses` gives another name for `todo`, a ticket needs that label and all labels of the route. After the job it is replaced by `proofmill-review`. A ticket that has both counts as reviewed: to put one back, remove `proofmill-review` too. Other labels change nothing in the job, also not a plan that waits for approval.
 
 **Status names.** Defaults are `To Do` (Linear: `Todo`), `In Review` and `Done`. Other names, for each connection:
 
@@ -34,7 +34,7 @@ features:
   intake: { on: true, statuses: { jira: { todo: Bereit, review: In Prüfung, done: Fertig } } }
 ```
 
-**Same event twice.** The ticket key names the branch, for example `proofmill/KAN-12`, or `proofmill/acme-app-12` for issue 12 of `acme/app`. Other repo names get a part of a hash, for example `proofmill/acme-web-app-1f2e3d4c-12`, because `web_app` and `web-app` would meet otherwise. If a request for that branch exists in any state, no second one is opened, and nobody pays for a plan again. This also holds when the factory's database is lost. So a ticket whose request was closed does not start again: write a new ticket. On Gitea a closed request counts only while the default branch keeps its name, because Gitea finds a request by both branches.
+**Same event twice.** The ticket key names the branch, for example `proofmill/KAN-12`, or `proofmill/acme-app-12` for issue 12 of `acme/app`. Other repo names get a part of a hash, for example `proofmill/acme-web-app-1f2e3d4c-12`, because `web_app` and `web-app` would meet otherwise. If a request for that branch exists in any state, no second one is opened, and nobody pays for a plan again. This also holds when the factory's database is lost. So a ticket whose request was closed does not start again: write a new ticket. On Gitea a closed or merged request counts only while the default branch keeps its name, because Gitea finds a request by both branches.
 
 **One name for one job.** Approvals, costs and `undo` know a job by its key. Two servers with the same project, for example two Jira servers with `KAN`, or `acme/app` on GitHub and on GitLab, need a factory with its own data folder each; it refuses to start otherwise. Keep the spelling of `path`, also its capital letters: another spelling makes other names.
 
@@ -54,9 +54,9 @@ proofmill-plan:
   expected_result: sh test.sh passes
 ```
 
-`files: [..]` instead of `changes` means the first repo of the route.
+`files: [..]` instead of `changes` means the first repo of the route. A ticket file can hold the same plan in its text (`body`) or as a map with the name `plan`, not both.
 
-The first line stands alone at the left, every other line is indented with spaces. A ticket with two plans, a tab, or a line of the plan at the left is refused, because half a plan would hide a check.
+The first line stands alone at the left, every other line is indented with spaces. A ticket with two plans, a line of the plan that is indented with a tab, or one that stands at the left is refused, because half a plan would hide a check.
 
 **Author.** The author of a ticket is the account that created it, not the Jira reporter, because a reporter can be changed.
 
@@ -80,6 +80,7 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 
 - **Merge** works only for an open request whose head is the judged commit. The factory compares it, and the forge compares it again in the merge call.
 - **Several repos:** requests open in the order of `order`. Each names the earlier ones in the line `Merge first: ...` below the patch hash, and the factory refuses to merge out of order. Text below that line cannot weaken it: every such line counts. Whoever removes the line, or merges by hand on the forge, removes the order.
+- **`doctor` does not see the scopes of a token.** It reads, and changes nothing. With a token that may read tickets but not write them, the request opens, the ticket keeps its label, and only the log of the run says so.
 - **Rate limits.** The factory waits up to a minute and tries a read four or five times, also when GitHub answers 403 instead of 429. After that the job fails, and the next run tries again.
 - **Redirects are refused.** Use the final address of the server and the current name of a repo.
 - **Drafts:** GitHub gets `draft: true`, GitLab the title `Draft: ...`, Gitea the title `WIP: ...`. The factory refuses to merge a draft, and so does the forge. GitHub has no drafts in private repos of its free plan; there the request is not opened and the job says why.
@@ -87,7 +88,7 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 - **CI "none"** also means that only skipped jobs ran, or, shortly after a push, that nothing has started yet.
 - **`ca_file`** of a tracker is trusted for the host and port of that tracker only. It does not work through an HTTP proxy (`HTTPS_PROXY`): there the connection fails, so list the tracker in `NO_PROXY`.
 - **Who changed a ticket.** The factory asks Jira, GitHub and GitLab who changed title or text, and none of these people can approve the plan. Gitea and Linear do not say it. There the page of approvals says "unknown", and an approver must not approve text that they wrote.
-- **Hidden plans.** A plan inside an HTML comment, a tag or a link definition is refused.
+- **Hidden plans.** A plan inside an HTML comment, the attribute of a tag or a link definition is refused, because nobody sees it. A plan in a folded section (`<details>`) is used: readers see the fold and can open it. So open the folds of a ticket before you give it the label.
 - **Repos of one route** share what the planner reads. Put repos with other readers into another route.
 
 ## Test with a real service
