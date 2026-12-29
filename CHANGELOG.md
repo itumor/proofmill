@@ -46,6 +46,8 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- After the factory merged a request by itself, the panel shows it as merged and the ticket is closed in the same round. Before, both could wait up to five minutes, and the page asked a person to merge.
+- The panel no longer offers what a save refuses: a change of connections in a file that `extends` another one, and **Report as reverted** for a request that is not merged. On a phone, a long address in a warning no longer makes the page wider than the screen, and the link that changes a connection is in sight.
 - Kubernetes: a pod that did not start in time names the reason, such as too little memory, also when the time runs out while `kubectl` works. Before, the job said only `signal: killed`.
 - A worker that died, for example without memory, is no longer reported only as a money limit when the price that is booked for it reaches that limit. The reason names both.
 - Gitea: a cancelled run of Gitea Actions on the target branch does not count as a failure any more, so it drafts no revert.

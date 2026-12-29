@@ -147,7 +147,7 @@ func (s *server) project(v *visit, status int, c *config.Config, rev string, n i
 	if n >= 0 {
 		title = "Change " + routeName(c.Routes[n])
 	}
-	s.form(v, status, "project", title, map[string]any{"N": n, "Revision": rev, "P": p, "From": from, "To": to, "Packs": packages, "Wrong": wrong,
+	s.form(v, status, "project", title, map[string]any{"N": n, "Revision": rev, "Extends": s.config().Extends(), "P": p, "From": from, "To": to, "Packs": packages, "Wrong": wrong,
 		"Labels": strings.Join(p.Labels, ", "), "Repos": strings.Join(p.Repos, "\n"),
 		"Recover": tries, "MaxRecover": config.MaxRecover, "Default": number(c.Limit("repair_rounds"))})
 }
@@ -249,8 +249,15 @@ func carried(v *visit) (out []diff) {
 }
 
 func sentence(err error) string {
-	t := err.Error()
-	return strings.ToUpper(t[:1]) + t[1:] + "."
+	return capital(err.Error()) + "."
+}
+
+// capital starts a text with a capital letter, but not when it starts with the name of a file.
+func capital(t string) string {
+	if first, _, _ := strings.Cut(t, " "); t == "" || strings.Contains(first, ".") {
+		return t
+	}
+	return strings.ToUpper(t[:1]) + t[1:]
 }
 
 // save asks for the right, records the change and writes the file, in this order: a change that is
@@ -290,6 +297,10 @@ func kind(c config.Connection) string { return strings.TrimSpace(c.Type + " " + 
 func (s *server) connectionForm(v *visit) {
 	c, rev, ok := s.open(v)
 	if !ok {
+		return
+	}
+	if c.Extends() {
+		s.say(v.w, http.StatusConflict, sentence(config.ErrExtends))
 		return
 	}
 	name := v.r.FormValue("name")

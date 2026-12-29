@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/itumor/proofmill/e2e/govern/op"
+	"github.com/itumor/proofmill/factory/afterwards"
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
@@ -78,6 +79,13 @@ func TestPhoneStyles(t *testing.T) {
 	if strings.Contains(wide, "direction: rtl") {
 		t.Error("a wide screen has the chart at the wrong side")
 	}
+	_, box, _ := strings.Cut(string(css), "\n.wrong {")
+	if box, _, _ = strings.Cut(box, "}"); !strings.Contains(box, "overflow-wrap: anywhere") {
+		t.Error("a long address in a warning makes the page wider than the phone")
+	}
+	if page, _ := os.ReadFile("page.html"); !strings.Contains(string(css), "\n.names td:nth-child(3) { overflow-wrap: anywhere; }") || !strings.Contains(string(page), `<table class="names"><thead><tr><th scope="col">Name</th><th scope="col">Server</th>`) {
+		t.Error("the name of a variable pushes the link that changes a connection out of the phone")
+	}
 }
 
 // A class nobody could name never merges alone, so the page must not count it towards that.
@@ -112,6 +120,27 @@ func TestARevertedJobIsNotReportedTwice(t *testing.T) {
 	p.post(otto, "/reverted", url.Values{"job": {"J-1"}})
 	if _, page := p.get(otto, "/job?key=J-1"); strings.Contains(page, "Report as reverted") {
 		t.Error("the page asks again for a revert that is reported")
+	}
+}
+
+// Nobody can take back what is not merged, and a request that nobody asked about yet may be merged.
+func TestAnOpenRequestIsNotReportedAsReverted(t *testing.T) {
+	p := newPanel(t)
+	key := autonomy.Key{Route: autonomy.RouteID(p.s.env.Config, config.Route{}), Class: "code"}
+	const at = "https://github.com/team/app/pull/1"
+	p.s.log.Append("x", "autonomy.opened", "J-1", autonomy.Opened{Key: key, Level: "auto", Repo: "team/app", ID: "1", Head: "h", Green: true})
+	p.s.log.Append("x", "job.opened", "J-1", map[string]any{"result": map[string]any{"state": "opened", "requests": []string{at}}})
+	otto, _, _ := p.login("otto@example.com", nil, nil)
+	for _, c := range []struct {
+		state string
+		shown bool
+	}{{"", true}, {"open", false}, {"closed", false}, {"merged", true}} {
+		if c.state != "" {
+			p.s.log.Append("x", "request.state", "J-1", afterwards.Followed{Repo: "team/app", URL: at, State: c.state})
+		}
+		if _, page := p.get(otto, "/job?key=J-1"); strings.Contains(page, "Report as reverted") != c.shown {
+			t.Errorf("state %q: the button is shown %v", c.state, !c.shown)
+		}
 	}
 }
 

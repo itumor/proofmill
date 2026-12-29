@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -268,6 +269,15 @@ func TestProjectsOfAnExtendingFile(t *testing.T) {
 	if !strings.Contains(setup, "Company shop <small>from the base</small>") || strings.Contains(setup, `/setup/project?n=0"`) || !strings.Contains(setup, `/setup/project?n=1"`) || strings.Count(setup, "from the base") != 1 {
 		t.Fatal(setup)
 	}
+	if !strings.Contains(setup, "connections change only in the file") || strings.Contains(setup, "/setup/connection") {
+		t.Error("the page offers a change of a connection that a save refuses")
+	}
+	if _, page := p.get(admin, "/setup/project?n=1"); strings.Contains(page, "/setup/connection") {
+		t.Error("the form of a project offers a new connection that a save refuses")
+	}
+	if code, page := p.get(admin, "/setup/connection"); code != 409 || !strings.Contains(page, "extends another one") {
+		t.Error("the form of a connection:", code)
+	}
 	vera, _, _ := p.login("vera@example.com", nil, nil)
 	if _, page := p.get(vera, "/setup"); !strings.Contains(page, "from the base") || strings.Contains(page, "/setup/project") {
 		t.Error("a viewer:", page)
@@ -312,5 +322,14 @@ func TestProjectsOfAnExtendingFile(t *testing.T) {
 	}
 	if _, setup = p.get(admin, "/setup"); !strings.Contains(setup, "Company store") {
 		t.Error("the panel shows the old base")
+	}
+}
+
+// A file name keeps its small letter at the start of a sentence.
+func TestSentence(t *testing.T) {
+	for in, want := range map[string]string{"a repo is missing": "A repo is missing.", "factory.yaml cannot weaken base.yaml": "factory.yaml cannot weaken base.yaml."} {
+		if got := sentence(errors.New(in)); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }

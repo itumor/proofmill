@@ -98,6 +98,9 @@ func Revision(file string, changes ...string) (string, error) {
 // FromBase reports whether route i comes from the file that this one extends.
 func (c *Config) FromBase(i int) bool { return i >= 0 && i < c.based }
 
+// Extends reports whether the file extends another one, so EditConnection refuses every change.
+func (c *Config) Extends() bool { return c.extends }
+
 // EditProject changes route i of all routes. An index of -1 adds a project, and a nil p removes one.
 // In a file that extends another one, only the routes of the file itself can change.
 func EditProject(file, revision string, i int, p *Project, changes ...string) (*Draft, error) {
@@ -194,7 +197,7 @@ func EditConnection(file, revision, name string, to *Connection, changes ...stri
 	}
 	d, err := draft(file, revision, changes, func(top *yaml.Node, old *Config) error {
 		if child(top, "extends") != nil {
-			return errExtends
+			return ErrExtends
 		}
 		before, exists := old.Connections[name]
 		all := child(top, "connections")
@@ -254,7 +257,7 @@ func EditConnection(file, revision, name string, to *Connection, changes ...stri
 var (
 	// ErrBase says that a project stands in the file that this one extends.
 	ErrBase        = errors.New("this project comes from the base, so it can only change there")
-	errExtends     = errors.New("this file extends another one, so change it by hand")
+	ErrExtends     = errors.New("this file extends another one, so change it by hand")
 	errReadOnly    = errors.New("the panel cannot write factory.yaml here, so change it where it comes from, such as the values of the chart")
 	errByHand      = errors.New("the file is written in a way that the panel cannot change safely, so change it by hand")
 	connectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`)
