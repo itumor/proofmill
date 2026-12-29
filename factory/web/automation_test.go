@@ -58,7 +58,7 @@ func TestAutoModeNeedsATick(t *testing.T) {
 		t.Error("no copy of the old file")
 	}
 	// Off needs no tick, and neither does a switch that merges nothing.
-	if code, _ = p.post(admin, at, p.flip("save", "resolve_conflicts", "on", "recover", "0")); code != 200 || p.route().AutoMode || !p.route().Conflicts() || *p.route().Recover != 0 {
+	if code, _ = p.post(admin, at, p.flip("save", "resolve_conflicts", "on", "repair_main", "on", "recover", "0")); code != 200 || !p.route().RepairMain || p.route().AutoMode || !p.route().Conflicts() || *p.route().Recover != 0 {
 		t.Error("off:", code, p.route())
 	}
 	for _, m := range []string{"auto", "auto_now"} {

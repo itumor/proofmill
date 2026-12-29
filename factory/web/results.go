@@ -137,6 +137,7 @@ func (s *server) draftRevert(v *visit) {
 type after struct {
 	results.Check
 	Sign, Text string
+	Ticket     string // the address of the ticket that repairs the branch
 }
 
 // aftermath lists what is known about the target branch after the merge of a job.
@@ -157,6 +158,9 @@ func aftermath(j *results.Job) (out []after) {
 			x.Text = "Not checked"
 		}
 		out = append(out, x)
+	}
+	if j.Healing {
+		out = append(out, after{Check: results.Check{Reason: j.Note}, Sign: "now", Text: "Under repair", Ticket: j.Repair})
 	}
 	if len(out) == 0 && j.Note != "" {
 		out = append(out, after{Check: results.Check{Reason: j.Note}, Sign: "", Text: "Not checked"})

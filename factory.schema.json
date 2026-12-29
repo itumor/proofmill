@@ -272,10 +272,15 @@
             "default": false,
             "description": "Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`."
           },
+          "repair_main": {
+            "type": "boolean",
+            "default": false,
+            "description": "Repair the target branch when its checks fail after a merge of the factory: run the failed checks once more, and when they fail again, write one ticket that a job of this project repairs. It works in `run --watch`, for tickets on GitHub, GitLab and Gitea, and without `targets`."
+          },
           "auto_mode": {
             "type": "boolean",
             "default": false,
-            "description": "Do everything that the factory can do without a person: solve conflicts, and merge as soon as every check passes. Protected classes still wait for a person."
+            "description": "Do everything that the factory can do without a person: solve conflicts, repair the target branch after a merge that broke it, and merge as soon as every check passes. Protected classes still wait for a person."
           },
           "recover": {
             "type": "integer",
@@ -756,7 +761,7 @@
                   }
                 }
               },
-              "description": "What to watch for each repo. Without an entry the checks of the merged commit are followed, and a broken result is only shown."
+              "description": "What to watch for each repo. Without an entry the checks of the merged commit are followed. `repair_main` in the project says whether the factory repairs a broken result."
             }
           },
           "description": "Looks at the target branch after a merge. With `targets` it also watches the release and drafts a revert when it breaks."

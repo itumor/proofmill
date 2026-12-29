@@ -14,6 +14,7 @@ import (
 type Automation struct {
 	Recover   *int   `json:"recover"` // nil: the number for all projects, limits.repair_rounds
 	Conflicts bool   `json:"resolve_conflicts"`
+	Repair    bool   `json:"repair_main"`
 	Merge     string `json:"merge"` // propose, auto or auto_now; "" leaves what the file says
 	Close     bool   `json:"close_ticket"`
 	Auto      bool   `json:"auto_mode"` // everything above, without a change of it
@@ -21,7 +22,7 @@ type Automation struct {
 
 // Automation returns the switches of r as they stand, also when auto mode covers them.
 func (r Route) Automation() Automation {
-	a := Automation{Recover: r.Recover, Conflicts: r.ResolveConflicts, Close: r.CloseTicket == nil || *r.CloseTicket, Auto: r.AutoMode}
+	a := Automation{Recover: r.Recover, Conflicts: r.ResolveConflicts, Repair: r.RepairMain, Close: r.CloseTicket == nil || *r.CloseTicket, Auto: r.AutoMode}
 	switch l := r.Autonomy.(type) {
 	case nil:
 		a.Merge = "propose"
@@ -66,11 +67,12 @@ func (r Route) MergesMore(o Route) bool {
 }
 
 // switches are the settings of a route behind Automation, in the order in which they are written.
-var switches = []string{"recover", "resolve_conflicts", "autonomy", "close_ticket", "auto_mode"}
+var switches = []string{"recover", "resolve_conflicts", "repair_main", "autonomy", "close_ticket", "auto_mode"}
 
 // Switched returns r with the switches of o.
 func (r Route) Switched(o Route) Route {
-	r.Recover, r.ResolveConflicts, r.Autonomy, r.CloseTicket, r.AutoMode = o.Recover, o.ResolveConflicts, o.Autonomy, o.CloseTicket, o.AutoMode
+	r.Recover, r.ResolveConflicts, r.RepairMain = o.Recover, o.ResolveConflicts, o.RepairMain
+	r.Autonomy, r.CloseTicket, r.AutoMode = o.Autonomy, o.CloseTicket, o.AutoMode
 	return r
 }
 
@@ -133,12 +135,15 @@ func (c *Config) Follow(n *Config) *Config {
 // block is a as the file has it. A switch that stands at its default is nil, and autonomy is missing
 // when the file keeps it.
 func (a Automation) block() map[string]any {
-	out := map[string]any{"recover": nil, "resolve_conflicts": nil, "close_ticket": nil, "auto_mode": nil}
+	out := map[string]any{"recover": nil, "resolve_conflicts": nil, "repair_main": nil, "close_ticket": nil, "auto_mode": nil}
 	if a.Recover != nil {
 		out["recover"] = *a.Recover
 	}
 	if a.Conflicts {
 		out["resolve_conflicts"] = true
+	}
+	if a.Repair {
+		out["repair_main"] = true
 	}
 	if !a.Close {
 		out["close_ticket"] = false

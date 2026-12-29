@@ -44,7 +44,8 @@ Which tickets go to which repos.
 | `autonomy` | `observe`, `propose`, `shadow`, `auto`, `auto_now` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that, `auto_now` merges as soon as every check passes. Some classes always stay at `propose`. |
 | `close_ticket` | `true` or `false` | `true` | Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`. |
 | `resolve_conflicts` | `true` or `false` | `false` | Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`. |
-| `auto_mode` | `true` or `false` | `false` | Do everything that the factory can do without a person: solve conflicts, and merge as soon as every check passes. Protected classes still wait for a person. |
+| `repair_main` | `true` or `false` | `false` | Repair the target branch when its checks fail after a merge of the factory: run the failed checks once more, and when they fail again, write one ticket that a job of this project repairs. It works in `run --watch`, for tickets on GitHub, GitLab and Gitea, and without `targets`. |
+| `auto_mode` | `true` or `false` | `false` | Do everything that the factory can do without a person: solve conflicts, repair the target branch after a merge that broke it, and merge as soon as every check passes. Protected classes still wait for a person. |
 | `recover` | whole number, 0 to 5 |  | How often a job of this project may try again after a failure, all steps together. `0` turns it off. Without it, `limits.repair_rounds` counts, which is 3 when nothing is set. |
 
 ## features
@@ -150,7 +151,7 @@ Looks at the target branch after a merge. With `targets` it also watches the rel
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `settle_minutes` | number, 0 or more | `10` | Minutes after a merge before a good answer counts. |
 | `argocd_token` | text |  | Token for targets of the kind `argocd`. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
-| `targets` | entries |  | What to watch for each repo. Without an entry the checks of the merged commit are followed, and a broken result is only shown. |
+| `targets` | entries |  | What to watch for each repo. Without an entry the checks of the merged commit are followed. `repair_main` in the project says whether the factory repairs a broken result. |
 
 ### memory
 

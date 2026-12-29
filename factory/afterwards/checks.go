@@ -66,7 +66,7 @@ func (f *facts) late(q request) bool {
 }
 
 // checks asks once for the checks of a merged commit and records news.
-func (l *look) checks(ctx context.Context, b *builtin, asks *remembering, key string, q request, f *facts) error {
+func (l *look) checks(ctx context.Context, b *builtin, asks *remembering, route int, key string, q request, f *facts) error {
 	forge := asks.Forge
 	x := Seen{Job: key, Repo: q.repo}
 	old := f.after[q.repo]
@@ -103,15 +103,26 @@ func (l *look) checks(ctx context.Context, b *builtin, asks *remembering, key st
 		return err
 	}
 	l.asked[name] = Asked{At: time.Now().UTC()}
+	mend := func() error {
+		if !l.Config.Routes[route].RepairsMain() {
+			return nil
+		}
+		return l.mend(ctx, forge, key, q, x.Commit, x.Link, f, func(why string) error { return record("healthy", why) })
+	}
 	switch {
 	case state == "passed" && !b.now().Before(land.At.Add(b.settle)): // a slow check may still begin before that
-		return record("healthy", "")
+		return record("healthy", map[bool]string{true: "a check failed once and passed when it ran again"}[old.State == "broken"])
 	case state == "failed" && old.State == "": // the log and the commit before are asked for once
 		x.Log = failures(ctx, forge, q.repo, x.Commit, secrets)
 		if x.Before = l.stateBefore(ctx, forge, ci, key, q); x.Before == "failed" {
 			return record("unclear", "the checks of the target branch failed before this merge too, so they do not say whether this change broke something")
 		}
-		return record("broken", "the checks of the merged commit failed on the target branch")
+		if err := record("broken", "the checks of the merged commit failed on the target branch"); err != nil {
+			return err
+		}
+		return mend()
+	case old.State == "broken" && (state == "failed" || state == "none"):
+		return mend()
 	case old.State == "" && f.late(q) && state == "none":
 		return record("unchecked", "no check finished for the merged commit on the target branch")
 	case old.State == "" && f.late(q):
@@ -188,7 +199,7 @@ func (l *look) afterChecks(ctx context.Context, route int, forge *remembering, k
 				return err
 			}
 		}
-		errs = append(errs, l.checks(ctx, b, forge, key, q, f))
+		errs = append(errs, l.checks(ctx, b, forge, route, key, q, f))
 	}
 	return errors.Join(errs...)
 }

@@ -67,6 +67,21 @@ type onceState struct {
 	outcomes    map[string]OnceOutcome
 }
 
+// First, when set, tells the issues that go before all others. In once mode such an issue also joins the
+// run when it appears after the poll, as long as other candidates still wait. It is set before Run.
+var First func(domain.Issue) bool
+
+// firstOnes moves the issues that First names to the front.
+func firstOnes(sorted []domain.Issue) []domain.Issue {
+	if First != nil {
+		slices.SortStableFunc(sorted, func(a, b domain.Issue) int {
+			rank := map[bool]int{true: 0, false: 1}
+			return rank[First(a)] - rank[First(b)]
+		})
+	}
+	return sorted
+}
+
 func newOnceState() *onceState {
 	return &onceState{
 		candidates: make(map[string]struct{}),
@@ -183,7 +198,12 @@ func (s *onceState) dispatchInput(sorted []domain.Issue) []domain.Issue {
 	returned := make(map[string]struct{}, len(sorted))
 	for _, issue := range sorted {
 		returned[issue.ID] = struct{}{}
-		if _, ok := s.deferred[issue.ID]; ok {
+		_, waits := s.deferred[issue.ID]
+		if _, seen := s.candidates[issue.ID]; !seen && First != nil && First(issue) {
+			s.candidates[issue.ID] = struct{}{}
+			waits = true
+		}
+		if waits {
 			input = append(input, issue)
 		}
 	}

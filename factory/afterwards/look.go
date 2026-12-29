@@ -102,6 +102,12 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 		return errors.Join(append(errs, err)...)
 	}
 	keys, all := gather(recs)
+	l.all, l.repairs = all, map[string]bool{}
+	for _, f := range all {
+		for _, m := range f.main {
+			l.repairs[m.URL] = m.URL != ""
+		}
+	}
 	known := map[string]Asked{}
 	for key, f := range all {
 		if !f.stuck() {
@@ -270,6 +276,9 @@ type look struct {
 	Options
 	asked  map[string]Asked
 	forges map[int]*remembering
+
+	all     map[string]*facts // by job
+	repairs map[string]bool   // the addresses of the tickets that repair a target branch
 }
 
 func (l *look) forge(route int) (*remembering, error) {
@@ -309,8 +318,9 @@ type facts struct {
 	requests []string
 	reverts  []request
 	state    map[string]Followed
-	after    map[string]Seen // the last look at the target branch, by repo
-	ended    time.Time       // the last run of the job
+	after    map[string]Seen   // the last look at the target branch, by repo
+	main     map[string]Mended // the last step to repair it, by repo
+	ended    time.Time         // the last run of the job
 	ticket   contract.Ticket
 	repos    []string // that the plan changes
 	closed   bool
@@ -350,7 +360,7 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 	for _, r := range recs {
 		f := all[r.Job]
 		if f == nil {
-			f = &facts{state: map[string]Followed{}, after: map[string]Seen{}}
+			f = &facts{state: map[string]Followed{}, after: map[string]Seen{}, main: map[string]Mended{}}
 			all[r.Job] = f
 		}
 		var d struct {
@@ -368,6 +378,13 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 			}
 		case strings.HasPrefix(r.Action, "after."):
 			f.saw(r.Detail, strings.TrimPrefix(r.Action, "after."))
+		case strings.HasPrefix(r.Action, "main."):
+			var m Mended
+			if json.Unmarshal(r.Detail, &m) == nil {
+				m.state = strings.TrimPrefix(r.Action, "main.")
+				m.at, _ = time.Parse(time.RFC3339Nano, r.At)
+				f.main[m.Repo] = m
+			}
 		case json.Unmarshal(r.Detail, &d) != nil:
 		case strings.HasPrefix(r.Action, "job."):
 			f.ended, _ = time.Parse(time.RFC3339Nano, r.At)

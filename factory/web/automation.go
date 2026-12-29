@@ -203,7 +203,7 @@ func (s *server) automationChange(v *visit) {
 	}
 	rev, step, tries := v.r.PostFormValue("revision"), v.r.PostFormValue("step"), field(v, "recover")
 	on := func(name string) bool { return v.r.PostFormValue(name) == "on" }
-	a := config.Automation{Conflicts: on("resolve_conflicts"), Merge: field(v, "merge"), Close: on("close_ticket"), Auto: on("auto_mode")}
+	a := config.Automation{Conflicts: on("resolve_conflicts"), Repair: on("repair_main"), Merge: field(v, "merge"), Close: on("close_ticket"), Auto: on("auto_mode")}
 	var err error
 	if tries != "" {
 		x, bad := strconv.Atoi(tries)
@@ -239,7 +239,7 @@ func (s *server) automationChange(v *visit) {
 		return strconv.Itoa(*a.Recover)
 	}
 	rows := differences(diff{"Auto mode", onOff(was.Auto), onOff(a.Auto)}, diff{"Tries after a failure", again(was), again(a)},
-		diff{"Solve merge conflicts", onOff(was.Conflicts), onOff(a.Conflicts)}, diff{"Who merges", merging[was.Merge], merging[a.Merge]},
+		diff{"Solve merge conflicts", onOff(was.Conflicts), onOff(a.Conflicts)}, diff{"Repair the main branch", onOff(was.Repair), onOff(a.Repair)}, diff{"Who merges", merging[was.Merge], merging[a.Merge]},
 		diff{"Close the ticket after the merge", onOff(was.Close), onOff(a.Close)})
 	more := now.MergesMore(old) || a.Auto && !was.Auto
 	wrong := ""

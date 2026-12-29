@@ -65,12 +65,17 @@ type Route struct {
 	Recover *int `json:"recover,omitempty"`
 	// ResolveConflicts lets the factory solve the merge conflicts of its own open requests.
 	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
+	// RepairMain lets the factory repair the target branch when the checks fail after a merge of its own.
+	RepairMain bool `json:"repair_main,omitempty"`
 	// AutoMode turns on everything that the factory can do without a person; see Conflicts and Level.
 	AutoMode bool `json:"auto_mode,omitempty"`
 }
 
 // Conflicts says whether the factory solves the merge conflicts of its own open requests.
 func (r Route) Conflicts() bool { return r.AutoMode || r.ResolveConflicts }
+
+// RepairsMain says whether the factory repairs the target branch after a merge of its own broke it.
+func (r Route) RepairsMain() bool { return r.AutoMode || r.RepairMain }
 
 // Closes says whether the ticket of a job is closed when all its requests are merged.
 func (r Route) Closes() bool { return r.AutoMode || r.CloseTicket == nil || *r.CloseTicket }

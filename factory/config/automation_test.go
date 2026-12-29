@@ -106,7 +106,7 @@ func TestAutoModeOffGivesBackTheSwitches(t *testing.T) {
 			t.Fatal(kept, err)
 		}
 		r := c.Routes[0]
-		if r.Level("code", c.Protected()) != "auto_now" || !r.Conflicts() || !r.Closes() || c.Tries(r) != 2 {
+		if r.Level("code", c.Protected()) != "auto_now" || !r.Conflicts() || !r.RepairsMain() || !r.Closes() || c.Tries(r) != 2 {
 			t.Errorf("%s: auto mode does not turn everything on: %+v", kept, r)
 		}
 		if l := r.Level("secrets", c.Protected()); l != "propose" {
@@ -118,7 +118,7 @@ func TestAutoModeOffGivesBackTheSwitches(t *testing.T) {
 		if c, err = flip(t, file, 0, was, changes...); err != nil {
 			t.Fatal(kept, err)
 		}
-		if r = c.Routes[0]; !r.SameSwitches(before.Routes[0]) || r.Level("code", nil) != "auto" || r.Closes() || r.Conflicts() {
+		if r = c.Routes[0]; !r.SameSwitches(before.Routes[0]) || r.Level("code", nil) != "auto" || r.Closes() || r.Conflicts() || r.RepairsMain() {
 			t.Errorf("%s: the switches are not as before: %+v", kept, r)
 		}
 		text, _ := os.ReadFile(file)

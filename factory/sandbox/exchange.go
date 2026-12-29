@@ -136,6 +136,7 @@ func (s spending) explain(out ports.Outcome, err error) error {
 // start runs the proxy with cmd and returns when it listens. The key goes to it through its
 // standard input, so that no variable, argument or file of a container holds it.
 func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r ports.Run, stop func(error)) (*session, error) {
+	way.Ask = way.Model != nil
 	config, err := json.Marshal(way)
 	if err != nil {
 		return nil, err
@@ -168,7 +169,12 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 				return audit.Report(ctx, r.Role, m.Model, u)
 			}
 		}
-		u := c.watch(r.Ticket.Key, events, most, ready, stop, book)
+		yes := func() {
+			if ctx.Err() == nil { // a limit ends ctx at once, the worker only when its container is gone
+				io.WriteString(stdin, "yes\n")
+			}
+		}
+		u := c.watch(r.Ticket.Key, events, most, ready, stop, book, yes)
 		close(ended)
 		s.used <- u
 	}()

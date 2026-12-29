@@ -1203,7 +1203,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 
 	o.pollHealth.record(time.Now(), pollOutcomeSucceeded, nil)
 
-	sorted := SortForDispatch(issues)
+	sorted := firstOnes(SortForDispatch(issues))
 	o.once.setCandidates(sorted)
 	input := o.once.dispatchInput(sorted)
 
