@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -32,11 +33,16 @@ type Project struct {
 	Repos  []string `json:"repos"` // in the order in which their requests are merged
 	Packs  []string `json:"packs"`
 	Level  string   `json:"level"` // observe or propose; "" leaves what the file says
+	// How often a job tries again after a failure. nil leaves it to limits.repair_rounds.
+	Recover *int `json:"recover,omitempty"`
 }
+
+// ErrRecover says which numbers of tries a project can have.
+var ErrRecover = fmt.Errorf("how often a project tries to recover must be a whole number from 0 to %d", MaxRecover)
 
 // Project returns the part of r that people change.
 func (r Route) Project() Project {
-	p := Project{Name: r.Name, From: r.From.Connection, Path: r.From.Path, Labels: r.From.Labels, Query: r.From.Query, To: r.To.Connection, Repos: r.To.Repos, Packs: r.Pack}
+	p := Project{Name: r.Name, From: r.From.Connection, Path: r.From.Path, Labels: r.From.Labels, Query: r.From.Query, To: r.To.Connection, Repos: r.To.Repos, Packs: r.Pack, Recover: r.Recover}
 	if len(r.To.Order) > 0 {
 		p.Repos = r.To.Order
 	}
@@ -121,6 +127,7 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 			put(to, "repos", list(p.Repos))
 		}
 		put(r, "pack", list(p.Packs))
+		put(r, "recover", whole(p.Recover))
 		if p.Level != "" && !(p.Level == "propose" && child(r, "autonomy") == nil) {
 			put(r, "autonomy", text(p.Level))
 		}
@@ -248,6 +255,9 @@ func (p Project) check() error {
 	}
 	if p.Level != "" && p.Level != "observe" && p.Level != "propose" {
 		return errors.New("only the file itself can give a project more than the level propose")
+	}
+	if p.Recover != nil && (*p.Recover < 0 || *p.Recover > MaxRecover) {
+		return ErrRecover
 	}
 	return nil
 }
@@ -542,6 +552,13 @@ func text(s string) *yaml.Node {
 	n := &yaml.Node{}
 	n.SetString(s)
 	return n
+}
+
+func whole(n *int) *yaml.Node {
+	if n == nil {
+		return nil
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(*n)}
 }
 
 func list(l []string) *yaml.Node {

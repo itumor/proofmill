@@ -99,10 +99,19 @@ func (s *server) projectForm(v *visit) {
 		}
 		p = c.Routes[n].Project()
 	}
-	s.project(v, http.StatusOK, c, rev, n, p, "")
+	s.project(v, http.StatusOK, c, rev, n, p, recovery(p), "")
 }
 
-func (s *server) project(v *visit, status int, c *config.Config, rev string, n int, p config.Project, wrong string) {
+// recovery is the number of tries as the form shows it. Empty means the default of the factory.
+func recovery(p config.Project) string {
+	if p.Recover == nil {
+		return ""
+	}
+	return strconv.Itoa(*p.Recover)
+}
+
+// project shows the form. tries is the text of its field, which may be no number yet.
+func (s *server) project(v *visit, status int, c *config.Config, rev string, n int, p config.Project, tries, wrong string) {
 	type choice struct {
 		Name, Text string
 		On         bool
@@ -135,7 +144,8 @@ func (s *server) project(v *visit, status int, c *config.Config, rev string, n i
 		title = "Change " + routeName(c.Routes[n])
 	}
 	s.form(v, status, "project", title, map[string]any{"N": n, "Revision": rev, "P": p, "From": from, "To": to, "Packs": packages, "Wrong": wrong,
-		"Labels": strings.Join(p.Labels, ", "), "Repos": strings.Join(p.Repos, "\n")})
+		"Labels": strings.Join(p.Labels, ", "), "Repos": strings.Join(p.Repos, "\n"),
+		"Recover": tries, "MaxRecover": config.MaxRecover, "Default": number(c.Limit("repair_rounds"))})
 }
 
 func (s *server) projectChange(v *visit) {
@@ -151,21 +161,32 @@ func (s *server) projectChange(v *visit) {
 	rev, step := v.r.PostFormValue("revision"), v.r.PostFormValue("step")
 	p := &config.Project{Name: field(v, "name"), From: field(v, "from"), Path: field(v, "path"), Labels: words(v.r.PostFormValue("labels")), Query: field(v, "query"),
 		To: field(v, "to"), Repos: words(v.r.PostFormValue("repos")), Packs: v.r.PostForm["pack"], Level: field(v, "level")}
+	tries, noNumber := field(v, "recover"), error(nil)
+	if tries != "" {
+		if x, err := strconv.Atoi(tries); err != nil {
+			noNumber = config.ErrRecover
+		} else {
+			p.Recover = &x
+		}
+	}
 	if step == "back" {
-		s.project(v, http.StatusOK, c, rev, min(n, len(c.Routes)-1), *p, "")
+		s.project(v, http.StatusOK, c, rev, min(n, len(c.Routes)-1), *p, tries, "")
 		return
 	}
 	gone := step == "remove" || step == "remove now"
 	if gone {
-		p = nil
+		p, noNumber = nil, nil
 	}
-	d, err := config.EditProject(s.current().File, rev, n, p, s.changes())
+	var d *config.Draft
+	if err = noNumber; err == nil {
+		d, err = config.EditProject(s.current().File, rev, n, p, s.changes())
+	}
 	if err != nil {
 		if errors.Is(err, config.ErrChanged) || gone {
 			s.say(v.w, http.StatusConflict, sentence(err))
 			return
 		}
-		s.project(v, http.StatusUnprocessableEntity, c, rev, min(n, len(c.Routes)-1), *p, sentence(err))
+		s.project(v, http.StatusUnprocessableEntity, c, rev, min(n, len(c.Routes)-1), *p, tries, sentence(err))
 		return
 	}
 	var was, is config.Project
@@ -188,7 +209,7 @@ func (s *server) projectChange(v *visit) {
 	rows := differences(diff{"Name", was.Name, is.Name}, diff{"Tasks come from", was.From, is.From}, diff{"Place of the tasks", was.Path, is.Path},
 		diff{"Labels a task needs", strings.Join(was.Labels, ", "), strings.Join(is.Labels, ", ")}, diff{"Filter", was.Query, is.Query},
 		diff{"Code goes to", was.To, is.To}, diff{"Repos", strings.Join(was.Repos, ", "), strings.Join(is.Repos, ", ")},
-		diff{"Checks for", strings.Join(was.Packs, ", "), strings.Join(is.Packs, ", ")}, diff{"Level", level(was.Level, n >= 0), level(is.Level, p != nil)})
+		diff{"Checks for", strings.Join(was.Packs, ", "), strings.Join(is.Packs, ", ")}, diff{"Tries to recover", recovery(was), recovery(is)}, diff{"Level", level(was.Level, n >= 0), level(is.Level, p != nil)})
 	if step != "save" && step != "remove now" {
 		var notes []string
 		if p != nil {
