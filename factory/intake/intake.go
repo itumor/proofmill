@@ -164,7 +164,11 @@ func trustCA(file, endpoint string) error {
 		return fmt.Errorf("%s contains no certificate", file)
 	}
 	authorities.of[address] = pool
-	t := http.DefaultTransport.(*http.Transport).Clone()
+	t := http.DefaultTransport.(*http.Transport)
+	if t.DialTLSContext != nil { // dialTLS sees a new authority by itself, and other goroutines use the transport by now
+		return nil
+	}
+	t = t.Clone()
 	t.DialTLSContext = dialTLS
 	http.DefaultTransport = t
 	return nil

@@ -18,6 +18,7 @@ type source struct {
 	todo   func() bool
 	review func() bool
 	bad    func() []string // calls that the public description does not have
+	done   func() bool     // closed after the merge
 }
 
 type target struct {
@@ -25,6 +26,7 @@ type target struct {
 	token string
 	repo  string
 	pulls func() []change
+	merge func(id int) // as a person
 }
 
 const ask = "3 times 4 should be 12"
@@ -41,7 +43,10 @@ func jiraSource(cloud bool) func(t *testing.T) source {
 		s.Items = []*stub.Item{{Key: key, Title: "times.sh is wrong", Body: ask, Author: "ann", Status: "To Do", Labels: []string{"factory"}},
 			{Key: project + "-1", Title: "not for us", Body: ask, Author: "ann", Status: "To Do"}}
 		return source{m{"type": "jira", "flavor": flavor, "url": s.URL, "path": project}, s.Token, []string{"factory"}, key,
-			func() bool { return s.Status(key) == "To Do" }, func() bool { return s.Status(key) == "In Review" && s.Status(project+"-1") == "To Do" }, func() []string { return s.Bad }}
+			func() bool { return s.Status(key) == "To Do" }, func() bool { return s.Status(key) == "In Review" && s.Status(project+"-1") == "To Do" }, func() []string { return s.Bad },
+			func() bool {
+				return s.Status(key) == "Done" && len(s.Comments) > 0 && strings.Contains(s.Comments[len(s.Comments)-1], "every request")
+			}}
 	}
 }
 
@@ -51,7 +56,8 @@ func linearSource(t *testing.T) source {
 	s.Items = []*stub.Item{{Key: "ENG-1234", Title: "times.sh is wrong", Body: ask, Author: "ann", Status: "Todo", Labels: []string{"factory"}},
 		{Key: "ENG-1", Title: "not for us", Body: ask, Author: "ann", Status: "Todo"}}
 	return source{m{"type": "linear", "url": s.URL, "path": "ENG"}, s.Token, []string{"factory"}, "ENG-1234",
-		func() bool { return s.Status("ENG-1234") == "Todo" }, func() bool { return s.Status("ENG-1234") == "In Review" && s.Status("ENG-1") == "Todo" }, func() []string { return s.Bad }}
+		func() bool { return s.Status("ENG-1234") == "Todo" }, func() bool { return s.Status("ENG-1234") == "In Review" && s.Status("ENG-1") == "Todo" }, func() []string { return s.Bad },
+		func() bool { return s.Status("ENG-1234") == "Done" && s.Status("ENG-1") == "Todo" }}
 }
 
 func githubSource(t *testing.T) source {
@@ -62,7 +68,10 @@ func githubSource(t *testing.T) source {
 		{Number: 1, Title: "not for us", Body: ask, Author: "ann", Labels: []string{"factory"}, State: "open"}}
 	has := func(l string) func() bool { return func() bool { return slices.Contains(s.Issues[repo][0].Labels, l) } }
 	return source{m{"type": "github", "url": s.URL, "path": repo}, s.Token, []string{"factory", "web"}, jobName(repo, 1234), // two labels make it a search
-		has("factory"), has("proofmill-review"), func() []string { return nil }}
+		has("factory"), has("proofmill-review"), func() []string { return nil },
+		func() bool {
+			return s.Issues[repo][0].State == "closed" && s.Issues[repo][1].State == "open" && has("proofmill-done")()
+		}}
 }
 
 func (p place) source(t *testing.T) source {
@@ -70,7 +79,7 @@ func (p place) source(t *testing.T) source {
 	conn := p.conn()
 	conn["path"] = p.repo
 	has := func(l string) func() bool { return func() bool { return slices.Contains(p.labels(n), l) } }
-	return source{conn, p.token, []string{"factory"}, jobName(p.repo, n), has("factory"), has("proofmill-review"), func() []string { return nil }}
+	return source{conn, p.token, []string{"factory"}, jobName(p.repo, n), has("factory"), has("proofmill-review"), func() []string { return nil }, has("proofmill-done")}
 }
 
 func githubTarget(t *testing.T) target {
@@ -82,10 +91,10 @@ func githubTarget(t *testing.T) target {
 			out = append(out, change{p.Number, p.HeadRef, p.Body, "open"})
 		}
 		return
-	}}
+	}, func(int) { s.Pulls[repo][0].Merged, s.Pulls[repo][0].State = true, "closed" }}
 }
 
-func (p place) target() target { return target{p.conn(), p.token, p.repo, p.pulls} }
+func (p place) target() target { return target{p.conn(), p.token, p.repo, p.pulls, p.merge} }
 
 // pair brings one ticket from a tracker to a forge: a model plans once, a person approves this plan,
 // and exactly this plan is built once.
@@ -118,6 +127,14 @@ func pair(t *testing.T, from source, to target) {
 	}
 	if n, _ := f.plans(t, ""); n != 1 || !from.review() || len(from.bad()) > 0 {
 		t.Errorf("%d plans, moved to review: %v, calls outside the API: %v", n, from.review(), from.bad())
+	}
+
+	// A person merges, and the next run closes the ticket.
+	to.merge(to.pulls()[0].id)
+	for range 2 {
+		if out, err := f.run(t, "run"); err != nil || !from.done() || len(from.bad()) > 0 {
+			t.Fatalf("closed: %v, calls outside the API: %v: %v %s", from.done(), from.bad(), err, out)
+		}
 	}
 }
 

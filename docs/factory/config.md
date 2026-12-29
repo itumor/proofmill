@@ -41,6 +41,7 @@ Which tickets go to which repos.
 | `pack` | list of text |  | Packs with checks, prompts and policy for the kind of repo: a name from `packs/`, or a folder next to this file. |
 | `engine` | text | `builtin` | What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply. |
 | `autonomy` | `observe`, `propose`, `shadow`, `auto` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that. Some classes always stay at `propose`. |
+| `close_ticket` | `true` or `false` | `true` | Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`. |
 
 ## features
 

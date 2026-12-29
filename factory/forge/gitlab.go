@@ -26,10 +26,14 @@ type mergeRequest struct {
 	Source       int       `json:"source_project_id"`
 	Target       int       `json:"target_project_id"`
 	HeadPipeline *pipeline `json:"head_pipeline"`
+	Conflicts    bool      `json:"has_conflicts"`
 	MergedAt     time.Time `json:"merged_at"`
-	MergeSHA     string    `json:"merge_commit_sha"`
-	SquashSHA    string    `json:"squash_commit_sha"`
-	Refs         struct {
+	MergeUser    *struct {
+		Username string `json:"username"`
+	} `json:"merge_user"`
+	MergeSHA  string `json:"merge_commit_sha"`
+	SquashSHA string `json:"squash_commit_sha"`
+	Refs      struct {
 		Base string `json:"base_sha"`
 	} `json:"diff_refs"`
 }
@@ -47,6 +51,10 @@ func (m mergeRequest) request() request {
 		settled: !slices.Contains([]string{"preparing", "unchecked", "checking", "approvals_syncing"}, m.MergeStatus)}
 	// Without a merge commit it is the squashed one, and after a fast-forward the head itself.
 	r.landing = ports.Landing{Commit: cmp.Or(m.MergeSHA, m.SquashSHA, m.SHA), Base: m.Refs.Base, At: m.MergedAt}
+	r.conflict = m.Conflicts
+	if m.MergeUser != nil {
+		r.by = m.MergeUser.Username
+	}
 	if m.State == "opened" || m.State == "locked" { // locked: a merge is running
 		r.state = "open"
 	}

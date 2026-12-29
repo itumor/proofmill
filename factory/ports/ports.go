@@ -37,6 +37,26 @@ type Intake interface {
 	Ticket(ctx context.Context, issue domain.Issue) (contract.Ticket, *contract.Plan, error)
 }
 
+// Closer is an intake that can close the ticket of a job and open it again. An external program does
+// not have it. Both calls change nothing when they did their work before, also when that call was cut
+// off half way. kept says why the ticket was left alone, which is for good.
+type Closer interface {
+	Close(ctx context.Context, e Ended) (kept string, err error)
+	Reopen(ctx context.Context, e Ended) (kept string, err error)
+	// Closable finds a status "done" that the tracker does not have, before a merge needs it.
+	Closable(ctx context.Context) error
+}
+
+type Ended struct {
+	Ticket  contract.Ticket // as the job read it
+	Since   time.Time       // the last merge
+	Moved   time.Time       // until then the factory itself may have changed the status
+	Comment string          // its first line names the job, and tells our comment from all others
+}
+
+// ErrOtherTicket says that the tracker of a route has no such ticket, or one with another address.
+var ErrOtherTicket = errors.New("the ticket is not the one that the job was made for")
+
 // Planner writes the plan (feature 2).
 type Planner interface {
 	Plan(ctx context.Context, in PlanIn) (contract.Plan, contract.Usage, error)
@@ -123,6 +143,10 @@ type RequestState struct {
 	CI        string // none, pending, passed, failed
 	Approvals []string
 	CILog     string
+
+	Conflict bool      // it cannot merge, because the base branch has other changes in the same place
+	MergedAt time.Time // zero when the forge does not say it
+	MergedBy string    // the login, never an e-mail address; empty when the forge does not say it
 }
 
 // Landing says whether and how a request came to its base branch. A forge can offer it with the

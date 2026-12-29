@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +27,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
+	"github.com/itumor/proofmill/factory/afterwards"
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
@@ -36,14 +36,9 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 )
 
-// Packages that cannot be imported from here fill these in.
-var (
-	// Start handles every waiting ticket once, as the run command does. Without it the panel
-	// shows no start button.
-	Start func(ctx context.Context, actor, role string) error
-	// Sweep is gates.Sweep.
-	Sweep func(ctx context.Context, e command.Env) ([]string, error)
-)
+// Start handles every waiting ticket once, as the run command does. That package cannot be imported
+// from here. Without it the panel shows no start button.
+var Start func(ctx context.Context, actor, role string) error
 
 //go:embed page.html style.css live.js
 var embedded embed.FS
@@ -59,6 +54,7 @@ type server struct {
 	log      *audit.Log
 	public   *url.URL
 	start    func(ctx context.Context, actor, role string) error
+	look     func(ctx context.Context, e command.Env, o afterwards.Options) error
 	pages    *template.Template
 	life     context.Context // ends with the panel
 	provider *oidc.Provider
@@ -108,7 +104,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
 	if e.File != "" {
 		s.revision, _ = config.Revision(e.File)
 	}
@@ -209,6 +205,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /setup/project", s.as("read", s.projectChange)) // only the save is recorded, and it asks for configure
 	mux.HandleFunc("POST /setup/connection", s.as("read", s.connectionChange))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
+	mux.HandleFunc("POST /check", s.as("start", s.check))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
 	mux.HandleFunc("POST /logout", s.logout)
@@ -313,9 +310,13 @@ func (s *server) tag(v *visit) string {
 	if info, err := os.Stat(audit.File(s.env.Data)); err == nil {
 		size = info.Size()
 	}
+	day, asked := time.DateOnly, ""
+	if v.r.URL.Path == "/job" { // it tells how old the answer of the forge is
+		day, asked = "2006-01-02 15:04", fmt.Sprint(afterwards.AskedOf(s.env.Data))
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{size, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, time.Now().UTC().Format(time.DateOnly)}))
+	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{size, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, asked, time.Now().UTC().Format(day)}))
 	return `"` + hex.EncodeToString(h[:16]) + `"`
 }
 
@@ -372,6 +373,23 @@ func (s *server) startRun(v *visit) {
 		}
 	}()
 	http.Redirect(v.w, v.r, "/", http.StatusSeeOther)
+}
+
+// check asks the forge about the requests of one job now.
+func (s *server) check(v *visit) {
+	job := v.r.PostFormValue("job")
+	ctx, stop := context.WithTimeout(s.life, 30*time.Second) // it goes on when the person leaves the page
+	defer stop()
+	// An answer of the last seconds is good enough, however often somebody presses the button.
+	err := s.look(ctx, s.current(), afterwards.Options{Job: job, Age: 10 * time.Second})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "panel: requests:", err) // the page of the job says what the forge or the tracker refused
+	}
+	if errors.Is(err, afterwards.ErrBusy) {
+		s.say(v.w, http.StatusServiceUnavailable, "The factory asks about the requests already. Look at the job again in a minute.")
+		return
+	}
+	http.Redirect(v.w, v.r, "/job?key="+url.QueryEscape(job), http.StatusSeeOther)
 }
 
 func (s *server) answer(v *visit) {
@@ -478,15 +496,20 @@ func run(ctx context.Context, e command.Env, args []string) error {
 
 // background follows open requests and sends finished runs to OpenTelemetry.
 func (s *server) background(ctx context.Context, every time.Duration) {
+	told := ""
 	for {
 		s.reload()
 		e := s.current()
 		endpoint, _ := e.Config.Feature("audit").Settings["otlp"].(string)
-		if Sweep != nil && slices.ContainsFunc(e.Config.Routes, watched) {
-			if _, err := Sweep(ctx, e); err != nil {
-				fmt.Fprintln(os.Stderr, "panel: autonomy:", err)
-			}
+		// A public forge limits how often it answers, so requests without a level of autonomy wait longer.
+		text := ""
+		if err := s.look(ctx, e, afterwards.Options{Age: 5 * time.Minute, Merge: true}); err != nil {
+			text = err.Error()
 		}
+		if text != "" && text != told { // a missing token is not news every minute
+			fmt.Fprintln(os.Stderr, "panel: requests:", text)
+		}
+		told = text
 		if endpoint != "" {
 			if _, err := audit.SendNew(ctx, endpoint, s.env.Data); err != nil {
 				fmt.Fprintln(os.Stderr, "panel: opentelemetry:", err)
@@ -498,10 +521,4 @@ func (s *server) background(ctx context.Context, every time.Duration) {
 		case <-time.After(every):
 		}
 	}
-}
-
-// watched reports whether a route has a level at which requests are followed.
-func watched(r config.Route) bool {
-	b, _ := json.Marshal(r.Autonomy)
-	return strings.Contains(string(b), `"shadow"`) || strings.Contains(string(b), `"auto"`)
 }

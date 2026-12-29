@@ -1,0 +1,488 @@
+package afterwards
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	proofmill "github.com/itumor/proofmill"
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/gates"
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/internal/domain"
+)
+
+// Followed is the record "request.state": what the forge says about a request. It is written when
+// something in it changed.
+type Followed struct {
+	Repo     string    `json:"repo"`
+	URL      string    `json:"url"`
+	State    string    `json:"state"`        // open, merged, closed
+	CI       string    `json:"ci,omitempty"` // only while it is open, like the next two
+	Conflict bool      `json:"conflict,omitempty"`
+	Approved int       `json:"approved,omitempty"` // how many people approved this commit
+	MergedAt time.Time `json:"merged_at,omitzero"`
+	MergedBy string    `json:"merged_by,omitempty"`
+	Reverts  bool      `json:"reverts,omitempty"` // it takes the change of the job back
+}
+
+// Asked says when a server was asked, and what went wrong. It is not in the audit log, because an
+// answer without news is no event.
+type Asked struct {
+	At      time.Time `json:"at"`
+	Problem string    `json:"problem,omitempty"`
+}
+
+func askedFile(data string) string { return filepath.Join(data, "asked.json") }
+
+// AskedOf returns the last question about each request, by its address, and about each ticket, by
+// the name of its job.
+func AskedOf(data string) map[string]Asked {
+	out := map[string]Asked{}
+	if b, err := os.ReadFile(askedFile(data)); err == nil && json.Unmarshal(b, &out) != nil {
+		return map[string]Asked{}
+	}
+	return out
+}
+
+// Options of a look.
+type Options struct {
+	Job   string        // only this one, and a request that was closed is asked about too
+	Age   time.Duration // an answer that is younger is good enough
+	Merge bool          // also merge where auto is unlocked
+}
+
+// Look asks the forge once about each request that is not merged or closed yet, records what
+// changed, and closes or opens the ticket behind it. Several processes may call it at any time.
+func Look(ctx context.Context, e command.Env, o Options) error {
+	if !e.Config.Feature("audit").On {
+		return nil // nobody knows what was opened
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	free, err := alone(ctx, e.Data)
+	if err != nil {
+		return err
+	}
+	defer free()
+	s, err := Open(e)
+	if err != nil {
+		return err
+	}
+	l := &look{Session: s, Options: o, asked: AskedOf(e.Data), forges: map[int]*remembering{}}
+	var errs []error
+	if o.Job == "" && e.Config.Feature("gates").On && slices.ContainsFunc(e.Config.Routes, trusting) {
+		_, err := gates.Follow(ctx, e, func(i int) (ports.Forge, error) { return l.forge(i) }, o.Merge)
+		errs = append(errs, err)
+	}
+	recs, err := s.log.Records()
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	keys, all := gather(recs)
+	known := map[string]Asked{}
+	for _, key := range keys {
+		if f := all[key]; (o.Job == "" || o.Job == key) && ctx.Err() == nil {
+			if err := l.job(ctx, recs, key, f); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", key, err)) // the others still get their turn
+			}
+		}
+		for _, name := range append(all[key].addresses(), key) {
+			if a, ok := l.asked[name]; ok {
+				known[name] = a
+			}
+		}
+	}
+	return errors.Join(append(errs, ledger.Replace(askedFile(e.Data), known))...)
+}
+
+// trusting reports whether a route has a level at which a machine may have a say.
+func trusting(r config.Route) bool {
+	b, _ := json.Marshal(r.Autonomy)
+	return strings.Contains(string(b), `"shadow"`) || strings.Contains(string(b), `"auto"`)
+}
+
+// ErrBusy says that another process looked at the requests for too long.
+var ErrBusy = errors.New("another process looks at the requests")
+
+// alone waits until no other process looks. Two at once would write two comments.
+func alone(ctx context.Context, data string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(data, "look.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("there is no data folder %s: %w", data, err)
+	} else if err != nil {
+		return nil, err
+	}
+	for syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, fmt.Errorf("%w: %w", ErrBusy, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return func() { f.Close() }, nil
+}
+
+// remembering asks its forge once about each request.
+type remembering struct {
+	ports.Forge
+	got map[string]remembered
+}
+
+type remembered struct {
+	state ports.RequestState
+	err   error
+}
+
+func (r *remembering) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
+	a, ok := r.got[repo+" "+id]
+	if !ok {
+		a.state, a.err = r.Forge.State(ctx, repo, id)
+		if a.state.State == "merged" || a.state.State == "closed" {
+			a.err = nil // whatever could not be read, for example the CI, does not matter any more
+		}
+		r.got[repo+" "+id] = a
+	}
+	return a.state, a.err
+}
+
+func (r *remembering) Merge(ctx context.Context, repo, id, head string) error {
+	delete(r.got, repo+" "+id)
+	return r.Forge.Merge(ctx, repo, id, head)
+}
+
+type look struct {
+	Session
+	Options
+	asked  map[string]Asked
+	forges map[int]*remembering
+}
+
+func (l *look) forge(route int) (*remembering, error) {
+	if l.forges[route] == nil {
+		f, err := router.Forge(l.RouteEnv(route))
+		if err != nil {
+			return nil, err
+		}
+		l.forges[route] = &remembering{f, map[string]remembered{}}
+	}
+	return l.forges[route], nil
+}
+
+// facts is what the log says about a job that reached a request.
+type facts struct {
+	requests []string
+	reverts  []request
+	state    map[string]Followed
+	ended    time.Time // the last run of the job
+	ticket   contract.Ticket
+	repos    []string // that the plan changes
+	closed   bool
+	kept     bool // the ticket is left alone for good
+	again    bool // the last run of the job began after the merge, so a person had put the ticket back
+	opened   bool
+	failed   string // the last refusal of the tracker
+}
+
+func (f *facts) addresses() []string {
+	out := slices.Clone(f.requests)
+	for _, r := range f.reverts {
+		out = append(out, r.url)
+	}
+	return out
+}
+
+func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
+	all = map[string]*facts{}
+	for _, r := range recs {
+		f := all[r.Job]
+		if f == nil {
+			f = &facts{state: map[string]Followed{}}
+			all[r.Job] = f
+		}
+		var d struct {
+			Plan    contract.Plan
+			Ticket  contract.Ticket
+			Result  struct{ Requests []string }
+			Reverts []Reverted
+			Reason  string
+		}
+		switch {
+		case r.Action == "request.state":
+			var s Followed
+			if json.Unmarshal(r.Detail, &s) == nil {
+				f.state[s.URL] = s
+			}
+		case json.Unmarshal(r.Detail, &d) != nil:
+		case strings.HasPrefix(r.Action, "job."):
+			f.ended, _ = time.Parse(time.RFC3339Nano, r.At)
+			if len(d.Result.Requests) == 0 {
+				continue
+			}
+			if f.requests == nil {
+				keys = append(keys, r.Job)
+			}
+			f.requests = d.Result.Requests
+			f.again = !slices.ContainsFunc(f.requests, func(u string) bool { return f.state[u].State != "merged" })
+		case r.Action == "plan":
+			f.ticket, f.repos = d.Ticket, nil
+			for _, c := range d.Plan.Changes {
+				f.repos = append(f.repos, c.Repo)
+			}
+		case r.Action == "revert":
+			for _, x := range d.Reverts {
+				if x.URL != "" && !slices.ContainsFunc(f.reverts, func(q request) bool { return q.url == x.URL }) {
+					f.reverts = append(f.reverts, request{repo: x.Repo, id: path.Base(x.URL), url: x.URL})
+				}
+			}
+		case r.Action == "ticket.closed":
+			f.closed, f.failed = true, ""
+		case r.Action == "ticket.opened":
+			f.opened, f.failed = true, ""
+		case r.Action == "ticket.kept":
+			f.kept = true
+		case r.Action == "ticket.failed":
+			f.failed = d.Reason
+		}
+	}
+	return keys, all
+}
+
+// back returns the reverts that are merged.
+func (f *facts) back() (urls []string) {
+	for _, r := range f.reverts {
+		if f.state[r.url].State == "merged" {
+			urls = append(urls, r.url)
+		}
+	}
+	return urls
+}
+
+// due says what the ticket of the job needs now: "close", "open" or nothing.
+func (f *facts) due() string {
+	switch back := f.back(); {
+	case f.kept || f.opened:
+		return ""
+	case f.closed && len(back) > 0:
+		return "open"
+	case f.closed || len(back) > 0 || len(f.requests) < len(f.repos):
+		return "" // done already, not true any more, or a part of the work has no request
+	}
+	for _, u := range f.requests {
+		if f.state[u].State != "merged" {
+			return ""
+		}
+	}
+	return "close"
+}
+
+func (l *look) job(ctx context.Context, recs []audit.Record, key string, f *facts) error {
+	ask := func(url string) bool {
+		s := f.state[url].State
+		return s != "merged" && (s != "closed" || l.Job != "")
+	}
+	pending := slices.DeleteFunc(f.addresses(), func(u string) bool { return !ask(u) })
+	if len(pending) == 0 && f.due() == "" {
+		return nil
+	}
+	trouble := func(err error) {
+		for _, u := range pending {
+			l.asked[u] = Asked{l.asked[u].At, short(err, nil)} // nobody was asked, so the old time stays
+		}
+	}
+	j, err := findJob(l.Config, recs, key)
+	if err != nil { // its project is gone, which the page of the job says and every run need not
+		trouble(err)
+		return nil
+	}
+	forge, err := l.forge(j.route)
+	if err != nil {
+		trouble(err)
+		return err
+	}
+	var errs []error
+	for i, q := range append(slices.Clone(j.requests), f.reverts...) {
+		if ask(q.url) {
+			errs = append(errs, l.request(ctx, forge, key, q, f, i >= len(j.requests)))
+		}
+	}
+	if what := f.due(); what != "" && !l.fresh(key) {
+		errs = append(errs, l.ticket(ctx, key, what, f))
+	}
+	return errors.Join(errs...)
+}
+
+func (l *look) fresh(name string) bool { return time.Since(l.asked[name].At) < l.Age }
+
+func (l *look) request(ctx context.Context, forge *remembering, key string, q request, f *facts, reverts bool) error {
+	if _, known := forge.got[q.repo+" "+q.id]; !known && l.fresh(q.url) {
+		return nil
+	}
+	s, err := forge.State(ctx, q.repo, q.id)
+	if err != nil {
+		_, _, secrets := forge.Remote(q.repo)
+		l.asked[q.url] = Asked{l.asked[q.url].At, short(err, secrets)}
+	}
+	if s.State == "" {
+		return err
+	}
+	l.asked[q.url] = Asked{time.Now().UTC(), l.asked[q.url].Problem}
+	old := f.state[q.url]
+	now := Followed{Repo: q.repo, URL: q.url, State: s.State, Reverts: reverts}
+	switch {
+	case s.State == "merged":
+		now.MergedAt, now.MergedBy = s.MergedAt.UTC(), s.MergedBy
+	case s.State == "open" && err != nil:
+		now.CI, now.Approved, now.Conflict = old.CI, old.Approved, s.Conflict
+	case s.State == "open":
+		now.CI, now.Approved, now.Conflict = s.CI, len(s.Approvals), s.Conflict
+	}
+	if err == nil {
+		l.asked[q.url] = Asked{At: l.asked[q.url].At}
+	}
+	if now != old {
+		if err := l.Record("request.state", key, now); err != nil {
+			return err
+		}
+		f.state[q.url] = now
+	}
+	return err
+}
+
+// settle is how long the orchestrator may need to move the ticket on after the job. Until then a
+// ticket in another status was not moved by a person.
+var settle = 10 * time.Minute
+
+// ticket closes the ticket of the job or opens it again. Every end is one record. A tracker that does
+// not answer, or refuses, is asked again by the next look.
+func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
+	e := ports.Ended{Ticket: f.ticket}
+	var links []string
+	if what == "close" {
+		links = f.requests
+		for _, u := range links {
+			if at := f.state[u].MergedAt; at.After(e.Since) {
+				e.Since = at
+			}
+		}
+		e.Moved = f.ended.Add(time.Minute)
+		if e.Since.IsZero() { // the forge does not say it
+			e.Since = f.ended
+		}
+		e.Comment = fmt.Sprintf("%s: every request for this ticket is merged, so job %s is done.", proofmill.Name, key)
+	} else {
+		links = f.back()
+		e.Comment = fmt.Sprintf("%s: the change of job %s was taken back, so this ticket is open again.", proofmill.Name, key)
+	}
+	e.Comment += "\n\n" + strings.Join(links, "\n")
+	kept, secrets, err := "", []string(nil), error(nil)
+	if f.ticket.Key != key {
+		kept = "the log does not hold the text of the ticket, so nobody can tell whether it changed"
+	} else if f.again && what == "close" {
+		kept = "somebody gave the ticket to the factory again after the merge"
+	} else {
+		var asked bool
+		if asked, kept, secrets, err = l.tell(ctx, what, e, f); !asked {
+			return nil // it is switched off, or the tickets are files
+		}
+	}
+	l.asked[key] = Asked{At: time.Now().UTC()}
+	detail := map[string]any{"url": f.ticket.URL, "requests": links}
+	if err != nil {
+		reason := short(err, secrets)
+		l.asked[key] = Asked{time.Now().UTC(), reason}
+		var t *domain.TrackerError
+		refused := errors.As(err, &t) && slices.Contains([]domain.TrackerErrorKind{domain.ErrTrackerAuth, domain.ErrTrackerPayload, domain.ErrTrackerNotFound}, t.Kind)
+		if reason = "cannot " + what + " the ticket: " + reason; refused && f.failed != reason {
+			detail["reason"] = reason
+			return errors.Join(err, l.Record("ticket.failed", key, detail))
+		}
+		return err
+	}
+	if kept != "" {
+		if time.Since(f.ended) < settle {
+			return nil
+		}
+		detail["reason"] = kept
+		return l.Record("ticket.kept", key, detail)
+	}
+	return l.Record(map[string]string{"close": "ticket.closed", "open": "ticket.opened"}[what], key, detail)
+}
+
+// tell gives the work to the tracker that the ticket came from. Two routes can lead to the same
+// repos, so the one whose labels the ticket had comes first, and the address of the ticket decides.
+// asked is false when no route may close this ticket.
+func (l *look) tell(ctx context.Context, what string, e ports.Ended, f *facts) (asked bool, kept string, secrets []string, err error) {
+	var routes []int
+	for i, r := range l.Config.Routes {
+		if !slices.ContainsFunc(f.repos, func(repo string) bool { return !slices.Contains(r.To.Repos, repo) }) {
+			routes = append(routes, i)
+		}
+	}
+	other := func(i int) int { // labels of the route that the ticket did not have
+		return len(slices.DeleteFunc(slices.Clone(l.Config.Routes[i].From.Labels), func(want string) bool {
+			return slices.ContainsFunc(f.ticket.Labels, func(have string) bool { return strings.EqualFold(have, want) })
+		}))
+	}
+	slices.SortStableFunc(routes, func(a, b int) int { return min(other(a), 1) - min(other(b), 1) })
+	off := map[string]bool{} // places of tickets whose best route leaves them alone
+	for _, i := range routes {
+		r := l.Config.Routes[i]
+		conn := l.Config.Tracker(r)
+		place := r.From.Connection + "\x00" + conn.Path
+		if off[place] || conn.Type == "file" {
+			continue
+		}
+		if !r.Closes() {
+			off[place] = true
+			continue
+		}
+		in, _, bad := ports.One[ports.Intake](l.RouteEnv(i), "intake")
+		c, can := in.(ports.Closer)
+		if bad == nil && !can { // an external program
+			continue
+		}
+		asked = true
+		if bad == nil {
+			if what == "close" {
+				kept, bad = c.Close(ctx, e)
+			} else {
+				kept, bad = c.Reopen(ctx, e)
+			}
+		}
+		if !errors.Is(bad, ports.ErrOtherTicket) {
+			token, _ := config.Secret(conn.Token)
+			return true, kept, []string{token}, bad
+		}
+		kept = bad.Error()
+	}
+	return asked, kept, nil, nil
+}
+
+// short makes an error fit for the log and the panel.
+func short(err error, secrets []string) string {
+	text := oneLine(router.Visible(err.Error()))
+	if kind := patch.FindSecret([]byte(text), secrets); kind != "" {
+		return "[text withheld: it contains a " + kind + "]"
+	}
+	if len(text) > 300 {
+		text = strings.ToValidUTF8(text[:300], "") + " [cut]"
+	}
+	return text
+}

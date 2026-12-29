@@ -295,13 +295,9 @@ func (t *tracker) Ticket(ctx context.Context, issue domain.Issue) (contract.Tick
 // ByKey reads the ticket of an earlier job. The job has the name that key made, and the tracker does
 // not know it.
 func (t *tracker) ByKey(ctx context.Context, key string) (contract.Ticket, error) {
-	zero, err := t.key("0")
+	id, err := t.number(key)
 	if err != nil {
 		return contract.Ticket{}, err
-	}
-	id, ok := strings.CutPrefix(key, strings.TrimSuffix(zero, "0"))
-	if !ok {
-		return contract.Ticket{}, fmt.Errorf("%s is no ticket of %s", key, t.project)
 	}
 	flow, err := t.Workflow("")
 	if err != nil {
@@ -317,6 +313,19 @@ func (t *tracker) ByKey(ctx context.Context, key string) (contract.Ticket, error
 	}
 	out, _, err := t.Ticket(ctx, issue)
 	return out, err
+}
+
+// number takes back what key did.
+func (t *tracker) number(key string) (string, error) {
+	zero, err := t.key("0")
+	if err != nil {
+		return "", err
+	}
+	id, ok := strings.CutPrefix(key, strings.TrimSuffix(zero, "0"))
+	if !ok {
+		return "", fmt.Errorf("%s is no ticket of %s", key, t.project)
+	}
+	return id, nil
 }
 
 // Adapter opens the tracker of a workflow in the way the orchestrator does.
