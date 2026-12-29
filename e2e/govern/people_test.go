@@ -114,8 +114,14 @@ people:
 	s.api(t, "POST", fmt.Sprintf("/repos/factory/%s/issues/%d/labels", repo, issue.Number), map[string][]string{"labels": {"factory"}}, nil)
 
 	panel := s.command(t, dir, "panel", "--listen", addr)
-	var out bytes.Buffer
-	panel.Stdout, panel.Stderr = &out, &out
+	name := filepath.Join(dir, "panel.log")
+	out, err := os.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	printed := func() string { b, _ := os.ReadFile(name); return string(b) }
+	panel.Stdout, panel.Stderr = out, out
 	if err := panel.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +129,8 @@ people:
 		panel.Process.Kill()
 		panel.Wait()
 		if t.Failed() {
-			t.Log(out.String())
+			said := printed()
+			t.Log(said[max(0, len(said)-3000):])
 		}
 	})
 	wait(t, "the panel answers", func() bool {
@@ -179,7 +186,13 @@ people:
 		})
 	}
 	start("job.waiting")
-	start("job.waiting")
+	// The same answer again is no new record, so the output of the panel shows that two more runs ended.
+	waits := func() int { return strings.Count(printed(), `"state":"waiting"`) }
+	before := waits()
+	wait(t, "two more runs", func() bool {
+		do(otto, "POST", home+"/start", nil)
+		return waits() >= before+2
+	})
 	if n := count(t, dir, "plan"); n != 1 {
 		t.Error("plans for one question:", n)
 	}
