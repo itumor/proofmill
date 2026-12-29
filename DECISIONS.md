@@ -131,3 +131,9 @@ The panel shows the whole factory now, still from the audit log alone, so it can
 
 ## D24. A job has one name
 GitHub, GitLab and Gitea call a ticket by its number, and the factory names the job after project and number. Results, waiting plans and cost were stored under the number but looked up under the name. So an approved plan was not found again, and each run planned, and paid, anew. The tests did not see it, because their tickets had the same text for both. Now the name is taken once, at the start of the job.
+
+## D25. What the join of the proof round kept
+Several sessions fixed the same mistakes in their own way. Kept is one parser for flags behind `doctor`, `run` and `audit`, and one list of problems in `doctor`. An approved plan lives until the text of the ticket, the plan in it or the list of repos changes; labels and limits no longer end it. A plan replaces an older question only of the same ticket on the same server. The question to the policy after a job is recorded as `gate.follow_up`, so the panel does not show that job as running. `undo` refuses a request whose address names another repo, except when a forge is a program of the company.
+
+## D26. A list of a forge is not the truth
+GitLab's list of requests can show an old commit for minutes. The factory uses a list only to find a request, and then reads the request itself.

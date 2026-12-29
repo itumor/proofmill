@@ -8,6 +8,7 @@
 | 3. Join and attack | **done**: whole jobs between trackers and forges are proven; four attackers found 33 holes. 31 are closed, two are written limits (`docs/factory/security`) |
 | 4. Prove autonomy | **UNPROVEN**: the exam is ready and tried with a stub model (`RESULTS.md`). It needs `PROOFMILL_ANTHROPIC_KEY` |
 | 5. Usable by strangers | done on this machine: a fresh agent finished the quickstart in a clean container with only the README, in ten minutes. Nothing is published; `docs/factory/guides/publish.md` says what that would do |
+| 6. Proof round | **done**: each feature tried again as a user by five sessions, about 80 mistakes fixed, everything run again on the joined code: `docs/factory/proof/REPORT.md` |
 
 Next step: a model key for the exam, then one real issue of this repo at level `propose`. Then the decision about publishing.
 
@@ -25,9 +26,9 @@ States: `todo`, `working`, `proven`, `failed`, `UNPROVEN`. `proven` means: a sep
 | 6 | Tests and fixes | proven | `judge` TestTests, TestVanishedTests, TestCoreCI, TestBreakerGo, TestBreakerNode, TestBreakerPython | |
 | 7 | Review agent | UNPROVEN | `judge` TestReview and TestReviewScore prove the measurement with stub models | 8 of 10 defects with a real model: a model key, then `proofmill review-score e2e/judge/testdata/review` |
 | 8 | Deeper checks | proven | `judge` TestDeeper, TestPacks, TestBreakerAttacks, TestBreakerScannerBlind | A plan with a cloud provider needs a cloud account |
-| 9 | After merge | proven | `learn` TestBrokenReleaseLeadsToARevert, TestMainPipeline, TestInfrastructureNeedsANewPlan, TestUndoRevertsAllReposInReverseOrder, TestArgoCDReleases (kind) | Reverts on GitHub and GitLab: tested on Gitea only |
+| 9 | After merge | proven | `learn` TestBrokenReleaseLeadsToARevert, TestMainPipeline, TestInfrastructureNeedsANewPlan, TestUndoRevertsAllReposInReverseOrder, TestArgoCDReleases (kind) | Reverts on live GitHub |
 | 10 | Memory | proven | `learn` TestMemoryKeepsTheUsefulLessonAndRemovesTheHarmfulOne with a scripted worker | With a real model: a model key |
-| 11 | Gates and roles | proven | `govern` TestPanel, TestAutonomyOnGitea, TestUnsafe; `factory/web` TestLogin, TestRolesAndForms, TestApprovals, TestLine, TestLive, TestSetupShowsNoSecret | A real login provider; the panel by keyboard was checked by hand only |
+| 11 | Gates and roles | proven | `govern` TestPanel, TestAutonomyOnGitea, TestUnsafe; `factory/web` TestLogin, TestRolesAndForms, TestApprovals, TestLine, TestLive, TestSetupShowsNoSecret | Entra, Okta or Google as the login: Dex is proven (`govern` TestNumberedTicketWithRealLogin) |
 | 12 | Audit and cost | proven | `govern` TestRunOverItsLimitIsStopped, TestOpenTelemetryCollector; `run` TestALimitStopsAHarnessBetweenTwoCalls; `factory/audit` TestHiddenChanges, TestTampering | |
 | 13 | Model choice | proven | `run` TestJobWithHarness with OpenCode and Codex on a stub model, TestPlannerWriterAndReviewerInOneJob, TestModelChoiceOff | Real calls to any provider: a model key. Claude Code: its terms accepted by a person |
 | 14 | Self-host | proven | `run` TestComposeWithoutInternet, TestChart (kind) | |

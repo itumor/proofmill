@@ -14,7 +14,7 @@ Names in the column "shown by" are tests; `L` is `e2e/learn`, the others name th
 | Broken pipeline of main, broken release | L `TestMainPipeline`, `TestBrokenReleaseLeadsToARevert` | one draft, never merged; again: nothing new | `TestHealthyReleaseIsLeftAlone`; no answer reverts nothing | proven |
 | The draft takes back the whole request after merge, squash, rebase, fast-forward | afterwards `landed_test.go`, L, connect `TestGitLabReverts` | the files on the revert branch are those before the merge | old code took back one commit of two | fixed |
 | Reverts and `undo` on GitLab CE | connect `TestGitLabReverts`, 6 merge styles with two commits | draft, right tree, second time nothing new | a Reporter is refused; a green branch pipeline is not "healthy" | fixed |
-| Argo CD on kind | L `TestArgoCDReleases` | not run, see "Unproven" | | UNPROVEN |
+| Argo CD on kind | L `TestArgoCDReleases` | run by the lead on the joined code (`f9b5e756`): passed in 203 s | the test has both a healthy and a broken release | proven |
 | Autonomy opens after 20 real jobs and an exercise, and a revert locks it | L `TestARevertLocksAutonomyAgain` | 22 jobs on Gitea: request 21 is merged by the factory, main breaks, a draft revert, the class locks even while a freeze forbids the draft, request 22 waits for a person | request 21 against 22: same config, class and green CI | proven |
 | `undo` over several repos, reverse order, twice | L `TestUndoRevertsAllReposInReverseOrder`, `TestUndoOfANumberedJobOverTwoRepos` | second merge first; twice: the same drafts | nothing merged: refused | proven |
 | `undo` after a conflict, a person's change, a secret, without rights | L `TestUndoStopsWhenAPersonIsNeeded`; two repos: `TestUndoOfANumberedJobOverTwoRepos` | no repo gets a draft when one cannot be reverted; viewer and an unknown job are refused | once the person takes the change back, the same `undo` works | proven |
@@ -69,12 +69,9 @@ failed every time, 12 of 12. Its ticket has no plan now; what it asserts is unch
 
 ## Unproven, open, and limits
 
-- **Argo CD on kind: UNPROVEN.** The slot `big` needs 6 GB of free disk. The Mac had 3 to 6 GB for the
-  whole night, and other sessions waited too. Needs: the slot, then the third command below. What the
-  watcher reads from Argo CD is covered only by a small HTTP server (`TestArgoCD`, afterwards).
-- **GitLab: all six merge styles passed on `697824e0`, not on the last commit.** Later changes there: the
-  question to the policy before a draft (`15c9deeb`). The control, the same test on `764b086c`, did not
-  get the slot either. Needs: the fourth command, once here and once there with the test file copied.
+- Argo CD had no free disk during the night. The lead ran it afterwards, see the table.
+- GitLab: the lead ran all six merge styles three times on the joined code (`1940695e`), all passed. The
+  control, the same test on the code before this round, was not run.
 - `./e2e/learn` ran whole on `15c9deeb`: 19 passed, Argo CD was skipped, and two failed because their
   text was older than fix 15. Both are corrected and passed on `f333cb34`, which changes only tests.
 - Two fresh attackers with only the program and the docs found mistakes 8 to 13 and 15 to 19. Most

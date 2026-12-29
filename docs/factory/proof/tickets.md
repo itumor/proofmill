@@ -13,7 +13,7 @@ request closed or merged by a person; the data folder lost.
 | Claim | What was done | What was seen | Control | Result |
 |---|---|---|---|---|
 | A ticket is planned once, waits, and is built from the approved plan | life cycle on Gitea, repos `shop` and `Web_Shop.2` | one plan, one request with exactly this plan, a new plan only after an edit | the same test fails with the router, ledger and gates from before this round: two plans, no request | proven |
-| The same on an own GitLab, with a Developer account | life cycle on GitLab CE, nested groups, private certificate | not run to its end: one try stopped at a wrong address in the test itself (`4d0212e5`), and the corrected test found no 6 GB of free disk | as above | UNPROVEN |
+| The same on an own GitLab, with a Developer account | life cycle on GitLab CE, nested groups, private certificate | run by the lead on the joined code (`1940695e`): "one ticket over many runs" passed | as on Gitea; the old code was not tried on GitLab | proven |
 | The same number in two projects, and on two routes, is two tickets | three routes, two projects, one code repo on Gitea | three plans, two approved, two requests; the ticket nobody approved kept its label | each request holds the change of its own ticket | proven |
 | Every tracker works with every forge | Jira Data Center, Jira Cloud, Linear, GitHub, Gitea to GitHub and Gitea: doctor, plan, wait, approve, build, run again | 10 of 10 pairs: one plan, one request with this plan, the ticket moved to review; only Gitea is real here | the plan built is compared with the plan approved | proven |
 | The same pairs with GitLab on one side | the five trackers to GitLab, GitLab to GitHub, Gitea and another GitLab project | 8 of 8 pairs, the same way; GitLab and Gitea are real | as above | proven |
@@ -77,10 +77,7 @@ now refuse unknown fields, wrong versions, wrong states and missing rights (`285
 
 ## Unproven, and what it needs
 
-- **The life cycle on a real GitLab:** 6 GB of free disk and the `big` slot; the last command below runs it.
-  All other parts of `TestGitLab` passed on the real server (pairs, paging, refusals, state and merge), before the
-  last seven fixes; the one that reaches GitLab changes
-  the labels a ticket needs when `statuses` renames `todo`, and it is tested without a server only.
+- The life cycle on a real GitLab was run by the lead afterwards, see the table.
 - **GitHub.com and Enterprise Server:** `PROOFMILL_GITHUB_*`, `PROOFMILL_GHES_*`. That Enterprise Server
   refuses the newer API version is read from its documents, not seen. A token of a GitHub App is untried.
 - **Jira Cloud, Jira Data Center, Linear:** `PROOFMILL_JIRA_*`, `PROOFMILL_LINEAR_*`. The queries for Linear
