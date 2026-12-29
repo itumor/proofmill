@@ -345,6 +345,15 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 			show(x)
 		}
 	}
+	for _, refused := range allowed {
+		if refused == nil { // after the loop, so that a new revert is seen too
+			// Not an error of the watch: a program that serves as the forge may not know this question.
+			if err := Look(ctx, e, Options{Job: strings.Join(args, "")}); err != nil {
+				fmt.Fprintln(os.Stderr, "requests:", err)
+			}
+			break
+		}
+	}
 	if bad > 0 {
 		return fmt.Errorf("%d of %d jobs could not be looked at", bad, len(keys))
 	}

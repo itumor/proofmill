@@ -94,6 +94,9 @@ type request struct {
 	settled bool // the forge has finished its own calculation for this head
 	landing ports.Landing
 	raw     any
+
+	conflict bool
+	by       string // who merged it
 }
 
 // Forge implements ports.Forge.
@@ -212,9 +215,26 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 	if err != nil {
 		return ports.RequestState{}, err
 	}
-	s := ports.RequestState{State: r.state, Head: r.Head, Approvals: []string{}}
+	// Gitea says the same while it still compares the branches, so a conflict needs a second answer.
+	if r.state == "open" && r.conflict {
+		if err := f.pause(ctx); err != nil {
+			return ports.RequestState{}, err
+		}
+		if r, err = f.get(ctx, repo, id); err != nil {
+			return ports.RequestState{}, err
+		}
+	}
+	s := ports.RequestState{State: r.state, Head: r.Head, Approvals: []string{}, Conflict: r.state == "open" && r.conflict}
+	if r.state == "merged" {
+		s.MergedAt = r.landing.At
+		if !strings.Contains(r.by, "@") { // some servers use the address as the login
+			s.MergedBy = r.by
+		}
+	}
+	known := s
+	known.Approvals = nil
 	if s.CI, s.CILog, err = f.ci(ctx, repo, r); err != nil { // open or merged is known all the same
-		return ports.RequestState{State: s.State, Head: s.Head}, err
+		return known, err
 	}
 	if s.CI == "canceled" { // nothing was proven
 		s.CI, s.CILog = "failed", "canceled before the end\n"+s.CILog

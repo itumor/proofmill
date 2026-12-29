@@ -22,6 +22,11 @@ type giteaPull struct {
 	Draft  bool   `json:"draft"`
 	Merged bool   `json:"merged"`
 
+	Mergeable *bool `json:"mergeable"` // false for a draft too
+	MergedBy  *struct {
+		Login string `json:"login"`
+	} `json:"merged_by"`
+
 	MergedAt  time.Time `json:"merged_at"`
 	MergeSHA  string    `json:"merge_commit_sha"`
 	MergeBase string    `json:"merge_base"`
@@ -38,6 +43,10 @@ type giteaPull struct {
 func (p giteaPull) request() request {
 	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: true}
 	r.landing = ports.Landing{Commit: p.MergeSHA, Base: p.MergeBase, At: p.MergedAt}
+	r.conflict = p.Mergeable != nil && !*p.Mergeable && !p.Draft
+	if p.MergedBy != nil {
+		r.by = p.MergedBy.Login
+	}
 	if p.Merged {
 		r.state = "merged"
 	}

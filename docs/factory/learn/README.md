@@ -1,5 +1,58 @@
 # After the merge, memory and your own extensions
 
+## See the merge and close the ticket
+
+A person merges on the forge. The factory then asks the forge what became of each open request, writes
+what changed into the audit log, and closes the ticket when the work is done. You need no setting for
+it. It asks at the start and the end of `proofmill run`, every five minutes while a run works, in
+`proofmill after-merge`, and every five minutes while the panel runs. So with neither a panel nor a timer,
+the ticket closes at the next run.
+
+The ticket gets the status "done", one comment with links to the requests, and is closed. On GitHub,
+GitLab and Gitea the labels for "to do" and "review" go away. This goes through the API of the tracker,
+for this one ticket. Words like "Closes #7" in a request still do nothing.
+
+| The ticket stays as it is when | What happens next |
+|---|---|
+| a request of the job is still open | the next look asks again |
+| a request was closed without a merge | nothing. **Check now** in the panel asks again, for a request that was opened again |
+| the plan names a repo that has no request | nothing |
+| somebody changed its title or text, moved it, closed it, or opened it again after the merge | it is left alone for good; the log says why (`ticket.kept`) |
+| somebody gave it to the factory again after the merge | the same |
+| its address is not the one that the job was made for | the same |
+| the tracker refuses | the job is not touched; the page of the job shows the reason, and the next look tries again (`ticket.failed`) |
+
+When a revert of the job is merged, the ticket opens again with a comment and the status "review", so
+that a person looks at it. The factory does not start it again by itself. If only one of several
+reverts is merged, it opens too.
+
+Each closing is one record, `ticket.closed`, and each opening is one, `ticket.opened`. When the factory
+stops between the comment and the record, the next look finds its own comment and writes no second one.
+
+**Turn it off** for one project:
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to: { connection: gh, repos: [acme/website] }
+    close_ticket: false
+```
+
+The panel still shows the state of the merge then. To take back one closing, open the ticket by hand:
+the factory does not close it a second time.
+
+- **After an update** the first look also closes the tickets of older jobs whose requests are all merged,
+  if the ticket is still in "review" and nobody changed it. Set `close_ticket: false` before the update
+  if you do not want that.
+- Without the audit log (`features.audit`) nothing is followed and no ticket is closed.
+- `doctor` finds a status for "done" that the Jira project or the Linear team does not have. It does not
+  see whether the workflow of Jira allows the step from "review" to it, or whether the token may write.
+- Linear is not asked who opened a ticket again. There any other status than "review" counts as moved.
+- Gitea does not say whether a draft has a conflict. The panel shows the conflict once the draft mark is gone.
+- Tickets in files have nothing to close.
+- A program of your own that serves as the forge has to answer `state` for all this. Without it `run` and
+  `after-merge` print a line that starts with `requests:` and work as before.
+
 ## Watch a release and undo it
 
 ```yaml

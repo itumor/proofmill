@@ -79,7 +79,7 @@ See it first with sample jobs, without a factory or a login: `make ui-demo`, the
 | Page | What it shows |
 |---|---|
 | Jobs | every job on the line: Start, Plan, Approval, Build, Checks, Request, Merge. Where it is, where it stopped and why |
-| a job | what the role that works does now, its plan, each attempt with its evidence, the cost of each model, how to [look at the work in Claude Code](../guides/open.md), and all records |
+| a job | what the role that works does now, its plan, each attempt with its evidence, its requests and ticket after the merge, the cost of each model, how to [look at the work in Claude Code](../guides/open.md), and all records |
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
 | Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
@@ -90,8 +90,14 @@ An open page follows the log every five seconds. The Approvals page never change
 that there is news, so that no other plan slides under the button. Everything works without
 JavaScript too, after a reload. A job whose run was stopped from outside shows as moving until the
 next run takes it up. On the Cost page the chart shows 30 days and the tables count the whole log.
-"Merge" stays with the sign of a person at the levels observe and
-propose, because the factory does not follow a request there.
+
+"Merge" shows what the forge said last about the request: open, with its checks, a conflict and
+approvals; merged, when and by whom; or closed without a merge. The page of the job links each request,
+says how old the answer is, and shows what happened to the ticket. The panel asks every five minutes
+when it has the tokens of the forge, once for each request and never for a visitor. **Check now** asks
+at once. It needs the right to start a job, and the log keeps the click as `panel.start` with the name
+of the job. Without a token, or when the forge does not answer, the page says so and shows the last
+known state. A level where the factory may merge is looked at every minute as before.
 
 ### Set up projects
 
@@ -178,8 +184,9 @@ real revert like for a cancel, so that a freeze of new work does not hide a wron
 `after-merge` ask for both: without the right to start they draft nothing, but the class is locked.
 `undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
 
-A prediction counts when `autonomy` ran twice: once after the CI of the request passed, and once after
-a person merged it. A merge by the factory does not count. After a real revert the 20 start again, and
+A prediction counts when the factory looked twice: once after the CI of the request passed, and once
+after a person merged it. `autonomy`, a run, `after-merge` and the panel all look; `autonomy` prints only
+what it did itself. Only `autonomy` and the panel merge. A merge by the factory does not count. After a real revert the 20 start again, and
 the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked":false` in the output of
 `autonomy` says that a person has to merge.
 

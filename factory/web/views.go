@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itumor/proofmill/factory/afterwards"
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
@@ -133,12 +134,16 @@ func (s *server) job(v *visit) {
 			lines = append(lines, lineOf(r))
 		}
 	}
+	asked := afterwards.AskedOf(s.env.Data)
+	merges := list[i].merges(asked, time.Now())
+	unsettled := asked[key].Problem != "" || slices.ContainsFunc(merges, func(m merge) bool { return m.State != "merged" })
 	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done) })
 	var live *trace.Live
 	if l, ok := trace.Now(s.env.Data, key); ok && list[i].Group() == "running" {
 		live = &l
 	}
-	s.show(v, "job", "Job "+key, map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations,
+	s.show(v, "job", "Job "+key, map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations, "Merges": merges, "TicketProblem": asked[key].Problem,
+		"MayCheck":  unsettled && len(merges) > 0 && v.may(ports.AuthRequest{Action: "start"}).Allow,
 		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
 }
 

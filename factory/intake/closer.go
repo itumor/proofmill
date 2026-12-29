@@ -1,0 +1,297 @@
+package intake
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/internal/domain"
+	"github.com/itumor/proofmill/internal/registry"
+)
+
+// labelled says that a status is a label, and that open or closed is something else.
+func (t *tracker) labelled() bool { return t.conn.Type != "jira" && t.conn.Type != "linear" }
+
+// adapter opens the tracker without the variable that Workflow sets: a run may hold the token of
+// another tracker in it at this moment.
+func (t *tracker) adapter(active, handoff string) (domain.TrackerAdapter, error) {
+	open, err := registry.Trackers.Get(t.conn.Type)
+	if err != nil {
+		return nil, err
+	}
+	conf := map[string]any{"kind": t.conn.Type, "endpoint": t.endpoint, "api_key": t.token, "project": t.project,
+		"active_states": []string{active}, "terminal_states": []string{t.status["done"]}}
+	if handoff != "" {
+		conf["handoff_state"] = handoff
+	}
+	if t.conn.Type == "jira" {
+		conf["api_version"] = t.jiraVersion()
+	}
+	return open(conf)
+}
+
+// ending is a ticket at the moment when its job is over.
+type ending struct {
+	domain.Issue
+	done bool // closed, or in the status "done"
+	said bool // our comment is there, so an earlier call did a part of the work
+}
+
+func (t *tracker) ending(ctx context.Context, a domain.TrackerAdapter, e ports.Ended) (ending, error) {
+	var out ending
+	id, err := t.number(e.Ticket.Key)
+	if err != nil {
+		return out, fmt.Errorf("%w: %w", ports.ErrOtherTicket, err)
+	}
+	if _, err := strconv.Atoi(id); err != nil && t.labelled() || !t.labelled() && !strings.HasPrefix(strings.ToLower(id), strings.ToLower(t.project)+"-") {
+		return out, fmt.Errorf("%w: %s is no ticket of %s", ports.ErrOtherTicket, e.Ticket.Key, t.project)
+	}
+	if out.Issue, err = a.FetchIssueByID(ctx, id); err != nil {
+		return out, err
+	}
+	if out.URL != e.Ticket.URL {
+		return out, fmt.Errorf("%w: its address was %s, and %s is at %s", ports.ErrOtherTicket, e.Ticket.URL, e.Ticket.Key, out.URL)
+	}
+	out.done = strings.EqualFold(out.State, t.status["done"])
+	if t.labelled() {
+		var now struct{ State string }
+		if err := t.read(ctx, t.address(out.Identifier), &now); err != nil {
+			return out, err
+		}
+		out.done = now.State == "closed"
+	}
+	list, err := a.FetchIssueComments(ctx, out.ID)
+	if err != nil {
+		return out, err
+	}
+	mark, _, _ := strings.Cut(e.Comment, "\n")
+	out.said = slices.ContainsFunc(list, func(c domain.Comment) bool { return strings.Contains(c.Body, mark) })
+	return out, nil
+}
+
+// Close comments first and moves the ticket then. So the comment tells a call that was cut off from
+// a person who closed the ticket.
+func (t *tracker) Close(ctx context.Context, e ports.Ended) (string, error) {
+	a, err := t.adapter(t.status["todo"], t.status["review"])
+	if err != nil {
+		return "", err
+	}
+	now, err := t.ending(ctx, a, e)
+	if err != nil {
+		return "", err
+	}
+	same := func(a, b string) bool {
+		return strings.TrimSpace(strings.ReplaceAll(a, "\r", "")) == strings.TrimSpace(strings.ReplaceAll(b, "\r", ""))
+	}
+	switch {
+	case now.done && !now.said:
+		return "somebody closed the ticket already", nil
+	case !same(now.Title, e.Ticket.Title) || !same(now.Description, e.Ticket.Body):
+		return "somebody changed the text of the ticket after the job had read it", nil
+	case now.done && !t.labelled():
+		return "", nil // an earlier call did it all
+	}
+	if !now.done {
+		// The label "done" on an open ticket with our comment is a call that was cut off.
+		if !strings.EqualFold(now.State, t.status["review"]) && !(now.said && strings.EqualFold(now.State, t.status["done"])) {
+			return fmt.Sprintf("somebody moved the ticket: its status is %q and not %q", now.State, t.status["review"]), nil
+		}
+		again, err := t.reopened(ctx, now.Identifier, e)
+		if err != nil {
+			return "", err
+		}
+		if again {
+			return "somebody opened the ticket again after the merge", nil
+		}
+	}
+	if !now.said {
+		if _, err := a.CommentIssue(ctx, now.ID, e.Comment); err != nil {
+			return "", err
+		}
+	}
+	return "", a.TransitionIssue(ctx, now.ID, t.status["done"])
+}
+
+// Reopen brings the ticket back to "review": a person has to look, and the factory must not begin
+// again by itself, as it would with "todo".
+func (t *tracker) Reopen(ctx context.Context, e ports.Ended) (string, error) {
+	a, err := t.adapter(t.status["review"], "") // the adapters open a closed ticket only for an active status
+	if err != nil {
+		return "", err
+	}
+	now, err := t.ending(ctx, a, e)
+	if err != nil {
+		return "", err
+	}
+	if back := strings.EqualFold(now.State, t.status["review"]); !now.done && now.said && back {
+		return "", nil // an earlier call did it
+	} else if !now.done && !(now.said && t.labelled()) {
+		return "the ticket is not closed any more", nil
+	}
+	if !now.said {
+		if _, err := a.CommentIssue(ctx, now.ID, e.Comment); err != nil {
+			return "", err
+		}
+	}
+	return "", a.TransitionIssue(ctx, now.ID, t.status["review"])
+}
+
+// Closable asks Jira for the names of its statuses. The adapter of Linear refuses an unknown one
+// whenever it starts, and the others make a label when they need it.
+func (t *tracker) Closable(ctx context.Context) error {
+	if t.conn.Type != "jira" {
+		return nil
+	}
+	var kinds []struct{ Statuses []struct{ Name string } }
+	if err := t.read(ctx, t.endpoint+"/rest/api/"+t.jiraVersion()+"/project/"+url.PathEscape(t.project)+"/statuses", &kinds); err != nil {
+		return fmt.Errorf("cannot read the statuses of %s: %w", t.project, err)
+	}
+	var have []string
+	for _, k := range kinds {
+		for _, s := range k.Statuses {
+			if strings.EqualFold(s.Name, t.status["done"]) {
+				return nil
+			}
+			if !slices.Contains(have, s.Name) {
+				have = append(have, s.Name)
+			}
+		}
+	}
+	return fmt.Errorf("%s has no status %q, only %s: name the right one in statuses.done of the connection, or set close_ticket: false in the route", t.project, t.status["done"], strings.Join(have, ", "))
+}
+
+// address is where the API has the ticket.
+func (t *tracker) address(id string) string {
+	id = url.PathEscape(id)
+	switch t.conn.Type {
+	case "github":
+		return t.endpoint + "/repos/" + t.project + "/issues/" + id
+	case "gitea":
+		return t.endpoint + "/api/v1/repos/" + t.project + "/issues/" + id
+	case "gitlab":
+		return t.endpoint + "/api/v4/projects/" + url.PathEscape(t.project) + "/issues/" + id
+	}
+	return t.endpoint + "/rest/api/" + t.jiraVersion() + "/issue/" + id
+}
+
+func (t *tracker) read(ctx context.Context, address string, out any) error {
+	auth := t.auth()
+	if t.conn.Type == "gitea" {
+		auth = "token " + t.token
+	}
+	b, err := fetch(ctx, "GET", address, auth, nil)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, out)
+}
+
+// reopened says whether somebody opened the ticket again after the merge. On Jira that is any change of
+// the status, except those that the factory made itself at the end of the job. A full page counts as yes: a
+// ticket that stays open by mistake is closed with one click, and the other mistake is not seen.
+// ponytail: Linear is not asked, because the query needs a real server to test it on. There a ticket
+// counts as opened again when it is in another status than "review". The guide says so.
+func (t *tracker) reopened(ctx context.Context, id string, e ports.Ended) (bool, error) {
+	const most = 50
+	since := e.Since
+	var times []string
+	switch t.conn.Type {
+	case "github":
+		var a struct {
+			Data struct {
+				Repository *struct {
+					Issue *struct {
+						TimelineItems struct{ Nodes []struct{ CreatedAt string } }
+					}
+				}
+			}
+			Errors []struct{ Message string }
+		}
+		owner, name, _ := strings.Cut(t.project, "/")
+		number, err := strconv.Atoi(id)
+		if err != nil {
+			return false, err
+		}
+		body, _ := json.Marshal(map[string]any{"variables": map[string]any{"owner": owner, "name": name, "number": number},
+			"query": `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) {
+				timelineItems(last: 1, itemTypes: REOPENED_EVENT) { nodes { ... on ReopenedEvent { createdAt } } } } } }`})
+		b, err := fetch(ctx, "POST", strings.TrimSuffix(t.endpoint, "/v3")+"/graphql", t.auth(), body)
+		if err == nil {
+			err = json.Unmarshal(b, &a)
+		}
+		if err != nil {
+			return false, err
+		}
+		if len(a.Errors) > 0 {
+			return false, errors.New(a.Errors[0].Message)
+		}
+		if a.Data.Repository == nil || a.Data.Repository.Issue == nil {
+			return false, errors.New("the tracker does not show the ticket")
+		}
+		for _, n := range a.Data.Repository.Issue.TimelineItems.Nodes {
+			times = append(times, n.CreatedAt)
+		}
+	case "gitlab":
+		var a []struct {
+			State     string
+			CreatedAt string `json:"created_at"`
+		}
+		if err := t.read(ctx, fmt.Sprintf("%s/resource_state_events?per_page=%d", t.address(id), most), &a); err != nil || len(a) == most {
+			return true, err
+		}
+		for _, x := range a {
+			if x.State == "reopened" {
+				times = append(times, x.CreatedAt)
+			}
+		}
+	case "gitea":
+		var a []struct {
+			Type      string
+			CreatedAt string `json:"created_at"`
+		}
+		if err := t.read(ctx, fmt.Sprintf("%s/timeline?limit=%d&since=%s", t.address(id), most, url.QueryEscape(since.UTC().Format(time.RFC3339))), &a); err != nil || len(a) == most {
+			return true, err
+		}
+		for _, x := range a {
+			if x.Type == "reopen" {
+				times = append(times, x.CreatedAt)
+			}
+		}
+	case "jira":
+		var a struct {
+			Changelog struct {
+				Histories []struct {
+					Created string
+					Items   []struct{ Field string }
+				}
+			}
+		}
+		if err := t.read(ctx, t.address(id)+"?fields=status&expand=changelog", &a); err != nil {
+			return true, err
+		}
+		if since.Before(e.Moved) {
+			since = e.Moved
+		}
+		for _, h := range a.Changelog.Histories {
+			for _, i := range h.Items {
+				if i.Field == "status" {
+					times = append(times, h.Created)
+				}
+			}
+		}
+	}
+	return slices.ContainsFunc(times, func(text string) bool {
+		at, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			at, err = time.Parse("2006-01-02T15:04:05.999-0700", text)
+		}
+		return err != nil || at.After(since)
+	}), nil
+}

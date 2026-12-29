@@ -20,11 +20,9 @@ import (
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
-	"github.com/itumor/proofmill/factory/web"
 )
 
 func init() {
-	web.Sweep = Sweep
 	ports.Register("gates", "builtin", newGates)
 	command.All["autonomy"] = command.Command{Help: "record shadow decisions, merge where auto is unlocked, show the state", Run: sweep}
 	command.All["reverted"] = command.Command{Help: "JOB: a merged change was taken back; --practised for a planned exercise", Run: reverted}
@@ -145,8 +143,15 @@ func sweep(ctx context.Context, e command.Env, args []string) error {
 	return err
 }
 
-// Sweep looks at the open requests of every route.
+// Sweep looks at the open requests of every route, and merges where auto is unlocked.
 func Sweep(ctx context.Context, e command.Env) ([]string, error) {
+	return Follow(ctx, e, func(i int) (ports.Forge, error) {
+		return router.Forge(ports.Env{Config: e.Config, Route: e.Config.Routes[i]})
+	}, true)
+}
+
+// Follow is Sweep with the forges of the caller. Without merge it only records what others did.
+func Follow(ctx context.Context, e command.Env, forge func(route int) (ports.Forge, error), merge bool) ([]string, error) {
 	if !e.Config.Feature("gates").On || !e.Config.Feature("audit").On {
 		return nil, errors.New("autonomy needs the features gates and audit")
 	}
@@ -172,12 +177,12 @@ func Sweep(ctx context.Context, e command.Env) ([]string, error) {
 		}); ok {
 			may = func(job, class string) ports.Decision { return x.MayMerge(e.Actor, job, class) }
 		}
-		f, err := router.Forge(ports.Env{Config: e.Config, Route: r, Record: record})
+		f, err := forge(i)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected(), May: may}.Sweep(ctx)
+		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected(), May: may, Watch: !merge}.Sweep(ctx)
 		did, errs = append(did, d...), append(errs, err)
 	}
 	return did, errors.Join(errs...)

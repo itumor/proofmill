@@ -4,7 +4,7 @@ You need a repo on GitHub.com or on your own Enterprise Server, a model key, and
 
 ## 1. Make a token
 
-Use an account of its own for the factory, so that people can see what it did and approve its requests. Give that account write access to the repos of the factory and to nothing else, and make a **classic** token for it with the scope `repo`.
+Use an account of its own for the factory, so that people can see what it did and approve its requests. Give that account write access to the repos of the factory and to nothing else, and make a **classic** token for it with the scope `repo`. If all repos of the factory are public, the smaller scope `public_repo` is enough. The same token closes the issue [after the merge](../learn/README.md#see-the-merge-and-close-the-ticket).
 
 A fine-grained token does not work: GitHub does not let it read check runs, so the factory could never see your CI. `proofmill doctor` says so. GitHub describes the token of a GitHub App as able to do all of it: contents, pull requests and issues (read and write), checks and commit statuses (read). Nobody has tried one with the factory yet, and it ends after an hour.
 

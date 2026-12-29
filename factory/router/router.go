@@ -87,7 +87,7 @@ type Router struct {
 
 // New makes the providers of one route. data is a private folder of the route.
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
-	route.Name = "" // a new name makes no new work out of a finished ticket
+	route.Name, route.CloseTicket = "", nil // neither makes new work out of a finished ticket
 	r := &Router{cfg: c, route: route, log: log, actor: actor, role: role, data: data}
 	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
 	var err error

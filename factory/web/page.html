@@ -88,7 +88,11 @@
 <dl>
 <dt>State</dt><dd>{{t .Job.State}}, <time datetime="{{.Job.Last}}">{{when .Job.Last}}</time></dd>
 {{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
-{{if .Job.Requests}}<dt>Requests</dt><dd>{{template "requests" .Job.Requests}}</dd>{{end}}
+{{if .Merges}}<dt>Requests</dt><dd><ul class="asked">{{range .Merges}}<li>{{template "sign" .Mark}}<div>{{if .Reverts}}Takes the change back: {{end}}<a class="long" href="{{.URL}}" rel="noreferrer">{{t (short .URL)}}</a>
+<b>{{t .Text}}.</b>{{if .Age}} <span class="age">Asked {{.Age}}.</span>{{end}}{{with .Problem}}<span class="why">No new answer: {{t .}}</span>{{end}}</div></li>
+{{end}}</ul>{{if .MayCheck}}<form method="post" action="/check"><input type="hidden" name="job" value="{{.Job.Job}}"><button>Check now</button></form>{{end}}</dd>{{end}}
+{{with .Job.Ticket}}{{if .State}}<dt>Ticket</dt><dd>{{.Text}}{{with .Reason}}: {{t .}}{{end}}, <time datetime="{{.At}}">{{when .At}}</time></dd>{{end}}{{end}}
+{{with .TicketProblem}}<dt>Tracker</dt><dd>No new answer: {{t .}}</dd>{{end}}
 <dt>Started</dt><dd><time datetime="{{.Job.Began}}">{{when .Job.Began}}</time></dd>
 <dt>Cost</dt><dd>{{usd .Job.Spend.USD}} US dollars{{if .Job.Spend.NoPrice}}, plus calls without a price{{end}}{{with .Job.Spend.Guess}}, {{.}}{{end}}</dd>
 </dl>

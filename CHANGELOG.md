@@ -20,6 +20,8 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - Sandboxes in Docker and Kubernetes. The only way out is a proxy that holds the model key, an allow list and the spending limit.
 - Requests on GitHub, GitLab and Gitea with evidence. The router refuses secrets, files outside the plan and patches that are too large.
 - Tests, a review by a second model, policy, infrastructure, manifest, browser and security checks, as packs for go, node, python, terraform, helm and ansible. `review-score` measures a reviewer.
+- The panel shows the state of each request after it was opened: checks, conflict, approvals, merged by whom and when, or closed. **Check now** asks the forge at once.
+- After the last request of a job is merged, the ticket gets a comment and is closed. A merged revert opens it again. `close_ticket: false` in a route turns it off.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
 - Roles, OIDC login, a versioned policy file, approvals, and `autonomy` with the levels observe, propose, shadow and auto.

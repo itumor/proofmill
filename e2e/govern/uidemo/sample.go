@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/itumor/proofmill/factory/afterwards"
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
@@ -118,6 +120,21 @@ func sample(file string, c *config.Config) error {
 		h.opened(job, 20+i)
 		h.add(time.Second, "autonomy.decision", job, m{"route": route, "repo": "shop/checkout", "id": id, "would_merge": true})
 		h.add(time.Hour, "autonomy.outcome", job, m{"route": route, "repo": "shop/checkout", "id": id, "merged": i != 9, "head": "h"})
+		url, issue := fmt.Sprintf("http://git.example.test:3000/shop/checkout/pulls/%d", 20+i), fmt.Sprintf("http://git.example.test:3000/shop/checkout/issues/%d", 101+i)
+		now := afterwards.Followed{Repo: "shop/checkout", URL: url, State: "closed"}
+		if i != 9 {
+			now.State, now.MergedAt, now.MergedBy = "merged", h.at, "rosa"
+		}
+		h.add(time.Second, "request.state", job, now)
+		switch {
+		case i == 9:
+		case i == 25:
+			h.add(time.Second, "ticket.failed", job, m{"url": issue, "requests": []string{url}, "reason": "cannot close the ticket: 403 Forbidden"})
+		case i == 24:
+			h.add(time.Second, "ticket.kept", job, m{"url": issue, "requests": []string{url}, "reason": "somebody opened the ticket again after the merge"})
+		default:
+			h.add(time.Second, "ticket.closed", job, m{"url": issue, "requests": []string{url}})
+		}
 		h.at = h.at.Add(time.Duration(18+random.IntN(8)) * time.Hour)
 	}
 	h.at = time.Now().Add(-50 * time.Minute)
@@ -143,7 +160,7 @@ func sample(file string, c *config.Config) error {
 	h.add(time.Second, "gate.plan", job, yes)
 	h.round(job, 0, "plan: unit tests failed", []string{"total.go"}, evidence("failed", "exit code 1", ""), .52)
 	h.round(job, 1, "", []string{"total.go", "total_test.go"}, evidence("passed", "exit code 0, before the change 1", "no finding"), .37)
-	h.opened(job, 47)
+	h.add(time.Second, "request.state", job, afterwards.Followed{Repo: "shop/checkout", URL: h.opened(job, 47), State: "open", CI: "failed", Conflict: true})
 
 	h.planned("shop-catalog-14", plan("Cache the price list for a minute", "code", "prices.go"), .09)
 	h.usage("shop-catalog-14", "writer", "claude-sonnet-5-5", 2.93)
@@ -162,7 +179,12 @@ func sample(file string, c *config.Config) error {
 		b, _ := json.Marshal(r)
 		out = append(append(out, b...), '\n')
 	}
-	return os.WriteFile(file, out, 0o600)
+	if err := os.WriteFile(file, out, 0o600); err != nil {
+		return err
+	}
+	// The forge of the sample does not exist, so the panel shows this as the last answer.
+	asked, _ := json.Marshal(map[string]afterwards.Asked{"http://git.example.test:3000/shop/checkout/pulls/47": {At: time.Now().Add(-12 * time.Minute)}})
+	return os.WriteFile(filepath.Join(filepath.Dir(file), "asked.json"), asked, 0o600)
 }
 
 func init() {

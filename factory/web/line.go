@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itumor/proofmill/factory/afterwards"
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/gates/policy"
@@ -91,11 +92,117 @@ type row struct {
 	Rounds             []round
 	Spend              spend
 	Models             []*spend // by role and model
+	Ticket             ticket
 
-	try    string              // the last one, such as "try 2 of 3"
-	told   bool                // a round or the CI said already what the next try is for
-	before [len(stations)]mark // of the run before this one
-	at     int                 // the station where the job is or stopped
+	seen   []afterwards.Followed // what the forge said last about each request, also about reverts
+	try    string                // the last one, such as "try 2 of 3"
+	told   bool                  // a round or the CI said already what the next try is for
+	before [len(stations)]mark   // of the run before this one
+	at     int                   // the station where the job is or stopped
+}
+
+// ticket is what the factory did with the ticket after the merge: closed, opened, kept or failed.
+type ticket struct{ State, Reason, At string }
+
+func (t ticket) Text() string {
+	return map[string]string{
+		"closed": "closed, because every request is merged",
+		"opened": "open again, because the change was taken back",
+		"kept":   "left as it is",
+		"failed": "not changed, because the tracker refused. The factory tries again",
+	}[t.State]
+}
+
+// merge is one request, with the last answer of the forge.
+type merge struct {
+	afterwards.Followed
+	Age     string // of the answer
+	Problem string // of the last question
+}
+
+// Mark is the sign in front of a request.
+func (m merge) Mark() mark {
+	switch {
+	case m.State == "merged":
+		return mark{"passed", ""}
+	case m.State == "closed" || m.Conflict || m.CI == "failed":
+		return mark{"failed", ""}
+	case m.State == "":
+		return mark{}
+	}
+	return mark{"person", ""}
+}
+
+func (m merge) Text() string {
+	switch m.State {
+	case "":
+		return "The forge was not asked yet"
+	case "closed":
+		return "Closed without a merge"
+	case "merged":
+		text := "Merged"
+		if !m.MergedAt.IsZero() {
+			text += " " + when(m.MergedAt.Format(time.RFC3339))
+		}
+		if m.MergedBy != "" {
+			text += " by " + m.MergedBy
+		}
+		return text
+	}
+	text := "Open"
+	if s := map[string]string{"pending": "checks running", "passed": "checks passed", "failed": "checks failed"}[m.CI]; s != "" {
+		text += ", " + s
+	}
+	if m.Conflict {
+		text += ", conflict with the target branch"
+	}
+	if m.Approved > 0 {
+		text += ", approved"
+	}
+	return text
+}
+
+// merges lists the requests of a job and its reverts.
+func (j *row) merges(asked map[string]afterwards.Asked, now time.Time) []merge {
+	var out []merge
+	add := func(f afterwards.Followed) {
+		a := asked[f.URL]
+		m := merge{Followed: f, Problem: a.Problem}
+		if !a.At.IsZero() {
+			m.Age = age(now.Sub(a.At))
+		}
+		out = append(out, m)
+	}
+	for _, u := range j.Requests {
+		add(j.answer(u))
+	}
+	for _, f := range j.seen {
+		if f.Reverts {
+			add(f)
+		}
+	}
+	return out
+}
+
+func (j *row) answer(url string) afterwards.Followed {
+	for _, f := range j.seen {
+		if f.URL == url {
+			return f
+		}
+	}
+	return afterwards.Followed{URL: url}
+}
+
+func age(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "less than a minute ago"
+	case d < time.Hour:
+		return count(int(d.Minutes()), "minute", "minutes") + " ago"
+	case d < 48*time.Hour:
+		return count(int(d.Hours()), "hour", "hours") + " ago"
+	}
+	return count(int(d.Hours()/24), "day", "days") + " ago"
 }
 
 func (j *row) Title() string {
@@ -162,6 +269,58 @@ func (j *row) repair() {
 	j.Reason = strings.ToUpper(what[:1]) + what[1:] + ", because this failed: " + why
 }
 
+// merged places the answers of the forge at the last station, when the last run left a request.
+func (j *row) merged() {
+	if !slices.Contains([]string{"opened", "exists", "merged", "closed"}, j.State) || len(j.Requests) == 0 {
+		return
+	}
+	n, lost, open := 0, 0, []string(nil)
+	var last merge
+	for _, u := range j.Requests {
+		switch f := j.answer(u); f.State {
+		case "merged":
+			n, last = n+1, merge{Followed: f}
+		case "closed":
+			lost++
+		case "open":
+			open = append(open, merge{Followed: f}.Text())
+		}
+	}
+	back := slices.ContainsFunc(j.seen, func(f afterwards.Followed) bool { return f.Reverts && f.State == "merged" })
+	all := len(j.Requests)
+	switch {
+	case back:
+		j.State = "reverted"
+		j.set(atMerge, "failed", "the merged change was taken back")
+	case lost > 0:
+		j.State = "closed"
+		note := "closed without a merge"
+		if all > 1 {
+			note = fmt.Sprintf("%d of %d requests closed without a merge", lost, all)
+		}
+		j.set(atMerge, "failed", note)
+	case n == all:
+		j.State = "merged"
+		note := last.Text()
+		if all > 1 {
+			note = fmt.Sprintf("all %d requests are merged", all)
+		}
+		j.set(atMerge, "passed", note)
+	case n > 0:
+		j.State = "opened" // one of them may have counted for autonomy already
+		j.set(atMerge, "person", fmt.Sprintf("%d of %d requests are merged", n, all))
+	case len(open) > 0:
+		note := open[0]
+		if all > 1 {
+			note = fmt.Sprintf("%d requests are open", len(open))
+		}
+		if why := j.Marks[atMerge].Note; why != "" {
+			note += ". " + why
+		}
+		j.Marks[atMerge].Note = note
+	}
+}
+
 func verdict(ok bool) string {
 	if ok {
 		return "passed"
@@ -191,6 +350,7 @@ func rows(recs []audit.Record) []*row {
 	}
 	for _, j := range out {
 		j.repair()
+		j.merged()
 	}
 	slices.SortStableFunc(out, func(a, b *row) int { return cmp.Compare(b.Last, a.Last) })
 	return out
@@ -302,6 +462,19 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 			j.State = "reverted"
 			j.set(atMerge, "failed", "the merged change was taken back")
 		}
+	case "request.state":
+		var f afterwards.Followed
+		read(&f)
+		if i := slices.IndexFunc(j.seen, func(o afterwards.Followed) bool { return o.URL == f.URL }); i >= 0 {
+			j.seen[i] = f
+		} else {
+			j.seen = append(j.seen, f)
+		}
+		return f.State != "open" // checks that come and go are no news about the job
+	case "ticket.closed", "ticket.opened", "ticket.kept", "ticket.failed":
+		j.Ticket = ticket{State: strings.TrimPrefix(r.Action, "ticket."), At: r.At}
+		read(&j.Ticket)
+		return false
 	case "usage":
 		var s audit.Spend
 		read(&s)

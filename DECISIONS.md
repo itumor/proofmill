@@ -163,7 +163,12 @@ The chart gets the panel as an option that is off by default, with a login serve
 
 Four limits can be `none`: jobs at the same time, open requests, and the money for a run and for a day. It is a word and not a high number or 0, because 0 US dollars already means that nothing may be spent, and a high number looks like a limit that somebody chose. The word also goes to the proxy and to external programs, and one that does not know it refuses the job instead of spending without a limit. Repair rounds have no `none`, because a change that can never pass would go round for ever. The size of a worker and of a check are limits too, with the fixed values from before as defaults. In a file that extends a company file they only go down like the others, because they decide what one project may take of a shared machine.
 
-## D31. A way to reach a model is a provider of `model_choice`
+## D31. The factory closes a ticket itself, and only looks at the merge
+Closing words in a request would leave the closing to the forge: it works on GitHub, GitLab and Gitea only, closes at the first of several merges, and lets the text of a model name any issue. So the router still breaks such words, and the factory closes exactly the ticket of the job through the API of the tracker, after every request is merged. One step asks the forge, for `run`, `after-merge`, the panel and autonomy alike, and writes a record only when something changed. The time of the last question is in `asked.json` beside the log, because an answer without news is no event.
+
+The comment comes first and the status second. Then the comment is the mark of a call that was cut off, and a closed ticket without it was closed by a person. When it is not sure who touched a ticket, it stays open: one click closes it, and a ticket closed by mistake is seen by nobody. A merged revert opens it in "review" and not in "to do", or the factory would build the same change again.
+
+## D32. A way to reach a model is a provider of `model_choice`
 How a role reaches its model was already a provider of the feature `model_choice`. It got a name for people, one sentence, what it still needs, and a place for single roles (`model_choice.roles`), and no new concept beside it. A provider brings its own sandbox when it needs one, so one choice is enough. The setup page offers only what is built in or named in `factory.yaml`.
 
 - **No login with a Claude subscription, and no field for its token.** Anthropic does not permit other products to offer that login or to send requests through it. The built-in way is an API key or a cloud provider. A person who opens a transcript does that with their own Claude Code.
