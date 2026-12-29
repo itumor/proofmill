@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -246,5 +248,64 @@ func TestChangesFileNamesAProject(t *testing.T) {
 		if _, err := Load(file, changes); err == nil {
 			t.Error("this counts:", text)
 		}
+	}
+}
+
+// A run knows a project by what it connects. When that changes, the project is not found in the new file.
+func TestAProjectThatIsNotFoundKeepsItsSwitches(t *testing.T) {
+	can(t, "auto_now")
+	for from, want := range map[string]string{
+		"autonomy: observe":                          "observe",
+		"autonomy: propose":                          "propose",
+		"autonomy: auto":                             "propose",
+		"autonomy: { default: auto, docs: observe }": "propose",
+		"auto_mode: true":                            "propose",
+	} {
+		text := strings.Replace(strings.Replace(automated, "autonomy: auto", from, 1), "recover: 2", "recover: 0", 1)
+		old, err := Load(placed(t, text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, err := Load(placed(t, strings.Replace(text, "labels: [factory]", "labels: [factory, shop]", 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := old.Routes[0].Autonomy
+		next := old.Follow(now)
+		r := next.Routes[0]
+		if r.Level("code", nil) != want || r.MayMerge() != 0 || r.Closes() || next.Tries(r) != 0 {
+			t.Errorf("%s: level %s, merges %d, closes %v, tries %d", from, r.Level("code", nil), r.MayMerge(), r.Closes(), next.Tries(r))
+		}
+		if strings.Contains(from, "docs") && r.Level("docs", nil) != "observe" {
+			t.Error("the level of one class is lost")
+		}
+		if !reflect.DeepEqual(before, old.Routes[0].Autonomy) {
+			t.Error("the settings of a job under way changed")
+		}
+	}
+}
+
+func TestFollowProtectsMoreClasses(t *testing.T) {
+	c, n := &Config{ExtraProtected: []string{"a"}}, &Config{ExtraProtected: []string{"b"}}
+	if got := c.Follow(n).ExtraProtected; !slices.Equal(got, []string{"a", "b"}) || len(c.ExtraProtected) != 1 {
+		t.Error(got, c.ExtraProtected)
+	}
+	if c.Follow(&Config{}) != c {
+		t.Error("a class lost its protection during a run")
+	}
+}
+
+// Removing a project gives the ones behind it another number, and that is no new problem.
+func TestAnOldProblemDoesNotKeepAProject(t *testing.T) {
+	can(t)
+	const conflicts = "    resolve_conflicts: true\n"
+	file := placed(t, automated+conflicts)
+	rev, _ := Revision(file)
+	if _, err := EditProject(file, rev, 0, nil); err != nil {
+		t.Error("project 1 cannot go because of project 2:", err)
+	}
+	file = placed(t, strings.Replace(automated, "    recover: 2 # it was flaky\n", conflicts, 1))
+	if _, err := flip(t, file, 1, Automation{Conflicts: true, Close: true}); err == nil {
+		t.Error("project 2 got the problem that project 1 has already")
 	}
 }

@@ -48,7 +48,8 @@ func newScene(t *testing.T, repos ...string) *scene {
 	x.hub.Issues["acme/app"] = []stub.Issue{{Number: 7, Title: "wrong sum", Body: "text", Author: "ann", Labels: []string{"bug", "proofmill-review"}, State: "open"}}
 	r := config.Route{Autonomy: "propose"}
 	r.From.Connection, r.From.Labels, r.To.Connection, r.To.Repos = "gh", []string{"factory"}, "gh", repos
-	c := &config.Config{Dir: t.TempDir(), Routes: []config.Route{r}, Features: map[string]config.Feature{"gates": {On: true}, "audit": {On: true}},
+	c := &config.Config{Dir: t.TempDir(), Routes: []config.Route{r}, Features: map[string]config.Feature{"gates": {On: true}, "audit": {On: true}, "after_merge": {}}, // checks_test.go turns it on
+
 		Connections: map[string]config.Connection{"gh": {Type: "github", URL: x.hub.URL, Path: "acme/app", Token: "env:" + "PROOFMILL_TEST_LOOK"}}}
 	x.env = command.Env{Config: c, Data: t.TempDir(), Actor: "test", Role: "operator"}
 	var err error

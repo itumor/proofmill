@@ -434,11 +434,18 @@ func draft(file, revision string, changes []string, change func(top *yaml.Node, 
 	return d, d.worse()
 }
 
-// worse names a problem that the old settings did not have.
+var numbered = regexp.MustCompile(`^Route \d+ `)
+
+// worse names a problem that the old settings did not have. The number of a project is no part of the
+// problem, because it changes when a project before it goes away.
 func (d *Draft) worse() error {
-	was := d.Old.Problems()
+	was := map[string]int{}
+	for _, p := range d.Old.Problems() {
+		was[numbered.ReplaceAllString(p, "")]++
+	}
 	for _, p := range d.New.Problems() {
-		if !slices.Contains(was, p) {
+		same := numbered.ReplaceAllString(p, "")
+		if was[same]--; was[same] < 0 {
 			return errors.New(strings.TrimSuffix(p, "."))
 		}
 	}

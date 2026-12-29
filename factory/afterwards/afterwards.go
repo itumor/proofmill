@@ -309,10 +309,16 @@ func show(v any) {
 type Seen struct {
 	Job     string     `json:"job"`
 	Repo    string     `json:"repo,omitempty"`
-	State   string     `json:"state"` // not merged, not watched, pending, healthy, broken, unknown
+	State   string     `json:"state"` // not merged, not watched, pending, healthy, broken, unclear, unchecked, unknown
 	Signals []Signal   `json:"signals,omitempty"`
 	Reverts []Reverted `json:"reverts,omitempty"`
 	Reason  string     `json:"reason,omitempty"`
+
+	// Only without targets, when the checks of the merged commit are all that is followed.
+	Commit string `json:"commit,omitempty"`
+	Link   string `json:"link,omitempty"`   // to its checks
+	Log    string `json:"log,omitempty"`    // the end of what failed
+	Before string `json:"before,omitempty"` // the checks of the commit before: passed, failed, pending, none, unknown
 }
 
 // watchAll looks once at every job that has no final state yet. Run it from a timer.
@@ -431,7 +437,7 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 		}
 		x := Seen{Job: j.key, Repo: q.repo}
 		if len(targets[q.repo]) == 0 {
-			x.State, x.Reason = "not watched", "after_merge.targets has no entry for this repo"
+			x.State, x.Reason = "not watched", "after_merge.targets has no entry for this repo, so only the checks of the merged commit are followed"
 			out = append(out, x)
 			continue
 		}

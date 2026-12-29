@@ -138,6 +138,26 @@ func sample(file string, c *config.Config) error {
 		default:
 			h.add(time.Second, "ticket.closed", job, m{"url": issue, "requests": []string{url}})
 		}
+		seen := afterwards.Seen{Job: job, Repo: "shop/checkout", Commit: strings.Repeat("a1", 20), Link: "http://git.example.test:3000/shop/checkout/commit/" + strings.Repeat("a1", 20)}
+		switch {
+		case i == 9 || i == 25: // closed, and the checks that are still to come
+		case i == 24:
+			seen.State, seen.Before, seen.Reason = "broken", "passed", "the checks of the merged commit failed on the target branch"
+			seen.Log = "integration tests: failure Failing after 41s\n--- FAIL: TestCheckout (0.21s)\n    checkout_test.go:88: got status 500, want 200\nFAIL"
+			h.add(11*time.Minute, "after.broken", job, seen)
+		case i == 20:
+			seen.State, seen.Before, seen.Reason = "unclear", "failed", "the checks of the target branch failed before this merge too, so they do not say whether this change broke something"
+			h.add(11*time.Minute, "after.unclear", job, seen)
+		case i == 15:
+			back := "http://git.example.test:3000/shop/checkout/pulls/70"
+			seen.State, seen.Before, seen.Reason = "broken", "passed", "the checks of the merged commit failed on the target branch"
+			h.add(11*time.Minute, "after.broken", job, seen)
+			h.add(time.Minute, "revert", job, m{"reverts": []afterwards.Reverted{{Repo: "shop/checkout", URL: back}}, "reason": "requested by otto@example.com"})
+			h.add(time.Hour, "request.state", job, afterwards.Followed{Repo: "shop/checkout", URL: back, State: "merged", MergedAt: h.at, MergedBy: "rosa", Reverts: true})
+		default:
+			seen.State = "healthy"
+			h.add(11*time.Minute, "after.healthy", job, seen)
+		}
 		h.at = h.at.Add(time.Duration(18+random.IntN(8)) * time.Hour)
 	}
 	h.at = time.Now().Add(-50 * time.Minute)
@@ -170,6 +190,11 @@ func sample(file string, c *config.Config) error {
 	h.add(time.Second, "gate.plan", "shop-catalog-14", yes)
 	h.add(time.Second, "limit", "shop-catalog-14", m{"reason": "cost limit: this run used 3.02 of 3.00 US dollars (usd_per_run)"})
 	h.add(time.Second, "job.failed", "shop-catalog-14", end("cost limit: this run used 3.02 of 3.00 US dollars (usd_per_run)"))
+
+	h.planned("shop-catalog-13", plan("Load the pictures of a product later", "code", "pictures.go"), .09)
+	h.add(time.Second, "gate.plan", "shop-catalog-13", yes)
+	h.usage("shop-catalog-13", "writer", "claude-sonnet-5-5", .2)
+	h.add(time.Second, "job.failed", "shop-catalog-13", end("the worker ended with exit code 137 (no try is left, 2 of 2 are used)"))
 
 	h.planned("shop-checkout-130", plan("Send the receipt after the payment, not before", "code", "receipt.go"), .11)
 	h.add(time.Second, "gate.plan", "shop-checkout-130", yes)
