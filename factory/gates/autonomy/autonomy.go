@@ -247,7 +247,8 @@ type Sweeper struct {
 	Config    *config.Config
 	Route     config.Route
 	Protected []string
-	Test      bool // count test data; only for tests
+	Test      bool                                   // count test data; only for tests
+	May       func(job, class string) ports.Decision // the last word before a merge; nil means yes
 }
 
 // Sweep handles every open request of the route and returns one line for each thing it did.
@@ -319,6 +320,11 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() {
 		return line, nil
 	}
+	if s.May != nil {
+		if d := s.May(u.Job, u.Class); !d.Allow {
+			return "held back: " + d.Reason, nil // the next sweep asks again
+		}
+	}
 	ev := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: u.Head}
 	if err := s.Record("autonomy.merging", u.Job, ev); err != nil {
 		return line, err
@@ -337,12 +343,15 @@ var ErrNoUnit = errors.New("no such request was opened at level shadow or auto")
 // Revert records that the merged change of a job was taken back. practised says that it was a
 // planned exercise; anything else puts the class of the job back to shadow.
 func Revert(recs []audit.Record, record Record, job string, practised bool) error {
-	units := slices.DeleteFunc(Replay(recs, false).Units, func(u *Unit) bool { return u.Job != job })
-	if len(units) == 0 {
-		return fmt.Errorf("job %s: %w", job, ErrNoUnit)
+	known, merged := false, false
+	for _, u := range Replay(recs, false).Units {
+		known, merged = known || u.Job == job, merged || u.Job == job && u.Merged
 	}
-	if practised && !slices.ContainsFunc(units, func(u *Unit) bool { return u.Merged }) {
-		return fmt.Errorf("job %s: the log shows its request as not merged. Merge it, run the factory once and try again", job)
+	switch {
+	case !known:
+		return fmt.Errorf("job %s: %w", job, ErrNoUnit)
+	case practised && !merged:
+		return fmt.Errorf("job %s: an exercise counts for a merged change, and the log shows this one as not merged. After the merge run `proofmill autonomy`, then repeat this command", job)
 	}
 	return record("autonomy.revert", job, revert{Practised: practised})
 }

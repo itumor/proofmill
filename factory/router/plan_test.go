@@ -47,7 +47,7 @@ func TestEveryRepoOfAPlanNeedsACheck(t *testing.T) {
 }
 
 func TestATitleStartsNothing(t *testing.T) {
-	got := inert("Fix it, closes #1 and !2, @team [skip ci] https://forge.example/a/b/issues/3")
+	got := Inert("Fix it, closes #1 and !2, @team [skip ci] https://forge.example/a/b/issues/3")
 	for _, bad := range []string{"#1", "!2", "@team", "[skip ci]", "https://"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("%q is still active in %q", bad, got)
@@ -60,11 +60,11 @@ func TestATitleStartsNothing(t *testing.T) {
 
 func TestClosingWords(t *testing.T) {
 	for in, want := range map[string]string{"Closes KAN-1": "Closes \u200bKAN-1", "fixes: GH-7 now": "fixes: \u200bGH-7 now", "KAN-1 is fixed": "KAN-1 is fixed", "Fix the UTF-8 text": "Fix the UTF-8 text"} {
-		if got := inert(in); got != want {
+		if got := Inert(in); got != want {
 			t.Errorf("%q: %q", in, got)
 		}
 	}
-	if got := visible("a\u202eb\U000e0041\x00\n\u200dc"); got != "ab\nc" {
+	if got := Visible("a\u202eb\U000e0041\x00\n\u200dc"); got != "ab\nc" {
 		t.Errorf("%q", got)
 	}
 }

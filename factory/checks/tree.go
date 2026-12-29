@@ -23,9 +23,6 @@ const runDir = ".proofmill-run"
 // own is the folder with the repo's own checks. It always comes from the base.
 var own = []string{"/.proofmill/"}
 
-// usualTests are test files that every repo is likely to have, for repos without a pack.
-var usualTests = []string{"*_test.*", "test_*.*", "*.test.*", "*.spec.[jt]s", "*.spec.[jt]sx", "*.spec.[cm][jt]s", "*_spec.rb", "test.sh", "tests.sh", "test/", "tests/", "__tests__/", "testdata/", "conftest.py"}
-
 // environment matches settings of an environment that has the name "test", such as
 // envs/test/main.tf, inventories/test/hosts.yml and values.test.yaml. They are no tests.
 var environment = regexp.MustCompile(`(^|/)(envs?|environments?|inventor(y|ies)|overlays|clusters|stages?)/(.*/)?tests?/(.*/)?([^./][^/]*\.(ya?ml|json|ini|cfg|conf|properties|toml|j2)|hosts)$|\.(tf|tofu|tfvars)(\.json)?$|(^|/)values\.tests?\.ya?ml$`)

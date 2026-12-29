@@ -101,8 +101,9 @@ func (s Session) RouteEnv(route int) ports.Env {
 		Data: filepath.Join(s.Data, s.Config.Folder(route))}
 }
 
-// Allowed asks the gates. These commands open requests, so they need the right to start work.
-func (s Session) Allowed(env ports.Env, job string) error {
+// Allowed asks the gates: "start" for a command that opens a request, "cancel" for one that only
+// stops something.
+func (s Session) Allowed(env ports.Env, job, action string) error {
 	g, ok, err := ports.One[ports.Gates](env, "gates")
 	if err != nil {
 		return err
@@ -110,7 +111,7 @@ func (s Session) Allowed(env ports.Env, job string) error {
 	if !ok {
 		return errors.New("feature gates is off")
 	}
-	d := g.Authorize(ports.AuthRequest{Actor: s.Actor, Role: s.Role, Action: "start", Job: job})
+	d := g.Authorize(ports.AuthRequest{Actor: s.Actor, Role: s.Role, Action: action, Job: job})
 	if err := s.Record("gate.follow_up", job, d); err != nil {
 		return err
 	}
@@ -124,7 +125,7 @@ func (s Session) Allowed(env ports.Env, job string) error {
 // job loses its trust as soon as a revert is asked for, not only after somebody merged it.
 func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, practised bool) ([]Reverted, error) {
 	done, err := revert(ctx, f, j, why)
-	detail := map[string]any{"reverts": done, "reason": why}
+	detail := map[string]any{"reverts": done, "reason": why, "practised": practised}
 	if err != nil {
 		detail["error"] = err.Error()
 	}
@@ -135,13 +136,31 @@ func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, p
 	return done, err
 }
 
+// broken takes the trust of the class away and drafts the revert. The first also happens when a
+// person has to write the revert, or when the policy lets nobody open a request now.
+func (s Session) broken(ctx context.Context, env ports.Env, f ports.Forge, j job, why string) ([]Reverted, error) {
+	if err := s.Allowed(env, j.key, "cancel"); err != nil {
+		return nil, err
+	}
+	if err := s.distrust(j.key, false); err != nil {
+		return nil, err
+	}
+	if err := s.Allowed(env, j.key, "start"); err != nil {
+		return nil, err
+	}
+	return s.revert(ctx, f, j, why, false)
+}
+
 func (s Session) distrust(key string, practised bool) error {
 	recs, err := s.log.Records()
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == key && r.Action == "autonomy.revert" }) {
-		return nil // a second look at the same revert
+	for _, r := range recs {
+		var d struct{ Practised bool }
+		if r.Job == key && r.Action == "autonomy.revert" && json.Unmarshal(r.Detail, &d) == nil && (practised || !d.Practised) {
+			return nil // a second look at the same revert; an exercise does not excuse a real one
+		}
 	}
 	err = autonomy.Revert(recs, s.Record, key, practised)
 	if errors.Is(err, autonomy.ErrNoUnit) && !practised {
@@ -150,31 +169,47 @@ func (s Session) distrust(key string, practised bool) error {
 	return err
 }
 
-// Before returns the commit that repo was at before the job changed it, and the job's plan. The
-// commit is empty when the job is not merged.
-func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (string, contract.Plan, error) {
+// Origin is what a job started from.
+type Origin struct {
+	Commit string // of the repo before the job changed it, empty when the job is not merged
+	Plan   contract.Plan
+	Ticket contract.Ticket // as it was then
+}
+
+// Before says what a job started from in one of its repos.
+func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (o Origin, err error) {
 	recs, err := s.log.Records()
 	if err != nil {
-		return "", contract.Plan{}, err
+		return o, err
 	}
-	var plan struct{ Plan contract.Plan }
 	for _, r := range recs {
 		if r.Job == key && r.Action == "plan" {
-			if err := json.Unmarshal(r.Detail, &plan); err != nil {
-				return "", contract.Plan{}, err
+			o = Origin{} // plan and ticket belong together
+			if err := json.Unmarshal(r.Detail, &o); err != nil {
+				return o, err
 			}
 		}
 	}
-	if len(plan.Plan.Changes) == 0 {
-		return "", plan.Plan, fmt.Errorf("job %s has no plan in the audit log", key)
+	if len(o.Plan.Changes) == 0 {
+		return o, audit.Missing(recs, key, "plan")
+	}
+	if o.Ticket.Key != key {
+		return o, fmt.Errorf("the log has no ticket for job %s, for example because its text held a secret", key)
+	}
+	if !slices.ContainsFunc(o.Plan.Changes, func(c contract.Change) bool { return c.Repo == repo }) {
+		return o, fmt.Errorf("job %s did not change %s", key, repo)
+	}
+	opened, err := requestsOf(recs, key)
+	if err != nil || len(opened) == 0 { // it never reached a request
+		return o, err
 	}
 	j, err := findJob(s.Config, recs, key)
-	if err != nil { // it never reached a request
-		return "", plan.Plan, nil
+	if err != nil {
+		return o, err
 	}
 	tmp, err := os.MkdirTemp("", "proofmill-before-")
 	if err != nil {
-		return "", plan.Plan, err
+		return o, err
 	}
 	defer os.RemoveAll(tmp)
 	for _, q := range j.requests {
@@ -183,15 +218,15 @@ func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (s
 		}
 		m, err := locate(ctx, f, key, q, tmp)
 		if errors.Is(err, ErrNotMerged) {
-			return "", plan.Plan, nil
+			return o, nil
 		}
 		if err != nil {
-			return "", plan.Plan, err
+			return o, err
 		}
-		sha, err := git(ctx, m.dir, nil, nil, "rev-parse", m.commits[len(m.commits)-1]+"^1")
-		return sha, plan.Plan, err
+		o.Commit, err = git(ctx, m.dir, nil, nil, "rev-parse", m.commits[len(m.commits)-1]+"^1")
+		return o, err
 	}
-	return "", plan.Plan, fmt.Errorf("job %s did not change %s", key, repo)
+	return o, nil // its request is in another repo so far
 }
 
 // Undo drafts a revert for every merged request of a job, last merged first.
@@ -209,7 +244,10 @@ func Undo(ctx context.Context, e command.Env, key string, practised bool) ([]Rev
 		return nil, err
 	}
 	env := s.RouteEnv(j.route)
-	if err := s.Allowed(env, key); err != nil {
+	if err := s.Allowed(env, key, "start"); err != nil {
+		if !practised && s.Allowed(env, key, "cancel") == nil {
+			err = errors.Join(err, s.distrust(key, false)) // the change is wrong, also while nobody may revert it
+		}
 		return nil, err
 	}
 	f, err := router.Forge(env)
@@ -259,6 +297,9 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 	if !e.Config.Feature("after_merge").On {
 		return errors.New("feature after_merge is off")
 	}
+	if len(args) > 1 {
+		return fmt.Errorf("after-merge looks at every job or at one, and does not know %q", args[1])
+	}
 	s, err := Open(e)
 	if err != nil {
 		return err
@@ -267,25 +308,12 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	final := map[string]bool{} // job and repo
-	reverted := map[string]bool{}
+	final := finished(recs)
 	var keys []string
 	for _, r := range recs {
-		var d Seen
-		switch r.Action {
-		case "job.opened", "job.exists":
-			if !slices.Contains(keys, r.Job) {
-				keys = append(keys, r.Job)
-			}
-		case "after.healthy", "after.broken":
-			if json.Unmarshal(r.Detail, &d) == nil {
-				final[r.Job+" "+d.Repo] = true
-			}
-		case "revert":
-			var done struct{ Error string }
-			if json.Unmarshal(r.Detail, &done) == nil && done.Error == "" {
-				reverted[r.Job] = true
-			}
+		var d struct{ Result struct{ Requests []string } }
+		if strings.HasPrefix(r.Action, "job.") && !slices.Contains(keys, r.Job) && json.Unmarshal(r.Detail, &d) == nil && len(d.Result.Requests) > 0 {
+			keys = append(keys, r.Job)
 		}
 	}
 	if len(args) > 0 {
@@ -294,13 +322,10 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 	allowed := map[int]error{}
 	bad := 0
 	for _, key := range keys {
-		if reverted[key] && len(args) == 0 {
-			continue
-		}
 		j, err := findJob(s.Config, recs, key)
 		if err == nil {
 			if _, asked := allowed[j.route]; !asked {
-				allowed[j.route] = s.Allowed(s.RouteEnv(j.route), key)
+				allowed[j.route] = s.Allowed(s.RouteEnv(j.route), key, "cancel")
 			}
 			err = allowed[j.route]
 		}
@@ -320,6 +345,32 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 		return fmt.Errorf("%d of %d jobs could not be looked at", bad, len(keys))
 	}
 	return ctx.Err()
+}
+
+// finished lists the jobs and repos that need no other look.
+func finished(recs []audit.Record) map[string]bool {
+	final := map[string]bool{}
+	for _, r := range recs {
+		switch r.Action {
+		case "after.healthy", "after.broken":
+			var d Seen
+			if json.Unmarshal(r.Detail, &d) == nil {
+				final[r.Job+" "+d.Repo] = true
+			}
+		case "revert":
+			var d struct {
+				Error     string
+				Practised bool
+				Reverts   []Reverted
+			}
+			if json.Unmarshal(r.Detail, &d) == nil && d.Error == "" && !d.Practised {
+				for _, x := range d.Reverts {
+					final[r.Job+" "+x.Repo] = final[r.Job+" "+x.Repo] || x.URL != "" // one repo may not be merged yet
+				}
+			}
+		}
+	}
+	return final
 }
 
 func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]Seen, error) {
@@ -361,15 +412,7 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 		if err != nil {
 			return out, err
 		}
-		at, err := git(ctx, m.dir, nil, nil, "log", "-1", "--format=%cI", m.commits[0])
-		if err != nil {
-			return out, err
-		}
-		merged, err := time.Parse(time.RFC3339, at)
-		if err != nil {
-			return out, err
-		}
-		got, err := w.Watch(ctx, WatchIn{Repo: q.repo, Commit: m.commits[0], Targets: targets[q.repo], Merged: merged})
+		got, err := w.Watch(ctx, WatchIn{Repo: q.repo, Commit: m.commits[0], Targets: targets[q.repo], Merged: m.at})
 		if err != nil {
 			return out, err
 		}
@@ -391,8 +434,8 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 					why += "\n  " + sig.Kind + ": " + oneLine(sig.Detail)
 				}
 			}
-			// The revert comes first: when it fails, the next look tries again.
-			if x.Reverts, err = s.revert(ctx, f, j, why, false); err != nil {
+			// The revert comes before the record: when it fails, the next look tries again.
+			if x.Reverts, err = s.broken(ctx, env, f, j, why); err != nil {
 				return append(out, x), err
 			}
 		}

@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,11 +26,18 @@ type mergeRequest struct {
 	Source       int       `json:"source_project_id"`
 	Target       int       `json:"target_project_id"`
 	HeadPipeline *pipeline `json:"head_pipeline"`
+	MergedAt     time.Time `json:"merged_at"`
+	MergeSHA     string    `json:"merge_commit_sha"`
+	SquashSHA    string    `json:"squash_commit_sha"`
+	Refs         struct {
+		Base string `json:"base_sha"`
+	} `json:"diff_refs"`
 }
 
 type pipeline struct {
 	ID     int    `json:"id"`
 	SHA    string `json:"sha"`
+	Ref    string `json:"ref"`
 	Status string `json:"status"`
 	URL    string `json:"web_url"`
 }
@@ -37,6 +45,8 @@ type pipeline struct {
 func (m mergeRequest) request() request {
 	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, draft: m.Draft, raw: m,
 		settled: !slices.Contains([]string{"preparing", "unchecked", "checking", "approvals_syncing"}, m.MergeStatus)}
+	// Without a merge commit it is the squashed one, and after a fast-forward the head itself.
+	r.landing = ports.Landing{Commit: cmp.Or(m.MergeSHA, m.SquashSHA, m.SHA), Base: m.Refs.Base, At: m.MergedAt}
 	if m.State == "opened" || m.State == "locked" { // locked: a merge is running
 		r.state = "open"
 	}
@@ -102,17 +112,30 @@ func (g gitlab) get(ctx context.Context, repo, id string) (request, error) {
 	return m.request(), err
 }
 
-// commit returns the newest pipeline of a commit in the form that ci reads.
+// commit returns the newest pipeline that a commit has on the default branch, in the form that ci
+// reads. After a fast-forward the same commit has the pipelines of the request too.
 func (g gitlab) commit(ctx context.Context, repo, sha string) (request, string, error) {
-	var c struct {
-		Last *pipeline `json:"last_pipeline"`
-	}
-	err := g.do(ctx, "GET", project(repo)+"/repository/commits/"+sha, nil, &c)
 	link := g.web + "/" + repo + "/-/commit/" + sha
-	if c.Last != nil && c.Last.URL != "" {
-		link = c.Last.URL
+	r := request{Request: ports.Request{Head: sha}, settled: true, raw: mergeRequest{}}
+	var p struct {
+		DefaultBranch string `json:"default_branch"`
 	}
-	return request{Request: ports.Request{Head: sha}, settled: true, raw: mergeRequest{HeadPipeline: c.Last}}, link, err
+	// The list of pipelines is empty for an unknown commit, so ask for the commit as well.
+	err := g.do(ctx, "GET", project(repo)+"/repository/commits/"+sha, nil, nil)
+	if err == nil {
+		err = g.do(ctx, "GET", project(repo), nil, &p)
+	}
+	if err != nil {
+		return r, link, err
+	}
+	all, err := pages[pipeline](ctx, g.client, project(repo)+"/pipelines?sha="+sha+"&ref="+url.QueryEscape(p.DefaultBranch))
+	for _, x := range all { // newest first
+		if x.Ref == p.DefaultBranch {
+			r.raw, link = mergeRequest{HeadPipeline: &x}, cmp.Or(x.URL, link)
+			break
+		}
+	}
+	return r, link, err
 }
 
 func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string, error) {

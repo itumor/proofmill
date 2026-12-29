@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/sortie-ai/sortie/factory/ports"
 )
@@ -20,7 +21,11 @@ type giteaPull struct {
 	State  string `json:"state"`
 	Draft  bool   `json:"draft"`
 	Merged bool   `json:"merged"`
-	Head   struct {
+
+	MergedAt  time.Time `json:"merged_at"`
+	MergeSHA  string    `json:"merge_commit_sha"`
+	MergeBase string    `json:"merge_base"`
+	Head      struct {
 		SHA  string `json:"sha"`
 		Ref  string `json:"ref"`
 		Repo int64  `json:"repo_id"`
@@ -32,6 +37,7 @@ type giteaPull struct {
 
 func (p giteaPull) request() request {
 	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: true}
+	r.landing = ports.Landing{Commit: p.MergeSHA, Base: p.MergeBase, At: p.MergedAt}
 	if p.Merged {
 		r.state = "merged"
 	}
@@ -99,6 +105,9 @@ func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, 
 	// Gitea's own summary covers one page only, so every status is judged here.
 	log, pending, passed := "", false, false
 	for page := 1; ; page++ {
+		if page > 100 {
+			return "", "", fmt.Errorf("commit %s has more than 100 pages of statuses", r.Head)
+		}
 		var s struct {
 			Statuses []struct {
 				Status, Context, Description string

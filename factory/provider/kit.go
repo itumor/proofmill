@@ -39,25 +39,40 @@ func kit(ctx context.Context, e command.Env, args []string) error {
 			return nil, errors.New("a command is missing, see: proofmill kit guide")
 		}
 		settings := e.Config.Feature(arg(1)).Settings
-		return Parse(".", strings.Join(args[from:], " "), settings)
+		return Parse(".", strings.TrimPrefix(strings.Join(args[from:], " "), "exec:"), settings)
+	}
+	schema, err := proofmill.Contracts.ReadFile("contracts/" + arg(1) + ".json")
+	if err != nil && (arg(0) == "contract" || arg(0) == "run") {
+		var names []string
+		list, _ := proofmill.Contracts.ReadDir("contracts")
+		for _, f := range list {
+			names = append(names, strings.TrimSuffix(f.Name(), ".json"))
+		}
+		return fmt.Errorf("no contract %q, there are: %s", arg(1), strings.Join(names, ", "))
 	}
 	switch arg(0) {
 	case "guide":
 		fmt.Print(guide)
 		return nil
 	case "contract":
-		b, err := proofmill.Contracts.ReadFile("contracts/" + arg(1) + ".json")
-		if err != nil {
-			var names []string
-			list, _ := proofmill.Contracts.ReadDir("contracts")
-			for _, f := range list {
-				names = append(names, strings.TrimSuffix(f.Name(), ".json"))
-			}
-			return fmt.Errorf("no contract %q, there are: %s", arg(1), strings.Join(names, ", "))
-		}
-		fmt.Print(string(b))
+		fmt.Print(string(schema))
 		return nil
 	case "run":
+		var c struct {
+			Defs map[string]any `json:"$defs"`
+		}
+		if err := json.Unmarshal(schema, &c); err != nil {
+			return err
+		}
+		if c.Defs[arg(2)+".in"] == nil {
+			var verbs []string
+			for _, d := range slices.Sorted(maps.Keys(c.Defs)) {
+				if verb, ok := strings.CutSuffix(d, ".in"); ok {
+					verbs = append(verbs, verb)
+				}
+			}
+			return fmt.Errorf("the port %s has no verb %q, there are: %s", arg(1), arg(2), strings.Join(verbs, ", "))
+		}
 		p, err := program(4)
 		if err != nil {
 			return err
@@ -210,5 +225,8 @@ func refuses(err error) error {
 	if errors.As(err, &exit) {
 		return nil
 	}
-	return fmt.Errorf("it must end with an exit code that is neither 0 nor 10, got: %v", err)
+	if err == nil {
+		return errors.New("it must end with an exit code that is neither 0 nor 10, but it answered: does the program read its input and the verb?")
+	}
+	return fmt.Errorf("it must end with an exit code that is neither 0 nor 10, got: %w", err)
 }

@@ -160,13 +160,24 @@ func Sweep(ctx context.Context, e command.Env) ([]string, error) {
 	}
 	var did []string
 	var errs []error
-	for _, r := range e.Config.Routes {
+	for i, r := range e.Config.Routes {
+		g, _, err := ports.One[ports.Gates](ports.Env{Config: e.Config, Route: r, Record: record, Data: filepath.Join(e.Data, e.Config.Folder(i))}, "gates")
+		if err != nil { // a policy that cannot answer allows no merge
+			errs = append(errs, err)
+			continue
+		}
+		var may func(job, class string) ports.Decision
+		if x, ok := g.(interface {
+			MayMerge(actor, job, class string) ports.Decision
+		}); ok {
+			may = func(job, class string) ports.Decision { return x.MayMerge(e.Actor, job, class) }
+		}
 		f, err := router.Forge(ports.Env{Config: e.Config, Route: r, Record: record})
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected()}.Sweep(ctx)
+		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected(), May: may}.Sweep(ctx)
 		did, errs = append(did, d...), append(errs, err)
 	}
 	return did, errors.Join(errs...)
@@ -192,8 +203,33 @@ func reverted(_ context.Context, e command.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return autonomy.Revert(recs, func(action, job string, detail any) error {
+	job := fs.Arg(0)
+	if !slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == job }) {
+		return audit.Missing(recs, job, "record")
+	}
+	// An exercise is half of what unlocks a merge without a person, so ask like undo does. A real
+	// revert only locks, so a policy that stops new work does not have to stop it.
+	action := "cancel"
+	if *practised {
+		action = "start"
+	}
+	env := ports.Env{Config: e.Config, Data: filepath.Join(e.Data, "reverted"), Record: func(action, job string, detail any) error {
 		_, err := log.Append(e.Actor, action, job, detail)
 		return err
-	}, fs.Arg(0), *practised)
+	}}
+	g, ok, err := ports.One[ports.Gates](env, "gates")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("feature gates is off")
+	}
+	d := g.Authorize(ports.AuthRequest{Actor: e.Actor, Role: e.Role, Action: action, Job: job})
+	if err := env.Record("gate.follow_up", job, d); err != nil {
+		return err
+	}
+	if !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	return autonomy.Revert(recs, env.Record, job, *practised)
 }

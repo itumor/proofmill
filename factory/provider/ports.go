@@ -10,25 +10,28 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/ports"
 	"github.com/sortie-ai/sortie/internal/domain"
+	"github.com/sortie-ai/sortie/packs"
 )
 
 // One adapter for each port turns the Go interface into calls of an external program. after_merge
 // and memory register their own, next to their interface.
 func init() {
 	register("intake", func(p *Program, e ports.Env) (ports.Intake, error) { return newIntake(p, e) })
-	register("plan", func(p *Program, e ports.Env) (ports.Planner, error) { return planner{p, model(e, "writer")}, nil })
+	register("plan", func(p *Program, e ports.Env) (ports.Planner, error) { return planner{p, model(e, "planner")}, nil })
 	register("scheduler", func(p *Program, e ports.Env) (ports.Scheduler, error) { return scheduler{p, e.Record, leaseTTL}, nil })
 	register("sandbox", func(p *Program, _ ports.Env) (ports.Sandbox, error) { return Sandbox{p}, nil })
 	register("request", func(p *Program, e ports.Env) (ports.Forge, error) { return newForge(p, e) })
@@ -68,6 +71,9 @@ type planner struct {
 }
 
 func (x planner) Plan(ctx context.Context, in ports.PlanIn) (contract.Plan, contract.Usage, error) {
+	if in.Given != nil { // a person wrote it in the ticket; the router checks it like any other
+		return *in.Given, contract.Usage{}, nil
+	}
 	doc := struct {
 		Ticket  contract.Ticket `json:"ticket"`
 		Repos   []string        `json:"repos"`
@@ -190,7 +196,13 @@ func (x Sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	if err := pack(r.Source, archive); err != nil {
 		return ports.Outcome{}, err
 	}
+	if _, ok := x.P.Settings["timeout_s"]; ok { // another factory can need longer than our own sandbox
+		r.Limits.TimeoutS = int(x.P.Total / time.Second)
+	}
 	in := map[string]any{"image": r.Image, "source_archive": archive, "plan": r.Plan, "command": r.Command, "limits": r.Limits}
+	if r.Repo != "" {
+		in["repo"] = r.Repo
+	}
 	if r.Feedback != "" {
 		in["feedback"] = r.Feedback
 	}
@@ -229,7 +241,14 @@ func (x Sandbox) fill(ctx context.Context, r ports.Run, diff, archive string) er
 	if len(diff) > patch.MaxBytes {
 		return fmt.Errorf("the external patch has %d bytes, the limit is %d", len(diff), patch.MaxBytes)
 	}
+	if strings.ContainsRune(diff, 0) { // a forge shows such a file only as "binary", so nobody can review it
+		return errors.New("the external patch holds binary data; send plain text changes only")
+	}
 	for line := range strings.Lines(diff) {
+		// JSON turns bytes that are no text into this sign, so the file would silently change.
+		if strings.HasPrefix(line, "+") && strings.ContainsRune(line, utf8.RuneError) {
+			return errors.New("the external patch adds text that is no valid UTF-8")
+		}
 		for _, kind := range []string{"GIT binary patch", "copy from ", "rename from "} {
 			if strings.HasPrefix(line, kind) {
 				return fmt.Errorf("the external patch holds %q; send plain text changes only", strings.TrimSpace(kind))
@@ -373,13 +392,25 @@ type checkOut struct {
 	Error    string
 }
 
-// base writes the files of the base commit, without the patch.
+// base writes the files of the base commit, without the patch. A repo can leave files out of an
+// archive or rewrite them with its attributes, so they are switched off in a clone of its own.
 func base(ctx context.Context, in ports.CheckIn) (file string, remove func(), err error) {
 	tmp, err := os.MkdirTemp("", "proofmill-exchange-")
 	if err != nil {
 		return "", nil, err
 	}
-	b, err := patch.Git(ctx, in.Clone, nil, nil, "archive", "--format=tar", "HEAD")
+	bare := filepath.Join(tmp, "base.git")
+	if _, err = patch.Git(ctx, tmp, nil, nil, "clone", "--quiet", "--bare", "--shared", "--", in.Clone, bare); err == nil {
+		err = errors.Join(os.MkdirAll(filepath.Join(bare, "info"), 0o700),
+			os.WriteFile(filepath.Join(bare, "info", "attributes"), []byte("* -export-ignore -export-subst -text -eol -ident -filter -working-tree-encoding\n"), 0o600))
+	}
+	var head, b []byte
+	if err == nil {
+		head, err = patch.Git(ctx, in.Clone, nil, nil, "rev-parse", "HEAD")
+	}
+	if err == nil {
+		b, err = patch.Git(ctx, bare, nil, nil, "archive", "--format=tar", strings.TrimSpace(string(head)))
+	}
 	if err == nil {
 		file = filepath.Join(tmp, "source.tar")
 		err = os.WriteFile(file, b, 0o600)
@@ -400,7 +431,15 @@ func (x tests) Check(ctx context.Context, in ports.CheckIn) ([]contract.Evidence
 	if err != nil {
 		return nil, contract.Usage{}, err
 	}
-	commands, restore := []string{}, []string{}
+	// A patch can rewrite its own tests, so the program has to know which files come from the base.
+	list, err := packs.Load(x.e.Config.Dir, in.Packs)
+	if err != nil {
+		return nil, contract.Usage{}, err
+	}
+	commands, restore := []string{}, slices.Clone(packs.UsualTests)
+	for _, p := range list {
+		restore = append(append(restore, p.Restore...), p.Config...)
+	}
 	for _, c := range in.Plan.AcceptanceChecks {
 		commands = append(commands, c.Command)
 	}
@@ -481,12 +520,18 @@ func (x review) Check(ctx context.Context, in ports.CheckIn) ([]contract.Evidenc
 	switch {
 	case state != "succeeded" || out.Verdict == "":
 		e.Summary = "no verdict: " + out.Error
-	case out.Model == "" || out.Model == writer:
+	case out.Model == "" || sameModel(out.Model, writer):
 		e.Summary = "the reviewer must name a model that is not the writer's"
 	case out.Verdict == "approve" && blockers == 0:
 		e.Result = "passed"
 	}
 	return []contract.Evidence{e}, out.Usage, nil
+}
+
+// sameModel compares without the provider and without capital letters: the config writes
+// anthropic/claude-x, and a program may answer claude-x.
+func sameModel(a, b string) bool {
+	return strings.EqualFold(path.Base(a), path.Base(b))
 }
 
 // ---- gates
@@ -561,6 +606,11 @@ func (g *gates) Approved(ctx context.Context, t contract.Ticket, p contract.Plan
 	x := g.ask(ctx, r)
 	x.Policy = d.Policy + "+" + x.Policy
 	return x, nil
+}
+
+// MayMerge asks again when the factory wants to merge alone. That can be days after the start.
+func (g *gates) MayMerge(actor, job, class string) ports.Decision {
+	return g.ask(context.Background(), ports.AuthRequest{Actor: actor, Role: "operator", Action: "merge", Job: job, Class: class})
 }
 
 func (g *gates) Opened(ctx context.Context, o ports.Opened) (ports.Decision, error) {
@@ -648,14 +698,15 @@ func (x *intake) Workflow(dir string) (map[string]any, error) {
 	}
 	for _, ev := range out.Events {
 		problem := ""
-		if _, seen := x.state.Tickets[ev.SourceID]; seen {
+		old, seen := x.state.Tickets[ev.SourceID]
+		if seen && old.Key != ev.Ticket.Key { // it would be a second job
 			continue
 		}
 		if !validKey.MatchString(ev.Ticket.Key) {
 			problem = "the key is not usable as a branch name"
 		}
 		for _, t := range x.state.Tickets {
-			if t.Key == ev.Ticket.Key {
+			if t.Key == ev.Ticket.Key && !seen { // seen: the ticket was edited
 				problem = "another source id has this key"
 			}
 		}

@@ -465,8 +465,12 @@ func TestDraft(t *testing.T) {
 // CommitCI judges a commit without a request, for example on main after a merge. Only a real
 // failure may be called one, because a revert can follow.
 func TestCommitCI(t *testing.T) {
+	// After a fast-forward the commit has the pipelines of the request too. Only those of main count.
 	last := func(status string) m {
-		return m{"GET /projects/o%2Fa/repository/commits/" + shaA: m{"last_pipeline": m{"id": 3, "sha": shaA, "status": status, "web_url": "http://ci/3"}}}
+		return m{"GET /projects/o%2Fa/repository/commits/" + shaA: m{"last_pipeline": m{"id": 4, "sha": shaA, "ref": "b", "status": "running", "web_url": "http://ci/4"}},
+			"GET /projects/o%2Fa": m{"default_branch": "main"},
+			"GET /projects/o%2Fa/pipelines": []m{{"id": 4, "sha": shaA, "ref": "b", "status": "running", "web_url": "http://ci/4"},
+				{"id": 3, "sha": shaA, "ref": "main", "status": status, "web_url": "http://ci/3"}, {"id": 2, "sha": shaA, "ref": "main", "status": "manual", "web_url": "http://ci/2"}}}
 	}
 	commit := "GET /repos/o/a/commits/" + shaA
 	runs := func(conclusion string) m {
@@ -487,7 +491,8 @@ func TestCommitCI(t *testing.T) {
 	}{
 		{"gitlab", last("success"), "passed"}, {"gitlab", last("failed"), "failed"}, {"gitlab", last("running"), "pending"},
 		{"gitlab", last("canceled"), "none"}, {"gitlab", last("skipped"), "none"},
-		{"gitlab", m{"GET /projects/o%2Fa/repository/commits/" + shaA: m{"last_pipeline": nil}}, "none"},
+		{"gitlab", m{"GET /projects/o%2Fa/repository/commits/" + shaA: m{}, "GET /projects/o%2Fa": m{"default_branch": "main"},
+			"GET /projects/o%2Fa/pipelines": []m{{"id": 4, "sha": shaA, "ref": "b", "status": "success"}}}, "none"},
 		{"github", runs("success"), "passed"}, {"github", runs("failure"), "failed"}, {"github", runs("cancelled"), "none"},
 		{"gitea", statuses("success"), "passed"}, {"gitea", statuses("failure"), "failed"}, {"gitea", statuses("pending"), "pending"}, {"gitea", statuses("skipped"), "none"},
 	} {
@@ -502,6 +507,20 @@ func TestCommitCI(t *testing.T) {
 	}
 	if _, _, err := answers(t, "gitlab", m{}).CommitCI(t.Context(), "o/a", shaA); err == nil {
 		t.Error("an unknown commit has no result")
+	}
+}
+
+// A forge that ignores the page number must not keep us asking for ever.
+func TestStatusesWithoutAnEnd(t *testing.T) {
+	asked := 0
+	f := answers(t, "gitea", m{"GET /repos/o/a/commits/" + shaA + "/status": func(string) any {
+		if asked++; asked > 300 {
+			return m{} // the end of the test, not of the forge
+		}
+		return m{"statuses": []m{{"status": "success"}}}
+	}})
+	if _, _, err := f.CommitCI(t.Context(), "o/a", shaA); err == nil || asked > 101 {
+		t.Errorf("asked %d times: %v", asked, err)
 	}
 }
 

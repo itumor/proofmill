@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sortie-ai/sortie/factory/ports"
 )
@@ -21,8 +22,12 @@ type githubPull struct {
 	State     string `json:"state"`
 	Draft     bool   `json:"draft"`
 	MergedAt  string `json:"merged_at"`
+	MergeSHA  string `json:"merge_commit_sha"`
 	Mergeable *bool  `json:"mergeable"` // null while GitHub calculates
-	Head      struct {
+	Base      struct {
+		SHA string `json:"sha"` // the tip of the base branch, which need not be in the request
+	} `json:"base"`
+	Head struct {
 		SHA  string `json:"sha"`
 		Repo *struct {
 			Name string `json:"full_name"`
@@ -32,8 +37,10 @@ type githubPull struct {
 
 func (p githubPull) request() request {
 	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: p.Mergeable != nil}
+	r.landing.Commit, r.landing.Base = p.MergeSHA, p.Base.SHA
 	if p.MergedAt != "" {
 		r.state = "merged"
+		r.landing.At, _ = time.Parse(time.RFC3339, p.MergedAt)
 	}
 	return r
 }

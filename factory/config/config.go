@@ -7,12 +7,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -113,6 +117,7 @@ type Config struct {
 	Limits         map[string]float64    `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
 	Dir            string                `json:"-"` // folder of the file, base for relative paths
+	homes          map[string]string     // the folder of a command that comes from the base of an overlay
 	Unsafe         bool                  `json:"-"` // start flag --unsafe: sandbox, gates and audit may be off
 }
 
@@ -187,11 +192,12 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	doc, err := document(raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s is not valid YAML: %w", path, err)
 	}
-	if doc, err = overlay(path, doc); err != nil {
+	homes := map[string]string{}
+	if doc, err = overlay(path, doc, homes); err != nil {
 		return nil, err
 	}
 	if err := contract.ValidateJSON("factory.yaml", proofmill.ConfigSchema, "", doc); err != nil {
@@ -209,7 +215,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.Dir = filepath.Dir(abs)
+	c.Dir, c.homes = filepath.Dir(abs), homes
 	for name, conn := range c.Connections {
 		if conn.CAFile != "" && !filepath.IsAbs(conn.CAFile) {
 			conn.CAFile = filepath.Join(c.Dir, conn.CAFile)
@@ -298,6 +304,20 @@ func (c *Config) Problems() []string {
 			}
 		}
 	}
+	targets, _ := c.Feature("after_merge").Settings["targets"].(map[string]any)
+	for _, repo := range slices.Sorted(maps.Keys(targets)) {
+		if !slices.ContainsFunc(c.Routes, func(r Route) bool { return slices.Contains(r.To.Repos, repo) }) {
+			add("Feature after_merge has targets for %s, but no route leads to this repo.", repo)
+		}
+		list, _ := targets[repo].([]any)
+		for _, x := range list {
+			t, _ := x.(map[string]any)
+			ref, _ := t["ref"].(string)
+			if strings.Contains(ref, "://") && t["kind"] != "pipeline" && !address(ref) {
+				add("The target %q of %s is no address that can be asked.", ref, repo)
+			}
+		}
+	}
 	for role, m := range c.Models {
 		if !slices.Contains(speaks[m.Harness], m.Provider) {
 			add("Model %s cannot work: %s does not speak the API of %s.", role, m.Harness, m.Provider)
@@ -311,6 +331,40 @@ func sameSet(a, b []string) bool {
 	slices.Sort(x)
 	slices.Sort(y)
 	return slices.Equal(x, y)
+}
+
+// document reads the one document of a file. A second one would be ignored without a word.
+func document(raw []byte) (doc any, err error) {
+	d := yaml.NewDecoder(bytes.NewReader(raw))
+	if err := d.Decode(&doc); err != nil && err != io.EOF {
+		return nil, err
+	}
+	for { // a mark at the end or a comment behind it makes an empty one
+		var next any
+		if err := d.Decode(&next); err == io.EOF {
+			return doc, nil
+		} else if err != nil || next != nil {
+			return nil, errors.Join(errors.New("it holds more than one document"), err)
+		}
+	}
+}
+
+// Home is the folder in which an external program runs: the one of the file that names it.
+func (c *Config) Home(command string) string {
+	if dir, ok := c.homes[command]; ok {
+		return dir
+	}
+	return c.Dir
+}
+
+// address reports whether a client can ask for ref.
+func address(ref string) bool {
+	u, err := url.Parse(ref)
+	if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	port, err := strconv.Atoi(u.Port())
+	return u.Port() == "" || err == nil && port > 0 && port < 1<<16
 }
 
 // Secret resolves env:NAME, file:/path or exec:command. Errors never contain the value.

@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // guards are the features that hold a change back. An overlay may add to them and change nothing.
@@ -24,7 +22,7 @@ var className = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // overlay merges the file that `extends` names under doc. A company keeps doc in a repo of its own.
 // It may add connections, routes, models, checks and protected classes, and it may lower limits.
 // Everything that would weaken the base is an error, never a silent repair.
-func overlay(path string, doc any) (any, error) {
+func overlay(path string, doc any, homes map[string]string) (any, error) {
 	top, ok := doc.(map[string]any)
 	if !ok || top["extends"] == nil {
 		return doc, nil // the schema has the last word
@@ -44,25 +42,29 @@ func overlay(path string, doc any) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: extends: %w", path, err)
 	}
-	var base map[string]any
-	if err := yaml.Unmarshal(raw, &base); err != nil {
+	lower, err := document(raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s is not valid YAML: %w", ref, err)
+	}
+	base, ok := lower.(map[string]any)
+	if !ok && lower != nil {
+		return nil, fmt.Errorf("%s must be a block of settings", ref)
 	}
 	if base["extends"] != nil {
 		return nil, fmt.Errorf("%s extends another file, and only one level is allowed", ref)
 	}
-	base, _ = absolute(base, filepath.Dir(ref), "").(map[string]any)
-	if base == nil {
-		base = map[string]any{}
-	}
-
 	here, err := filepath.Abs(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
+	base, _ = absolute(base, filepath.Dir(ref), here, "").(map[string]any)
+	if base == nil {
+		base = map[string]any{}
+	}
+	programs(base, "", func(command string) { homes[command] = filepath.Dir(ref) })
 	// Both files now name one program with one text.
 	top = maps.Clone(top)
-	top["features"] = absolute(top["features"], here, "")
+	top["features"] = absolute(top["features"], here, here, "")
 
 	var bad []string
 	refuse := func(format string, a ...any) { bad = append(bad, fmt.Sprintf(format, a...)) }
@@ -103,6 +105,7 @@ func overlay(path string, doc any) (any, error) {
 			}
 			theirs, _ := base[key].([]any)
 			out[key] = append(slices.Clone(theirs), ours...)
+			engineEnv(base, ours, refuse)
 		case "extra_protected_classes":
 			ours, ok := top[key].([]any)
 			if !ok {
@@ -124,10 +127,106 @@ func overlay(path string, doc any) (any, error) {
 		refuse("version differs from the base")
 	}
 	sameRepo(out, base, refuse)
+	borrowed(base, top, here, refuse)
 	if len(bad) > 0 {
 		return nil, fmt.Errorf("%s cannot weaken %s: %s", path, ref, strings.Join(bad, "; "))
 	}
 	return out, nil
+}
+
+// engineEnv refuses a new program that would see secrets of the base: sandbox.engine.env reaches
+// the engine of every route.
+func engineEnv(base map[string]any, routes []any, refuse func(string, ...any)) {
+	f, _ := base["features"].(map[string]any)
+	s, _ := f["sandbox"].(map[string]any)
+	e, _ := s["engine"].(map[string]any)
+	if env, _ := e["env"].(map[string]any); len(env) == 0 {
+		return
+	}
+	for _, route := range routes {
+		r, _ := route.(map[string]any)
+		if engine, _ := r["engine"].(string); strings.HasPrefix(engine, "exec:") {
+			refuse("the engine %s of a route would get sandbox.engine.env of the base", engine)
+		}
+	}
+}
+
+// borrowed refuses a secret of the base at another place of the overlay: the base gives each secret
+// to one server or program, and the overlay would send it somewhere else. It finds a reference in
+// plain sight, not a command that hides one: whoever may write commands is trusted.
+func borrowed(base, top map[string]any, here string, refuse func(string, ...any)) {
+	theirs := map[string]string{}
+	secrets(base, "", "", func(at, ref string) { theirs[at] = ref })
+	secrets(top, "", "", func(at, ref string) {
+		if file, ok := strings.CutPrefix(ref, "file:"); ok && !filepath.IsAbs(file) {
+			ref = "file:" + filepath.Join(here, file)
+		}
+		if theirs[at] == ref {
+			return
+		}
+		for _, x := range theirs {
+			kind, value, _ := strings.Cut(x, ":")
+			names := []string{strings.TrimPrefix(ref, "file:")}
+			if command, ok := strings.CutPrefix(ref, "exec:"); ok {
+				names = words.Split(command, -1)
+			}
+			if x == ref || strings.HasPrefix(ref, "exec:") && slices.Contains(names, value) ||
+				kind == "file" && !strings.HasPrefix(ref, "env:") && slices.ContainsFunc(names, func(n string) bool { return sameFile(here, n, value) }) {
+				refuse("%s uses a secret of the base", at)
+				return
+			}
+		}
+	})
+}
+
+// sameFile sees through links and through capital letters where the disk ignores them.
+func sameFile(here, name, secret string) bool {
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(here, name)
+	}
+	a, errA := os.Stat(name)
+	b, errB := os.Stat(secret)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// programs calls found for every command of a provider or an engine.
+func programs(v any, key string, found func(command string)) {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, x := range v {
+			programs(x, k, found)
+		}
+	case []any:
+		for _, x := range v {
+			programs(x, key, found)
+		}
+	case string:
+		if (key == "provider" || key == "engine") && strings.HasPrefix(v, "exec:") {
+			found(v)
+		}
+	}
+}
+
+// words cuts a command at everything that is not part of a name or a path.
+var words = regexp.MustCompile(`[^A-Za-z0-9_./-]+`)
+
+// secrets calls found for every reference to a secret, in a fixed order.
+func secrets(v any, at, key string, found func(at, ref string)) {
+	switch v := v.(type) {
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			secrets(v[k], strings.TrimPrefix(at+"."+k, "."), k, found)
+		}
+	case []any:
+		for i, x := range v {
+			secrets(x, fmt.Sprintf("%s.%d", at, i), key, found)
+		}
+	case string:
+		kind, _, ok := strings.Cut(v, ":")
+		if ok && key != "provider" && key != "engine" && slices.Contains([]string{"env", "file", "exec"}, kind) {
+			found(at, strings.Join(strings.Fields(v), " "))
+		}
+	}
 }
 
 func add(base, ours map[string]any, clash func(string)) map[string]any {
@@ -184,6 +283,13 @@ func features(base, ours map[string]any, used, trackers []string, refuse func(st
 					always := name == "builtin" && (port == "gates" || port == "audit")
 					if was.On && !always && !slices.Contains(names, name) {
 						refuse("features.%s must keep the provider %s", port, name)
+					}
+				}
+				if env, _ := old["env"].(map[string]any); len(env) > 0 {
+					for _, name := range names {
+						if strings.HasPrefix(name, "exec:") && !slices.Contains(was.Names(), name) {
+							refuse("features.%s.env of the base would reach %s", port, name)
+						}
 					}
 				}
 			case set && !reflect.DeepEqual(before, mine[key]):
@@ -286,8 +392,11 @@ func sameRepo(out, base map[string]any, refuse func(string, ...any)) {
 
 // absolute makes the paths of the base independent of the folder of the overlay: `path` and
 // `ca_file`, every file: reference, every text that starts with ./ or ../, and every such word of an exec: command.
-// ponytail: a command is cut at spaces, so a base in a folder with a space in its name cannot use ./
-func absolute(v any, dir, key string) any {
+//
+// A command is cut at spaces. A provider and an engine run in here, the folder of the overlay, so
+// their words are written from there when the full path has a space.
+// ponytail: a space below the folder that both files share still breaks a ./ word of the base
+func absolute(v any, dir, here, key string) any {
 	local := func(s string) string {
 		if s == "." || s == ".." || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") {
 			return filepath.Join(dir, s)
@@ -301,12 +410,12 @@ func absolute(v any, dir, key string) any {
 			if k == "path" && kind != "" && kind != "file" {
 				continue // the project of a tracker, not a folder
 			}
-			v[k] = absolute(v[k], dir, k)
+			v[k] = absolute(v[k], dir, here, k)
 		}
 		return v
 	case []any:
 		for i := range v {
-			v[i] = absolute(v[i], dir, key)
+			v[i] = absolute(v[i], dir, here, key)
 		}
 		return v
 	case string:
@@ -316,7 +425,16 @@ func absolute(v any, dir, key string) any {
 		if command, ok := strings.CutPrefix(v, "exec:"); ok {
 			words := strings.Fields(command)
 			for i := range words {
-				words[i] = local(words[i])
+				word := local(words[i])
+				// Not for a secret: its command runs in the folder of whoever started us.
+				if word != words[i] && strings.ContainsAny(word, " \t") && (key == "provider" || key == "engine") {
+					if rel, err := filepath.Rel(here, word); err == nil {
+						if word = rel; !strings.HasPrefix(rel, "../") {
+							word = "./" + rel
+						}
+					}
+				}
+				words[i] = word
 			}
 			return "exec:" + strings.Join(words, " ")
 		}

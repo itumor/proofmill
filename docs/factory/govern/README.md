@@ -97,7 +97,15 @@ propose, because the factory does not follow a request there.
 
 `auto` unlocks for one route and one class after 20 right predictions in a row and one practised
 revert (`reverted --practised JOB`). `reverted JOB`, or the button in the panel, puts the class back.
+Both need the role operator or admin, and the policy is asked: for an exercise like for a start, for a
+real revert like for a cancel, so that a freeze of new work does not hide a wrong merge. `undo` and
+`after-merge` ask for both: without the right to start they draft nothing, but the class is locked.
 `undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
+
+A prediction counts when `autonomy` ran twice: once after the CI of the request passed, and once after
+a person merged it. A merge by the factory does not count. After a real revert the 20 start again, and
+the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked":false` in the output of
+`autonomy` says that a person has to merge.
 
 The factory never merges: a protected class, a file that is not a document or program text, a job
 with several requests, a branch that somebody changed, a repo without CI, or a request without any

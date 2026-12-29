@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"github.com/sortie-ai/sortie/packs"
 	"os/exec"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ func TestEnvironmentIsNoTest(t *testing.T) {
 		"tests/data.json": true, "tests/fixtures/order.yaml": true, "test/helper.js": true, "price_test.go": true, "envs/test/check_test.py": true,
 		"src/cart.test.js": true, "values.test.js": true, ".proofmill/envs/test/rules.yaml": true, "testdata/envs.json": true,
 	} {
-		if got := fromBase(file, append(own, usualTests...)); got != want {
+		if got := fromBase(file, append(own, packs.UsualTests...)); got != want {
 			t.Errorf("%s: from the base: %v, want %v", file, got, want)
 		}
 	}

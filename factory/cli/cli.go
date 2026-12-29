@@ -143,6 +143,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	if extra, ok := command.All[cmd]; ok {
 		c, err := load()
+		if cmd == "kit" && slices.Equal(fs.Args()[1:], []string{"guide"}) {
+			c, err = &config.Config{}, nil // it says how to write the first config
+		}
 		if err != nil {
 			return err
 		}
@@ -490,6 +493,13 @@ func reviewer(c *config.Config) []string {
 
 func live(ctx context.Context, c *config.Config) []string {
 	var out []string
+	if g, ok, err := ports.One[ports.Gates](ports.Env{Config: c}, "gates"); err != nil {
+		out = append(out, fmt.Sprintf("Feature gates cannot be used: %v.", err))
+	} else if ok {
+		if d := g.Authorize(ports.AuthRequest{Actor: "doctor", Role: "viewer", Action: "read"}); !d.Allow {
+			out = append(out, fmt.Sprintf("Feature gates does not even allow to read: %s.", d.Reason))
+		}
+	}
 	for i, r := range c.Routes {
 		if !slices.Contains(config.Forges, c.Connections[r.To.Connection].Type) {
 			continue // Problems already names it
@@ -517,6 +527,12 @@ func live(ctx context.Context, c *config.Config) []string {
 		if err != nil {
 			out = append(out, fmt.Sprintf("Connection %s cannot be used: %v.", r.To.Connection, err))
 			continue
+		}
+		memory := c.Feature("memory")
+		if repo, _ := memory.Settings["repo"].(string); memory.On && repo != "" {
+			if _, err := f.Base(ctx, repo); err != nil {
+				out = append(out, fmt.Sprintf("Feature memory cannot use the repo %s on %s: %v.", repo, r.To.Connection, err))
+			}
 		}
 		for _, repo := range r.To.Repos {
 			if _, err := f.Base(ctx, repo); err != nil {

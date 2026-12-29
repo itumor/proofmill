@@ -112,6 +112,11 @@ func problem(text string, secrets []string) string {
 	case !utf8.ValidString(text):
 		return "it is no text"
 	}
+	// Who reviews a lesson does not see these characters, and a model reads them.
+	seen := strings.NewReplacer("\r\n", "\n", "\ufe0f", "").Replace(text)
+	if router.Visible(seen) != seen || strings.Contains(seen, "\r") {
+		return "it contains characters that nobody can see"
+	}
 	if kind := patch.FindSecret([]byte(text), secrets); kind != "" {
 		return "it contains a " + kind
 	}
@@ -157,7 +162,8 @@ func read(ctx context.Context, f ports.Forge, from, repo, tmp string) ([]ports.L
 
 func (builtin) Propose(_ context.Context, repo, job, text string) (string, string, error) {
 	text = strings.TrimSpace(text) + "\n"
-	return folder(repo) + strings.ToLower(job) + "-" + provider.Key(text)[:6] + ".md", text, nil
+	name := strings.Trim(noName.ReplaceAllString(strings.ToLower(job), "-"), "-")
+	return folder(repo) + name + "-" + provider.Key(text)[:6] + ".md", text, nil
 }
 
 // Judge keeps a lesson only when jobs do better with it. No difference means that it costs room in
@@ -212,6 +218,8 @@ func (x external) Judge(ctx context.Context, name string, with, without []bool) 
 	err := x.call(ctx, "judge", map[string]any{"path": name, "with": with, "without": without}, &out)
 	return out.Decision, out.Reason, err
 }
+
+var noName = regexp.MustCompile(`[^a-z0-9]+`)
 
 var fileName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.md$`)
 

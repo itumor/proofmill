@@ -54,7 +54,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 	if err != nil {
 		return []contract.Evidence{failed("repo checks", "%v", err)}, contract.Usage{}, nil
 	}
-	patterns := append(all(list, func(p packs.Pack) []string { return append(p.Restore, p.Config...) }), usualTests...)
+	patterns := append(all(list, func(p packs.Pack) []string { return append(p.Restore, p.Config...) }), packs.UsualTests...)
 	edited, added := c.touched(patterns)
 	withNew, err := c.export(ctx, dir, "new", c.restored(patterns, true))
 	if err != nil {

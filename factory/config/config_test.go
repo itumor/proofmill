@@ -171,3 +171,50 @@ routes:
 		t.Error("far:", got)
 	}
 }
+
+// What is silently ignored or wrong in the watch of a release ends in a revert of a good one.
+func TestMistakesThatDoctorHasToFind(t *testing.T) {
+	was := Built
+	Built = map[string][]string{"sandbox": {"docker"}, "after_merge": {"builtin"}, "memory": {"builtin"}, "gates": {"builtin"}, "audit": {"builtin"}}
+	t.Cleanup(func() { Built = was })
+	base := "version: 1\nconnections:\n  tickets: { type: file, path: tickets }\n  forge: { type: gitea, url: \"http://127.0.0.1:1\", token: \"env:X\" }\n" +
+		"routes:\n  - from: { connection: tickets }\n    to: { connection: forge, repos: [team/shop] }\nfeatures:\n"
+	watch := func(repo, kind, ref string) string {
+		return base + "  after_merge: { on: true, targets: { " + repo + ": [{ kind: " + kind + ", ref: \"" + ref + "\" }] } }\n"
+	}
+	for name, c := range map[string]struct{ text, want string }{
+		"good":              {watch("team/shop", "http", "https://shop.example.com/healthz"), ""},
+		"good pipeline":     {watch("team/shop", "pipeline", "main"), ""},
+		"good plan":         {watch("team/shop", "terraform_state", "./plans/shop.json"), ""},
+		"no scheme":         {watch("team/shop", "http", "127.0.0.1:4460/healthz"), "ref"},
+		"scheme misspelled": {watch("team/shop", "argocd", "htps://argocd.example.com/x"), "ref"},
+		"unknown repo":      {watch("team/shpo", "pipeline", "main"), "team/shpo"},
+		"no owner":          {base + "  memory: { on: true, repo: lessons }\n", "repo"},
+		"good memory":       {base + "  memory: { on: true, repo: group/sub/lessons }\n", ""},
+		"port too high":     {watch("team/shop", "http", "http://127.0.0.1:99999/h"), "address"},
+		"space in the host": {watch("team/shop", "http", "http://exa mple/h"), "address"},
+		"no host":           {watch("team/shop", "http", "http://:80/h"), "address"},
+		"open bracket":      {watch("team/shop", "http", "http://[::1/h"), "address"},
+		"plan elsewhere":    {watch("team/shop", "terraform_state", "htp://x/y"), "address"},
+		"good IPv6":         {watch("team/shop", "http", "http://[::1]:8080/h"), ""},
+		"good capitals":     {watch("team/shop", "http", "HTTPS://Shop.example.com"), ""},
+		"end mark":          {watch("team/shop", "pipeline", "main") + "---\n", ""},
+		"only a comment":    {watch("team/shop", "pipeline", "main") + "---\n# the end\n", ""},
+		"third document":    {watch("team/shop", "pipeline", "main") + "---\n---\nlimits: { nonsense: 1 }\n", "more than one document"},
+		"second document":   {base + "  memory: { on: false }\n---\nlimits: { nonsense: 1 }\n", "more than one document"},
+	} {
+		file := filepath.Join(t.TempDir(), "factory.yaml")
+		if err := os.WriteFile(file, []byte(c.text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if conf, err := Load(file); err != nil {
+			got = err.Error()
+		} else {
+			got = strings.Join(conf.Problems(), " ")
+		}
+		if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: want %q, got %q", name, c.want, got)
+		}
+	}
+}

@@ -60,7 +60,7 @@ func TestTheRightToRevertIsNoStartOfTheJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Allowed(s.RouteEnv(0), "T-1"); err != nil {
+	if err := s.Allowed(s.RouteEnv(0), "T-1", "start"); err != nil {
 		t.Fatal(err)
 	}
 	recs, err := s.log.Records()

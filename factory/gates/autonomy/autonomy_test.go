@@ -46,6 +46,7 @@ type world struct {
 	prot  []string
 	test  bool
 	n     int
+	may   func(job, class string) ports.Decision
 }
 
 func newWorld(t *testing.T, level any) *world {
@@ -87,7 +88,7 @@ func (w *world) open(class string, ev []contract.Evidence, diffs ...string) stri
 
 func (w *world) sweep() {
 	w.t.Helper()
-	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Test: w.test}
+	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Test: w.test, May: w.may}
 	if _, err := s.Sweep(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
@@ -153,6 +154,25 @@ func TestUnlock(t *testing.T) {
 	w.sweep()
 	if !w.merges(w.open("code", good, safe)) {
 		t.Fatal("control: 20 since the revert unlock again")
+	}
+}
+
+// A company's own policy, such as a freeze, holds a merge back that was decided before.
+func TestThePolicyIsAskedBeforeAMerge(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "auto")
+	w.agree(Needed)
+	w.practise()
+	frozen := true
+	w.may = func(_, class string) ports.Decision {
+		return ports.Decision{Allow: !frozen && class == "code", Reason: "freeze"}
+	}
+	id := w.open("code", good, safe)
+	if w.merges(id) {
+		t.Fatal("merged during a freeze")
+	}
+	if frozen = false; !w.merges(id) {
+		t.Error("control: not merged after the freeze")
 	}
 }
 
@@ -464,5 +484,17 @@ func TestPractisedRevertNamesWhatIsMissing(t *testing.T) {
 	}
 	if err := Revert(recs, w.record, "J-9", true); !errors.Is(err, ErrNoUnit) {
 		t.Fatalf("a revert practised on an unknown job: %v", err)
+	}
+}
+
+// A person merged, but no sweep has seen it yet. The exercise must say what is missing.
+func TestAnExerciseBeforeTheSweepSaysSo(t *testing.T) {
+	recs := []audit.Record{{Seq: 1, Job: "shop-1", Action: "autonomy.opened", Detail: []byte(`{"repo":"a/b","id":"1"}`)}}
+	none := func(string, string, any) error { t.Error("it was recorded"); return nil }
+	if err := Revert(recs, none, "shop-1", true); err == nil || !strings.Contains(err.Error(), "run `proofmill autonomy`") {
+		t.Error(err)
+	}
+	if err := Revert(recs, none, "shop-2", true); !errors.Is(err, ErrNoUnit) {
+		t.Error("control:", err)
 	}
 }

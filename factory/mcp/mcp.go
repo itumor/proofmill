@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +21,8 @@ import (
 	proofmill "github.com/sortie-ai/sortie"
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/patch"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
 
@@ -112,7 +115,7 @@ func records(e command.Env, job string) (any, error) {
 		}
 	}
 	if err == nil && len(out) == 0 {
-		err = fmt.Errorf("no job %q", job)
+		err = audit.Missing(recs, job, "record")
 	}
 	return out, err
 }
@@ -135,14 +138,26 @@ var versions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
 // Serve answers one JSON-RPC message per line until the input ends.
 func Serve(ctx context.Context, e command.Env, in io.Reader, out io.Writer) error {
-	g, ok, err := ports.One[ports.Gates](ports.Env{Config: e.Config, Data: e.Data, Record: func(action, job string, detail any) error { return record(e, action, job, detail) }}, "gates")
+	g, ok, err := ports.One[ports.Gates](ports.Env{Config: e.Config, Data: filepath.Join(e.Data, "mcp"), Record: func(action, job string, detail any) error { return record(e, action, job, detail) }}, "gates")
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return errors.New("feature gates is off")
 	}
-	s := server{e, g}
+	s := server{Env: e, gates: g}
+	refs := []string{}
+	for _, c := range e.Config.Connections {
+		refs = append(refs, c.Token)
+	}
+	for _, m := range e.Config.Models {
+		refs = append(refs, m.Key)
+	}
+	for _, ref := range refs {
+		if v, err := config.Secret(ref); err == nil { // one that is not set here cannot be recognized
+			s.secrets = append(s.secrets, v)
+		}
+	}
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 	r := bufio.NewReader(in)
@@ -159,7 +174,7 @@ func Serve(ctx context.Context, e command.Env, in io.Reader, out io.Writer) erro
 		var m message
 		reply := map[string]any{"jsonrpc": "2.0"}
 		if long {
-			reply["id"], reply["error"] = nil, rpcError{-32600, fmt.Sprintf("a message may have %d bytes", maxLine)}
+			reply["id"], reply["error"] = nil, rpcError{-32600, s.refuse("", "a message may have %d bytes", maxLine).Error()}
 		} else if err := json.Unmarshal(line, &m); err != nil {
 			reply["id"], reply["error"] = nil, rpcError{-32700, "this is no JSON-RPC message"}
 		} else if m.ID == nil {
@@ -205,7 +220,8 @@ func readLine(r *bufio.Reader) (line []byte, long bool, err error) {
 
 type server struct {
 	command.Env
-	gates ports.Gates
+	gates   ports.Gates
+	secrets []string // of the factory, so that they stay out of the log
 }
 
 func (s server) allowed(t Tool, job string) ports.Decision {
@@ -245,32 +261,57 @@ func (s server) handle(ctx context.Context, m message) (any, error) {
 			Arguments map[string]any
 		}
 		if err := json.Unmarshal(m.Params, &p); err != nil {
-			return nil, &rpcError{-32602, "bad params"}
+			return nil, s.refuse("", "bad params")
 		}
 		i := slices.IndexFunc(Tools, func(t Tool) bool { return t.Name == p.Name })
 		if i < 0 {
-			return nil, &rpcError{-32602, fmt.Sprintf("no tool %q", p.Name)}
+			return nil, s.refuse(p.Name, "no tool %q", p.Name)
 		}
 		return s.call(ctx, Tools[i], p.Arguments)
 	}
 	return nil, &rpcError{-32601, "no method " + m.Method}
 }
 
+// refuse writes down a call that no tool can take. Whoever looks for a way to approve or merge
+// should not stay unseen.
+func (s server) refuse(tool, format string, a ...any) error {
+	why := fmt.Sprintf(format, a...)
+	if err := record(s.Env, "mcp.refused", "", map[string]string{"tool": s.kept(tool), "reason": s.kept(why)}); err != nil {
+		return err
+	}
+	return &rpcError{-32602, why}
+}
+
+// kept is what the log may hold of a text from the client.
+func (s server) kept(text string) string {
+	if kind := patch.FindSecret([]byte(text), s.secrets); kind != "" {
+		return "[withheld: it contains a " + kind + "]"
+	}
+	return text
+}
+
 func (s server) call(ctx context.Context, t Tool, given map[string]any) (any, error) {
 	args := map[string]string{}
 	for k, v := range given {
+		if !slices.Contains(t.Args, k) {
+			return nil, s.refuse(t.Name, "argument %q does not belong to %s", k, t.Name)
+		}
 		text, ok := v.(string)
-		if !slices.Contains(t.Args, k) || !ok || text == "" {
-			return nil, &rpcError{-32602, fmt.Sprintf("argument %q does not belong to %s", k, t.Name)}
+		if !ok || text == "" {
+			return nil, s.refuse(t.Name, "argument %q of %s must be a text", k, t.Name)
 		}
 		args[k] = text
 	}
 	if len(args) != len(t.Args) {
-		return nil, &rpcError{-32602, fmt.Sprintf("%s needs %v", t.Name, t.Args)}
+		return nil, s.refuse(t.Name, "%s needs %v", t.Name, t.Args)
 	}
 	d := s.allowed(t, args["job"])
-	// Record first: a call that leaves no trace does not happen.
-	if err := record(s.Env, "mcp.call", args["job"], map[string]any{"tool": t.Name, "args": args, "decision": d}); err != nil {
+	// Record first: a call that leaves no trace does not happen. The log keeps no secret, though.
+	kept := maps.Clone(args)
+	for k, v := range kept {
+		kept[k] = s.kept(v)
+	}
+	if err := record(s.Env, "mcp.call", kept["job"], map[string]any{"tool": t.Name, "args": kept, "decision": d}); err != nil {
 		return nil, err
 	}
 	if !d.Allow {
