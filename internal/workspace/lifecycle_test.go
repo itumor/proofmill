@@ -543,7 +543,7 @@ func TestFinish(t *testing.T) {
 			Identifier:       "F-SR-1",
 			IssueID:          "id-sr-1",
 			Attempt:          1,
-			AfterRun:         `echo -n "$SORTIE_SELF_REVIEW_STATUS" > "` + out + `"`,
+			AfterRun:         `printf %s "$SORTIE_SELF_REVIEW_STATUS" > "` + out + `"`,
 			HookTimeoutMS:    5000,
 			SelfReviewStatus: "", // empty -> "disabled"
 		})
@@ -567,7 +567,7 @@ func TestFinish(t *testing.T) {
 			Identifier:       "F-SR-2",
 			IssueID:          "id-sr-2",
 			Attempt:          1,
-			AfterRun:         `echo -n "$SORTIE_SELF_REVIEW_STATUS" > "` + out + `"`,
+			AfterRun:         `printf %s "$SORTIE_SELF_REVIEW_STATUS" > "` + out + `"`,
 			HookTimeoutMS:    5000,
 			SelfReviewStatus: "passed",
 		})
@@ -592,7 +592,7 @@ func TestFinish(t *testing.T) {
 			Identifier:            "F-SR-3",
 			IssueID:               "id-sr-3",
 			Attempt:               1,
-			AfterRun:              `echo -n "$SORTIE_SELF_REVIEW_SUMMARY_PATH" > "` + out + `"`,
+			AfterRun:              `printf %s "$SORTIE_SELF_REVIEW_SUMMARY_PATH" > "` + out + `"`,
 			HookTimeoutMS:         5000,
 			SelfReviewStatus:      "passed",
 			SelfReviewSummaryPath: summaryPath,
@@ -618,7 +618,7 @@ func TestFinish(t *testing.T) {
 			Identifier:            "F-SR-4",
 			IssueID:               "id-sr-4",
 			Attempt:               1,
-			AfterRun:              `[ -n "$SORTIE_SELF_REVIEW_SUMMARY_PATH" ] && echo -n "PRESENT" > "` + out + `" || true`,
+			AfterRun:              `[ -n "$SORTIE_SELF_REVIEW_SUMMARY_PATH" ] && printf %s "PRESENT" > "` + out + `" || true`,
 			HookTimeoutMS:         5000,
 			SelfReviewStatus:      "disabled",
 			SelfReviewSummaryPath: "",
