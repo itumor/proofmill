@@ -176,3 +176,25 @@ How a role reaches its model was already a provider of the feature `model_choice
 - **The transcript is a second archive behind the files of the job.** Its place in the stream says what it is, so no file of a repo can pose as it. With a secret in it, it is thrown away as a whole and not blacked out, because nobody can be sure of what is left. No error of a transcript stops a job.
 - **`open` starts in an empty folder and leaves out the permission mode of the sandbox.** A checkout would bring settings and hooks of the repo into a session with the rights of the person. A session that is there already is never touched.
 - **The panel has no button for it.** `claude --desktop` needs a terminal and a login, and a page that starts programs would be one more way in.
+
+## Auto mode is one switch over the others, and a stop is a file
+`auto_mode` does not write the single switches. It lies over them, so turning it off gives back exactly what was there. It cannot raise a protected class, because the level of such a class is decided after it.
+
+- **The page may let a factory merge now.** Before, it could not raise a level above `propose`. The reason was the right to run commands and to read secrets, and a merge level gives neither. So only `auto` and `auto_now` are allowed there, with a tick of their own in the review. Engines and programs stay in the file. While a project merges alone, the form of the project cannot point it at another repo, and a new project always starts with a person who merges.
+- **A company file has to allow it.** Without `allow_auto_mode: true` in the base, a file that extends it cannot merge at once. Silence means no, because a company file from before this version could not know the question.
+- **`run --watch` is one round after the other.** The orchestrator can poll without end, but it holds one project for each process and would start a failed ticket again at each poll. A round is the same code as `run`, with the same store that knows what is done. The price: a ticket that comes during a round waits until the round ends.
+- **The stop is a file in the data folder,** read directly before each start and each merge. So it holds for every process that shares the folder and stays after a restart. A file that cannot be read counts as a stop. `stop` works with a broken `factory.yaml` and with a broken log, because that is when somebody needs it.
+- **Turning off counts at once, turning on from the next job.** A merge asks the newest settings. When they cannot be read, nothing merges.
+- **No service is installed.** The guide has examples for launchd and systemd. What starts with a machine is the choice of its owner.
+
+## D33. The results are a view of the log, and the look after a merge only tells
+Whether the factory works was a question that only the log could answer, by hand. `factory/results` computes the answer from the audit log, the settings and the time. It has no store of its own, because a second one would have to be kept equal with the log, and because old logs work this way at once.
+
+- **One ticket, one result.** Attempts would count a job that was started five times as five failures. A ticket belongs to the days in which its first job began, so a later run does not move it. What the forge says about the requests counts more than the last run.
+- **No guess.** The cause of a stop comes from the words of the log. A reason that no rule knows is "not known". When a worker ended without telling what it used and the highest price was booked, the page says that, and not "money" or "memory". The step that knew the exit code now keeps it beside the limit.
+- **A count, and a percentage only from 20 tickets.** "50 %" of two tickets is no measurement.
+- **A job that says nothing for six hours, or twice the time of a worker, was cut off.** Otherwise a killed factory would leave jobs that run for ever.
+- **Without targets the checks of the merged commit are followed by the look that `run` and the panel do anyway.** So nobody needs a timer, and its lock keeps two processes from asking twice. The look that finds the merge does not ask for the checks; the next one does. A draft by itself, as with targets, would surprise people who never asked for a watch, so here a person presses the button.
+- **Broken before is not broken by.** Before a job is called broken, the commit before the merge is asked too. That needs a clone, once and only after a failure. When its state cannot be read, the job is still called broken, and the page says that the state before is unknown.
+- **Seven days, then nobody asks.** A forge that is away is asked again. One that refuses, or has no checks, gives "not checked" and never "good".
+- **A broken result without targets takes no trust from the class.** Checks of a branch fail for many reasons. The trust ends when a person drafts the revert, as before.

@@ -1,0 +1,333 @@
+package results
+
+import (
+	"cmp"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Few is the number of tickets below which a percentage says nothing.
+const Few = 20
+
+// Report is the sum over the tickets that began in some days.
+type Report struct {
+	Days     int       `json:"days"`
+	Since    time.Time `json:"since"`
+	Project  string    `json:"project,omitempty"`
+	Projects []string  `json:"projects"` // that have a ticket in these days
+
+	Tickets   int     `json:"tickets"`
+	Counts    []Count `json:"results"` // they add up to Tickets
+	Requested int     `json:"requested"`
+	Merged    int     `json:"merged"`
+	Good      int     `json:"good"`
+
+	How map[string]int `json:"how"` // how the tickets got their request; they add up to Requested
+
+	ToRequest Middle `json:"start_to_request"`
+	ToMerge   Middle `json:"request_to_merge"`
+
+	Cost    Money  `json:"cost"`         // of all these tickets
+	Landed  Money  `json:"cost_merged"`  // of those that were merged
+	Wasted  Money  `json:"cost_stopped"` // of those that stopped or were closed
+	Stopped []Stop `json:"stopped"`      // they add up to the tickets that stopped
+}
+
+type Count struct {
+	Outcome Outcome `json:"result"`
+	N       int     `json:"n"`
+}
+
+// Middle is the median of N times.
+type Middle struct {
+	N       int   `json:"n"`
+	Seconds int64 `json:"seconds"`
+}
+
+func (m Middle) String() string {
+	d := time.Duration(m.Seconds) * time.Second
+	switch {
+	case m.N == 0:
+		return "not known"
+	case d < time.Minute:
+		return "less than a minute"
+	case d < 2*time.Hour:
+		return plural(int(d.Minutes()), "minute")
+	case d < 48*time.Hour:
+		return plural(int(d.Hours()), "hour")
+	}
+	return plural(int(d.Hours()/24), "day")
+}
+
+// Money is what some tickets cost.
+type Money struct {
+	N         int     `json:"n"` // tickets
+	USD       float64 `json:"usd"`
+	Estimated bool    `json:"estimated,omitempty"`
+	Highest   bool    `json:"highest,omitempty"`
+
+	guess float64 // the part of USD that is an estimate
+}
+
+func (m *Money) add(j *Job) {
+	m.N, m.USD, m.guess = m.N+1, m.USD+j.USD, m.guess+j.guess
+	m.Estimated, m.Highest = m.Estimated || j.Estimated, m.Highest || j.Highest
+}
+
+// Each is the cost for one ticket.
+func (m Money) Each() float64 {
+	if m.N == 0 {
+		return 0
+	}
+	return m.USD / float64(m.N)
+}
+
+// Mark says when the amount is no bill.
+func (m Money) Mark() string {
+	estimate := "estimate, not billed"
+	if m.guess < m.USD-.005 {
+		estimate = fmt.Sprintf("%.2f of it is an ", m.guess) + estimate
+	}
+	switch {
+	case m.Estimated && m.Highest:
+		return estimate + ", and in part the highest possible price"
+	case m.Estimated:
+		return estimate
+	case m.Highest:
+		return "in part the highest possible price, because a worker did not say what it used"
+	}
+	return ""
+}
+
+// Stop is one cause at one station.
+type Stop struct {
+	Cause
+	Step   string `json:"step"`
+	N      int    `json:"n"`
+	Newest string `json:"newest"`
+}
+
+// Sum counts the tickets that began in the last days, of one project or, when it is empty, of all.
+func Sum(jobs []*Job, now time.Time, days int, project string) Report {
+	r := Report{Days: days, Since: now.AddDate(0, 0, -days), Project: project, Projects: []string{}, Stopped: []Stop{},
+		How: map[string]int{First: 0, Repaired: 0, Recovered: 0, Restarted: 0, Red: 0}}
+	n := map[Outcome]int{}
+	var ready, landed []time.Duration
+	for _, j := range jobs { // the newest first
+		if j.Began.Before(r.Since) {
+			continue
+		}
+		if !slices.Contains(r.Projects, j.Project) {
+			r.Projects = append(r.Projects, j.Project)
+		}
+		if project != "" && !strings.EqualFold(project, j.Project) {
+			continue
+		}
+		r.Tickets++
+		n[j.Outcome]++
+		r.Cost.add(j)
+		if j.How != "" {
+			r.Requested++
+			r.How[j.How]++
+		}
+		if !j.Requested.IsZero() {
+			ready = append(ready, j.Requested.Sub(j.Began))
+		}
+		switch {
+		case j.Outcome.Merged():
+			r.Merged++
+			r.Landed.add(j)
+			if d := j.Merged.Sub(j.Requested); !j.Requested.IsZero() && !j.Merged.IsZero() {
+				landed = append(landed, max(d, 0)) // the clock of the forge may be behind
+			}
+		case j.Outcome == Stopped:
+			r.stop(j)
+			r.Wasted.add(j)
+		case j.Outcome == Closed:
+			r.Wasted.add(j)
+		}
+	}
+	for _, o := range Outcomes {
+		r.Counts = append(r.Counts, Count{o, n[o]})
+	}
+	r.Good = n[Good]
+	r.ToRequest, r.ToMerge = middle(ready), middle(landed)
+	slices.Sort(r.Projects)
+	slices.SortStableFunc(r.Stopped, func(a, b Stop) int {
+		return cmp.Or(cmp.Compare(slices.Index(Groups, a.Group), slices.Index(Groups, b.Group)), cmp.Compare(b.N, a.N))
+	})
+	return r
+}
+
+func (r *Report) stop(j *Job) {
+	i := slices.IndexFunc(r.Stopped, func(s Stop) bool { return s.Cause == *j.Cause && s.Step == j.Step })
+	if i < 0 {
+		i, r.Stopped = len(r.Stopped), append(r.Stopped, Stop{Cause: *j.Cause, Step: j.Step, Newest: j.Key})
+	}
+	r.Stopped[i].N++
+}
+
+func middle(d []time.Duration) Middle {
+	if len(d) == 0 {
+		return Middle{}
+	}
+	slices.Sort(d)
+	m := d[len(d)/2]
+	if len(d)%2 == 0 {
+		m = (m + d[len(d)/2-1]) / 2
+	}
+	return Middle{len(d), int64(m.Seconds())}
+}
+
+// Share says how many of them n are: a count, and a percentage when there are enough of them.
+func Share(n, all int) string {
+	if all < Few {
+		return fmt.Sprintf("%d of %d", n, all)
+	}
+	return fmt.Sprintf("%d of %d (%.0f %%)", n, all, 100*float64(n)/float64(all))
+}
+
+// Ways are the ways to a request, in order, with their words.
+var Ways = []struct{ How, Text string }{
+	{First, "at the first try"},
+	{Repaired, "after the writer repaired its change"},
+	{Recovered, "after Auto-recover tried a step again"},
+	{Restarted, "after a stop, in a later run"},
+	{Red, "with checks that stayed red"},
+}
+
+func plural(n int, one string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %ss", n, one)
+}
+
+// Is reminds the reader of what the numbers are.
+const Is = "This counts the work of the factory. It is no proof that a change is right."
+
+// Text writes the report for a terminal.
+func (r Report) Text(w io.Writer) {
+	what := "all projects"
+	if r.Project != "" {
+		what = Plain(r.Project)
+	}
+	fmt.Fprintf(w, "Tickets that began in the last %d days, %s: %d\n%s\n", r.Days, what, r.Tickets, Is)
+	if r.Tickets == 0 {
+		return
+	}
+	line := func(name, value string) { fmt.Fprintf(w, "  %-44s %s\n", name, value) }
+	fmt.Fprintln(w, "\nHow far they came")
+	line("got a request", Share(r.Requested, r.Tickets))
+	line("were merged", Share(r.Merged, r.Tickets))
+	line("are still good after the merge", Share(r.Good, r.Tickets))
+	fmt.Fprintln(w, "\nWhat became of them")
+	for _, c := range r.Counts {
+		if c.N > 0 {
+			line(c.Outcome.Text(), fmt.Sprint(c.N))
+		}
+	}
+	if r.Requested > 0 {
+		fmt.Fprintln(w, "\nHow they got the request")
+		for _, x := range Ways {
+			if n := r.How[x.How]; n > 0 {
+				line(x.Text, Share(n, r.Requested))
+			}
+		}
+	}
+	fmt.Fprintln(w, "\nTime and money")
+	line("from start to request, median", r.ToRequest.String())
+	line("from request to merge, median", r.ToMerge.String())
+	cost := func(m Money, usd float64) string {
+		s := fmt.Sprintf("%.2f US dollars", usd)
+		if mark := m.Mark(); mark != "" {
+			s += " (" + mark + ")"
+		}
+		return s
+	}
+	if r.Landed.N > 0 {
+		line("cost for each merged change", cost(r.Landed, r.Landed.Each()))
+	}
+	line("cost of what stopped or was closed", cost(r.Wasted, r.Wasted.USD))
+	line("cost of all these tickets", cost(r.Cost, r.Cost.USD))
+	group := ""
+	for _, s := range r.Stopped {
+		if s.Group != group {
+			group = s.Group
+			fmt.Fprintf(w, "\nStopped: %s\n", group)
+		}
+		fmt.Fprintf(w, "  %d at %s: %s. Newest: %s\n     %s\n", s.N, s.Step, s.Text, Plain(s.Newest), s.Next)
+	}
+}
+
+// People writes what a run did with these jobs, and what needs a person now.
+func People(w io.Writer, jobs []*Job, mine []string, now time.Time) {
+	n, total := map[Outcome]int{}, 0
+	for _, j := range jobs {
+		if slices.Contains(mine, j.Key) {
+			n[j.Outcome]++
+			total++
+		}
+	}
+	need := Need(jobs, now, Recent)
+	if total == 0 && len(need) == 0 {
+		return
+	}
+	var parts []string
+	for _, o := range Outcomes {
+		if n[o] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n[o], o.Text()))
+		}
+	}
+	if total > 0 {
+		fmt.Fprintf(w, "\nThis run worked on %s: %s.\n", plural(total, "ticket"), strings.Join(parts, ", "))
+	}
+	if len(need) == 0 {
+		fmt.Fprintln(w, "Nothing needs a person now.")
+		return
+	}
+	fmt.Fprintln(w, "What needs a person now:")
+	for i, j := range need {
+		if i == Shown {
+			fmt.Fprintf(w, "  and %d more, see proofmill results\n", len(need)-Shown)
+			break
+		}
+		fmt.Fprintf(w, "  %s: %s\n     %s", Plain(j.Key), j.Line(), j.Next)
+		if j.Link != "" {
+			fmt.Fprint(w, " "+Plain(j.Link))
+		}
+		fmt.Fprintln(w)
+	}
+}
+
+const (
+	// Recent is how long a job that stopped is named among what needs a person.
+	Recent = 30 * 24 * time.Hour
+	// Shown is how many of them are named.
+	Shown = 10
+)
+
+// Line says in one sentence where the job is.
+func (j *Job) Line() string {
+	switch {
+	case j.Cause != nil:
+		return "stopped at " + j.Step + ", because " + j.Cause.Text
+	case j.Step != "" && j.Outcome == Waiting:
+		return j.Outcome.Text() + " at " + j.Step
+	}
+	return j.Outcome.Text()
+}
+
+// Plain keeps text of others from moving the cursor or turning the direction of a terminal.
+func Plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return '\uFFFD'
+		}
+		return r
+	}, s)
+}
