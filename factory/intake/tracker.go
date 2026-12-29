@@ -38,6 +38,7 @@ type tracker struct {
 	labels, repos []string
 	query         string
 	status        map[string]string // todo, review and done
+	vouch         bool              // the route merges at once, so the gates want to know where a text comes from
 }
 
 func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
@@ -45,7 +46,7 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &tracker{conn: conn, name: e.Route.From.Connection, token: token, project: conn.Path, labels: e.Route.From.Labels, repos: e.Route.To.Repos, query: e.Route.From.Query}
+	t := &tracker{conn: conn, name: e.Route.From.Connection, token: token, project: conn.Path, labels: e.Route.From.Labels, repos: e.Route.To.Repos, query: e.Route.From.Query, vouch: e.Route.MayMerge() == 2}
 	if t.project == "" && t.name == e.Route.To.Connection {
 		t.project = t.repos[0]
 	}
@@ -283,6 +284,9 @@ func (t *tracker) Ticket(ctx context.Context, issue domain.Issue) (contract.Tick
 	}
 	if out.Editors, err = t.editors(ctx, issue, out.Author); err != nil {
 		return out, nil, fmt.Errorf("cannot read who changed %s: %w", out.Key, err)
+	}
+	if t.vouch {
+		out.Origin = t.origin(ctx, issue.Identifier, out)
 	}
 	text, err := planInText(issue.Description)
 	if err != nil {

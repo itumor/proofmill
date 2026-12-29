@@ -3,12 +3,15 @@ package contract
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
@@ -25,6 +28,25 @@ type Ticket struct {
 
 	// Editors changed the text after the author. Only the gates need them.
 	Editors []string `json:"-"`
+	// Origin is there when the route merges at once, and only the gates need it.
+	Origin *Origin `json:"-"`
+}
+
+// Origin says who wrote the text of a ticket, and whether it is the text that stood there when somebody
+// set the label. Why is empty only when the tracker proves both.
+type Origin struct {
+	Server  string    `json:"server"` // whose accounts People are
+	People  []string  `json:"people"` // the author first, then everybody who changed the text, and who set the label
+	Text    string    `json:"text_sha256"`
+	Labeled time.Time `json:"labeled,omitzero"`
+	Why     string    `json:"why,omitempty"`
+}
+
+// TextHash names the title and the text of a ticket. Trackers change the ends of lines on the way.
+func TextHash(title, body string) string {
+	clean := func(s string) string { return strings.TrimSpace(strings.ReplaceAll(s, "\r", "")) }
+	h := sha256.Sum256([]byte(clean(title) + "\x00" + clean(body)))
+	return hex.EncodeToString(h[:])
 }
 
 type Change struct {

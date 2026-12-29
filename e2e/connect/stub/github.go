@@ -41,6 +41,7 @@ type GitHub struct {
 	Reviews map[string][]map[string]any // by repo/number
 	Writers map[string]bool             // people with write access
 	Checks  map[string][]map[string]any // by commit
+	Rules   string                      // the mergeable_state of a request without a conflict, "clean" when empty
 	Squash  bool                        // the repos allow squash merges only
 	Calls   []string
 
@@ -180,7 +181,7 @@ func (g *GitHub) json(p *Pull, one bool) map[string]any {
 		out["merge_commit_sha"] = text(p.MergeSHA)
 	}
 	if one { // the list has neither field
-		out["merged"], out["mergeable"], out["merged_by"] = p.Merged, nil, nil
+		out["merged"], out["mergeable"], out["merged_by"], out["mergeable_state"] = p.Merged, nil, nil, "unknown"
 		if p.Merged {
 			out["merged_by"] = map[string]any{"login": "ann"}
 		}
@@ -382,7 +383,11 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if pull.State == "open" {
 			base, head := g.Git(repo, "rev-parse", "refs/heads/"+pull.Base), g.head(pull)
 			if pull.computed == base+head {
-				_, out["mergeable"] = g.mergedTree(repo, base, head)
+				_, fits := g.mergedTree(repo, base, head)
+				out["mergeable"], out["mergeable_state"] = fits, cmp.Or(g.Rules, "clean")
+				if !fits {
+					out["mergeable_state"] = "dirty"
+				}
 			}
 			pull.computed = base + head
 		}

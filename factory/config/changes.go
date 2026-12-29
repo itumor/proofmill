@@ -309,6 +309,9 @@ func (c *Config) safeModel(role string, before, to Model, want map[string]Model)
 			return fmt.Errorf("this variable holds the token of the connection %s, and it must not go to a model server", name)
 		}
 	}
+	if name := c.approves(to.Key); name != "" {
+		return fmt.Errorf("this variable holds the token of the second account of the connection %s, and it must not go to a model server", name)
+	}
 	if c.inFeature(to.Key) {
 		return errors.New("a feature uses this variable already, and it must not go to a model server")
 	}

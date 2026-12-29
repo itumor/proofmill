@@ -1,0 +1,35 @@
+{{define "first"}}{{template "top" .}}
+<p>There is no factory.yaml yet. This page writes the first one, with one connection, one project and one model: <code class="path">{{t .Where}}</code></p>
+<p>A person merges every request of this project. Everything here can change later on the setup page, where you also add more projects, trackers such as Jira, and a second model that reviews.</p>
+{{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
+<form method="post" action="/setup/first" class="fields">
+<div class="belt">
+<fieldset><legend>Connection</legend>
+<p><label for="kind">Where your issues and your code are</label><select id="kind" name="kind">{{range .Kinds}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Text}}</option>{{end}}</select></p>
+<p><label for="url">Address of the server</label><input id="url" name="url" type="url" value="{{.C.URL}}" placeholder="https://" aria-describedby="h-url"><small id="h-url">Empty for github.com and gitlab.com.</small></p>
+<p><label for="token">Variable that holds the token</label><input id="token" name="token" value="{{.Token}}" placeholder="PROOFMILL_GITHUB_TOKEN" pattern="PROOFMILL_[A-Z0-9_]+" title="A name that starts with PROOFMILL_, in capital letters" autocomplete="off" spellcheck="false" required aria-describedby="h-token"><small id="h-token">Only the name, never the token itself. It starts with PROOFMILL_ and is set where the factory runs.</small></p>
+</fieldset>
+<fieldset><legend>Project</legend>
+<p><label for="name">Name of the project</label><input id="name" name="name" value="{{.P.Name}}" maxlength="80" required></p>
+<p><label for="repo">Repo</label><input id="repo" name="repo" value="{{.Repo}}" placeholder="owner/name" autocomplete="off" spellcheck="false" required aria-describedby="h-repo"><small id="h-repo">Its issues are the tasks, and the requests go there.</small></p>
+<p><label for="labels">Labels a task needs</label><input id="labels" name="labels" value="{{.Labels}}" required aria-describedby="h-labels"><small id="h-labels">With commas between them. The first one means "to do". Whoever may set it starts work.</small></p>
+<div class="group" role="group" aria-labelledby="l-pack"><span id="l-pack">Checks for</span>{{range .Packs}}<label><input type="checkbox" name="pack" value="{{.Value}}"{{if .On}} checked{{end}}> {{t .Text}}</label>{{end}}</div>
+</fieldset>
+<fieldset><legend>Model</legend>
+<p><label for="runs">Runs in</label><select id="runs" name="runs">{{range .Runs}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Text}}</option>{{end}}</select></p>
+<p><label for="model">Name of the model</label><input id="model" name="model" value="{{.M.Model}}" maxlength="200" autocomplete="off" spellcheck="false" required aria-describedby="h-model"><small id="h-model">As the server calls it. It plans the work and writes the code.</small></p>
+<p><label for="key">Variable that holds the key</label><input id="key" name="key" value="{{.Key}}" placeholder="PROOFMILL_MODEL_KEY" pattern="PROOFMILL_[A-Z0-9_]+" title="A name that starts with PROOFMILL_, in capital letters" autocomplete="off" spellcheck="false" aria-describedby="h-key"><small id="h-key">Only the name, never the key itself. Empty when the server needs none.</small></p>
+<p><label for="model_url">Address of the model server</label><input id="model_url" name="model_url" type="url" value="{{.M.URL}}" placeholder="https://" aria-describedby="h-model_url"><small id="h-model_url">Empty for Anthropic and OpenAI themselves. The others need one.</small></p>
+</fieldset>
+</div>
+<div class="bar"><button name="step" value="check">Review the file</button></div>
+</form>
+{{template "bottom"}}{{end}}
+
+{{define "first-check"}}{{template "top" .}}
+<p>Nothing is written yet. This is what the panel will write to <code class="path">{{t .Where}}</code></p>
+<pre tabindex="0">{{t .Text}}</pre>
+<ul>{{range .Notes}}<li>{{t .}}</li>{{end}}</ul>
+<form method="post" action="/setup/first" class="bar">{{range .Fields}}<input type="hidden" name="{{.What}}" value="{{.New}}">{{end}}
+<button name="step" value="save">Write the file</button> <button name="step" value="back" class="quiet">Back to the form</button></form>
+{{template "bottom"}}{{end}}

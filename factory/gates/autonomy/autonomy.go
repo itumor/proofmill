@@ -3,12 +3,14 @@
 package autonomy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
@@ -44,6 +46,12 @@ type (
 		Green bool   `json:"green"` // all evidence of the factory passed
 		Why   string `json:"why,omitempty"`
 		Test  bool   `json:"test,omitempty"` // replayed test data, which never counts for a real merge
+
+		// Only at level auto_now:
+		Review string           `json:"review,omitempty"` // what the second model said, when it had nothing against it
+		Origin *contract.Origin `json:"origin,omitempty"` // where the text of the ticket comes from
+
+		Server string `json:"server,omitempty"` // of the repo; older records do not have it
 	}
 	event struct {
 		Route  string `json:"route"`
@@ -53,6 +61,10 @@ type (
 		Merged bool   `json:"merged,omitempty"`
 		Head   string `json:"head,omitempty"`
 		Why    string `json:"why,omitempty"`
+
+		Reasons []string `json:"reasons,omitempty"` // why the factory may merge at once
+		Checks  []string `json:"checks,omitempty"`  // of the forge, for this head
+		CI      string   `json:"ci,omitempty"`      // of the main branch after the merge
 	}
 	revert struct {
 		Practised bool `json:"practised"`
@@ -60,7 +72,7 @@ type (
 	}
 )
 
-// Unit is one request of a route at level shadow or auto. Its own level is propose when its class is protected.
+// Unit is one request of a route at level shadow, auto or auto_now. Its own level is propose when its class is protected.
 type Unit struct {
 	Opened
 	Job      string
@@ -73,6 +85,12 @@ type Unit struct {
 	Done     bool  // merged or closed
 	Merged   bool
 	Siblings int // requests of the same job, this one included
+
+	Held   string    // the last reason why it did not merge at once
+	Checks []string  // every check that the forge ever showed for the head
+	Since  time.Time // when the last of them appeared
+	Main   string    // the CI of the main branch after the merge: passed, failed or none; empty while nobody knows
+	At     time.Time // of the merge
 }
 
 // A forge can refuse for a moment, for example while it computes whether a request has conflicts.
@@ -92,6 +110,75 @@ func (t Trust) Unlocked() bool { return t.Streak >= Needed && t.Practised }
 type State struct {
 	Units []*Unit
 	Trust map[Key]Trust
+	Off   []Off // projects that do not merge at once any more, because a merge went wrong
+}
+
+// Off is the end of merging at once in the repos of a project, until an admin turns them on again.
+type Off struct {
+	Connection string   `json:"connection"`
+	Server     string   `json:"server,omitempty"`
+	Repos      []string `json:"repos"`
+	Job        string   `json:"-"`
+	Why        string   `json:"why"`
+	Cause      string   `json:"cause,omitempty"` // what went wrong with the job, in words that stay the same in every look
+}
+
+// Locked returns why this route does not merge at once, or nil. One repo that is off is enough. Another
+// model, label or spelling turns nothing on again, and neither does a connection with a new name or address.
+func (s State) Locked(c *config.Config, r config.Route) *Off {
+	want := off(c, r)
+	for i, o := range s.Off {
+		if o.near(want) && slices.ContainsFunc(o.Repos, want.has) {
+			return &s.Off[i]
+		}
+	}
+	return nil
+}
+
+func off(c *config.Config, r config.Route) Off {
+	return Off{Connection: r.To.Connection, Server: Server(c, r), Repos: r.To.Repos}
+}
+
+// Shared reports whether two routes write to one repo.
+func Shared(c *config.Config, a, b config.Route) bool {
+	return State{Off: []Off{off(c, a)}}.Locked(c, b) != nil
+}
+
+func (o Off) near(p Off) bool {
+	return o.Connection == p.Connection || o.Server != "" && o.Server == p.Server
+}
+
+func (o Off) has(repo string) bool {
+	return slices.ContainsFunc(o.Repos, func(x string) bool { return strings.EqualFold(x, repo) })
+}
+
+// Server is the forge that a route writes to. One repo name on two servers is two repos.
+func Server(c *config.Config, r config.Route) string { return c.Connections[r.To.Connection].Server() }
+
+// connection takes the name of the connection out of what RouteID made.
+func connection(route string) (name string) {
+	var parts []json.RawMessage
+	if json.Unmarshal([]byte(route), &parts) == nil && len(parts) > 1 {
+		json.Unmarshal(parts[1], &name)
+	}
+	return name
+}
+
+// on reports whether the request is in this repo.
+func (u *Unit) on(server, conn, repo string) bool {
+	same := connection(u.Route) == conn
+	if u.Server != "" && server != "" {
+		same = u.Server == server
+	}
+	return same && strings.EqualFold(u.Repo, repo)
+}
+
+// watched reports whether the CI of the main branch matters after this merge. At level auto nobody asked
+// for it at the time, so of the old ones only the last merge in a repo says how the main branch is.
+func (s State) watched(u *Unit) bool {
+	return u.Ours && u.Merged && (u.Level == "auto_now" || time.Since(u.At) < Watched || !slices.ContainsFunc(s.Units, func(o *Unit) bool {
+		return o.Ours && o.Merged && o.At.After(u.At) && o.on(u.Server, connection(u.Route), u.Repo)
+	}))
 }
 
 // Replay computes the state. Records marked as test data count only when test is true.
@@ -136,7 +223,29 @@ func Replay(recs []audit.Record, test bool) State {
 			var d revert
 			if json.Unmarshal(r.Detail, &d) == nil && (test || !d.Test) {
 				s.revert(r, d.Practised)
+				for _, u := range s.Units {
+					if u.Job == r.Job && u.Level == "auto_now" && !d.Practised {
+						s.Off = append(s.Off, Off{Connection: connection(u.Route), Server: u.Server, Repos: []string{u.Repo}, Job: r.Job, Why: "the change of " + r.Job + " was taken back"})
+					}
+				}
 			}
+			continue
+		}
+		if kind == "off" || kind == "on" {
+			var o Off
+			if json.Unmarshal(r.Detail, &o) != nil {
+				continue
+			}
+			if o.Job = r.Job; kind == "off" {
+				s.Off = append(s.Off, o)
+				continue
+			}
+			for i, x := range s.Off {
+				if x.near(o) {
+					s.Off[i].Repos = slices.DeleteFunc(x.Repos, o.has)
+				}
+			}
+			s.Off = slices.DeleteFunc(s.Off, func(x Off) bool { return len(x.Repos) == 0 })
 			continue
 		}
 		var e event
@@ -148,7 +257,16 @@ func Replay(recs []audit.Record, test bool) State {
 			continue
 		}
 		u := s.Units[i]
+		at, _ := time.Parse(time.RFC3339Nano, r.At)
 		switch kind {
+		case "held":
+			u.Held = e.Why
+		case "checks":
+			if e.Head == u.Head {
+				u.Checks, u.Since = append(u.Checks, e.Checks...), at
+			}
+		case "main":
+			u.Main = e.CI
 		case "decision":
 			if u.Would == nil && !u.Done {
 				u.Would, u.decided = &e.Would, r.Seq
@@ -159,7 +277,7 @@ func Replay(recs []audit.Record, test bool) State {
 			u.refusals++
 		case "outcome":
 			if !u.Done {
-				u.Done, u.Merged = true, e.Merged
+				u.Done, u.Merged, u.At = true, e.Merged, at
 				s.count(u, e.Merged && e.Head == u.Head)
 			}
 		}
@@ -206,21 +324,31 @@ type Record func(action, job string, detail any) error
 
 // Open handles a new request: it records it when a machine may have a say, and explains the
 // decision. It never merges, because the CI of the forge has not run yet.
-func Open(record Record, route, declared, level string, protected []string, o ports.Opened, diff []byte) (string, error) {
+func Open(record Record, route, server, declared, level string, protected []string, o ports.Opened, diff []byte, origin *contract.Origin) (string, error) {
 	class := declared
 	if c := Detect(diff); c != "" {
 		class = c
 	}
-	if level != "shadow" && level != "auto" {
+	if level != "shadow" && level != "auto" && level != "auto_now" {
 		return "level propose: a person merges", nil
 	}
 	why := green(o.Evidence)
 	reason := "level " + level + ": the merge decision follows when the CI of the forge ends"
+	review := ""
+	if level == "auto_now" {
+		reason = "level auto_now: the factory merges when the CI of the forge passes and nothing speaks against it"
+		review = reviewed(o.Evidence)
+		if why == "" { // the word of a model is no check
+			why = green(slices.DeleteFunc(slices.Clone(o.Evidence), func(e contract.Evidence) bool { return e.Name == "review" }))
+		}
+	} else {
+		origin = nil
+	}
 	if class == "" || class == "unclassified" || slices.Contains(protected, class) {
 		// It is recorded all the same, so that the other requests of the job wait for a person too.
 		level, reason = "propose", fmt.Sprintf("class %q always needs a person", class)
 	}
-	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why}
+	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why, Review: review, Origin: origin, Server: server}
 	return reason, record("autonomy.opened", o.Job, d)
 }
 
@@ -242,6 +370,17 @@ func green(ev []contract.Evidence) string {
 	return ""
 }
 
+// reviewed returns what the review by a second model said, or "" when there was none or it was not good.
+// No check of a ticket or a pack has this name: theirs begin with "plan: " or the name of the pack.
+func reviewed(ev []contract.Evidence) string {
+	for _, e := range ev {
+		if e.Name == "review" && e.Result == "passed" {
+			return cmp.Or(e.Summary, "passed")
+		}
+	}
+	return ""
+}
+
 // Sweeper looks at open requests again: it records shadow decisions and their outcomes, and
 // merges where auto is unlocked.
 type Sweeper struct {
@@ -254,6 +393,10 @@ type Sweeper struct {
 	Test      bool                                   // count test data; only for tests
 	Watch     bool                                   // record, and leave every merge to somebody else
 	May       func(job, class string) ports.Decision // the last word before a merge; nil means yes
+	// Now answers for a request at level auto_now, directly before the merge. nil means no.
+	Now func(ctx context.Context, u *Unit) (reasons []string, against string, err error)
+	// Quiet is how long no new check may have appeared, because a forge can learn of one late.
+	Quiet time.Duration
 }
 
 // Sweep handles every open request of the route and returns one line for each thing it did.
@@ -265,7 +408,9 @@ func (s Sweeper) Sweep(ctx context.Context) ([]string, error) {
 	var did []string
 	var errs []error
 	for _, u := range Replay(recs, s.Test).Units {
-		if u.Route != RouteID(s.Config, s.Route) || u.Done || !u.Ready {
+		// A merge of another route in the same repo without a known end holds this one back, so ask for it too.
+		unclear := s.Route.MayMerge() == 2 && u.Ours && s.Here(u)
+		if u.Route != RouteID(s.Config, s.Route) && !unclear || u.Done || !u.Ready {
 			continue
 		}
 		line, err := s.one(ctx, u)
@@ -293,6 +438,12 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	default:
 		return "", fmt.Errorf("the forge reports the unknown state %q", st.State)
 	}
+	if u.Route != RouteID(s.Config, s.Route) {
+		return "", nil // only its own route may merge it
+	}
+	if u.Level == "auto_now" && !s.Watch && s.Route.Level(u.Class, s.Protected) == "auto_now" {
+		return s.now(ctx, u, st)
+	}
 	if u.Level == "propose" || st.Head != u.Head {
 		return "", nil // a person changed the branch, so a person merges it
 	}
@@ -312,7 +463,7 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 		}
 		line = fmt.Sprintf("would merge: %t", e.Would)
 	}
-	if s.Watch || u.Failed() || u.Level != "auto" || s.Route.Level(u.Class, s.Protected) != "auto" || slices.Contains(s.Protected, u.Class) || u.Siblings != 1 || st.CI != "passed" {
+	if s.Watch || u.Failed() || u.Level == "shadow" || s.Route.Level(u.Class, s.Protected) != "auto" || slices.Contains(s.Protected, u.Class) || u.Siblings != 1 || st.CI != "passed" {
 		return line, nil
 	}
 	// Read again: a revert, or the decision above, may be newer than the start of this sweep.
@@ -322,7 +473,8 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	}
 	now := Replay(recs, s.Test)
 	i := slices.IndexFunc(now.Units, func(o *Unit) bool { return o.Seq == u.Seq })
-	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() {
+	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() ||
+		s.Route.MayMerge() == 2 && now.Locked(s.Config, s.Route) != nil { // a project that merges at once goes back as a whole
 		return line, nil
 	}
 	if s.May != nil {
@@ -330,10 +482,21 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 			return "held back: " + d.Reason, nil // the next sweep asks again
 		}
 	}
-	ev := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: u.Head}
-	if err := s.Record("autonomy.merging", u.Job, ev); err != nil {
-		return line, err
+	return s.merge(ctx, u, nil)
+}
+
+// merge records why, merges exactly the judged commit, and records how it went.
+func (s Sweeper) merge(ctx context.Context, u *Unit, reasons []string) (string, error) {
+	if reasons != nil { // the answers behind them get old while the forge makes the factory wait
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, 30*time.Second)
+		defer stop()
 	}
+	ev := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: u.Head, Reasons: reasons}
+	if err := s.Record("autonomy.merging", u.Job, ev); err != nil {
+		return "", err
+	}
+	ev.Reasons = nil
 	if err := s.Forge.Merge(ctx, u.Repo, u.ID, u.Head); err != nil {
 		ev.Why = err.Error()
 		return "merge refused by the forge", errors.Join(err, s.Record("autonomy.merge_failed", u.Job, ev))

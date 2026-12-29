@@ -19,6 +19,7 @@ The trackers and forges that the router talks to. Each has a name of your choice
 | `<name>.url` | text |  | Address of the server, with port and subfolder if there are any. Needed for Jira, Gitea and every server of your own. Without it GitHub, GitLab and Linear mean the public service. |
 | `<name>.token` | text |  | The credential for this connection. Only the router sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
 | `<name>.ca_file` | text |  | File with the certificate authority of a server with a private certificate, relative to this file. It is trusted for this server only. |
+| `<name>.approver` | text |  | The credential of a second account on this forge, as a reference like `token`. It gives an approving review to what the factory merges with `auto_now`. Without it the factory approves nothing. |
 | `<name>.path` | text |  | Where the tickets are: the project key in Jira, the team key in Linear, `owner/repo` on GitHub, GitLab and Gitea, a folder for `file`. When tracker and forge are one connection, the first repo of the route is the default. |
 | `<name>.statuses` | entries |  | Your own names for `todo`, `review` and `done`. In Jira and Linear they are statuses, on GitHub, GitLab and Gitea labels. |
 

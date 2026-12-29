@@ -115,7 +115,7 @@ func gitea(t *testing.T) *server {
 		forge = s
 		docker(t, "run", "-d", "--pull", "missing", "--name", s.name, "--label", "proofmill.ws=govern",
 			"-p", fmt.Sprintf("127.0.0.1:%d:3000", port),
-			"-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3",
+			"-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3", "-e", "GITEA__database__SQLITE_TIMEOUT=30000", // many tests write at once
 			"-e", "GITEA__server__ROOT_URL="+s.url+"/", "-e", "GITEA__server__OFFLINE_MODE=true",
 			"-e", "GITEA__service__DISABLE_REGISTRATION=true", giteaImage)
 		wait(t, "Gitea answers", func() bool {

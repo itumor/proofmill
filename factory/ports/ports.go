@@ -164,6 +164,31 @@ type RequestState struct {
 	Conflict bool      // it cannot merge, because the base branch has other changes in the same place
 	MergedAt time.Time // zero when the forge does not say it
 	MergedBy string    // the login, never an e-mail address; empty when the forge does not say it
+
+	// Only a Guarded forge fills these.
+	Base    string   // the branch that it merges into
+	Checks  []string // the name of every check that the forge shows for this commit, also of a skipped one
+	Against []string // who asked for changes and did not take it back, on whatever commit
+	Barred  string   // why the rules of the forge do not allow the merge now
+}
+
+// Guarded is an optional part of a Forge. Without it nothing merges before it has earned trust.
+type Guarded interface {
+	// Server is the address whose accounts MayWrite knows.
+	Server() string
+	// MayWrite reports whether this account may push to repo today.
+	MayWrite(ctx context.Context, repo, login string) (bool, error)
+	// Approve gives an approving review for exactly this commit from the second account of the
+	// connection, and returns its name. Without a second account it does nothing.
+	Approve(ctx context.Context, repo, id, head string) (by string, err error)
+	// MainCI returns the CI result of the commit that a merged request put on its base branch:
+	// none, pending, passed or failed.
+	MainCI(ctx context.Context, repo, id string) (state, link string, err error)
+}
+
+// TextReader is an optional part of an Intake: the hash of the text that the ticket has now.
+type TextReader interface {
+	TextNow(ctx context.Context, t contract.Ticket) (string, error)
 }
 
 // Landing says whether and how a request came to its base branch. A forge can offer it with the

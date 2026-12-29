@@ -63,8 +63,12 @@ routes:
     recover: 2
 ```
 
-`0` turns it off. A route without `recover` takes `limits.repair_rounds`. In a file that extends another one, a
-route cannot have more tries than `limits.repair_rounds` of the base allows, which is 3 when the base is silent.
+`0` turns it off. A route without `recover` takes `limits.repair_rounds`. In the panel it is
+**Try again after a failure**, on the page of the project and on its page Automation. An empty field there leaves
+`recover` out of the file.
+
+In a file that extends another one, a route cannot have more tries than `limits.repair_rounds` of the base allows,
+which is 3 when the base is silent.
 
 All steps of a job share the one number, and every try counts towards `usd_per_run` and `usd_per_day`.
 

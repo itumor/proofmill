@@ -12,6 +12,7 @@ import (
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
 	_ "github.com/itumor/proofmill/factory/gates"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/ports"
 	_ "github.com/itumor/proofmill/factory/provider"
 )
@@ -316,7 +317,7 @@ func TestAFreezeDoesNotHideAWrongMerge(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "gate.sh"), []byte("grep -q '\"action\":\"[a-z]*"+c.refuse+"' && a=false || a=true; echo '{\"output\":{\"allow\":'$a',\"policy_version\":\"1\",\"reason\":\"freeze\"}}'\n"), 0o600)
 			conf := &config.Config{Dir: dir, Connections: map[string]config.Connection{"forge": {Type: "gitea", URL: "http://127.0.0.1:1"}},
 				Features: map[string]config.Feature{"gates": {On: true, Settings: map[string]any{"on": true, "provider": "exec:sh ./gate.sh"}}}}
-			r := config.Route{}
+			r := config.Route{Autonomy: "auto_now"}
 			r.To.Connection, r.To.Repos = "forge", []string{"a/one"}
 			conf.Routes = []config.Route{r}
 			s, err := Open(command.Env{Config: conf, Data: dir, Actor: "ann", Role: c.role})
@@ -335,7 +336,7 @@ func TestAFreezeDoesNotHideAWrongMerge(t *testing.T) {
 			if way == "undo" {
 				_, err = Undo(t.Context(), s.Env, "T-1", false)
 			} else {
-				_, err = s.broken(t.Context(), s.RouteEnv(0), nil, job{key: "T-1"}, "broken")
+				_, err = s.broken(t.Context(), s.RouteEnv(0), nil, job{key: "T-1"}, "a/one", "broken")
 			}
 			if err == nil || !strings.Contains(err.Error(), "refused: ") {
 				t.Errorf("%s, %s: a draft was not refused: %v", name, way, err)
@@ -344,6 +345,50 @@ func TestAFreezeDoesNotHideAWrongMerge(t *testing.T) {
 			if got := strings.Contains(string(b), `"action":"autonomy.revert"`); got != c.lost {
 				t.Errorf("%s, %s: the class lost its trust: %v", name, way, got)
 			}
+			// A merge that went wrong ends the merges at once, and no policy can hinder that.
+			if got := strings.Contains(string(b), `"action":"autonomy.off"`); got != (c.lost || way == "broken") {
+				t.Errorf("%s, %s: merging at once is off: %v", name, way, got)
+			}
 		}
+	}
+}
+
+// A project that merges at once shares its repo with one that does not. A failure there counts for both, the
+// same failure counts once, and an undo later is another one.
+func TestAFailureInASharedRepo(t *testing.T) {
+	log, err := audit.Open(filepath.Join(t.TempDir(), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := &config.Config{Routes: []config.Route{{Autonomy: "auto_now"}, {Autonomy: "auto"}, {Autonomy: "auto"}}}
+	for i, repo := range []string{"a/one", "a/one", "a/two"} {
+		conf.Routes[i].To.Repos = []string{repo}
+	}
+	s := Session{Env: command.Env{Actor: "test", Config: conf}, log: log}
+	off := func(route int, cause string) bool {
+		t.Helper()
+		if err := s.off(job{key: "T-1", route: route, requests: []request{{repo: "a/one", id: "1"}}}, cause, "it broke"); err != nil {
+			t.Fatal(err)
+		}
+		recs, err := log.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return autonomy.Replay(recs, false).Locked(conf, conf.Routes[0]) != nil
+	}
+	if off(2, "broken a/two") {
+		t.Error("control: a failure in another repo turned it off")
+	}
+	if !off(1, "broken a/one") {
+		t.Error("a failure in the same repo turned nothing off")
+	}
+	if err := autonomy.TurnOn(s.Record, conf, conf.Routes[0]); err != nil {
+		t.Fatal(err)
+	}
+	if off(1, "broken a/one") {
+		t.Error("the same failure undid what the admin decided")
+	}
+	if !off(1, "undo") {
+		t.Error("an undo after that turned nothing off")
 	}
 }

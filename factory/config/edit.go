@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -32,11 +33,16 @@ type Project struct {
 	Repos  []string `json:"repos"` // in the order in which their requests are merged
 	Packs  []string `json:"packs"`
 	Level  string   `json:"level"` // observe or propose; "" leaves what the file says
+	// How often a job tries again after a failure. nil leaves it to limits.repair_rounds.
+	Recover *int `json:"recover,omitempty"`
 }
+
+// ErrRecover says which numbers of tries a project can have.
+var ErrRecover = fmt.Errorf("how often a project tries to recover must be a whole number from 0 to %d", MaxRecover)
 
 // Project returns the part of r that people change.
 func (r Route) Project() Project {
-	p := Project{Name: r.Name, From: r.From.Connection, Path: r.From.Path, Labels: r.From.Labels, Query: r.From.Query, To: r.To.Connection, Repos: r.To.Repos, Packs: r.Pack}
+	p := Project{Name: r.Name, From: r.From.Connection, Path: r.From.Path, Labels: r.From.Labels, Query: r.From.Query, To: r.To.Connection, Repos: r.To.Repos, Packs: r.Pack, Recover: r.Recover}
 	if len(r.To.Order) > 0 {
 		p.Repos = r.To.Order
 	}
@@ -58,6 +64,7 @@ func (r Route) Project() Project {
 type Draft struct {
 	Old, New *Config
 	Apart    bool // it changes the changes file, and factory.yaml stays as it is
+	First    bool // there was no factory.yaml
 	file     string
 	raw, now []byte
 }
@@ -124,6 +131,7 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 			put(to, "repos", list(p.Repos))
 		}
 		put(r, "pack", list(p.Packs))
+		put(r, "recover", whole(p.Recover))
 		if p.Level != "" { // a person merges at both levels
 			put(r, "auto_mode", nil)
 		}
@@ -159,7 +167,7 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 }
 
 // EditConnection adds or changes a connection, or removes it when to is nil. Fields that people do
-// not change in the panel, such as ca_file, stay.
+// not change in the panel, such as ca_file and approver, stay.
 func EditConnection(file, revision, name string, to *Connection, changes ...string) (*Draft, error) {
 	if !connectionName.MatchString(name) {
 		return nil, errors.New("the name of a connection has up to 40 letters, digits, - and _")
@@ -215,7 +223,7 @@ func EditConnection(file, revision, name string, to *Connection, changes ...stri
 	}
 	if to != nil {
 		got, want := d.New.Connections[name], *to
-		want.CAFile = got.CAFile
+		want.CAFile, want.Approver = got.CAFile, got.Approver
 		if !equal(got, want) {
 			return nil, errByHand
 		}
@@ -254,6 +262,9 @@ func (p Project) check() error {
 	}
 	if p.Level != "" && p.Level != "observe" && p.Level != "propose" {
 		return errors.New("here a project gets the level observe or propose. More stands on its page Automation")
+	}
+	if p.Recover != nil && (*p.Recover < 0 || *p.Recover > MaxRecover) {
+		return ErrRecover
 	}
 	return nil
 }
@@ -307,8 +318,14 @@ func (c *Config) safe(name string, before, to Connection) error {
 			return errors.New("the address must start with https://, because the token goes there")
 		}
 	}
+	if before.Approver != "" && (home(to) != home(before) || to.Type != before.Type) {
+		return errors.New("this connection has a second account (approver), and its token must not go to another server, so change or remove it in the file first")
+	}
 	if to.Token == before.Token && to.URL == before.URL && to.Type == before.Type {
 		return nil
+	}
+	if name := c.approves(to.Token); name != "" {
+		return fmt.Errorf("this variable holds the token of the second account of the connection %s, which only approves, so use a variable of its own", name)
 	}
 	if to.Token != before.Token && !ownVariable.MatchString(to.Token) {
 		return errors.New("the token must be the name of a variable that starts with PROOFMILL_, such as PROOFMILL_GITHUB_TOKEN")
@@ -327,6 +344,16 @@ func (c *Config) safe(name string, before, to Connection) error {
 		return errors.New("a feature uses this variable already, and it must not go to a tracker or a forge")
 	}
 	return nil
+}
+
+// approves names the connection whose second account has this reference, or "".
+func (c *Config) approves(ref string) string {
+	for _, name := range slices.Sorted(maps.Keys(c.Connections)) {
+		if ref != "" && c.Connections[name].Approver == ref {
+			return name
+		}
+	}
+	return ""
 }
 
 // inFeature reports whether the settings of a feature hold this reference.
@@ -372,6 +399,16 @@ func (c Connection) Home() string {
 		return u.Host // the address may hold a password
 	}
 	return map[string]string{"github": "github.com", "gitlab": "gitlab.com", "linear": "api.linear.app"}[c.Type]
+}
+
+// Server names the server behind c in one way, however the address is written.
+func (c Connection) Server() string {
+	host := strings.ToLower(c.Home())
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return host
+	}
+	return strings.TrimSuffix(host, map[string]string{"http": ":80", "https": ":443"}[u.Scheme]) + strings.TrimRight(u.Path, "/")
 }
 
 func equal(a, b any) bool {
@@ -458,12 +495,14 @@ func (d *Draft) beside() (string, error) {
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(d.file); err == nil {
 		mode = info.Mode().Perm()
-	} else if !d.Apart || !errors.Is(err, os.ErrNotExist) {
+	} else if !d.Apart && !d.First || !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	f, err := os.CreateTemp(filepath.Dir(d.file), ".factory-*.yaml")
 	if err != nil && d.Apart {
 		return "", errors.New("the panel can write neither factory.yaml nor the data folder")
+	} else if err != nil && d.First {
+		return "", errors.New("the panel cannot write in the folder of factory.yaml, so start it in one where it can")
 	} else if err != nil {
 		return "", errors.New("the panel cannot write next to factory.yaml, so change the file at the place it comes from")
 	}
@@ -477,6 +516,9 @@ func (d *Draft) beside() (string, error) {
 
 // Write puts the new file in its place and keeps the old one as backup.
 func (d *Draft) Write(backup string) error {
+	if d.First {
+		return d.create()
+	}
 	if b, err := os.ReadFile(d.file); err != nil && !(d.Apart && errors.Is(err, os.ErrNotExist)) || !bytes.Equal(b, d.raw) {
 		return errors.Join(ErrChanged, err)
 	}
@@ -558,6 +600,13 @@ func text(s string) *yaml.Node {
 	n := &yaml.Node{}
 	n.SetString(s)
 	return n
+}
+
+func whole(n *int) *yaml.Node {
+	if n == nil {
+		return nil
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(*n)}
 }
 
 func list(l []string) *yaml.Node {

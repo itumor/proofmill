@@ -481,6 +481,10 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 	case "gate.merge":
 		read(&d)
 		j.Marks[atMerge].Note = d.Reason
+	case "autonomy.held":
+		var o struct{ Why string }
+		read(&o)
+		j.Marks[atMerge].Note = "a person merges for now: " + o.Why
 	case "autonomy.outcome":
 		var o struct {
 			Merged bool `json:"merged"`
