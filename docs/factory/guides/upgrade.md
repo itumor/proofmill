@@ -34,7 +34,7 @@ When a release needs another layout of the data folder, its first run copies the
 | 1 | before the first release | |
 | 2 | first release | The folder of a route is named after what it connects, not after its place in the file. One `requests.json` for all routes. Finished work comes along; answers, waiting plans and the count of open requests start anew |
 
-**With Compose:** write `PROOFMILL_IMAGE=<new image>` into `.env`, then `compose up -d`. The proxies of the sandboxes follow it. **With Helm:** write `image: <new image>` into `values.yaml`, not into `--set`, which the next upgrade would forget. Then `helm upgrade factory deploy/helm/proofmill -f values.yaml`, which also ends a pause.
+**With Compose:** write `PROOFMILL_IMAGE=<new image>` into `.env`, or `PROOFMILL_VERSION=<new version>` when the image is called `proofmill`, then `compose up -d`. The proxies of the sandboxes follow it. **With Helm:** write the new `version` (or a full name with its tag as `image`, which wins over `version`) into `values.yaml`, not into `--set`, which the next upgrade would forget. Then `helm upgrade factory deploy/helm/proofmill -f values.yaml`, which also ends a pause.
 
 ## Go back one version
 
@@ -42,7 +42,7 @@ When a release needs another layout of the data folder, its first run copies the
 2. If the layout did not change, start the old program. That is all.
 3. If it did change, do this **before** you start the old program. A release with layout 2 or later refuses the newer folder, but one from before the first release does not notice and works on with old state. In the data folder: move `format`, `leases.json`, `requests.json` and all `route-*` away, and copy those of them back that are in `backup-<old number>`. Keep the current `audit.jsonl`, so that no record is lost. Start the old program. The requests that were opened since the upgrade do not count for `open_requests` then.
 
-**With Compose:** set `PROOFMILL_IMAGE` in `.env` to the old image, then `compose up -d`. **With Helm:** `helm rollback factory`, and put the old image back into `values.yaml`.
+**With Compose:** set `PROOFMILL_IMAGE` or `PROOFMILL_VERSION` in `.env` back to the old one, then `compose up -d`. **With Helm:** `helm rollback factory`, and put the old `version` or `image` back into `values.yaml`.
 
 ## Afterwards, in both directions
 

@@ -1,4 +1,7 @@
-image: proofmill:latest # router and proxy; workers use the images of their harness
+# The router, the panel and the proxies run image:version; workers use the images of their harness. An image that
+# already has a tag or a digest is used as it is, and version does not count.
+image: proofmill
+version: latest # in quotes, as in "0.1.0"
 pullPolicy: IfNotPresent
 pullSecret: "" # name of a Secret for a private registry, also used for sandboxes
 

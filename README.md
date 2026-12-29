@@ -69,6 +69,37 @@ The second command prints `valid`. In real use, store the position on another ma
 sh examples/quickstart/stop.sh
 ```
 
+## Without a build (draft)
+
+**No release exists yet.** There is no public image and no signed file, so the commands below do not work today: [build it](#try-it-in-ten-minutes) instead. This is a draft of the way that the first release will open. `<registry>` and `<version>` are placeholders, because the owner of the project has not decided the address, the version and the signing key.
+
+You still need a copy of this repo at the tag of the release, for the Compose file and the chart, and the image of a [model harness](docs/factory/run/README.md#models), which is not published.
+
+**On one machine,** write the image into the file `.env` beside your `factory.yaml`:
+
+```bash
+PROOFMILL_IMAGE=<registry>/proofmill:<version>
+```
+
+```bash
+docker compose -f deploy/compose.yaml --project-directory <folder> up -d
+```
+
+For an image that you built or loaded under the name `proofmill`, `PROOFMILL_VERSION=<version>` alone is enough.
+
+**In Kubernetes,** write it into `values.yaml`:
+
+```yaml
+image: <registry>/proofmill
+version: "<version>"
+```
+
+```bash
+helm install factory deploy/helm/proofmill -f values.yaml
+```
+
+[Self-host](docs/factory/run/README.md#self-host) has the other settings of both. How the signature of a release is checked is in [What publishing would do](docs/factory/guides/publish.md#3-build-the-release).
+
 ## Use it for real
 
 1. Pick the guide for your place: [GitHub](docs/factory/guides/github.md), [GitLab](docs/factory/guides/gitlab.md), [Jira](docs/factory/guides/jira.md), or [a network without internet](docs/factory/guides/air-gapped.md).

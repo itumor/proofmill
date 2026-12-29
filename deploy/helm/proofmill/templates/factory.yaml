@@ -14,6 +14,10 @@
 {{- fail (printf "%s may not hold a name or a password" $at) }}
 {{- end }}
 {{- end }}
+{{- /* The image of the router, the panel and the proxies. A colon before the last slash is the port of a registry, not a tag. */}}
+{{- define "factory.image" -}}
+{{- if regexMatch "[:@][^/]*$" .Values.image }}{{ .Values.image }}{{ else }}{{ .Values.image }}:{{ .Values.version | default "latest" }}{{ end }}
+{{- end }}
 {{- /* The pod of a run, and with an address in panel the pod of the panel: the same rights and the same settings. */}}
 {{- define "factory.pod" -}}
 serviceAccountName: {{ .Release.Name }}
@@ -30,7 +34,7 @@ containers:
     ports: [{ name: http, containerPort: 8470 }]
     readinessProbe: { tcpSocket: { port: http } }
     {{- end }}
-    image: {{ .Values.image | quote }}
+    image: {{ include "factory.image" . | quote }}
     imagePullPolicy: {{ .Values.pullPolicy | quote }}
     {{- with .Values.secretName }}
     envFrom: [{ secretRef: { name: {{ . | quote }} } }]
@@ -48,7 +52,7 @@ volumes:
   - { name: tmp, emptyDir: {} }
   {{- with .Values.volumes }}{{ toYaml . | nindent 2 }}{{ end }}
 {{- end }}
-{{- $sandbox := dict "on" true "provider" "kubernetes" "namespace" .Release.Namespace "proxy_image" .Values.image }}
+{{- $sandbox := dict "on" true "provider" "kubernetes" "namespace" .Release.Namespace "proxy_image" (include "factory.image" .) }}
 {{- if .Values.pullSecret }}{{ $_ := set $sandbox "pull_secret" .Values.pullSecret }}{{ end }}
 {{- $_ := required "set config to the content of factory.yaml" .Values.config.version }}
 {{- $config := mergeOverwrite (deepCopy .Values.config) (dict "features" (dict "sandbox" $sandbox)) }}

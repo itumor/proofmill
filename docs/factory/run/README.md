@@ -350,6 +350,16 @@ name it in `images`.
   `factory.yaml` under `config`, and the variables in a Secret that `secretName` names. The service
   account can only start pods and network policies in its own namespace.
 
+Both use `proofmill:latest`, the image that you built, until you name another one:
+
+| | Name and version | What counts |
+|---|---|---|
+| Compose, in `.env` | `PROOFMILL_IMAGE=registry.example.com/proofmill:0.1.0` | The full name with its tag. It wins over `PROOFMILL_VERSION` |
+| Compose, in `.env` | `PROOFMILL_VERSION=0.1.0` | Only the tag of the default image, here `proofmill:0.1.0` |
+| Chart, in `values.yaml` | `image: registry.example.com/proofmill` and `version: "0.1.0"` | Both together. An `image` that already has a tag or a digest is used as it is |
+
+The proxies of the sandboxes always run the same image as the factory. No image is published yet.
+
 The chart refuses a token or key that is written into `config`, because a ConfigMap is no place for it. Put
 words such as `no` and numbers such as `0123` in quotes, or Helm changes them.
 
