@@ -356,17 +356,39 @@ func (s *server) review(v *visit, d *config.Draft, title, action string, notes [
 			rows = append(rows, diff{title + ", address", "another path on this server", cmp.Or(is.URL, "the usual one")})
 		}
 	}
+	var alone []string // projects that merge more after it
+	if action == "/setup/reset" {
+		for i, r := range d.New.Routes {
+			title, is, was, before := routeName(r), r.Automation(), config.Automation{}, config.Route{}
+			if i < len(old.Routes) {
+				before = old.Routes[i]
+				was = before.Automation()
+			}
+			if r.MergesMore(before) {
+				alone = append(alone, title)
+			}
+			rows = append(rows, diff{title + ", automation", automationWords(was), automationWords(is)})
+		}
+	}
 	rows = differences(rows...)
 	if d.Old != nil && len(rows) == 0 && action != "/setup/reset" {
 		s.form(v, http.StatusOK, "confirm", title, map[string]any{"Same": true, "Action": action, "Fields": carried(v)})
 		return
 	}
-	if v.r.PostFormValue("step") != "save" {
+	saves := v.r.PostFormValue("step") == "save"
+	if !saves || len(alone) > 0 && v.r.PostFormValue("sure") != "on" {
 		notes = append([]string{fromWhen}, notes...)
 		if d.Apart && action != "/setup/reset" {
 			notes = append(notes, apart)
 		}
-		s.form(v, http.StatusOK, "confirm", title, map[string]any{"Rows": rows, "Notes": notes, "Action": action, "Fields": carried(v)})
+		data, status := map[string]any{"Rows": rows, "Notes": notes, "Action": action, "Fields": unsure(v)}, http.StatusOK
+		if len(alone) > 0 {
+			data["Sure"] = "I know that changes of " + strings.Join(alone, ", ") + " can reach the main branch without a person."
+		}
+		if saves {
+			data["Wrong"], status = tickFirst, http.StatusUnprocessableEntity
+		}
+		s.form(v, status, "confirm", title, data)
 		return
 	}
 	detail := map[string]any{"settings": strings.TrimPrefix(action, "/setup/"), "is": tuned(d.New)}
@@ -385,12 +407,24 @@ func tuned(c *config.Config) map[string]any {
 	for role, m := range c.Models {
 		models[role] = map[string]string{"harness": m.Harness, "provider": m.Provider, "model": m.Model, "server": m.Home(), "key": variable(m.Key)}
 	}
-	return map[string]any{"limits": limits, "models": models, "ways": c.Ways()}
+	automation := map[string]config.Automation{}
+	for _, r := range c.Routes {
+		automation[routeName(r)] = r.Automation()
+	}
+	return map[string]any{"limits": limits, "models": models, "ways": c.Ways(), "automation": automation}
 }
 
 // laid says which settings come from the panel and not from factory.yaml.
 func (s *server) laid(c *config.Config) (names []string, there bool) {
 	for _, key := range c.Changed() {
+		if folder, ok := strings.CutPrefix(key, "automation."); ok {
+			for i, r := range c.Routes {
+				if c.Folder(i) == folder {
+					names = append(names, "automation of "+routeName(r))
+				}
+			}
+			continue
+		}
 		names = append(names, settingName(key))
 	}
 	_, err := os.Stat(s.changes())

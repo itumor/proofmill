@@ -17,6 +17,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 )
 
 // firstPanel is a panel of one person in a folder without factory.yaml, and the browser that opened its link.
@@ -59,16 +60,26 @@ func firstFields(pairs ...string) url.Values {
 
 func TestFirstStart(t *testing.T) {
 	p, me, file := firstPanel(t, t.TempDir())
-	for _, path := range []string{"/", "/setup", "/setup/project", "/log", "/cost"} {
+	for _, path := range []string{"/", "/setup", "/setup/project", "/setup/automation?n=0", "/results", "/log", "/cost"} {
 		if code, page := p.get(me, path); code != 200 || !strings.Contains(page, `action="/setup/first"`) {
 			t.Error(path, code)
 		}
+	}
+	p.s.start = func(context.Context, string, string) error { t.Error("a run started without settings"); return nil }
+	before, _ := os.ReadFile(audit.File(p.dir))
+	for _, path := range []string{"/start", "/stop", "/undo", "/check", "/setup/automation"} {
+		if code, page := p.post(me, path, url.Values{"n": {"0"}, "job": {"SHOP-1"}, "merge": {"auto"}, "step": {"save"}}); code != 200 || !strings.Contains(page, `action="/setup/first"`) {
+			t.Error("POST", path, code)
+		}
+	}
+	if now, _ := os.ReadFile(audit.File(p.dir)); string(now) != string(before) || control.Stopped(p.dir) != nil {
+		t.Error("a button did something without settings")
 	}
 	_, form := p.get(me, "/setup/first")
 	if !strings.Contains(form, file) || strings.Contains(form, "jira") || !strings.Contains(form, `value="factory"`) {
 		t.Error("the form does not say where it writes, or offers a tracker that takes no code:", form)
 	}
-	code, review := p.post(me, "/setup/first", firstFields("level", "auto"))
+	code, review := p.post(me, "/setup/first", firstFields("level", "auto", "autonomy", "auto", "auto_mode", "on"))
 	for _, want := range []string{"autonomy: propose", "will send the token in PROOFMILL_TEST_TOKEN to github.com", "PROOFMILL_TEST_TOKEN is not set", "PROOFMILL_TEST_KEY is not set", file} {
 		if code != 200 || !strings.Contains(review, want) {
 			t.Fatal(code, "the review lacks", want, review)
@@ -85,7 +96,7 @@ func TestFirstStart(t *testing.T) {
 		t.Fatal(code, setup)
 	}
 	c, err := config.Load(file)
-	if err != nil || c.Routes[0].Level("code", nil) != "propose" || c.Connections["github"].Token != "env:"+"PROOFMILL_TEST_TOKEN" || c.Models["writer"].Model != "some-model" {
+	if err != nil || c.Routes[0].Level("code", nil) != "propose" || c.Routes[0].MayMerge() != 0 || c.Connections["github"].Token != "env:"+"PROOFMILL_TEST_TOKEN" || c.Models["writer"].Model != "some-model" {
 		t.Fatalf("%v %+v", err, c)
 	}
 	if p.count("config.changed") != 1 || p.count("panel.configure") != 1 {
@@ -101,7 +112,7 @@ func TestFirstStart(t *testing.T) {
 	if code, page := p.get(me, "/setup/first"); code != 200 || !strings.Contains(page, "/setup/project?n=0") {
 		t.Error("the first page again:", code)
 	}
-	before, _ := os.ReadFile(file)
+	before, _ = os.ReadFile(file)
 	if code, _ := p.post(me, "/setup/first", with(carry(review), "name", "Other", "step", "save")); code != 409 {
 		t.Error("saved twice:", code)
 	}

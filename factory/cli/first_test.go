@@ -14,7 +14,7 @@ func TestWhoMayStartWithoutAFile(t *testing.T) {
 	call := func(args ...string) error {
 		return run(t.Context(), append([]string{"--config", file, "--data", data}, args...), nil)
 	}
-	for _, args := range [][]string{{"panel"}, {"doctor"}, {"run"}, {"panel", "--url", "https://factory.example.com"}} {
+	for _, args := range [][]string{{"panel"}, {"doctor"}, {"run"}, {"run", "--watch"}, {"panel", "--url", "https://factory.example.com"}} {
 		if err := call(args...); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%v: %v", args, err)
 		}

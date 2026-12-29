@@ -1,0 +1,173 @@
+# Auto mode, from ticket to closed ticket without a person
+
+With auto mode a project does everything itself that the factory can do: it tries again after a failure,
+solves merge conflicts, merges when every check passes, and closes the ticket. It is off by default. Turn it on
+only for a project whose checks you would trust without looking.
+
+> **In this version** the factory cannot yet solve merge conflicts or merge without earned trust. The page
+> shows both switches as "Not in this version yet", and auto mode cannot be turned on. The other switches,
+> `run --watch` and the stop work.
+
+## What to set up first
+
+1. **Checks that can fail.** Nobody looks before the merge, so the CI of the repo is what holds a mistake back.
+   A repo without a CI always waits for a person.
+2. **Protection of the main branch** on the forge, with the CI as a required check. The factory merges with its
+   own token and does not go around that rule.
+3. **Who may set the label.** Whoever can label a ticket starts work that can reach the main branch. On GitHub
+   that is everybody with the role triage or more.
+4. **Both limits of money,** `usd_per_run` and `usd_per_day`. They always count, also in auto mode. When one is
+   `none`, the page says so in clear words.
+5. **A way to see a bad release:** targets for [`after_merge`](../learn/README.md#watch-a-release-and-undo-it).
+6. **Some time with a person.** Let the project run at the level `shadow` or `auto` first. The page Autonomy then shows how
+   often the factory would have been right.
+
+## Turn it on
+
+Open **Setup** in the [panel](../govern/README.md#web-panel) and press **Automation** beside the project. Only an admin can save.
+The page has one switch for everything, and the single ones:
+
+| Switch | In `factory.yaml` | Without it |
+|---|---|---|
+| Auto mode | `auto_mode: true` | the single switches count |
+| Try again after a failure | `recover: 3`, and 0 is off | `limits.repair_rounds` counts |
+| Solve merge conflicts | `resolve_conflicts: true` | a person solves them |
+| Who merges | `autonomy: propose`, `auto` or `auto_now` | a person merges |
+| Close the ticket after the merge | `close_ticket: false` turns it off | it is on |
+
+The review says what will happen without a person and what still waits. Each step that lets the factory merge more
+needs an extra tick. Auto mode does not change the single switches. When you turn it off, they count again as they were.
+
+A change counts from the next job, also while the factory runs. A switch that you turn off counts at once
+for merges, and so does a class that you add to `extra_protected_classes`. When you change the labels, repos or
+connections of a project during a round, that round keeps its old switches but merges nothing of it without a person.
+
+In a file that `extends` a company file, `auto_mode` and `auto_now` are refused until the company file says
+`allow_auto_mode: true`. In a file on its own, `allow_auto_mode: false` forbids them to every project.
+
+## What it never does
+
+These changes always wait for a person, and no switch changes that: deleting data or infrastructure, identity
+and access, network exposure, secrets, changes of a production database, the policy of the factory itself, the
+configuration of the CI, and your own `extra_protected_classes`. So do a job with several requests, a repo
+without a CI, and a branch that somebody else changed. A plan that your policy file sends to a person still waits
+for the approval.
+
+The factory finds these changes by patterns. That is a help and no proof, see [Autonomy](../govern/README.md#autonomy).
+
+## Keep it running
+
+```bash
+proofmill run --watch
+```
+
+It does one round after the other: new tickets, jobs that waited, open requests, merges and tickets to close. Between
+two rounds it waits one minute, or what `--every` says. When a round fails, the pause doubles each time, up to
+about a quarter of an hour, and a good round sets it back. A broken `factory.yaml` does not end it: it goes on
+with the last good settings, but merges nothing until the file can be read again. When the money for the day is
+used up, no job starts before midnight UTC.
+
+A ticket that comes while a round is busy waits until that round ends. Only one `run --watch` works with a data folder.
+After a crash or a restart of the machine it goes on where it was, and no ticket gets a second request. The panel
+shows on its first page whether it runs and since when.
+
+The program installs no service. These are examples to copy. Both read the tokens from the file `.env`, which only
+your user should be able to read (`chmod 600 .env`). Its lines look like `PROOFMILL_GITHUB_TOKEN=...`.
+
+**macOS,** as `~/Library/LaunchAgents/proofmill.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>proofmill</string>
+  <key>WorkingDirectory</key><string>/Users/you/factory</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/sh</string><string>-c</string>
+    <string>set -a; . ./.env; set +a; exec /usr/local/bin/proofmill run --watch</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ExitTimeOut</key><integer>60</integer>
+  <key>StandardErrorPath</key><string>/Users/you/factory/proofmill.log</string>
+</dict></plist>
+```
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/proofmill.plist
+```
+
+To remove it, run `launchctl bootout gui/$(id -u)/proofmill` and delete the file. It starts when you log in.
+
+**Linux,** as `/etc/systemd/system/proofmill.service`:
+
+```ini
+[Unit]
+Description=Proofmill
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=proofmill
+WorkingDirectory=/srv/factory
+EnvironmentFile=/srv/factory/.env
+ExecStart=/usr/local/bin/proofmill run --watch
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl enable --now proofmill
+```
+
+To remove it, run `sudo systemctl disable --now proofmill` and delete the file. The Compose file and the Helm chart
+have a timer of their own and need none of this.
+
+## Stop it
+
+Press **Stop** on the first page of the panel, or run:
+
+```bash
+proofmill stop
+```
+
+It needs the role operator or admin, like `run`. From then on no job starts and nothing merges: the factory looks directly
+before each start and each merge. Running jobs go on to their end and may still open a request. **Stop and end the running jobs**,
+or `proofmill stop --now`, ends them too, and the next start goes on with them. A merge that the forge has
+already begun cannot be called back.
+
+The stop stays after a restart of the program and of the machine, and it also holds for a plain `run` and for `autonomy`.
+Only **Start again** or `proofmill start` ends it. Both are in the log, as `factory.stopped` and
+`factory.started`. Use the same `--data` as the factory.
+
+## Undo a merge
+
+1. Stop the factory, so that nothing more is built on the mistake.
+2. Draft the revert. The first page of the panel names the job:
+
+```bash
+proofmill undo <job>
+```
+
+3. Read the draft on the forge and merge it yourself. The factory never merges a revert. The ticket opens again in
+   the status for review, so the factory does not build the same change once more.
+4. Turn auto mode off for the project, or add the check that was missing. Then run `proofmill start`.
+
+An infrastructure change or a change of data is not undone by a revert of the code.
+
+## What to check afterwards
+
+The first page of the panel lists what was merged without a person, what waits for a person and why, and what
+failed for good. Look at it each day at first:
+
+- **Merged without a person:** open some of the requests and read them as you would have before the merge.
+- **Waits for a person:** nobody else will do these.
+- **Cost:** the use of today stands beside the limit.
+- **The log:** `proofmill audit verify` says whether somebody changed it.

@@ -39,6 +39,9 @@ func TestFirst(t *testing.T) {
 	if got := c.Routes[0].Project(); got.Name != p.Name || got.Level != "propose" || got.From != "github" || got.To != "github" || c.Routes[0].Level("code", nil) != "propose" {
 		t.Errorf("%+v", got)
 	}
+	if r := c.Routes[0]; r.MayMerge() != 0 || r.AutoMode || r.ResolveConflicts {
+		t.Errorf("the first project does more alone than it should: %+v", r)
+	}
 	if c.Models["writer"] != m || c.Models["planner"] != m || len(c.Models) != 2 || c.Connections["github"].Token != conn.Token {
 		t.Errorf("%+v", c)
 	}
@@ -164,11 +167,16 @@ func TestTwoFirstStartsAtOnce(t *testing.T) {
 func TestFirstBesideOldChanges(t *testing.T) {
 	file, conn, p, m := begin(t)
 	changes := ChangesFile(t.TempDir())
-	if _, err := First(file, "github", conn, p, m, changes); err != nil {
+	d, err := First(file, "github", conn, p, m, changes)
+	if err != nil {
 		t.Fatal("control:", err)
 	}
-	os.WriteFile(changes, []byte("limits: { parallel: 9 }\n"), 0o600)
-	if _, err := First(file, "github", conn, p, m, changes); err == nil || !strings.Contains(err.Error(), "changes.yaml") {
-		t.Error(err)
+	for _, old := range []string{"limits: { parallel: 9 }\n",
+		"automation: { " + d.New.Folder(0) + ": { autonomy: auto } }\n", // the same project, which merged alone once
+		"automation: { route-000000000000: { autonomy: auto } }\n"} {
+		os.WriteFile(changes, []byte(old), 0o600)
+		if _, err := First(file, "github", conn, p, m, changes); err == nil || !strings.Contains(err.Error(), "changes.yaml") {
+			t.Error(old, err)
+		}
 	}
 }

@@ -22,7 +22,7 @@ const firstHeading = "# Written by the first start of the panel. Change it here 
 
 // First makes the first settings file with one connection, one project and one model. The model
 // plans and writes, because a ticket without a plan needs both. Without a second model nothing reviews.
-// A person merges what the project makes: more than that only the file itself can give.
+// A person merges what the project makes. More than that comes later, from the page Automation or the file.
 func First(file, name string, conn Connection, p Project, m Model, changes ...string) (*Draft, error) {
 	if !Missing(file) {
 		return nil, ErrChanged

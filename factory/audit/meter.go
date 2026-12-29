@@ -41,6 +41,9 @@ func (s *spent) add(r Record) {
 	s.guess = s.guess || d.Usage.Estimated
 }
 
+// Today returns the US dollars that all jobs used today (UTC), and whether some of it is an estimate.
+func (l *Log) Today() (usd float64, guess bool, err error) { return l.refresh() }
+
 func (l *Log) today() float64 {
 	if l.spent.day != time.Now().UTC().Format(time.DateOnly) {
 		return 0
