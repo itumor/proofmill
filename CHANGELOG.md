@@ -20,6 +20,9 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - Tests, a review by a second model, policy, infrastructure, manifest, browser and security checks, as packs for go, node, python, terraform, helm and ansible. `review-score` measures a reviewer.
 - The panel shows the state of each request after it was opened: checks, conflict, approvals, merged by whom and when, or closed. **Check now** asks the forge at once.
 - After the last request of a job is merged, the ticket gets a comment and is closed. A merged revert opens it again. `close_ticket: false` in a route turns it off.
+- `run --watch` keeps the factory running, with a longer pause after each failure in a row. `stop` and `start`, also as buttons in the panel, stop every start of a job and every merge until somebody starts the factory again.
+- The page Automation holds the switches of a project for what happens without a person, with `auto_mode` as one switch for all. `allow_auto_mode` in a company file allows it to the files that extend it. Solving conflicts and merging without earned trust are not in this version yet, so `auto_mode`, `resolve_conflicts` and `auto_now` are refused for now.
+- The first page of the panel shows whether the factory runs, the money of today, what merged without a person, what waits for one and what failed for good.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
 - Roles, OIDC login, a versioned policy file, approvals, and `autonomy` with the levels observe, propose, shadow and auto.

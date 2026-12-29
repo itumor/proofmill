@@ -45,6 +45,10 @@ failed ticket is tried again, and requests in a repo that the route no longer ha
 One run at a time works with a data folder. A second one ends at once with an error. The lock and the
 leases work on one machine, so do not share the data folder between machines.
 
+`proofmill run` handles what waits and ends. `proofmill run --watch` does that again and again until somebody
+stops it, see [Auto mode](../guides/auto-mode.md#keep-it-running). `proofmill stop` and `proofmill start` hold for both.
+While the factory is stopped, a run from a timer or a CronJob ends with an error that names who stopped it.
+
 `features.scheduler.on: false` lets jobs run without leases.
 
 ## Recovery
