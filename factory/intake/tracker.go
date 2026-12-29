@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,8 +147,10 @@ func (t *tracker) Workflow(string) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	// The file names a variable, never the token.
-	const variable = "PROOFMILL_TRACKER_TOKEN"
+	// The file names a variable, never the token. Each connection has its own: the panel may check one
+	// project while a run of another reads its file again, and no server may get the token of another.
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []string{t.name, t.endpoint, t.conn.Token}))
+	variable := "PROOFMILL_TRACKER_TOKEN_" + hex.EncodeToString(sum[:8])
 	if err := os.Setenv(variable, t.token); err != nil {
 		return nil, err
 	}

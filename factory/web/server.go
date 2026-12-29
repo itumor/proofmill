@@ -59,6 +59,7 @@ type server struct {
 	public   *url.URL
 	start    func(ctx context.Context, actor, role string) error
 	look     func(ctx context.Context, e command.Env, o afterwards.Options) error
+	doctor   func(ctx context.Context, e command.Env, n int) []string
 	undo     func(ctx context.Context, e command.Env, job string, practised bool) ([]afterwards.Reverted, error)
 	undoing  sync.Mutex
 	pages    *template.Template
@@ -72,9 +73,10 @@ type server struct {
 	key       []byte // signs unfinished logins
 	running   bool
 	lastRun   string
-	revision  string // of the settings file that env.Config comes from
-	broken    bool   // the settings file has a mistake, and env.Config is the last good one
-	first     bool   // there is no settings file yet, and this panel writes it
+	checking  map[string]bool // who waits for the check of a project
+	revision  string          // of the settings file that env.Config comes from
+	broken    bool            // the settings file has a mistake, and env.Config is the last good one
+	first     bool            // there is no settings file yet, and this panel writes it
 
 	saving sync.Mutex // one change of the settings after the other
 	enter  string     // the unused word of the link, only with --local
@@ -111,7 +113,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, doctor: Doctor, checking: map[string]bool{}, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
 	s.first = local && e.File != "" && config.Missing(e.File)
 	s.reload()
 	p, err := s.policy()
@@ -231,6 +233,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
 	mux.HandleFunc("POST /stop", s.as("read", s.stop)) // it asks for the right to cancel itself
 	mux.HandleFunc("POST /check", s.as("start", s.check))
+	mux.HandleFunc("POST /setup/check", s.as("start", s.checkProject))
 	mux.HandleFunc("POST /undo", s.as("start", s.draftRevert))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))

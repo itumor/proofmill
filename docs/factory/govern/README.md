@@ -150,6 +150,14 @@ or both. Comments stay; blank lines and line breaks may move.
 3. Read the review and save. The next run works with it; nothing has to start again, except when a
    variable is new.
 
+**Check this project** on the setup page asks the tracker and the repos of one project, as
+`proofmill doctor` does, and shows its problems in the same words. "Route 2" is the second entry of
+`routes`. Problems of the whole factory stand there too, those of other projects do not. An operator or
+an admin can press it. It changes nothing in the tracker or the forge, calls no model, and ends within a
+minute; when a server is silent, the page says so. Each person can run one check at a time, and the log keeps the
+click as `panel.start`. The panel asks with its own variables and its own Docker or cluster, so a token
+that only the shell of `run` has is missing here. A token that a server repeats is shown as `[token]`.
+
 Each save is in the log as `config.changed`, and the file before it lies in `settings/` of the data
 folder. To go back, copy it over `factory.yaml`.
 

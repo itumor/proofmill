@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -28,6 +30,7 @@ import (
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/intake"
+	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
@@ -206,6 +209,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 				return err
 			}
 			return start(ctx, c, actor, role)
+		}
+		web.Doctor = func(ctx context.Context, e command.Env, n int) []string {
+			return problems(ctx, e.Config, e.Data, false, n)
 		}
 		e := command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again}
 		if cmd != "autonomy" {
@@ -685,10 +691,18 @@ func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandb
 	return out
 }
 
-// problems is everything that would stop a job, except what only a run can show.
-func problems(ctx context.Context, c *config.Config, data string, offline bool) []string {
-	out := c.Problems()
+// problems is everything that would stop a job, except what only a run can show. only names the
+// routes to look at, by index; without it these are all. What no route owns always counts.
+func problems(ctx context.Context, c *config.Config, data string, offline bool, only ...int) []string {
+	out := slices.DeleteFunc(c.Problems(), func(p string) bool {
+		var n int
+		_, err := fmt.Sscanf(p, "Route %d ", &n)
+		return err == nil && !wanted(only, n-1)
+	})
 	for i, r := range c.Routes {
+		if !wanted(only, i) {
+			continue
+		}
 		if _, err := packs.Load(c.Dir, r.Pack); err != nil {
 			out = append(out, fmt.Sprintf("Route %d has a pack that cannot be used: %v.", i+1, err))
 		}
@@ -707,10 +721,12 @@ func problems(ctx context.Context, c *config.Config, data string, offline bool) 
 	}
 	out = append(out, reviewer(c)...)
 	if !offline {
-		out = append(out, live(ctx, c)...)
+		out = append(out, live(ctx, c, only...)...)
 	}
 	return out
 }
+
+func wanted(only []int, i int) bool { return len(only) == 0 || slices.Contains(only, i) }
 
 // reviewer says why the review of every job would fail. The review itself refuses the same.
 func reviewer(c *config.Config) []string {
@@ -737,8 +753,13 @@ func reviewer(c *config.Config) []string {
 	return nil
 }
 
-func live(ctx context.Context, c *config.Config) []string {
-	var out []string
+func live(ctx context.Context, c *config.Config, only ...int) (out []string) {
+	var known []string // a server may repeat what it was sent, and its words stand in the problems
+	defer func() {
+		for i := range out {
+			out[i] = withoutSecrets(out[i], known)
+		}
+	}()
 	if g, ok, err := ports.One[ports.Gates](ports.Env{Config: c}, "gates"); err != nil {
 		out = append(out, fmt.Sprintf("Feature gates cannot be used: %v.", err))
 	} else if ok {
@@ -747,9 +768,10 @@ func live(ctx context.Context, c *config.Config) []string {
 		}
 	}
 	for i, r := range c.Routes {
-		if !slices.Contains(config.Forges, c.Connections[r.To.Connection].Type) {
-			continue // Problems already names it
+		if !wanted(only, i) || !slices.Contains(config.Forges, c.Connections[r.To.Connection].Type) {
+			continue // Problems already names the type
 		}
+		known = append(append(known, sent(c.Tracker(r))...), sent(c.Connections[r.To.Connection])...)
 		env := ports.Env{Config: c, Route: r}
 		if m, ok, err := ports.One[ports.Models](env, "model_choice"); err != nil {
 			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, err))
@@ -766,7 +788,7 @@ func live(ctx context.Context, c *config.Config) []string {
 		} else {
 			out = append(out, others(ctx, c, m, s, w)...)
 		}
-		if err := reachTracker(ctx, env); err != nil {
+		if err := inTime(ctx, func() error { return reachTracker(ctx, env) }); err != nil {
 			out = append(out, fmt.Sprintf("Route %d cannot read tickets from %s: %v.", i+1, r.From.Connection, err))
 		} else if err := closable(ctx, env); err != nil {
 			out = append(out, fmt.Sprintf("Route %d cannot close a ticket on %s after the merge: %v. Correct it, or set close_ticket: false.", i+1, r.From.Connection, err))
@@ -789,6 +811,57 @@ func live(ctx context.Context, c *config.Config) []string {
 		}
 	}
 	return out
+}
+
+// sent is every form in which a client sends the credential of a connection.
+func sent(conn config.Connection) (out []string) {
+	token, _ := config.Secret(conn.Token) // without one the client says so itself
+	parts := []string{token}
+	if _, key, ok := strings.Cut(token, ":"); ok { // Jira Cloud: address:key
+		parts = append(parts, key)
+	}
+	if u, err := url.Parse(conn.URL); err == nil && u.User != nil {
+		word, _ := u.User.Password()
+		parts = append(parts, word)
+	}
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p, url.QueryEscape(p), url.PathEscape(p), base64.StdEncoding.EncodeToString([]byte(p)))
+		}
+	}
+	return out
+}
+
+// withoutSecrets takes known credentials out of a text, also one that was cut in the middle, and
+// withholds a text with anything else that looks like a secret.
+func withoutSecrets(text string, known []string) string {
+	longest := 0
+	for _, k := range known {
+		longest = max(longest, len(k))
+	}
+	for n := longest; n > 0; n-- { // the longest first: tokens of one kind begin the same way
+		for _, k := range known {
+			if n == len(k) || n < len(k) && n >= 8 {
+				text = strings.ReplaceAll(text, k[:n], "[token]")
+			}
+		}
+	}
+	if kind := patch.FindSecret([]byte(text), nil); kind != "" {
+		return "A problem is not shown, because its text contains a " + kind + "."
+	}
+	return text
+}
+
+// inTime stops to wait when ctx ends. An intake prepares its workflow without a context.
+func inTime(ctx context.Context, do func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- do() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // closable asks whether the tracker can set the status for finished tickets.
