@@ -18,7 +18,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A choice of how each role reaches its model: through the API with a key, or through a provider of your own that says what it is, what it still needs and whether its dollars are only an estimate. The setup page changes it from the next job on.
 - The page of a job shows what Claude Code does while it works. Its transcript stays for `limits.transcript_days` (14 by default, 0 turns it off), and `open JOB` hands it to Claude Code on your computer.
 - Sandboxes in Docker and Kubernetes. The only way out is a proxy that holds the model key, an allow list and the spending limit.
-- Requests on GitHub, GitLab and Gitea with evidence. The router refuses secrets, files outside the plan and patches that are too large.
+- Requests on GitHub, GitLab and Gitea with evidence. The router refuses secrets, files outside the plan and patches that are too large. A setting that only names a variable, such as `token: "env:SHOP_API_TOKEN"`, is no secret.
 - Tests, a review by a second model, policy, infrastructure, manifest, browser and security checks, as packs for go, node, python, terraform, helm and ansible. `review-score` measures a reviewer.
 - The panel shows the state of each request after it was opened: checks, conflict, approvals, merged by whom and when, or closed. **Check now** asks the forge at once.
 - After the last request of a job is merged, the ticket gets a comment and is closed. A merged revert opens it again. `close_ticket: false` in a route turns it off.
