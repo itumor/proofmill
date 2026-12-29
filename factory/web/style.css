@@ -122,6 +122,7 @@ tr.waiting .state b { background: var(--amber); color: var(--on-amber); padding:
 dt { color: var(--soft); font-size: .9rem; }
 dd { margin: 0 0 .75rem; white-space: pre-line; }
 ul { margin: 0; padding-left: 1.2rem; }
+.path { overflow-wrap: anywhere; }
 code, pre { font: .9em/1.5 ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace; }
 pre { background: var(--sheet); border: 1px solid var(--rule); margin: .5rem 0 1rem; max-height: 30rem; overflow: auto; padding: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 

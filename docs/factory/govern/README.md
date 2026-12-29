@@ -58,7 +58,8 @@ plan_approval: [dependency]     # classes whose plan waits for a person, or [all
 ## Web panel
 
 **For you alone on one machine:** `proofmill panel --local`. It needs no login server and prints a link
-that works once and makes you admin for eight hours. It listens on this machine only.
+that works once and makes you admin for eight hours. It listens on this machine only. Without a
+`factory.yaml` it starts with [the page that writes one](#the-first-start).
 
 **For a team:**
 
@@ -107,6 +108,33 @@ or stopped in the last 30 days, each with one next step. After a merge the page 
 When it is broken, **Draft a revert** opens a draft request that takes the change back. It needs the right
 to start a job, and the log keeps the click as `panel.start`.
 
+### The first start
+
+`proofmill panel --local` in a folder without a `factory.yaml` opens one page. It asks for:
+
+- **a connection:** GitHub, GitLab or Gitea, for the issues and for the code, and the **name** of the
+  variable that holds the token
+- **a project:** its name, its repo, the labels that a task needs, and the checks
+- **a model:** where it runs, its name, and the **name** of the variable that holds its key
+
+The page never asks for a token or a key. It shows the whole file before it writes it, and where. Then
+the setup page takes over. Set the variables, start the panel again so that it knows them, and run
+`proofmill doctor`.
+
+- The project gets the level `propose`: a person merges every request. More than that comes afterwards, on
+  the page [Automation](../guides/auto-mode.md).
+- The one model plans and writes. The review by a second model is skipped until you give the role
+  `reviewer` another model under **Setup, Change the models**.
+- A Jira or Linear project needs a second connection. Add it on the setup page afterwards.
+- A file that exists is never written over. When two people save at the same moment, one of them
+  gets the file and the other one is told. A file with a mistake is not a missing file: the panel does
+  not start, and `proofmill doctor` says what is wrong.
+- With a login server the file must exist, because it names the policy file that says who may log in. A
+  data folder in which a policy file was in use has no first start either.
+
+The panel writes to the place that `--config` names, so look at the path on the page when you expected
+to see your own settings.
+
 ### Set up projects
 
 A project says where tasks come from, which checks run, and which repos the code goes to. It is one
@@ -117,7 +145,9 @@ with an unusual form, such as a dash alone on its line, comments stay but blank 
 1. **Setup, Add a connection:** a tracker or a forge with its address and the **name** of the variable
    that holds the token, such as `PROOFMILL_GITHUB_TOKEN`. The panel never asks for the token itself.
 2. **Setup, Add a project:** the tracker, the place of the tasks, the labels, the checks, the forge and
-   the repos. Several projects can share one connection.
+   the repos. **Try again after a failure** says how often a job may try again when a step fails, from 0 to 5: 0 turns
+   it off, and empty means the default of the factory ([Recovery](../run/README.md#recovery)). Several
+   projects can share one connection.
 3. Read the review and save. The next run works with it; nothing has to start again, except when a
    variable is new.
 
