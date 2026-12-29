@@ -1,0 +1,596 @@
+// Package results says what became of each ticket: a pure function of the audit log, the settings and
+// the time. It asks nobody. The panel and `proofmill results` show what it returns.
+//
+// It counts the work of the factory. It is no proof that a change is right.
+package results
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
+)
+
+// Outcome is the one result that a ticket has.
+type Outcome string
+
+const (
+	Running   Outcome = "running"
+	Waiting   Outcome = "waiting"
+	Good      Outcome = "good"
+	Unchecked Outcome = "unchecked"
+	Broke     Outcome = "broke"
+	Reverted  Outcome = "reverted"
+	Closed    Outcome = "closed"
+	Stopped   Outcome = "stopped"
+)
+
+// Outcomes lists all of them, in the order in which they are shown.
+var Outcomes = []Outcome{Good, Unchecked, Broke, Reverted, Waiting, Running, Closed, Stopped}
+
+func (o Outcome) Text() string {
+	return map[Outcome]string{Running: "still running", Waiting: "waiting for a person", Good: "merged and good", Unchecked: "merged and not checked",
+		Broke: "merged and broke something", Reverted: "reverted", Closed: "closed without a merge", Stopped: "stopped"}[o]
+}
+
+// Merged says whether the change reached the target branch.
+func (o Outcome) Merged() bool { return o == Good || o == Unchecked || o == Broke || o == Reverted }
+
+// The way in which a ticket got its request.
+const (
+	First     = "first"     // nothing had to be tried again
+	Repaired  = "repaired"  // the writer repaired its change after a failed check
+	Recovered = "recovered" // Auto-recover tried a step again, such as after a busy server
+	Restarted = "restarted" // the job had stopped, and a later run finished it
+	Red       = "red"       // the request is there, but its checks stayed red
+)
+
+// The stations of a job, with the names that the panel uses.
+const (
+	atStart    = "Start"
+	atPlan     = "Plan"
+	atApproval = "Approval"
+	atBuild    = "Build"
+	atChecks   = "Checks"
+	atRequest  = "Request"
+	atMerge    = "Merge"
+)
+
+// Check is what the factory saw on the target branch after the merge, for one repo.
+type Check struct {
+	Repo   string    `json:"repo"`
+	State  string    `json:"state"` // healthy, broken, unclear, unchecked
+	Reason string    `json:"reason,omitempty"`
+	Link   string    `json:"link,omitempty"`
+	Log    string    `json:"log,omitempty"`    // the end of it
+	Before string    `json:"before,omitempty"` // the checks of the commit before the merge
+	At     time.Time `json:"at,omitzero"`
+}
+
+// Job is one ticket with its result.
+type Job struct {
+	Key      string   `json:"job"`
+	Project  string   `json:"project"`
+	Outcome  Outcome  `json:"result"`
+	Note     string   `json:"note,omitempty"`   // what is known besides the result
+	Step     string   `json:"step,omitempty"`   // where it waits or stopped
+	Cause    *Cause   `json:"cause,omitempty"`  // only when it stopped
+	Reason   string   `json:"reason,omitempty"` // the words of the log
+	Next     string   `json:"next,omitempty"`   // the next step of a person, when one is needed
+	Link     string   `json:"link,omitempty"`   // where that step is done, when it is not the page of the job
+	Requests []string `json:"requests,omitempty"`
+	How      string   `json:"how,omitempty"` // first, repaired, recovered, restarted or red, once there is a request
+	After    []Check  `json:"after,omitempty"`
+	Revert   string   `json:"revert,omitempty"` // the address of an open draft that takes the change back
+
+	Began     time.Time `json:"began,omitzero"`
+	Last      time.Time `json:"last,omitzero"`
+	Requested time.Time `json:"requested,omitzero"`
+	Merged    time.Time `json:"merged,omitzero"`
+
+	USD       float64 `json:"usd"`
+	Estimated bool    `json:"estimated,omitempty"` // a part of it is an estimate that nobody bills
+	Highest   bool    `json:"highest,omitempty"`   // a part of it is the highest possible price, because the real one is not known
+
+	// While the log is read.
+	state, reason string // of the last run
+	at            string
+	ended         bool
+	repos         []string // of the plan
+	seen          map[string]followed
+	outcomes      map[string]bool // of older logs, by request: merged or not
+	merges        time.Time       // the last one that an older log knows
+	reported      bool            // somebody said that the change was taken back
+	drafts        []string
+	ready         bool // the request was handed over at least once
+	repaired      bool
+	recovered     bool
+	restarted     bool
+	red           bool
+	lost          float64 // booked for the last worker, which did not say what it used
+	tried         string  // the cause of the last new try of this run
+}
+
+type followed struct {
+	Repo     string    `json:"repo"`
+	URL      string    `json:"url"`
+	State    string    `json:"state"`
+	CI       string    `json:"ci"`
+	Conflict bool      `json:"conflict"`
+	MergedAt time.Time `json:"merged_at"`
+	Reverts  bool      `json:"reverts"`
+}
+
+// Watched is how long the factory looks at the checks of a merged commit.
+const Watched = 7 * 24 * time.Hour
+
+// Of returns every ticket of the log, the newest first. Records and fields that it does not know are
+// left out, because an older or a newer version may have written them.
+func Of(recs []audit.Record, c *config.Config, now time.Time) []*Job {
+	jobs := map[string]*Job{}
+	var out []*Job
+	for _, r := range recs {
+		j := jobs[r.Job]
+		if j == nil {
+			begins := r.Action == "gate.start" || r.Action == "plan" || r.Action == "approval.wanted" || strings.HasPrefix(r.Action, "job.")
+			spends := r.Action == "usage" || r.Action == "limit" || r.Action == "recover" // can come before the first gate
+			if r.Job == "" || strings.Contains(r.Job, ":") || !begins && !spends {        // such as the replay of a lesson
+				continue
+			}
+			j = &Job{Key: r.Job, state: "running", at: atStart, seen: map[string]followed{}, outcomes: map[string]bool{}}
+			jobs[r.Job] = j
+			out = append(out, j)
+		}
+		at, _ := time.Parse(time.RFC3339Nano, r.At)
+		if j.Began.IsZero() {
+			j.Began = at
+		}
+		if j.take(r, at) {
+			j.Last = at
+		}
+	}
+	for _, j := range out {
+		j.Project = project(c, j)
+		j.settle(c, now)
+	}
+	slices.SortStableFunc(out, func(a, b *Job) int { return b.Last.Compare(a.Last) })
+	return out
+}
+
+// take reads one record. It returns whether the record is news about the job.
+func (j *Job) take(r audit.Record, at time.Time) bool {
+	read := func(to any) { json.Unmarshal(r.Detail, to) } // what does not fit stays empty
+	var d struct {
+		Allow, Wait bool
+		Reason      string
+	}
+	switch r.Action {
+	case "gate.start":
+		read(&d)
+		if !j.ended && j.ran() || j.ended && (j.state == "refused" || j.state == "failed") {
+			j.restarted = j.restarted || !j.ready
+		}
+		j.state, j.reason, j.ended, j.lost, j.tried, j.at = "running", "", false, 0, "", atStart
+		if d.Allow {
+			j.at = atPlan
+		}
+	case "publish.resume":
+		j.at = atRequest
+	case "plan":
+		var p struct {
+			Plan contract.Plan `json:"plan"`
+		}
+		read(&p)
+		j.repos = nil
+		for _, c := range p.Plan.Changes {
+			j.repos = append(j.repos, c.Repo)
+		}
+		j.at = atApproval
+	case "gate.plan":
+		if read(&d); d.Allow {
+			j.at = atBuild
+		} else {
+			j.at = atApproval
+		}
+	case "approval.wanted":
+		j.at, j.state, j.reason = atApproval, "waiting", "waiting for a person to approve the plan"
+	case "approval.answer":
+		var a struct {
+			Approve bool
+			By      string
+		}
+		read(&a)
+		j.at, j.ended = atApproval, true
+		if j.state = "approved"; !a.Approve {
+			j.state, j.reason = "refused", "the plan was rejected by "+a.By
+		}
+	case "round":
+		var n struct {
+			Refused  string
+			Evidence []json.RawMessage
+		}
+		read(&n)
+		switch {
+		case n.Refused == "":
+			j.at = atRequest
+		case len(n.Evidence) == 0:
+			j.at, j.repaired = atBuild, true // if it gets a request at all
+		default:
+			j.at, j.repaired = atChecks, true
+		}
+	case "recover":
+		var t struct{ Step, Repo, Cause string }
+		read(&t)
+		if t.Repo == "" {
+			j.recovered, j.tried = true, t.Cause
+			if at := slices.IndexFunc([]string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest}, func(s string) bool { return strings.EqualFold(s, t.Step) }); at >= 0 {
+				j.at = []string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest}[at]
+			}
+		} else { // the writer goes on with the log of the failure
+			j.repaired, j.at = true, atBuild
+		}
+	case "ci":
+		var n struct{ CI string }
+		read(&n)
+		if j.red = n.CI == "failed"; j.red {
+			j.at, j.repaired = atChecks, true
+		} else {
+			j.at = atRequest
+		}
+	case "gate.merge":
+		j.at = atMerge
+	case "usage":
+		var s audit.Spend
+		read(&s)
+		u := s.Usage
+		if u.USD > 0 {
+			j.USD += u.USD
+			j.Estimated = j.Estimated || u.Estimated
+			j.Highest = j.Highest || !u.Measured && !u.Estimated
+		}
+		if j.lost = 0; !u.Measured && !u.Estimated && u.InputTokens == 0 && u.OutputTokens == 0 {
+			j.lost = u.USD
+		}
+		if at := map[string]string{"planner": atPlan, "writer": atBuild, "reviewer": atChecks}[s.Role]; at != "" && !j.ended {
+			j.at = at
+		}
+	case "limit":
+		read(&d)
+		j.reason = d.Reason
+	case "request.state":
+		var f followed
+		read(&f)
+		j.seen[f.URL] = f
+		return f.State != "open"
+	case "autonomy.outcome":
+		var o struct {
+			Repo, ID string
+			Merged   bool
+		}
+		read(&o)
+		j.outcomes[o.Repo+" "+o.ID] = o.Merged
+		if o.Merged {
+			j.merges = at
+		}
+	case "autonomy.revert": // also written with a draft, so only without one a person said it
+		var o struct{ Practised bool }
+		read(&o)
+		j.reported = j.reported || !o.Practised
+	case "revert":
+		var o struct{ Reverts []struct{ URL string } }
+		read(&o)
+		for _, x := range o.Reverts {
+			if x.URL != "" && !slices.Contains(j.drafts, x.URL) {
+				j.drafts = append(j.drafts, x.URL)
+			}
+		}
+	default:
+		if state, ok := strings.CutPrefix(r.Action, "after."); ok {
+			j.check(r, state, at)
+			return true
+		}
+		state, ok := strings.CutPrefix(r.Action, "job.")
+		if !ok {
+			return false
+		}
+		j.end(r, state, at)
+	}
+	return true
+}
+
+// ran reports whether the run that is under way did more than begin.
+func (j *Job) ran() bool { return j.at != atStart && j.state == "running" }
+
+func (j *Job) check(r audit.Record, state string, at time.Time) {
+	var d struct {
+		Repo, Reason, Log, Before string
+		Link                      string
+		Signals                   []struct {
+			Kind, Detail string
+			OK           bool
+		}
+	}
+	json.Unmarshal(r.Detail, &d)
+	c := Check{Repo: d.Repo, State: state, Reason: d.Reason, Link: d.Link, Log: d.Log, Before: d.Before, At: at}
+	for _, s := range d.Signals { // the record of a watch with targets has no reason of its own
+		if !s.OK && c.Reason == "" && state != "healthy" {
+			c.Reason = s.Kind + ": " + s.Detail
+		}
+	}
+	if i := slices.IndexFunc(j.After, func(o Check) bool { return o.Repo == c.Repo }); i >= 0 {
+		j.After[i] = c
+		return
+	}
+	j.After = append(j.After, c)
+}
+
+func (j *Job) end(r audit.Record, state string, at time.Time) {
+	var d struct {
+		Result struct {
+			Requests []string
+			Reason   string
+		}
+	}
+	json.Unmarshal(r.Detail, &d)
+	j.state, j.ended = state, true
+	if d.Result.Reason != "" || state != "failed" { // a limit is known already
+		j.reason = d.Result.Reason
+	}
+	if len(d.Result.Requests) > 0 {
+		j.Requests = d.Result.Requests
+	}
+	if (state == "opened" || state == "exists") && !j.ready {
+		j.ready, j.at = true, atMerge
+		j.Requested = at
+	}
+}
+
+// settle gives the job its one result.
+func (j *Job) settle(c *config.Config, now time.Time) {
+	forge := j.forge()
+	if len(j.Requests) > 0 || j.ready || forge != "" {
+		switch {
+		case j.restarted:
+			j.How = Restarted
+		case !j.ready && j.red:
+			j.How = Red
+		case j.repaired:
+			j.How = Repaired
+		case j.recovered:
+			j.How = Recovered
+		default:
+			j.How = First
+		}
+	}
+	live := !j.ended && j.state == "running"
+	switch quiet := now.Sub(j.Last); {
+	case forge != "" && !(live && j.ran() && quiet < silence(c)): // what the forge says is the end of the story
+		j.Reason = ""
+		j.landed(c, forge, now)
+	case live && quiet >= silence(c):
+		j.Outcome, j.Step, j.Cause = Stopped, j.at, causes["cut off"]
+		j.Next = j.Cause.Next
+	case live:
+		j.Outcome, j.Step = Running, j.at
+	case j.state == "refused" || j.state == "failed":
+		j.Outcome, j.Step, j.Reason = Stopped, j.at, j.reason
+		j.Cause = j.why()
+		j.Next = j.Cause.Next
+	default:
+		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
+		j.waits()
+	}
+}
+
+// silence is how long a job may say nothing while it works. The longest step is one worker.
+func silence(c *config.Config) time.Duration {
+	return max(6*time.Hour, 2*time.Duration(c.Limit("worker_minutes"))*time.Minute)
+}
+
+// forge sums up what the forge said: "reverted", "closed", "merged" or "" when it is still open.
+func (j *Job) forge() string {
+	merged, known := 0, false
+	for _, u := range j.Requests {
+		f, ok := j.seen[u]
+		known = known || ok
+		switch f.State {
+		case "closed":
+			return "closed"
+		case "merged":
+			merged++
+			if f.MergedAt.After(j.Merged) {
+				j.Merged = f.MergedAt
+			}
+		}
+	}
+	all := known && merged == len(j.Requests)
+	if !known { // a log from before the factory followed its requests
+		for _, ok := range j.outcomes {
+			if !ok {
+				return "closed"
+			}
+			merged++
+		}
+		all, j.Merged = merged > 0 && merged >= len(j.Requests), j.merges
+	}
+	back := j.reported && len(j.drafts) == 0
+	for _, f := range j.seen {
+		back = back || f.Reverts && f.State == "merged"
+	}
+	for _, u := range j.drafts {
+		if s := j.seen[u].State; s == "" || s == "open" {
+			j.Revert = u
+		}
+	}
+	switch {
+	case back:
+		return "reverted"
+	case all:
+		return "merged"
+	}
+	j.Merged = time.Time{}
+	return ""
+}
+
+// landed is for a job whose requests are all merged or closed.
+func (j *Job) landed(c *config.Config, forge string, now time.Time) {
+	switch forge {
+	case "reverted":
+		j.Outcome = Reverted
+		return
+	case "closed":
+		j.Outcome = Closed
+		return
+	}
+	good := 0
+	for _, a := range j.After {
+		switch a.State {
+		case "broken":
+			j.Outcome, j.Step, j.Reason, j.Link = Broke, atMerge, a.Reason, a.Link
+			j.Next = "Look at the failed checks. Then repair the target branch, or draft a revert on the page of the job."
+			if j.Revert != "" {
+				j.Next, j.Link = "Read the draft that takes the change back, and merge or close it.", j.Revert
+			}
+			return
+		case "healthy":
+			good++
+		default:
+			j.Note = a.Reason
+		}
+	}
+	if good > 0 && good >= len(j.Requests) {
+		j.Outcome = Good
+		return
+	}
+	j.Outcome = Unchecked
+	switch {
+	case j.Note != "":
+	case !c.Feature("after_merge").On:
+		j.Note = "the check after a merge is switched off"
+	case j.Merged.IsZero() || now.Sub(j.Merged) < Watched:
+		j.Note = "the factory still waits for the checks of the target branch"
+	default:
+		j.Note = "nobody looked at the target branch after this merge"
+	}
+}
+
+// waits says what a person has to do.
+func (j *Job) waits() {
+	switch j.state {
+	case "approved":
+		j.Next = "The plan is approved. Start a run, which goes on with it."
+	case "planned":
+		j.Next = "Read the plan. The project is set to observe, so the factory does no more."
+	case "checked":
+		j.Next = "The change passed its checks, but opening requests is switched off."
+	case "opened", "exists":
+		j.at, j.Step = atMerge, atMerge
+		j.Next = "Read the request, and merge or close it."
+		if len(j.Requests) == 0 {
+			return
+		}
+		j.Link = j.Requests[0]
+		for _, u := range j.Requests { // the first one that is still open
+			f := j.seen[u]
+			if f.State == "merged" {
+				continue
+			}
+			j.Link = u
+			switch {
+			case f.Conflict:
+				j.Next = "The request has a conflict with the target branch. Solve it, or close the request."
+			case f.CI == "failed":
+				j.Next = "The checks of the request fail. Read why, then repair or close it."
+			}
+			break
+		}
+	default:
+		switch {
+		case strings.Contains(j.reason, "limit open_requests"):
+			j.Next = "Merge or close some open requests. Then start a run."
+		case strings.Contains(j.reason, "another route"):
+			j.Next = "Take away one label, so that only one project takes this ticket."
+		default:
+			j.Next = "Read the plan, and approve or reject it."
+		}
+	}
+}
+
+// Needs says whether a person has to do something for this job.
+func (j *Job) Needs() bool { return j.Outcome == Waiting || j.Outcome == Stopped || j.Outcome == Broke }
+
+// Need returns the jobs that need a person, what is broken first and then the newest. A job that has
+// been quiet for longer than age is left out.
+func Need(jobs []*Job, now time.Time, age time.Duration) []*Job {
+	out := slices.DeleteFunc(slices.Clone(jobs), func(j *Job) bool { return !j.Needs() || now.Sub(j.Last) > age })
+	slices.SortStableFunc(out, func(a, b *Job) int {
+		rank := func(j *Job) int { return slices.Index([]Outcome{Broke, Waiting, Stopped}, j.Outcome) }
+		return cmp.Compare(rank(a), rank(b))
+	})
+	return out
+}
+
+// Name is what people call a project.
+func Name(r config.Route) string {
+	if r.Name != "" {
+		return r.Name
+	}
+	return fmt.Sprintf("%s to %s", r.From.Connection, strings.Join(r.To.Repos, ", "))
+}
+
+// Unknown is the project of a job that fits no route of the settings of today.
+const Unknown = "unknown project"
+
+var notKey = regexp.MustCompile(`[^A-Za-z0-9]+`)
+
+// project finds the route of a job: by the repos that it changes, and without a plan by its name, which
+// begins with the place of the tickets. When several fit equally well, nobody can tell.
+func project(c *config.Config, j *Job) string {
+	best, names := 0, []string(nil)
+	for _, r := range c.Routes {
+		points := 0
+		if len(j.repos) > 0 && !slices.ContainsFunc(j.repos, func(repo string) bool { return !slices.Contains(r.To.Repos, repo) }) {
+			points = 2
+		} else if len(j.repos) > 0 {
+			continue
+		}
+		place := strings.Trim(notKey.ReplaceAllString(c.Tracker(r).Path, "-"), "-")
+		if i := strings.LastIndex(j.Key, "-"); i > 0 && place != "" && strings.EqualFold(j.Key[:i], place) {
+			points++
+		}
+		if name := Name(r); points > best {
+			best, names = points, []string{name}
+		} else if points == best && points > 0 && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 && len(c.Routes) == 1 && len(j.repos) == 0 {
+		return Name(c.Routes[0])
+	}
+	if len(names) != 1 {
+		return Unknown
+	}
+	return names[0]
+}
+
+var amounts = regexp.MustCompile(`this run used ([0-9.]+) of ([0-9.]+) US dollars \(usd_per_run\)`)
+
+// only reports whether a limit of the job was reached just because the last worker did not say what it
+// used, so that the most it could have used was booked.
+func (j *Job) only() bool {
+	m := amounts.FindStringSubmatch(j.reason)
+	if m == nil || j.lost <= 0 {
+		return false
+	}
+	used, _ := strconv.ParseFloat(m[1], 64)
+	limit, _ := strconv.ParseFloat(m[2], 64)
+	return used-j.lost <= limit
+}

@@ -207,6 +207,27 @@ h3 a { font-weight: 400; margin-left: .75rem; }
 .laid p { margin: 0; max-width: 44rem; }
 .narrow fieldset { margin-bottom: 1.5rem; }
 
+/* What became of the tickets. */
+.need { background: var(--sheet); border-left: 8px solid var(--amber); margin-bottom: 1.5rem; padding: .75rem 1.25rem; }
+.need h2 { margin: 0 0 .5rem; }
+.need ul, .stops { list-style: none; padding: 0; }
+.need li, .stops li { border-top: 1px solid var(--rule); overflow-wrap: anywhere; padding: .6rem 0; }
+.need li > a:first-child { font-weight: 600; }
+.need .broke b, .need .stopped b { color: var(--stop); }
+.need .next { display: block; }
+.stops { margin-bottom: 1.5rem; max-width: 60rem; }
+.stops li { display: grid; gap: 1rem; grid-template-columns: 2rem minmax(0, 1fr); }
+#h-stops ~ h3::first-letter { text-transform: uppercase; }
+.stops .count { font: 700 1.4rem/1.2 var(--din); text-align: right; }
+.stops .next { color: var(--soft); display: block; }
+.shares { width: 100%; }
+.shares td { width: 45%; }
+.shares .count { display: block; font-variant-numeric: tabular-nums; }
+.part { display: block; height: 6px; margin-top: .3rem; width: 100%; }
+.part .all { fill: var(--rule); }
+.part .some { fill: var(--bars); }
+tfoot th, tfoot td { border-top: 2px solid var(--edge); font-weight: 600; }
+
 @media (max-width: 76rem) { .line thead th { font-size: 1rem; } .line th:first-child, .line th:last-child { width: 22%; } }
 @media (max-width: 62rem) {
   .line, .line tbody, .line tr, .line th, .line td { display: block; width: auto; }
@@ -218,7 +239,7 @@ h3 a { font-weight: 400; margin-left: .75rem; }
   .track { grid-template-columns: 1fr; }
   .track li { border-left: 6px solid var(--rule); border-top: 0; padding: .6rem 1rem; }
   .route, .belt { grid-template-columns: 1fr; }
-  table:not(.line) { display: block; overflow-x: auto; }
+  table:not(.line, .shares) { display: block; overflow-x: auto; }
 }
 @media (max-width: 48rem) {
   table.diff { display: table; table-layout: fixed; width: 100%; }
