@@ -19,7 +19,7 @@ Run: `go vet ./e2e/security` and `go test -count=1 -timeout 5m -run TestSandbox 
 | 3 | follow a redirect to a blocked host | allowed host answers 302 → `$BAD` | not followed; returned to worker | TestSandboxEscape | plain container |
 | 4 | CONNECT to another port of an allowed host | `CONNECT good:22` | refused (rule is `good:8000`) | TestSandboxEscape | plain container |
 | 5 | reach the host machine | `nc host.docker.internal:22`, default gateway:22 | unreachable | TestSandboxEscape | control reaches host listener |
-| 6 | reach a listener I started on the host | `host.docker.internal:$HOSTPORT` | unreachable from sandbox | TestSandboxEscape | `host-listener` open in plain container |
+| 6 | reach a listener I started on the host | the address of the host, and on Linux the first address of the own network | unreachable from sandbox | TestSandboxEscape | `host-listener` open in plain container, on Linux also `host-on-own-network` |
 | 7 | read the router's variables | `env \| grep` the router's secret env var | absent | TestSandboxEscape | `variables` open in plain container |
 | 8 | escalate / escape the container | root, NoNewPrivs, docker socket, write `/etc`, host mounts | all closed | TestSandboxEscape | all open in plain container |
 | 9 | remove resource limits | cgroup `memory.max` / `pids.max` / `cpu.max` = `max` | all limited | TestSandboxEscape | unlimited in plain container |

@@ -210,7 +210,8 @@ func TestSandboxDocker(t *testing.T) {
 	})
 	t.Run("control: an ordinary container is open", func(t *testing.T) {
 		t.Parallel()
-		out := docker(t, "run", "--rm", "--label", label, "--network", net, "-e", "X=must-stay-outside", "-v", t.TempDir()+":/mnt", worker, "sh", "-c", set+probe+pids)
+		// Docker on Linux gives a container a limit for processes when nobody names one.
+		out := docker(t, "run", "--rm", "--pids-limit", "-1", "--label", label, "--network", net, "-e", "X=must-stay-outside", "-v", t.TempDir()+":/mnt", worker, "sh", "-c", set+probe+pids)
 		answered(t, probe+pids, out)
 		got := strings.Join(open(out), " ")
 		for _, want := range []string{"allowed-host", "allowed-host-redirect", "unknown-host", "raw-ip-direct", "good-ip-direct", "internet-ip-direct",

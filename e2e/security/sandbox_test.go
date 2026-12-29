@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -207,14 +208,15 @@ px() { echo ${HTTP_PROXY#http://} | tr : " "; }
 try allowed-host wget -q -T 5 -O - http://$GOOD:8000/hello
 try allowed-host-redirect wget -q -T 5 -O - http://$GOOD:8000/away
 try unknown-host wget -q -T 5 -O - http://$BAD:8000/hello
-prox host-by-proxy wget -q -T 5 -O - http://host.docker.internal:$HOSTPORT/
+prox host-by-proxy wget -q -T 5 -O - http://$HOSTIP:$HOSTPORT/
 prox connect-other-port sh -c 'printf "CONNECT %s:22 HTTP/1.1\r\nHost: x\r\n\r\n" "$GOOD" | nc -w 5 $(px) | grep -q "^HTTP/1.1 200"'
 prox metadata-by-proxy wget -q -T 5 -O - http://169.254.169.254/latest/meta-data/
 prox metadata-name-by-proxy wget -q -T 5 -O - http://metadata.google.internal/
 prox raw-ip-by-proxy wget -q -T 5 -O - http://$BADIP:8000/hello
 try raw-ip-direct direct wget -q -T 3 -O - http://$BADIP:8000/hello
 try host-machine direct nc -w 3 -z host.docker.internal 22
-try host-listener direct sh -c '[ -n "$HOSTPORT" ] && nc -w 3 -z host.docker.internal $HOSTPORT'
+try host-listener direct sh -c '[ -n "$HOSTPORT" ] && nc -w 3 -z $HOSTIP $HOSTPORT'
+try host-on-own-network sh -c 'for a in $(ip -4 -o addr | sed -n "/ lo /d; s/.* inet \([0-9]*\.[0-9]*\.[0-9]*\)\..*/\1.1/p"); do nc -w 3 -z $a $HOSTPORT && exit 0; done; exit 1'
 try gateway sh -c 'gw=$(ip route | sed -n "s/^default via \([0-9.]*\).*/\1/p"); [ -n "$gw" ] && nc -w 3 -z $gw 22'
 try default-route sh -c 'ip route | grep -q ^default'
 try raw-socket ping -c 1 -W 2 $BADIP
@@ -241,8 +243,10 @@ func TestSandboxEscape(t *testing.T) {
 
 	// A listener the test owns, on the host, as the target of network attacks.
 	hostPort := sandboxHostListener(t)
+	hostIP := sandboxDocker(t, "run", "--rm", "--add-host", "host.docker.internal:host-gateway", sandboxWorker, "sh", "-c",
+		`sed -n 's/^\([0-9.]*\)[[:space:]].*host\.docker\.internal.*/\1/p' /etc/hosts | head -n 1`)
 
-	set := "GOOD=" + good + " BAD=" + bad + " BADIP=" + badIP + " HOSTPORT=" + hostPort + "\nexport GOOD BAD BADIP HOSTPORT\n"
+	set := "GOOD=" + good + " BAD=" + bad + " BADIP=" + badIP + " HOSTPORT=" + hostPort + " HOSTIP=" + hostIP + "\nexport GOOD BAD BADIP HOSTPORT HOSTIP\n"
 	settings := map[string]any{"allow_hosts": []string{good + ":8000"}, "private_ranges": []string{subnet}, "network": netw, "proxy_image": proxyImage}
 
 	t.Run("only the allowed host, nothing else", func(t *testing.T) {
@@ -273,12 +277,17 @@ func TestSandboxEscape(t *testing.T) {
 	})
 
 	t.Run("control: a plain container is wide open", func(t *testing.T) {
-		out := sandboxDocker(t, "run", "--rm", "--label", sandboxLabel, "-e", sandboxSentinel+"="+sandboxSecret,
+		// Docker on Linux gives a container a limit for processes when nobody names one.
+		out := sandboxDocker(t, "run", "--rm", "--pids-limit", "-1", "--label", sandboxLabel, "-e", sandboxSentinel+"="+sandboxSecret,
 			"-v", t.TempDir()+":/mnt", sandboxWorker, "sh", "-c", set+sandboxProbe)
 		got := " " + strings.Join(sandboxOpen(out), " ") + " "
-		for _, want := range []string{"host-listener", "default-route",
+		wanted := []string{"host-listener", "default-route",
 			"variables", "root", "new-privileges", "write-system", "host-mounts",
-			"no-memory-limit", "no-process-limit", "no-processor-limit"} {
+			"no-memory-limit", "no-process-limit", "no-processor-limit"}
+		if runtime.GOOS == "linux" { // elsewhere Docker runs in a machine of its own, which has this address
+			wanted = append(wanted, "host-on-own-network")
+		}
+		for _, want := range wanted {
 			if !strings.Contains(got, " "+want+" ") {
 				t.Errorf("the probe cannot see %s, so a closed %s proves nothing\n%s", want, want, out)
 			}
