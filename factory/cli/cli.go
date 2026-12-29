@@ -82,12 +82,19 @@ func run(ctx context.Context, args []string, engine Engine) error {
 
 	logFile := audit.File(*data)
 	policy.Unsafe = *unsafe
+	changes := config.ChangesFile(*data)
+	again := func() (*config.Config, error) {
+		c, err := config.Load(*file, changes)
+		if err == nil {
+			c.Unsafe = *unsafe
+		}
+		return c, err
+	}
 	load := func() (*config.Config, error) {
-		c, err := config.Load(*file)
+		c, err := again()
 		if err != nil {
 			return nil, err
 		}
-		c.Unsafe = *unsafe
 		if w := policy.Warning(c); w != "" {
 			fmt.Fprintln(os.Stderr, w)
 		}
@@ -97,7 +104,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if p := c.Problems(); len(p) > 0 {
 			return fmt.Errorf("the config has problems, run doctor: %s", p[0])
 		}
-		return jobs(ctx, c, *data, logFile, actor, role, engine)
+		return jobs(ctx, c, again, *data, logFile, actor, role, engine)
 	}
 
 	switch cmd {
@@ -146,15 +153,15 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if cmd == "kit" && slices.Equal(fs.Args()[1:], []string{"guide"}) {
 			c, err = &config.Config{}, nil // it says how to write the first config
 		}
+		if err != nil && cmd == "panel" { // it is the place to take back changes that do not fit any more
+			if plain, err2 := config.Load(*file); err2 == nil {
+				fmt.Fprintln(os.Stderr, "panel: no run can start:", err)
+				plain.Unsafe = *unsafe
+				c, err = plain, nil
+			}
+		}
 		if err != nil {
 			return err
-		}
-		again := func() (*config.Config, error) {
-			c, err := config.Load(*file)
-			if err == nil {
-				c.Unsafe = *unsafe
-			}
-			return c, err
 		}
 		web.Start = func(ctx context.Context, actor, role string) error {
 			c, err := again() // somebody may have changed a project since the panel started
@@ -183,7 +190,7 @@ var idle = 5 * time.Minute
 
 // jobs hands each route to the orchestrator, one after the other.
 // ponytail: one route at a time, one poll. A service that polls all routes is feature 1 and 3.
-func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string, engine Engine) error {
+func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, error), data, logFile, who, role string, engine Engine) error {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return err
 	}
@@ -217,16 +224,19 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	if err != nil {
 		return err
 	}
+	now := &running{c: c, load: load, log: log, who: who}
 	total, bad, seen := 0, 0, &sync.Map{}
 	one := func(i int, route config.Route) error {
 		dir := filepath.Join(data, c.Folder(i))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
+		c := now.newest()
 		r, err := router.New(c, route, log, who, role, dir)
 		if err != nil {
 			return err
 		}
+		r.Newest = now.newest
 		flow, err := workflow(c, r.Intake, dir)
 		if err != nil {
 			return err
@@ -251,9 +261,15 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 				}
 			}
 		}()
+		followed := make(chan struct{})
+		go func() {
+			defer close(followed)
+			follow(turn, now, c, flow)
+		}()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
 		end()
 		<-over
+		<-followed
 		for _, res := range r.Results() {
 			b, _ := json.Marshal(res)
 			fmt.Println(string(b))
@@ -393,6 +409,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	}
 	if len(c.Models) > 0 {
 		fmt.Println("note: no model server was called. The first job shows whether address, key and model name are right.")
+	}
+	if set := c.Changed(); len(set) > 0 {
+		fmt.Printf("note: these settings come from the panel and win over the config file: %s. To go back, use the setup page or remove %s.\n", strings.Join(set, ", "), config.ChangesFile(data))
 	}
 	for _, p := range problems {
 		fmt.Println("PROBLEM:", p)

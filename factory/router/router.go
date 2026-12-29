@@ -71,6 +71,10 @@ type Router struct {
 	// Seen is shared by the routes of one run and says which route had a ticket first.
 	Seen *sync.Map
 	data string // the folder of the route
+	// Newest returns the settings of the next job. The same pointer means that nothing changed.
+	Newest func() *config.Config
+	turn   sync.Mutex
+	next   *Router // made from the newest settings, for the jobs that start now
 
 	places  sync.Mutex
 	counted bool
@@ -86,45 +90,16 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
 	if r.ledger, err = ledger.Open(data); err != nil {
 		return nil, err
 	}
-	one := func(port string, get func() (bool, error)) {
-		if err != nil {
-			return
-		}
-		var ok bool
-		if ok, err = get(); err == nil && !ok && slices.Contains([]string{"intake", "plan", "sandbox", "gates", "model_choice"}, port) {
-			err = fmt.Errorf("feature %s is off, and no job runs without it", port)
-		}
+	if r.Intake, err = need[ports.Intake](env, "intake"); err != nil {
+		return nil, err
 	}
-	one("intake", func() (ok bool, err error) { r.Intake, ok, err = ports.One[ports.Intake](env, "intake"); return })
-	one("plan", func() (ok bool, err error) { r.planner, ok, err = ports.One[ports.Planner](env, "plan"); return })
-	one("scheduler", func() (ok bool, err error) {
-		r.scheduler, ok, err = ports.One[ports.Scheduler](env, "scheduler")
-		return
-	})
-	one("sandbox", func() (ok bool, err error) { r.sandbox, ok, err = ports.One[ports.Sandbox](env, "sandbox"); return })
-	r.writer = r.sandbox
-	if command, ok := strings.CutPrefix(route.Engine, "exec:"); ok && err == nil {
-		if ports.NewEngine == nil {
-			return nil, errors.New("this version cannot use an external engine yet")
-		}
-		r.writer, err = ports.NewEngine(env, command)
+	if r.scheduler, _, err = ports.One[ports.Scheduler](env, "scheduler"); err != nil {
+		return nil, err
 	}
-	one("memory", func() (ok bool, err error) { r.memory, ok, err = ports.One[ports.Memory](env, "memory"); return })
-	one("gates", func() (ok bool, err error) {
-		if r.gates, ok, err = ports.One[ports.Gates](env, "gates"); err == nil && !ok && c.Unsafe {
-			r.gates, ok = noGates{}, true
-		}
-		return
-	})
-	one("model_choice", func() (ok bool, err error) { r.models, ok, err = ports.One[ports.Models](env, "model_choice"); return })
-	for _, port := range []string{"tests", "deeper_checks", "review_agent"} { // cheap ones first
-		one(port, func() (bool, error) {
-			list, err := ports.Get[ports.Check](env, port)
-			r.checks = append(r.checks, list...)
-			return true, err
-		})
+	if r.memory, _, err = ports.One[ports.Memory](env, "memory"); err != nil {
+		return nil, err
 	}
-	if err != nil {
+	if err := r.provide(env); err != nil {
 		return nil, err
 	}
 	list, err := packs.Load(c.Dir, route.Pack)
@@ -148,6 +123,78 @@ func (noGates) Approved(context.Context, contract.Ticket, contract.Plan) (ports.
 }
 func (noGates) Opened(context.Context, ports.Opened) (ports.Decision, error) {
 	return ports.Decision{Reason: "gates are off: a person merges", Policy: "unsafe"}, nil
+}
+
+// need makes the provider of a feature without which no job runs.
+func need[T any](env ports.Env, port string) (T, error) {
+	p, ok, err := ports.One[T](env, port)
+	if err == nil && !ok {
+		err = fmt.Errorf("feature %s is off, and no job runs without it", port)
+	}
+	return p, err
+}
+
+// provide makes the providers that depend on the models and the limits.
+func (r *Router) provide(env ports.Env) (err error) {
+	if r.planner, err = need[ports.Planner](env, "plan"); err != nil {
+		return err
+	}
+	if r.sandbox, err = need[ports.Sandbox](env, "sandbox"); err != nil {
+		return err
+	}
+	r.writer = r.sandbox
+	if command, ok := strings.CutPrefix(env.Route.Engine, "exec:"); ok {
+		if ports.NewEngine == nil {
+			return errors.New("this version cannot use an external engine yet")
+		}
+		if r.writer, err = ports.NewEngine(env, command); err != nil {
+			return err
+		}
+	}
+	if g, ok, err := ports.One[ports.Gates](env, "gates"); err == nil && !ok && env.Config.Unsafe {
+		r.gates = noGates{}
+	} else if err == nil && !ok {
+		return errors.New("feature gates is off, and no job runs without it")
+	} else if r.gates = g; err != nil {
+		return err
+	}
+	if r.models, err = need[ports.Models](env, "model_choice"); err != nil {
+		return err
+	}
+	for _, port := range []string{"tests", "deeper_checks", "review_agent"} { // cheap ones first
+		list, err := ports.Get[ports.Check](env, port)
+		if err != nil {
+			return err
+		}
+		r.checks = append(r.checks, list...)
+	}
+	return nil
+}
+
+// newest is the router for a job that starts now. A job under way keeps the one that it began with,
+// so its models and its limits stay. What all jobs of a route count together stays in r.
+func (r *Router) newest() *Router {
+	if r.Newest == nil {
+		return r
+	}
+	r.turn.Lock()
+	defer r.turn.Unlock()
+	c := r.Newest() // below the lock, or a slow job could bring back older settings
+	now := r
+	if r.next != nil {
+		now = r.next
+	}
+	if c == now.cfg {
+		return now
+	}
+	n := &Router{cfg: c, route: r.route, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen,
+		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, ledger: r.ledger}
+	if err := n.provide(ports.Env{Config: c, Route: r.route, Data: r.data, Record: r.record}); err != nil {
+		fmt.Fprintln(os.Stderr, "the new settings cannot be used, so the ones before stay:", err)
+		return now
+	}
+	r.next = n
+	return n
 }
 
 // Forge makes the forge of a route, also when feature request is off.
@@ -198,7 +245,7 @@ func (r *Router) Blocked() error {
 
 // Do runs one job. An error means that there is no request.
 func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
-	j := &job{Router: r, res: Result{Ticket: issue.Identifier, Warning: policy.Warning(r.cfg)}}
+	j := &job{Router: r.newest(), top: r, res: Result{Ticket: issue.Identifier, Warning: policy.Warning(r.cfg)}}
 	r.busy(1)
 	defer r.busy(-1)
 	defer func() {
@@ -216,7 +263,7 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 	if j.ticket = ticket; ticket.Key != "" {
 		j.res.Ticket = ticket.Key
 	}
-	ctx, done := audit.Watch(ctx, r.log, r.actor, j.res.Ticket, r.cfg.Limit("usd_per_run"), r.cfg.Limit("usd_per_day"))
+	ctx, done := audit.Watch(ctx, r.log, r.actor, j.res.Ticket, j.cfg.Limit("usd_per_run"), j.cfg.Limit("usd_per_day"))
 	defer done()
 	state := "failed"
 	if limit := audit.Limit(ctx); limit != nil { // the limit of the day may be used up already
@@ -286,13 +333,14 @@ func (r *Router) Idle(start time.Time) time.Duration {
 }
 
 type job struct {
-	*Router
-	res    Result
-	usage  contract.Usage
-	tmp    string
-	ticket contract.Ticket
-	plan   contract.Plan
-	units  []*unit
+	*Router         // with the settings of the moment in which the job began
+	top     *Router // with the numbers that all jobs of the route share
+	res     Result
+	usage   contract.Usage
+	tmp     string
+	ticket  contract.Ticket
+	plan    contract.Plan
+	units   []*unit
 
 	kept    *contract.Plan // the plan of an earlier run for the same text
 	asked   string         // the answer that was given to it so far
@@ -492,7 +540,7 @@ func (j *job) room(ctx context.Context) (string, error) {
 	if !j.cfg.Feature("request").On {
 		return "", nil
 	}
-	r := j.Router
+	r := j.top
 	r.places.Lock()
 	defer r.places.Unlock()
 	if !r.counted { // once for each router; a merge during its run counts at the next one
@@ -537,11 +585,11 @@ func (r *Router) where(repo string) string {
 // opened remembers an open request. The first one takes over the place of the job.
 func (j *job) opened(q ledger.Request) error {
 	q.Where = j.where(q.Repo)
-	j.places.Lock()
-	defer j.places.Unlock()
+	j.top.places.Lock()
+	defer j.top.places.Unlock()
 	added, err := j.ledger.Opened(q)
 	if added && !j.place {
-		j.taken++
+		j.top.taken++
 	}
 	j.place = j.place && !added
 	return err
@@ -549,10 +597,10 @@ func (j *job) opened(q ledger.Request) error {
 
 // leave gives back the place of a job that opened nothing.
 func (j *job) leave() {
-	j.places.Lock()
-	defer j.places.Unlock()
+	j.top.places.Lock()
+	defer j.top.places.Unlock()
 	if j.place {
-		j.taken--
+		j.top.taken--
 	}
 	j.place = false
 }

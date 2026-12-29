@@ -71,6 +71,8 @@ A login lasts eight hours. It ends earlier when the person logs out, when the pa
 when the policy file names another provider or claim. A person who is taken out of the policy file is
 refused on the next click.
 
+**On Kubernetes** the chart starts the panel when you [ask for it](../run/README.md#self-host).
+
 See it first with sample jobs, without a factory or a login: `make ui-demo`, then open
 `http://127.0.0.1:8470`.
 
@@ -82,7 +84,7 @@ See it first with sample jobs, without a factory or a login: `make ui-demo`, the
 | Autonomy | how far each class of change is from merging alone |
 | Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
-| Setup | projects, connections, features, models and limits, without secrets. An admin adds, changes and removes projects and connections here |
+| Setup | projects, connections, features, models and limits, without secrets. An admin changes projects, connections, models and limits here |
 
 An open page follows the log every five seconds. The Approvals page never changes by itself: it says
 that there is news, so that no other plan slides under the button. Everything works without
@@ -115,7 +117,36 @@ What the page does not do, on purpose:
 - **Send a secret somewhere else.** It takes only variables that start with `PROOFMILL_`, refuses the key
   of a model or of a feature, and refuses a token that another connection sends to another server.
   An admin can still move a connection with its token to a new address; the review says so and the log keeps it.
-- **Change a file that `extends` another one,** or a private certificate (`ca_file`). Use the file.
+- **Change projects and connections of a file that `extends` another one,** or a private certificate
+  (`ca_file`). Use the file.
+
+### Set models and limits
+
+**Setup, Change the models** sets for each role the program, the provider, the name of the model, the
+address of the server and the **name** of the variable that holds the key. The page offers only the pairs
+that work together, and never asks for a key. **Setup, Change the limits** sets the five values of `limits`.
+An empty field means the default, which the page shows.
+
+A change counts from the next job, also in a run that is under way; nothing has to start again. A job that
+has started keeps its models and its limits to the end. Three things to know:
+
+- **A mistake does not stop a run.** When `factory.yaml` breaks, or a new model has no key or no known price
+  in the running program, the run goes on with the last good values. It says so in its output and in the log
+  as `config.kept`. When it takes new values, the log has `config.used`.
+- **A new variable** reaches a run only when that run starts with it.
+- **An open request over a new, lower `open_requests`** stays. New jobs wait until there is room.
+
+The rules are those of the projects: only an admin, a review first, `config.changed` in the log with the old
+and the new values, and the file before the change in `settings/`. A key stays with its server: when the
+provider or the address changes to another server, name another variable. In a file that `extends` a company
+file, the limits only go down and the models of the company file stay.
+
+**Where nobody can write `factory.yaml`,** as in the ConfigMap of the chart, the panel keeps the changed
+values in `changes.yaml` in the data folder. Each command lays them over `factory.yaml`, under the same
+rules, and the setup page and `doctor` name them. They win over the file, also after an update of the file.
+**Go back to factory.yaml** on the setup page removes them, and so does removing `changes.yaml`.
+When the two do not fit together any more, a new run does not start and says why; the panel still does, so
+that you can go back there.
 
 ## Autonomy
 

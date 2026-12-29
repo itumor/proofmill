@@ -184,6 +184,10 @@ h3 a { font-weight: 400; margin-left: .75rem; }
 .group label { align-items: center; display: flex; gap: .6rem; min-height: 2.2rem; }
 .group input { flex: none; height: 1.15rem; min-height: 0; width: 1.15rem; }
 .narrow { max-width: 40rem; }
+.cards { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); margin: 1.5rem 0; }
+.cards legend::first-letter { text-transform: uppercase; }
+.laid { align-items: center; background: var(--sheet); border-left: 8px solid var(--rail); display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; justify-content: space-between; margin-bottom: 1rem; padding: .75rem 1rem; }
+.laid p { margin: 0; max-width: 44rem; }
 .narrow fieldset { margin-bottom: 1.5rem; }
 
 @media (max-width: 76rem) { .line thead th { font-size: 1rem; } .line th:first-child, .line th:last-child { width: 22%; } }
@@ -200,6 +204,8 @@ h3 a { font-weight: 400; margin-left: .75rem; }
   table:not(.line) { display: block; overflow-x: auto; }
 }
 @media (max-width: 48rem) {
+  table.diff { display: table; table-layout: fixed; width: 100%; }
+  .diff th, .diff td { overflow-wrap: break-word; padding-right: .75rem; }
   .scroll { direction: rtl; } /* the chart starts at today */
   .scroll > * { direction: ltr; }
   header, main { padding-inline: 1rem; }

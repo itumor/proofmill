@@ -159,7 +159,7 @@ func (s *server) projectChange(v *visit) {
 	if gone {
 		p = nil
 	}
-	d, err := config.EditProject(s.current().File, rev, n, p)
+	d, err := config.EditProject(s.current().File, rev, n, p, s.changes())
 	if err != nil {
 		if errors.Is(err, config.ErrChanged) || gone {
 			s.say(v.w, http.StatusConflict, sentence(err))
@@ -326,7 +326,7 @@ func (s *server) connectionChange(v *visit) {
 	}
 	var d *config.Draft
 	if err == nil {
-		d, err = config.EditConnection(s.current().File, rev, name, conn)
+		d, err = config.EditConnection(s.current().File, rev, name, conn, s.changes())
 	}
 	if err != nil {
 		if errors.Is(err, config.ErrChanged) || gone {

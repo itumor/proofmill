@@ -66,7 +66,7 @@ it already; `6d911ea0` takes the second check back and keeps the one for ports.
 - OpenCode and Codex hear of a context of 200,000 tokens for every model. A small model says no itself.
 - `ca_file` does not exist for model servers. `usd_per_run` starts anew after a kill.
 - A Kubernetes policy of another kind (Cilium, Calico) is not seen by the new check. Other plugins than kind's: UNPROVEN.
-- The panel has no service in Compose and the chart, so `plan_approval` cannot be used there.
+- The panel has no service in Compose, so `plan_approval` cannot be used there. The chart has it as an option.
 - The attacker had no Docker slot, so it attacked the sandbox only through an own provider. `e2e/security` attacks the real one.
 - Data of unreleased builds between layout 1 and 2 with numbers as keys is not converted.
 - gVisor on a real Linux host and on amd64, and its limits of time and processes: UNPROVEN.

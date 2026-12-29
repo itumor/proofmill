@@ -1,6 +1,7 @@
 // Command stub is a model server for tests. It asks the harness to run $STUB_COMMAND, and answers
 // with a last sentence when it sees the result. With STUB_LOOP it never stops asking. It writes one
 // line for each request, and it refuses requests without $STUB_KEY.
+// With STUB_LOGIN=address it is a login server for STUB_WHO instead.
 // With STUB_NAMES="name=address ..." it is a name server instead, which writes down every question.
 package main
 
@@ -22,6 +23,10 @@ var calls atomic.Int64
 func main() {
 	if names := os.Getenv("STUB_NAMES"); names != "" {
 		answer(strings.Fields(names))
+	}
+	if address := os.Getenv("STUB_LOGIN"); address != "" {
+		fmt.Println(login(address, os.Getenv("STUB_WHO")))
+		return
 	}
 	http.HandleFunc("/", serve)
 	fmt.Println(http.ListenAndServe(":8000", nil))

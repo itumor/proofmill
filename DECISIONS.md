@@ -153,3 +153,10 @@ A step that fails is tried again, because most failures of a first real job were
 - **A secret in the change ends the job.** Before, the writer got a second try. A writer that had a secret once should be looked at by a person. A file outside the plan still goes back to the writer.
 - **The same patch is not checked twice.** After a CI that failed by chance, the evidence for exactly these bytes on the same base counts again.
 - **A restart goes on with a repair of the CI.** The finished work holds all that is needed. The policy and the route are asked again first, and the tries that were used before still count. If somebody else changed or closed the request, a person goes on.
+
+## D30. Models and limits change while the factory runs
+`factory.yaml` stays the place for models and limits, and the setup page writes them there with the rules of D28. A run reads the file again before each job, so the change counts from the next job. A job keeps the settings that it began with, because a limit that grows below a running job is no limit. A file that breaks during a run does not stop it: the run goes on with the last good values and says so. Projects and connections still count from the next run, because a run holds its orchestrator for each route.
+
+In the chart `factory.yaml` is a read-only ConfigMap. There the panel keeps only the changed models and limits in `changes.yaml` in the data folder, and every command lays them over the file before the company file is merged, so that what a company file fixes stays the last word. Two other ways were left out: the right to write the ConfigMap would let a stolen panel change projects and commands, and `helm upgrade` would undo the change without a word. A second full copy of the settings would hide later changes of the file. The price is a second place, so the setup page and `doctor` name each value that comes from there, and one button goes back.
+
+The chart gets the panel as an option that is off by default, with a login server and without an Ingress. It has the rights of the factory, because it can start a run.

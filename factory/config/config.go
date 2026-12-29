@@ -123,6 +123,8 @@ type Config struct {
 	Limits         map[string]float64    `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
 	Dir            string                `json:"-"` // folder of the file, base for relative paths
+	changed        []string              // settings that come from the changes file
+	below          map[string]float64    // the limits of the base of an overlay
 	homes          map[string]string     // the folder of a command that comes from the base of an overlay
 	Unsafe         bool                  `json:"-"` // start flag --unsafe: sandbox, gates and audit may be off
 }
@@ -228,8 +230,9 @@ func recovers(doc any) error {
 	return nil
 }
 
-// Load reads and validates the file. It resolves no secret and opens no connection.
-func Load(path string) (*Config, error) {
+// Load reads and validates the file, with the changes from the panel laid over it. It resolves no
+// secret and opens no connection.
+func Load(path string, changes ...string) (*Config, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -238,8 +241,14 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s is not valid YAML: %w", path, err)
 	}
-	homes := map[string]string{}
-	if doc, err = overlay(path, doc, homes); err != nil {
+	var changed []string
+	for _, file := range changes {
+		if doc, changed, err = lay(file, doc); err != nil {
+			return nil, err
+		}
+	}
+	homes, below := map[string]string{}, map[string]float64{}
+	if doc, err = overlay(path, doc, homes, below); err != nil {
 		return nil, err
 	}
 	if err := recovers(doc); err != nil {
@@ -260,7 +269,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.Dir, c.homes = filepath.Dir(abs), homes
+	c.Dir, c.homes, c.below, c.changed = filepath.Dir(abs), homes, below, changed
 	for name, conn := range c.Connections {
 		if conn.CAFile != "" && !filepath.IsAbs(conn.CAFile) {
 			conn.CAFile = filepath.Join(c.Dir, conn.CAFile)

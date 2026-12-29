@@ -22,7 +22,9 @@ var className = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // overlay merges the file that `extends` names under doc. A company keeps doc in a repo of its own.
 // It may add connections, routes, models, checks and protected classes, and it may lower limits.
 // Everything that would weaken the base is an error, never a silent repair.
-func overlay(path string, doc any, homes map[string]string) (any, error) {
+//
+// It fills homes with the folders of the programs of the base, and below with its limits.
+func overlay(path string, doc any, homes map[string]string, below map[string]float64) (any, error) {
 	top, ok := doc.(map[string]any)
 	if !ok || top["extends"] == nil {
 		return doc, nil // the schema has the last word
@@ -62,6 +64,13 @@ func overlay(path string, doc any, homes map[string]string) (any, error) {
 		base = map[string]any{}
 	}
 	programs(base, "", func(command string) { homes[command] = filepath.Dir(ref) })
+	if set, ok := base["limits"].(map[string]any); ok {
+		for name, v := range set {
+			if n, ok := number(v); ok {
+				below[name] = n
+			}
+		}
+	}
 	// Both files now name one program with one text.
 	top = maps.Clone(top)
 	top["features"] = absolute(top["features"], here, here, "")
