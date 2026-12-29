@@ -40,7 +40,10 @@ type Conflict struct {
 // is none.
 const markSize = 23
 
-var marks = regexp.MustCompile(fmt.Sprintf(`(?m)^(<{%d}|>{%[1]d}|\|{%[1]d}|={%[1]d})( |\r?$)`, markSize))
+var (
+	marks = regexp.MustCompile(fmt.Sprintf(`(?m)^(<{%d}|>{%[1]d}|\|{%[1]d}|={%[1]d})( |\r?$)`, markSize))
+	usual = regexp.MustCompile(`(?m)^(<{7}|>{7}|\|{7})( |\r?$)`) // a writer may shorten a mark to the size it knows
+)
 
 // clash brings the newest base into the branch of a request that is in conflict with it. mine is nil
 // when an earlier run opened the request. When it cannot, a person goes on: the unit is marked as kept
@@ -380,7 +383,11 @@ func (j *job) take(ctx context.Context, u *unit, clone *os.Root, result string, 
 		if texts[f], err = from.ReadFile(f); err != nil {
 			return "", err
 		}
-		if marks.Match(texts[f]) {
+		given, err := clone.ReadFile(f)
+		if err != nil {
+			return "", err
+		}
+		if marks.Match(texts[f]) || len(usual.FindAll(texts[f], -1)) > len(usual.FindAll(given, -1)) { // a text about git may hold some
 			return "the writer left a conflict mark in " + f, nil
 		}
 	}
@@ -400,9 +407,10 @@ func (j *job) take(ctx context.Context, u *unit, clone *os.Root, result string, 
 
 // Mend solves the merge conflicts of requests that earlier runs opened, and ends what a run before
 // this one began. The last look at the forge says which ones have a conflict. start asks before each
-// job whether it may start.
+// job whether it may start. With the switch off it asks no forge, and only forgets the requests that
+// are over.
 func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) error {
-	if !r.route.Conflicts() || !r.cfg.Feature("request").On || !r.cfg.Feature("audit").On {
+	if !r.cfg.Feature("request").On || !r.cfg.Feature("audit").On {
 		return nil
 	}
 	list, err := r.ledger.Delivered()
@@ -446,13 +454,13 @@ func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) e
 		for _, u := range b.Units {
 			s := seen[key][u.Repo]
 			over = over && (s.State == "merged" || s.State == "closed")
-			clash = clash || s.State == "open" && s.Conflict && !u.Kept && r.clashes(ctx, u, key)
+			clash = clash || r.route.Conflicts() && s.State == "open" && s.Conflict && !u.Kept && r.clashes(ctx, u, key)
 		}
 		if over {
 			errs = append(errs, os.Remove(file))
 			continue
 		}
-		if !clash && !r.begun(key) {
+		if !clash && !(r.route.Conflicts() && r.begun(key)) {
 			continue
 		}
 		end, ok := start()

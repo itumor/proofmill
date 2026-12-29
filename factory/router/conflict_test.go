@@ -105,8 +105,10 @@ func TestAConflictDuringARun(t *testing.T) {
 		"a mark stays, then not": {p: plant{writes: []string{"ours\n", mark + both, both}}, seen: "found solved", runs: 3, tries: 2, file: both},
 		"a mark stays for ever": {p: plant{writes: []string{"ours\n", mark + both}}, seen: "found kept", runs: 4, tries: 3, file: "ours\n",
 			reason: "the writer left a conflict mark in x (no try is left, 3 of 3 are used)"},
-		"a middle mark alone":  {p: plant{writes: []string{"ours\n", "ours\n" + strings.Repeat("=", markSize) + "\r\ntheirs\n", both}}, seen: "found solved", runs: 3, tries: 2, file: both},
-		"a heading is no mark": {p: plant{writes: []string{"ours\n", "Heading\n=======\n<<<<<<< x\n"}}, seen: "found solved", runs: 2, tries: 1, file: "Heading\n=======\n<<<<<<< x\n"},
+		"a middle mark alone":      {p: plant{writes: []string{"ours\n", "ours\n" + strings.Repeat("=", markSize) + "\r\ntheirs\n", both}}, seen: "found solved", runs: 3, tries: 2, file: both},
+		"a heading is no mark":     {p: plant{writes: []string{"ours\n", "Heading\n=======\n"}}, seen: "found solved", runs: 2, tries: 1, file: "Heading\n=======\n"},
+		"a mark of the usual size": {p: plant{writes: []string{"ours\n", "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> main\n", both}}, seen: "found solved", runs: 3, tries: 2, file: both},
+		"a text about marks stays": {p: plant{writes: []string{"<<<<<<< HEAD\nours\n", "<<<<<<< HEAD\n" + both}}, seen: "found solved", runs: 2, tries: 1, file: "<<<<<<< HEAD\n" + both},
 		"somebody else pushed": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) {
 			p.then = func() { p.push(t, "main", "x", "theirs\n"); p.push(t, "proofmill/T-1", "z", "a person\n") }
 		}, seen: "kept", runs: 1, file: "ours\n", reason: "somebody else pushed"},
@@ -352,6 +354,13 @@ func TestAConflictOfAnOpenRequest(t *testing.T) {
 		p.solves = false
 		if got := p.mend(t.Context(), t); len(got) != 0 || len(p.fed) != 1 {
 			t.Errorf("switched off: %+v", got)
+		}
+		if files(t, p) != 1 { // or a switch that is turned on later finds no open request
+			t.Error("the open request is forgotten")
+		}
+		p.closed = true
+		if p.mend(t.Context(), t); files(t, p) != 0 {
+			t.Error("the request is closed, and its patch stays on the disk")
 		}
 	})
 	t.Run("money", func(t *testing.T) {
