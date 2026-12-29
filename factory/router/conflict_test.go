@@ -1,0 +1,389 @@
+package router
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/internal/domain"
+)
+
+func (p *plant) git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// push is a commit of somebody else on a branch of the forge.
+func (p *plant) push(t *testing.T, branch, file, text string) {
+	t.Helper()
+	src := filepath.Join(p.dir, "src")
+	p.git(t, src, "fetch", "-q", p.repo, branch)
+	p.git(t, src, "checkout", "-q", "--detach", "FETCH_HEAD")
+	if err := os.WriteFile(filepath.Join(src, file), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.git(t, src, "add", "-A")
+	p.git(t, src, "commit", "-q", "-m", "somebody else")
+	p.git(t, src, "push", "-q", p.repo, "HEAD:refs/heads/"+branch)
+}
+
+// merges is a forge that merges as git does.
+func (p *plant) merges() bool {
+	return exec.Command("git", "-C", p.repo, "merge-tree", "--write-tree", "main", "proofmill/T-1").Run() != nil
+}
+
+// behind is a forge that calls each request behind its base a conflict.
+func (p *plant) behind() bool {
+	return exec.Command("git", "-C", p.repo, "merge-base", "--is-ancestor", "main", "proofmill/T-1").Run() != nil
+}
+
+func (p *plant) file(t *testing.T, name string) string {
+	t.Helper()
+	return p.git(t, p.repo, "show", "proofmill/T-1:"+name)
+}
+
+func (p *plant) conflicts(t *testing.T) (out []string, last Conflict) {
+	t.Helper()
+	recs, err := p.log.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		if what, ok := strings.CutPrefix(r.Action, "conflict."); ok {
+			out, last = append(out, what), Conflict{}
+			if err := json.Unmarshal(r.Detail, &last); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return out, last
+}
+
+func clashing(t *testing.T, p *plant) *plant {
+	t.Helper()
+	p.solves = true
+	if p.clash == nil {
+		p.clash = p.merges
+	}
+	p.start(t)
+	p.cfg.Features["audit"] = config.Feature{On: true}
+	if p.then == nil {
+		p.then = func() { p.push(t, "main", "x", "theirs\n") }
+	}
+	return p
+}
+
+var mark = strings.Repeat("<", markSize) + " this change\n"
+
+func TestAConflictDuringARun(t *testing.T) {
+	const both = "ours\ntheirs\n"
+	for name, c := range map[string]struct {
+		p       plant
+		prepare func(*plant)
+		seen    string // the records
+		runs    int    // of the writer
+		tries   int
+		file    string // x on the branch at the end
+		reason  string
+	}{
+		"the writer solves it": {p: plant{writes: []string{"ours\n", both}}, seen: "found solved", runs: 2, tries: 1, file: both},
+		"git solves it alone": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) {
+			p.clash, p.then = p.behind, func() { p.push(t, "main", "y", "more\n") }
+		}, seen: "found solved", runs: 1, tries: 1, file: "ours\n"},
+		"a mark stays, then not": {p: plant{writes: []string{"ours\n", mark + both, both}}, seen: "found solved", runs: 3, tries: 2, file: both},
+		"a mark stays for ever": {p: plant{writes: []string{"ours\n", mark + both}}, seen: "found kept", runs: 4, tries: 3, file: "ours\n",
+			reason: "the writer left a conflict mark in x (no try is left, 3 of 3 are used)"},
+		"a middle mark alone":  {p: plant{writes: []string{"ours\n", "ours\n" + strings.Repeat("=", markSize) + "\r\ntheirs\n", both}}, seen: "found solved", runs: 3, tries: 2, file: both},
+		"a heading is no mark": {p: plant{writes: []string{"ours\n", "Heading\n=======\n<<<<<<< x\n"}}, seen: "found solved", runs: 2, tries: 1, file: "Heading\n=======\n<<<<<<< x\n"},
+		"somebody else pushed": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) {
+			p.then = func() { p.push(t, "main", "x", "theirs\n"); p.push(t, "proofmill/T-1", "z", "a person\n") }
+		}, seen: "kept", runs: 1, file: "ours\n", reason: "somebody else pushed"},
+		"somebody else pushes while the writer works": {p: plant{writes: []string{"ours\n", both}}, prepare: func(p *plant) {
+			p.talk = func(context.Context) {
+				if len(p.fed) == 2 {
+					p.push(t, "proofmill/T-1", "z", "a person\n")
+				}
+			}
+		}, seen: "found kept", runs: 2, tries: 1, file: "ours\n", reason: "somebody else pushed"},
+		"no try is left": {p: plant{writes: []string{"ours\n", both}}, prepare: func(p *plant) {
+			p.cfg.Limits = config.Limits{"repair_rounds": 0}
+		}, seen: "found kept", runs: 1, file: "ours\n", reason: "no try is left"},
+		"the base moves again": {p: plant{writes: []string{"ours\n", both, "ours\nchanged\n"}}, prepare: func(p *plant) {
+			p.talk = func(context.Context) {
+				if len(p.fed) == 2 {
+					p.push(t, "main", "x", "changed\n")
+				}
+			}
+		}, seen: "found solved found solved", runs: 3, tries: 2, file: "ours\nchanged\n"},
+		"the checks refuse the result": {p: plant{writes: []string{"ours\n", both}}, prepare: func(p *plant) {
+			p.talk = func(context.Context) {
+				if len(p.fed) == 2 {
+					p.refused = "it does not build"
+				}
+			}
+		}, seen: "found kept", runs: 4, tries: 3, file: "ours\n", reason: "it does not build"},
+		"the class of the change rises": {p: plant{writes: []string{"ours\n", "DROP TABLE users;\n"}}, seen: "found kept", runs: 4, tries: 3, file: "ours\n", reason: "belongs to class"},
+		"the base holds the change already": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) {
+			p.clash, p.then = p.behind, func() { p.push(t, "main", "x", "ours\n") }
+		}, seen: "found kept", runs: 1, tries: 1, file: "ours\n", reason: "holds this change already"},
+		"no text": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) {
+			p.writes, p.then = []string{"a\x00b"}, func() { p.push(t, "main", "x", "c\x00d") }
+		}, seen: "found kept", runs: 1, tries: 1, file: "a\x00b", reason: "not a text file"},
+		"the forge is not done with its own comparison": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) {
+			p.clash, p.then = func() bool { return true }, func() {}
+		}, runs: 1, file: "ours\n"},
+		"switched off": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) { p.solves = false }, runs: 1, file: "ours\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &c.p
+			p.cfg = &config.Config{}
+			clashing(t, p)
+			if c.prepare != nil {
+				c.prepare(p)
+			}
+			before := ""
+			then := p.then
+			p.then = func() { before = p.head(); then() }
+			r := p.run(t.Context(), t)
+			seen, last := p.conflicts(t)
+			if r.State != "opened" || strings.Join(seen, " ") != c.seen || len(p.fed) != c.runs || len(p.tries(t)) != c.tries || !strings.Contains(r.Reason, c.reason) || (r.Reason == "") != (c.reason == "") {
+				t.Errorf("%s: %q, records %q, %d runs, %+v", r.State, r.Reason, seen, len(p.fed), p.tries(t))
+			}
+			if got := p.git(t, p.repo, "show", "proofmill/T-1:x"); got != strings.TrimSpace(c.file) {
+				t.Errorf("x is %q", got)
+			}
+			if c.reason != "" && last.Reason == "" {
+				t.Errorf("the record does not say why: %+v", last)
+			}
+			if len(seen) > 0 && seen[len(seen)-1] == "solved" {
+				parents := strings.Fields(p.git(t, p.repo, "log", "-1", "--format=%P", "proofmill/T-1"))
+				if len(parents) != 2 || parents[1] != p.git(t, p.repo, "rev-parse", "main") || last.Commit != p.head() || len(last.Files) == 0 != (last.By == "git") {
+					t.Errorf("no merge of the newest base: %v, %+v", parents, last)
+				}
+			}
+			p.git(t, p.repo, "merge-base", "--is-ancestor", before, "proofmill/T-1") // nothing was forced
+		})
+	}
+}
+
+// The writer sees the files in conflict and nothing else.
+func TestTheWriterGetsOnlyTheConflict(t *testing.T) {
+	p := clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n"}})
+	b := &watched{builder: builder{plant: p}}
+	r := p.router(t)
+	r.writer = b
+	r.Do(t.Context(), domain.Issue{Identifier: "1"})
+	if len(b.files) != 2 || !slices.Equal(b.files[1], []string{"x"}) || !strings.Contains(b.x, "ours\n"+strings.Repeat("=", markSize)+"\ntheirs\n") {
+		t.Errorf("%q, %q", b.files, b.x)
+	}
+	if !strings.Contains(p.fed[1], "x: both sides changed it") {
+		t.Error(p.fed[1])
+	}
+}
+
+// A run that is killed while the writer solves the conflict goes on, and gets no new tries.
+func TestAConflictGoesOnAfterARestart(t *testing.T) {
+	t.Run("killed", func(t *testing.T) {
+		t.Parallel()
+		p := clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n"}})
+		ctx, cancel := context.WithCancel(t.Context())
+		p.kill, p.killAt = cancel, 2
+		if r := p.run(ctx, t); r.State != "failed" {
+			t.Fatalf("%s: %s", r.State, r.Reason)
+		}
+		l := &leases{}
+		p.killAt, p.scheduler = 0, l
+		r := p.run(t.Context(), t)
+		seen, _ := p.conflicts(t)
+		if tries := p.tries(t); r.State != "opened" || r.Reason != "" || len(tries) != 2 || tries[1].Try != 2 || seen[len(seen)-1] != "solved" || l.taken != 1 || l.held != 0 {
+			t.Errorf("%s: %s, %q, %+v, %+v", r.State, r.Reason, seen, tries, l)
+		}
+	})
+	t.Run("no push", func(t *testing.T) {
+		t.Parallel()
+		// The merge is stored, and the forge takes no push. A later run pushes the same commit.
+		p := clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n"}})
+		hook := filepath.Join(p.repo, "hooks", "pre-receive")
+		p.talk = func(context.Context) {
+			if len(p.fed) == 2 {
+				os.MkdirAll(filepath.Dir(hook), 0o700)
+				os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700)
+			}
+		}
+		if r := p.run(t.Context(), t); r.State != "failed" {
+			t.Fatalf("%s: %s", r.State, r.Reason)
+		}
+		os.Remove(hook)
+		r := p.run(t.Context(), t)
+		if seen, _ := p.conflicts(t); r.State != "opened" || len(p.fed) != 2 || strings.Join(seen, " ") != "found solved" || p.file(t, "x") != "ours\ntheirs" {
+			t.Errorf("%s: %s, %q, %d runs", r.State, r.Reason, seen, len(p.fed))
+		}
+	})
+	t.Run("no push, and somebody else", func(t *testing.T) {
+		t.Parallel()
+		// The same, and somebody else pushed in between.
+		p := clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n"}})
+		hook := filepath.Join(p.repo, "hooks", "pre-receive")
+		p.talk = func(context.Context) {
+			if len(p.fed) == 2 {
+				os.MkdirAll(filepath.Dir(hook), 0o700)
+				os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700)
+			}
+		}
+		p.run(t.Context(), t)
+		os.Remove(hook)
+		p.push(t, "proofmill/T-1", "z", "a person\n")
+		theirs := p.head()
+		r := p.run(t.Context(), t)
+		if seen, _ := p.conflicts(t); r.State != "opened" || !strings.Contains(r.Reason, "somebody else pushed") || strings.Join(seen, " ") != "found kept" || p.head() != theirs {
+			t.Errorf("%s: %s, %q", r.State, r.Reason, seen)
+		}
+	})
+}
+
+// mend is what a round does with open requests. The state is what the last look wrote.
+func (p *plant) mend(ctx context.Context, t *testing.T) []Result {
+	t.Helper()
+	s, _ := p.State(ctx, "", "")
+	if _, err := p.log.Append("test", "request.state", "T-1", map[string]any{"repo": "a/app", "url": "plant:1", "state": s.State, "conflict": s.Conflict}); err != nil {
+		t.Fatal(err)
+	}
+	r := p.router(t)
+	if err := r.Mend(ctx, func() (func(), bool) { return func() {}, true }); err != nil {
+		t.Fatal(err)
+	}
+	return r.Results()
+}
+
+// Another request was merged long after the job.
+func TestAConflictOfAnOpenRequest(t *testing.T) {
+	open := func(t *testing.T, writes ...string) *plant {
+		t.Helper()
+		p := clashing(t, &plant{writes: append([]string{"ours\n"}, writes...), then: func() {}})
+		if r := p.run(t.Context(), t); r.State != "opened" {
+			t.Fatalf("%s: %s", r.State, r.Reason)
+		}
+		if got := p.mend(t.Context(), t); len(got) != 0 {
+			t.Fatalf("control: there is no conflict: %+v", got)
+		}
+		p.push(t, "main", "x", "theirs\n")
+		return p
+	}
+	files := func(t *testing.T, p *plant) int {
+		left, _ := filepath.Glob(filepath.Join(p.dir, "route", "tickets", "*.open"))
+		out, _ := filepath.Glob(filepath.Join(p.dir, "route", "tickets", "*.outbox*"))
+		if len(out) > 0 {
+			t.Errorf("the finished work stays: %q", out)
+		}
+		return len(left)
+	}
+
+	t.Run("solved, and again", func(t *testing.T) {
+		t.Parallel()
+		l := &leases{}
+		p := open(t, "ours\ntheirs\n")
+		p.scheduler = l
+		got := p.mend(t.Context(), t)
+		if seen, _ := p.conflicts(t); len(got) != 1 || got[0].State != "opened" || got[0].Reason != "" || strings.Join(seen, " ") != "found solved" || p.file(t, "x") != "ours\ntheirs" || l.taken != 1 || l.held != 0 {
+			t.Errorf("%+v, %q, %+v", got, seen, l)
+		}
+		if got := p.mend(t.Context(), t); len(got) != 0 || files(t, p) != 1 {
+			t.Errorf("solved, and it runs again: %+v", got)
+		}
+		p.push(t, "main", "x", "changed\n") // the tries of the job go on
+		p.writes = []string{"ours\nchanged\n"}
+		if got := p.mend(t.Context(), t); len(got) != 1 || p.tries(t)[1].Try != 2 || p.file(t, "x") != "ours\nchanged" {
+			t.Errorf("%+v, %+v", got, p.tries(t))
+		}
+		p.closed = true
+		if got := p.mend(t.Context(), t); len(got) != 0 || files(t, p) != 0 {
+			t.Errorf("the request is closed: %+v, %d files", got, files(t, p))
+		}
+	})
+	t.Run("given up", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, mark) // a person goes on, and nobody asks the writer again
+		got := p.mend(t.Context(), t)
+		runs := len(p.fed)
+		if len(got) != 1 || got[0].State != "opened" || !strings.Contains(got[0].Reason, "3 of 3") || p.file(t, "x") != "ours" {
+			t.Errorf("%+v", got)
+		}
+		if got := p.mend(t.Context(), t); len(got) != 0 || len(p.fed) != runs {
+			t.Errorf("a person goes on, and the factory does too: %+v", got)
+		}
+	})
+	t.Run("killed", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n") // killed in the middle
+		ctx, cancel := context.WithCancel(t.Context())
+		p.kill, p.killAt = cancel, 2
+		if got := p.mend(ctx, t); len(got) != 1 || got[0].State != "failed" {
+			t.Errorf("%+v", got)
+		}
+		p.killAt = 0
+		if got := p.mend(t.Context(), t); len(got) != 1 || got[0].State != "opened" || p.tries(t)[1].Try != 2 || p.file(t, "x") != "ours\ntheirs" {
+			t.Errorf("%+v, %+v", got, p.tries(t))
+		}
+	})
+	t.Run("another policy", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n")
+		p.gates = &no{}
+		if got := p.mend(t.Context(), t); len(got) != 1 || got[0].State != "opened" || !strings.Contains(got[0].Reason, "a person said no") || len(p.fed) != 1 {
+			t.Errorf("a policy that changed: %+v", got)
+		}
+	})
+	t.Run("switched off", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n")
+		p.solves = false
+		if got := p.mend(t.Context(), t); len(got) != 0 || len(p.fed) != 1 {
+			t.Errorf("switched off: %+v", got)
+		}
+	})
+	t.Run("money", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n") // more than a run may cost
+		p.usd, p.cfg = 2, &config.Config{Features: p.cfg.Features, Limits: config.Limits{"usd_per_run": 1}}
+		if got := p.mend(t.Context(), t); len(got) != 1 || got[0].State != "failed" || !strings.Contains(got[0].Reason, "usd_per_run") || p.file(t, "x") != "ours" {
+			t.Errorf("the money: %+v", got)
+		}
+	})
+}
+
+// watched remembers which files each run of the writer got.
+type watched struct {
+	builder
+	files [][]string
+	x     string
+}
+
+func (w *watched) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
+	var got []string
+	filepath.WalkDir(r.Source, func(path string, d fs.DirEntry, err error) error {
+		if d != nil && d.Name() == ".git" {
+			return fs.SkipDir
+		}
+		if name, _ := filepath.Rel(r.Source, path); d != nil && !d.IsDir() {
+			got = append(got, name)
+		}
+		return err
+	})
+	w.files = append(w.files, got)
+	b, _ := os.ReadFile(filepath.Join(r.Source, "x"))
+	w.x = string(b)
+	return w.builder.Run(ctx, r)
+}

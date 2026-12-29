@@ -74,6 +74,9 @@ type plant struct {
 	talk      func(context.Context) // what the writer leaves behind to look at
 	newest    func() *config.Config
 	sizes     []contract.Limits // what each run of the writer may use
+	solves    bool              // the switch resolve_conflicts
+	clash     func() bool       // whether the forge says that there is a conflict
+	then      func()            // runs when the request is open
 }
 
 func (p *plant) Ticket(context.Context, domain.Issue) (contract.Ticket, *contract.Plan, error) {
@@ -126,6 +129,9 @@ func (p *plant) Open(context.Context, ports.OpenIn) (ports.Request, error) {
 	}
 	err := p.open.do()
 	p.opened = err == nil || p.lost
+	if p.then != nil {
+		p.then()
+	}
 	return ports.Request{ID: "1", URL: "plant:1"}, err
 }
 
@@ -142,7 +148,7 @@ func (p *plant) State(context.Context, string, string) (ports.RequestState, erro
 	if len(p.heads) == 0 || p.heads[len(p.heads)-1] != head {
 		p.heads = append(p.heads, head)
 	}
-	s := ports.RequestState{State: "open", Head: head, CI: p.ci[min(len(p.heads), len(p.ci))-1], CILog: "log of the CI"}
+	s := ports.RequestState{State: "open", Head: head, CI: p.ci[min(len(p.heads), len(p.ci))-1], CILog: "log of the CI", Conflict: p.clash != nil && p.clash()}
 	if p.closed {
 		s.State = "closed"
 	}
@@ -223,15 +229,21 @@ func (p *plant) start(t *testing.T) {
 // run is one run of the factory. A second one finds what the first one left on disk.
 func (p *plant) run(ctx context.Context, t *testing.T) Result {
 	t.Helper()
+	r := p.router(t)
+	r.Do(ctx, domain.Issue{Identifier: "1"})
+	return r.Results()[0]
+}
+
+func (p *plant) router(t *testing.T) *Router {
+	t.Helper()
 	book, err := ledger.Open(filepath.Join(p.dir, "route"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := &Router{cfg: p.cfg, log: p.log, actor: "test", Intake: p, planner: p, gates: p.gates, forge: p, ledger: book, models: p,
 		writer: builder{plant: p}, checks: []ports.Check{p}, data: p.dir, Trace: p.dir, scheduler: p.scheduler, Newest: p.newest}
-	r.route.To.Repos = []string{"a/app"}
-	r.Do(ctx, domain.Issue{Identifier: "1"})
-	return r.Results()[0]
+	r.route.To.Repos, r.route.ResolveConflicts = []string{"a/app"}, p.solves
+	return r
 }
 
 type try struct {
