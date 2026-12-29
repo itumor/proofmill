@@ -78,13 +78,15 @@ See it first with sample jobs, without a factory or a login: `make ui-demo`, the
 
 | Page | What it shows |
 |---|---|
-| Jobs | every job on the line: Start, Plan, Approval, Build, Checks, Request, Merge. Where it is, where it stopped and why |
+| Jobs | whether the factory runs, the buttons to stop and start it, what merged without a person, what waits for one, and what failed for good. Then every job on the line: Start, Plan, Approval, Build, Checks, Request, Merge. Where it is, where it stopped and why |
 | a job | what the role that works does now, its plan, each attempt with its evidence, its requests and ticket after the merge, the cost of each model, how to [look at the work in Claude Code](../guides/open.md), and all records |
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
+| Results | [what became of the tickets](../learn/README.md#see-whether-the-factory-works): how many were merged and are still good, time, cost, and where the others stopped |
 | Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
 | Setup | projects, connections, how models are reached, features, models and limits, without secrets. An admin changes all of them but the features here |
+| Automation | the switches of a project for what the factory does without a person, from the setup page or the first page. An admin changes them here, see [Auto mode](../guides/auto-mode.md) |
 
 An open page follows the log every five seconds. The Approvals page never changes by itself: it says
 that there is news, so that no other plan slides under the button. Everything works without
@@ -99,6 +101,12 @@ at once. It needs the right to start a job, and the log keeps the click as `pane
 of the job. Without a token, or when the forge does not answer, the page says so and shows the last
 known state. A level where the factory may merge is looked at every minute as before.
 
+The first page begins with what needs a person now: at most five jobs that broke the target branch, wait
+or stopped in the last 30 days, each with one next step. After a merge the page of a job says
+[whether the target branch is still good](../learn/README.md#look-at-the-target-branch-after-a-merge).
+When it is broken, **Draft a revert** opens a draft request that takes the change back. It needs the right
+to start a job, and the log keeps the click as `panel.start`.
+
 ### Set up projects
 
 A project says where tasks come from, which checks run, and which repos the code goes to. It is one
@@ -108,7 +116,7 @@ or both. Comments stay; blank lines and line breaks may move.
 1. **Setup, Add a connection:** a tracker or a forge with its address and the **name** of the variable
    that holds the token, such as `PROOFMILL_GITHUB_TOKEN`. The panel never asks for the token itself.
 2. **Setup, Add a project:** the tracker, the place of the tasks, the labels, the checks, the forge and
-   the repos. **Tries to recover** says how often a job may try again when a step fails, from 0 to 5: 0 turns
+   the repos. **Try again after a failure** says how often a job may try again when a step fails, from 0 to 5: 0 turns
    it off, and empty means the default of the factory ([Recovery](../run/README.md#recovery)). Several
    projects can share one connection.
 3. Read the review and save. The next run works with it; nothing has to start again, except when a
@@ -119,9 +127,11 @@ folder. To go back, copy it over `factory.yaml`.
 
 What the page does not do, on purpose:
 
-- **Raise the level** above `propose`, or set an engine or a program: whoever may write a command there
-  could run anything. Do that in the file. A project that the file puts above `propose` can only change
-  its name here, or go down to a lower level.
+- **Set an engine or a program:** whoever may write a command there could run anything. Do that in the file.
+- **Raise the level** in the form of the project. That is a step of its own, on the page
+  [Automation](../guides/auto-mode.md), with its own review and an extra tick. A project above `propose` can
+  only change its name in the form, or go down to a lower level, so that nobody points it at another repo
+  while it merges alone. A new project always starts with a person who merges.
 - **Send a secret somewhere else.** It takes only variables that start with `PROOFMILL_`, refuses the key
   of a model or of a feature, and refuses a token that another connection sends to another server.
   An admin can still move a connection with its token to a new address; the review says so and the log keeps it.
@@ -164,7 +174,7 @@ limit that the company file does not name: its default is then the most. A compa
 `worker_memory_mb` in its own file.
 
 **Where nobody can write `factory.yaml`,** as in the ConfigMap of the chart, the panel keeps the changed
-values in `changes.yaml` in the data folder. Each command lays them over `factory.yaml`, under the same
+values, also those of the page Automation, in `changes.yaml` in the data folder. Each command lays them over `factory.yaml`, under the same
 rules, and the setup page and `doctor` name them. They win over the file, also after an update of the file.
 **Go back to factory.yaml** on the setup page removes them, and so does removing `changes.yaml`.
 When the two do not fit together any more, a new run does not start and says why; the panel still does, so
@@ -178,6 +188,10 @@ that you can go back there.
 | propose | a person merges (default) |
 | shadow | a person merges; the factory records what it would have done |
 | auto | like shadow, until the class is unlocked; then the factory merges |
+| auto_now | the factory merges as soon as everything passes, without earning it first. Not in this version yet |
+
+`auto_mode: true` in a route means `auto_now` for every class that is not protected, and turns on everything else
+that the factory does without a person, see [Auto mode](../guides/auto-mode.md).
 
 `auto` unlocks for one route and one class after 20 right predictions in a row and one practised
 revert (`reverted --practised JOB`). `reverted JOB`, or the button in the panel, puts the class back.
@@ -188,7 +202,8 @@ real revert like for a cancel, so that a freeze of new work does not hide a wron
 
 A prediction counts when the factory looked twice: once after the CI of the request passed, and once
 after a person merged it. `autonomy`, a run, `after-merge` and the panel all look; `autonomy` prints only
-what it did itself. Only `autonomy` and the panel merge. A merge by the factory does not count. After a real revert the 20 start again, and
+what it did itself. Only `autonomy`, `run --watch` and the panel merge, and none of them while the factory is
+[stopped](../guides/auto-mode.md#stop-it). A merge by the factory does not count. After a real revert the 20 start again, and
 the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked":false` in the output of
 `autonomy` says that a person has to merge.
 
@@ -197,8 +212,8 @@ with several requests, a branch that somebody changed, a repo without CI, or a r
 passed check besides the patch check. It finds protected changes by patterns. That is a help and
 no proof: a deletion hidden in ordinary code is a matter for the review and the checks.
 
-The panel looks at open requests every minute (`--every`). Without the panel, run `autonomy` from a
-timer.
+The panel looks at open requests every minute (`--every`). Without the panel, use
+`run --watch`, or run `autonomy` from a timer.
 
 ## Audit log and cost
 

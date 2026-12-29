@@ -209,7 +209,7 @@ func (s *server) projectChange(v *visit) {
 	rows := differences(diff{"Name", was.Name, is.Name}, diff{"Tasks come from", was.From, is.From}, diff{"Place of the tasks", was.Path, is.Path},
 		diff{"Labels a task needs", strings.Join(was.Labels, ", "), strings.Join(is.Labels, ", ")}, diff{"Filter", was.Query, is.Query},
 		diff{"Code goes to", was.To, is.To}, diff{"Repos", strings.Join(was.Repos, ", "), strings.Join(is.Repos, ", ")},
-		diff{"Checks for", strings.Join(was.Packs, ", "), strings.Join(is.Packs, ", ")}, diff{"Tries to recover", recovery(was), recovery(is)}, diff{"Level", level(was.Level, n >= 0), level(is.Level, p != nil)})
+		diff{"Checks for", strings.Join(was.Packs, ", "), strings.Join(is.Packs, ", ")}, diff{"Try again after a failure", recovery(was), recovery(is)}, diff{"Level", level(was.Level, n >= 0), level(is.Level, p != nil)})
 	if step != "save" && step != "remove now" {
 		var notes []string
 		if p != nil {

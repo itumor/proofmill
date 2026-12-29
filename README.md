@@ -82,6 +82,8 @@ Start with the level `propose`, where a person merges everything. That is the de
 | look up a setting | [Reference](docs/factory/config.md), generated from the schema |
 | know what is checked, or add a check | [Plans, tests, review and checks](docs/factory/judge/README.md) |
 | let it merge simple changes alone | [Autonomy](docs/factory/govern/README.md#autonomy) |
+| let it do everything alone, keep it running, or stop it | [Auto mode](docs/factory/guides/auto-mode.md) |
+| see whether it works: merged, still good, cost, where jobs stop | [Results](docs/factory/learn/README.md#see-whether-the-factory-works) |
 | watch releases, undo a job, keep lessons | [After the merge](docs/factory/learn/README.md) |
 | connect my own tool or model harness | [Provider guide](factory/provider/guide.md) |
 | keep company rules in a private repo | [Example of an overlay](examples/overlay-company/README.md) |
@@ -93,6 +95,7 @@ Start with the level `propose`, where a person merges everything. That is the de
 
 ## Turn it off, take it back
 
+- `bin/proofmill stop` stops the factory: no job starts and nothing merges until `bin/proofmill start`.
 - `bin/proofmill undo <job>` drafts requests that revert a merged job. The job has the key of its ticket, such as `KAN-7`; `run` prints it as `ticket`. A person merges the revert.
 - `features.<name>.on: false` switches a feature off. Sandbox, gates and audit also need the start flag `--unsafe`, and every page and report then says so.
 - The factory never force-pushes, never deletes a branch and never applies infrastructure.

@@ -37,7 +37,7 @@ func TestProjectRecover(t *testing.T) {
 		t.Helper()
 		before := read()
 		code, review := p.post(admin, "/setup/project", fields(n, name, tries))
-		if code != 200 || !strings.Contains(review, `<th scope="row">Tries to recover</th>`+row) {
+		if code != 200 || !strings.Contains(review, `<th scope="row">Try again after a failure</th>`+row) {
 			t.Fatalf("the review of %q: %d %s", tries, code, review)
 		}
 		if read() != before {
@@ -97,7 +97,7 @@ func TestProjectRecover(t *testing.T) {
 	if n := strings.Count(read(), "recover:"); n != 1 { // the one of Docs
 		t.Errorf("%d keys are left:\n%s", n, read())
 	}
-	if code, review := p.post(admin, "/setup/project", fields("", "Blog", "")); code != 200 || strings.Contains(review, "Tries to recover") {
+	if code, review := p.post(admin, "/setup/project", fields("", "Blog", "")); code != 200 || strings.Contains(review, "Try again after a failure") {
 		t.Error("an empty field of a new project is a change:", code)
 	}
 	// What stands in the field does not matter to somebody who removes the project.

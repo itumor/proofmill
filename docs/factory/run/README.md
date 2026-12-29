@@ -45,6 +45,10 @@ failed ticket is tried again, and requests in a repo that the route no longer ha
 One run at a time works with a data folder. A second one ends at once with an error. The lock and the
 leases work on one machine, so do not share the data folder between machines.
 
+`proofmill run` handles what waits and ends. `proofmill run --watch` does that again and again until somebody
+stops it, see [Auto mode](../guides/auto-mode.md#keep-it-running). `proofmill stop` and `proofmill start` hold for both.
+While the factory is stopped, a run from a timer or a CronJob ends with an error that names who stopped it.
+
 `features.scheduler.on: false` lets jobs run without leases.
 
 ## Recovery
@@ -59,10 +63,12 @@ routes:
     recover: 2
 ```
 
-`0` turns it off. A route without `recover` takes `limits.repair_rounds`. The setup page of the panel has the
-same number as **Tries to recover** of a project; an empty field there leaves `recover` out of the file.
+`0` turns it off. A route without `recover` takes `limits.repair_rounds`. In the panel it is
+**Try again after a failure**, on the page of the project and on its page Automation. An empty field there leaves
+`recover` out of the file.
 
-In a file that extends another one, a route cannot have more tries than `limits.repair_rounds` of the base allows, which is 3 when the base is silent.
+In a file that extends another one, a route cannot have more tries than `limits.repair_rounds` of the base allows,
+which is 3 when the base is silent.
 
 All steps of a job share the one number, and every try counts towards `usd_per_run` and `usd_per_day`.
 
