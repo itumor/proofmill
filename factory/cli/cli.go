@@ -28,6 +28,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/factory/web"
@@ -182,7 +183,13 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return extra.Run(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again}, fs.Args()[1:])
 	}
 	fs.Usage()
-	return fmt.Errorf("unknown command")
+	if cmd == "" {
+		return fmt.Errorf("unknown command")
+	}
+	if what != "" {
+		return fmt.Errorf("unknown command %q", cmd+" "+what)
+	}
+	return fmt.Errorf("unknown command %q", cmd)
 }
 
 // actor is the person at this terminal.
@@ -237,6 +244,12 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return err
 	}
 	now := &running{c: c, load: load, log: log, who: who}
+	var mine []string
+	defer func() { // after the last look at the requests
+		if recs, err := log.Records(); err == nil {
+			results.People(os.Stderr, results.Of(recs, c, time.Now()), mine, time.Now())
+		}
+	}()
 	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role})()
 	total, bad, seen := 0, 0, &sync.Map{}
 	one := func(i int, route config.Route) error {
@@ -286,6 +299,7 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		for _, res := range r.Results() {
 			b, _ := json.Marshal(res)
 			fmt.Println(string(b))
+			mine = append(mine, res.Ticket)
 			total++
 			if res.Bad() {
 				bad++

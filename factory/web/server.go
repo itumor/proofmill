@@ -42,7 +42,7 @@ import (
 // from here. Without it the panel shows no start button.
 var Start func(ctx context.Context, actor, role string) error
 
-//go:embed page.html first.html style.css live.js
+//go:embed page.html first.html results.html style.css live.js
 var embedded embed.FS
 
 const (
@@ -57,6 +57,8 @@ type server struct {
 	public   *url.URL
 	start    func(ctx context.Context, actor, role string) error
 	look     func(ctx context.Context, e command.Env, o afterwards.Options) error
+	undo     func(ctx context.Context, e command.Env, job string, practised bool) ([]afterwards.Reverted, error)
+	undoing  sync.Mutex
 	pages    *template.Template
 	life     context.Context // ends with the panel
 	provider *oidc.Provider
@@ -107,7 +109,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
 	s.first = local && e.File != "" && config.Missing(e.File)
 	s.reload()
 	p, err := s.policy()
@@ -121,7 +123,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	} else if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "clock": clock, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).ParseFS(embedded, "page.html", "first.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "clock": clock, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).Funcs(resultFuncs).ParseFS(embedded, "page.html", "first.html", "results.html")
 	return s, err
 }
 
@@ -205,6 +207,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /job", s.as("read", s.job))
 	mux.HandleFunc("GET /approvals", s.as("read", s.approvals))
 	mux.HandleFunc("GET /cost", s.as("read", s.cost))
+	mux.HandleFunc("GET /results", s.as("read", s.results))
 	mux.HandleFunc("GET /autonomy", s.as("read", s.autonomy))
 	mux.HandleFunc("GET /log", s.as("read", s.records))
 	mux.HandleFunc("GET /setup", s.as("read", s.setup))
@@ -223,6 +226,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /setup/reset", s.as("read", s.reset))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
 	mux.HandleFunc("POST /check", s.as("start", s.check))
+	mux.HandleFunc("POST /undo", s.as("start", s.draftRevert))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
 	mux.HandleFunc("POST /logout", s.logout)
@@ -536,8 +540,13 @@ func (s *server) background(ctx context.Context, every time.Duration) {
 			}
 		}
 		e := s.current()
-		if err := trace.Sweep(s.env.Data, int(e.Config.Limit("transcript_days"))); err != nil {
-			fmt.Fprintln(os.Stderr, "panel: old transcripts:", err)
+		s.mu.Lock()
+		broken := s.broken // then nobody knows for how many days they should stay
+		s.mu.Unlock()
+		if !broken {
+			if err := trace.Sweep(s.env.Data, int(e.Config.Limit("transcript_days"))); err != nil {
+				fmt.Fprintln(os.Stderr, "panel: old transcripts:", err)
+			}
 		}
 		endpoint, _ := e.Config.Feature("audit").Settings["otlp"].(string)
 		// A public forge limits how often it answers, so requests without a level of autonomy wait longer.

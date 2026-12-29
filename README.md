@@ -83,6 +83,7 @@ Start with the level `propose`, where a person merges everything. That is the de
 | look up a setting | [Reference](docs/factory/config.md), generated from the schema |
 | know what is checked, or add a check | [Plans, tests, review and checks](docs/factory/judge/README.md) |
 | let it merge simple changes alone | [Autonomy](docs/factory/govern/README.md#autonomy) |
+| see whether it works: merged, still good, cost, where jobs stop | [Results](docs/factory/learn/README.md#see-whether-the-factory-works) |
 | watch releases, undo a job, keep lessons | [After the merge](docs/factory/learn/README.md) |
 | connect my own tool or model harness | [Provider guide](factory/provider/guide.md) |
 | keep company rules in a private repo | [Example of an overlay](examples/overlay-company/README.md) |
