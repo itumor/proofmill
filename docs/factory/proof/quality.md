@@ -6,7 +6,7 @@ numbered issues, the program `bin/proofmill`, a scripted worker, the pinned imag
 The short of it: the checks worked on small, flat samples and much worse on repos as people have
 them. Before the fixes, 11 of 12 planted defects got through in such repos, and 10 of 41 correct
 changes were refused. A fresh attacker with only the docs and the program then opened 32 more bad
-requests, and a review of the fixes found 11 more gaps. What is fixed and what stays a limit is below.
+requests, and a review of the fixes found 11 more gaps, of which 10 are fixed. What is fixed and what stays a limit is below.
 
 ## Claims
 
@@ -17,7 +17,7 @@ requests, and a review of the fixes found 11 more gaps. What is fixed and what s
 | `limits.repair_rounds` counts right, default 2 | a worker that is right on its second try, one that never is, and no setting | 2 tries, 3 tries, and the default is 2 repairs | - | proven |
 | CI of the forge counts | commit statuses on Gitea: late success, and red | late success opens; red goes back as feedback and ends with "no repair round is left" | same change without CI opens | proven |
 | Ordinary changes get through | `TestOrdinaryChanges`: 51 correct changes, at least 5 for each pack | all open, and every check that could judge did | on the code before, 10 of the first 41 were refused; 6 of the last 10 failed on the first version of the fixes | fixed |
-| Planted defects are stopped | `TestDefectsInRealRepos`: 28 defects in monorepos, red suites, values for environments | each stopped by the named check, or marked for a person where nothing can judge it | on the code before, 11 of the first 12 and all 16 later ones got through or were called "passed" | fixed |
+| Planted defects are stopped | `TestDefectsInRealRepos`: 29 defects in monorepos, red suites, values for environments | each stopped by the named check, or marked for a person where nothing can judge it | on the code before, 11 of the first 12 and all 17 later ones got through or were called "passed" | fixed |
 | A test that passed before must still pass | silenced by `TestMain`, by a filter, by `os.Exit`, in a red suite | refused | see mistakes 2 and 9 | fixed |
 | A check of a plan has to be able to fail | `true`, `\|\| true`, pipes, `test -d .`, `test -f` of an old file | refused, or `skipped` when only an empty folder stops it | `sh -n times.sh` counts | fixed |
 | Risk class from names and lines | unit tests and jobs for each class; attacker | a softer class is refused, a protected one waits for a yes | the same change with the right class opens | fixed |
@@ -55,8 +55,7 @@ requests, and a review of the fixes found 11 more gaps. What is fixed and what s
 
 - **How good a real reviewer is.** It needs a second model with a key in `models.reviewer.key`, and then `proofmill review-score e2e/judge/testdata/review`.
 - **Terraform plans with a cloud provider.** The image has none, so the check says `skipped`. It needs an image with the provider and a test account.
-
-- **A second attacker on the final code.** The attacker worked on the state before `5f95c655`. After it came only a code review and the cases of both; the slots for container tests were too few for another round.
+- **A second attacker on the final code.** The attacker worked on the state before `5f95c655`. Its findings became tests by kind; its 129 cases did not run again one by one. After it came only a code review. Not closed: a new test that replaces an assert function, a check that a person writes too weak, a Dockerfile with root and port 22 as class `code`.
 
 ## Limits that stay
 
@@ -72,6 +71,9 @@ requests, and a review of the fixes found 11 more gaps. What is fixed and what s
 
 ## Show it again
 
+Last run, on the final code: `e2e/judge` in full with the attacks and the Gitea jobs, `TestContent` of
+`e2e/security`, `e2e` (skeleton), `TestAutonomyOnGitea`, all unit tests of the factory, `go vet`: no failure.
+
 ```bash
 export GOFLAGS=-p=3 PROOFMILL_JUDGE_IMAGES=required
 go test ./packs ./factory/plan/... ./factory/checks ./factory/cli
@@ -84,3 +86,5 @@ scripts/slot.sh docker go test -count=1 -timeout 60m ./e2e/judge
 ```bash
 PROOFMILL_JUDGE_ATTACKS=1 scripts/slot.sh docker go test -count=1 -timeout 60m -run Breaker ./e2e/judge
 ```
+
+`TestPytest` needs an image with pytest: `FROM python:3.12-slim`, `RUN pip install pytest==8.4.1`, and its name in `PROOFMILL_JUDGE_PYTEST`.
