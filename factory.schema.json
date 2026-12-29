@@ -750,10 +750,10 @@
                   }
                 }
               },
-              "description": "What to watch for each repo."
+              "description": "What to watch for each repo. Without an entry the checks of the merged commit are followed, and a broken result is only shown."
             }
           },
-          "description": "Watches the release after a merge and drafts a revert when it breaks."
+          "description": "Looks at the target branch after a merge. With `targets` it also watches the release and drafts a revert when it breaks."
         },
         "memory": {
           "type": "object",
@@ -1134,7 +1134,7 @@
         "type": "string",
         "minLength": 1
       },
-      "description": "Adds to the built-in protected classes. Nothing here can remove one."
+      "description": "Adds to the built-in protected classes. Nothing here can remove one. A class that you add counts at once for merges, also during a run. A class that you take out counts from the next round."
     }
   }
 }

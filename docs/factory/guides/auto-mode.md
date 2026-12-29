@@ -37,7 +37,9 @@ The page has one switch for everything, and the single ones:
 The review says what will happen without a person and what still waits. Each step that lets the factory merge more
 needs an extra tick. Auto mode does not change the single switches. When you turn it off, they count again as they were.
 
-A change counts from the next job, also while the factory runs. A switch that you turn off counts at once for merges.
+A change counts from the next job, also while the factory runs. A switch that you turn off counts at once
+for merges, and so does a class that you add to `extra_protected_classes`. When you change the labels, repos or
+connections of a project during a round, that round keeps its old switches but merges nothing of it without a person.
 
 In a file that `extends` a company file, `auto_mode` and `auto_now` are refused until the company file says
 `allow_auto_mode: true`. In a file on its own, `allow_auto_mode: false` forbids them to every project.
@@ -135,7 +137,7 @@ Press **Stop** on the first page of the panel, or run:
 proofmill stop
 ```
 
-It needs the role operator or admin. From then on no job starts and nothing merges: the factory looks directly
+It needs the role operator or admin, like `run`. From then on no job starts and nothing merges: the factory looks directly
 before each start and each merge. Running jobs go on to their end and may still open a request. **Stop and end the running jobs**,
 or `proofmill stop --now`, ends them too, and the next start goes on with them. A merge that the forge has
 already begun cannot be called back.

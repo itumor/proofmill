@@ -75,42 +75,48 @@ func TestNothingMergesAfterAStop(t *testing.T) {
 	}
 }
 
+// earned gives the class code of the project the right to merge, and records a green request in each repo.
+func earned(t *testing.T, x *scene, repos ...string) {
+	t.Helper()
+	x.env.Config.Routes[0].Autonomy = "auto"
+	add := func(action, job string, detail obj) {
+		detail["route"], detail["class"] = autonomy.RouteID(x.env.Config, x.env.Config.Routes[0]), "code"
+		if _, err := x.log.Append("test", action, job, detail); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opened := func(job, repo, id, head string) {
+		add("autonomy.opened", job, obj{"level": "auto", "repo": repo, "id": id, "head": head, "green": true})
+		add("job.opened", job, obj{})
+	}
+	for i := range autonomy.Needed { // the class has earned trust
+		job, u := fmt.Sprint("old-", i), obj{"repo": "acme/app", "id": fmt.Sprint(100 + i), "head": "h", "would_merge": true, "merged": true}
+		opened(job, "acme/app", fmt.Sprint(100+i), "h")
+		add("autonomy.decision", job, u)
+		add("autonomy.outcome", job, u)
+	}
+	add("autonomy.revert", "old-0", obj{"practised": true})
+	f, err := router.Forge(ports.Env{Config: x.env.Config, Route: x.env.Config.Routes[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, u := range x.urls {
+		st, err := f.State(t.Context(), repos[i], path.Base(u))
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened(fmt.Sprint("new-", i), repos[i], path.Base(u), st.Head)
+		x.hub.Checks[st.Head] = []map[string]any{{"name": "test", "status": "completed", "conclusion": "success"}}
+	}
+}
+
 // A stop in the middle of a sweep holds back the rest, and does not count as a refusal by the forge.
 func TestAStopDuringASweep(t *testing.T) {
 	registered(t)
 	for name, stops := range map[string]bool{"control": false, "stop": true} {
 		repos := []string{"acme/app", "acme/lib"}
 		x := newScene(t, repos...)
-		x.env.Config.Routes[0].Autonomy = "auto"
-		add := func(action, job string, detail obj) {
-			detail["route"], detail["class"] = autonomy.RouteID(x.env.Config, x.env.Config.Routes[0]), "code"
-			if _, err := x.log.Append("test", action, job, detail); err != nil {
-				t.Fatal(err)
-			}
-		}
-		opened := func(job, repo, id, head string) {
-			add("autonomy.opened", job, obj{"level": "auto", "repo": repo, "id": id, "head": head, "green": true})
-			add("job.opened", job, obj{})
-		}
-		for i := range autonomy.Needed { // the class has earned trust
-			job, u := fmt.Sprint("old-", i), obj{"repo": "acme/app", "id": fmt.Sprint(100 + i), "head": "h", "would_merge": true, "merged": true}
-			opened(job, "acme/app", fmt.Sprint(100+i), "h")
-			add("autonomy.decision", job, u)
-			add("autonomy.outcome", job, u)
-		}
-		add("autonomy.revert", "old-0", obj{"practised": true})
-		f, err := router.Forge(ports.Env{Config: x.env.Config, Route: x.env.Config.Routes[0]})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, u := range x.urls {
-			st, err := f.State(t.Context(), repos[i], path.Base(u))
-			if err != nil {
-				t.Fatal(err)
-			}
-			opened(fmt.Sprint("new-", i), repos[i], path.Base(u), st.Head)
-			x.hub.Checks[st.Head] = []map[string]any{{"name": "test", "status": "completed", "conclusion": "success"}}
-		}
+		earned(t, x, repos...)
 		x.env.Load = func() (*config.Config, error) {
 			if stops && x.pull(x.urls[0]).Merged {
 				return x.env.Config, control.Stop(x.env.Data, "otto", false)
@@ -125,5 +131,37 @@ func TestAStopDuringASweep(t *testing.T) {
 		if slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Action == "autonomy.merge_failed" }) {
 			t.Error(name, "counts as a refusal by the forge")
 		}
+	}
+}
+
+// What somebody forbids while a round runs is asked directly before the merge.
+func TestWhatMayMergeNow(t *testing.T) {
+	registered(t)
+	for name, c := range map[string]struct {
+		role   string
+		change func(*config.Config)
+		merges bool
+	}{
+		"control":                 {"operator", func(*config.Config) {}, true},
+		"a newly protected class": {"operator", func(n *config.Config) { n.ExtraProtected = []string{"code"} }, false},
+		"another class":           {"operator", func(n *config.Config) { n.ExtraProtected = []string{"docs"} }, true},
+		"other labels":            {"operator", func(n *config.Config) { n.Routes[0].From.Labels = []string{"other"} }, false},
+		"a viewer":                {"viewer", func(*config.Config) {}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newScene(t, "acme/app")
+			x.env.Role = c.role
+			earned(t, x, "acme/app")
+			next := *x.env.Config
+			next.Routes = slices.Clone(next.Routes)
+			c.change(&next)
+			x.env.Load = func() (*config.Config, error) { return &next, nil }
+			if err := x.look(Options{Merge: true}); err != nil {
+				t.Error(err)
+			}
+			if merged := x.pull(x.urls[0]).Merged; merged != c.merges {
+				t.Errorf("merged %v, want %v", merged, c.merges)
+			}
+		})
 	}
 }

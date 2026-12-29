@@ -27,6 +27,8 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - `resolve_conflicts: true` in a route lets the factory solve the merge conflicts of its own open requests, off by default. The newest base comes in with a merge commit, git tries alone before the writer, and every check, the review and the CI run again. When somebody else pushed or no try is left, a person goes on, and the page of the job says why.
 - The first page of the panel shows whether the factory runs, the money of today, what merged without a person, what waits for one and what failed for good.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
+- `results` and the page Results say what became of every ticket: merged and still good, broken, waiting or stopped, with the time, the cost, the cause and the next step. `run` and the first page of the panel name the jobs that need a person.
+- After a merge the factory follows the checks of the merged commit on the target branch, without any setting. The page of the job shows a broken result with its log, and a person can draft the revert there. `after_merge: { on: false }` turns it off.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
 - Roles, OIDC login, a versioned policy file, approvals, and `autonomy` with the levels observe, propose, shadow and auto.
 - A web panel that shows every job on its way from ticket to merge, live, with approvals, autonomy, cost, the log and the setup. `make ui-demo` shows it with sample jobs.
@@ -37,6 +39,8 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- A worker that died, for example without memory, is no longer reported only as a money limit when the price that is booked for it reaches that limit. The reason names both.
+- Gitea: a cancelled run of Gitea Actions on the target branch does not count as a failure any more, so it drafts no revert.
 - GitHub: the tracker now works with Enterprise Server 3.19 and 3.20, which do not list the API version it asked for, and a deleted issue no longer hides the state of the others.
 - Jira: line breaks made with Shift+Enter, mentions, emoji, status lozenges and pasted links stay in the text of a Cloud issue. A deleted issue no longer makes Data Center refuse the state of the others, and the state of a Cloud issue is current right after a transition.
 

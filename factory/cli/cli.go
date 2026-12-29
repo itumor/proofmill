@@ -29,6 +29,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/factory/web"
@@ -128,6 +129,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if err != nil {
 			return err
 		}
+		if err := mayStart(c, actor(), *role); err != nil {
+			return err
+		}
 		if !*watch {
 			return start(ctx, c, actor(), *role)
 		}
@@ -207,7 +211,25 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return sweep(ctx, e, extra.Run, fs.Args()[1:])
 	}
 	fs.Usage()
-	return fmt.Errorf("unknown command")
+	if cmd == "" {
+		return fmt.Errorf("unknown command")
+	}
+	if what != "" {
+		return fmt.Errorf("unknown command %q", cmd+" "+what)
+	}
+	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// mayStart asks the policy whether somebody with this role may start work.
+func mayStart(c *config.Config, who, role string) error {
+	p, err := policy.Load(c)
+	if err != nil {
+		return err
+	}
+	if d := p.Authorize(ports.AuthRequest{Actor: who, Role: role, Action: "start"}); !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	return nil
 }
 
 // sweep is the command autonomy. A look that knows a stop and the newest switches does the merges, and
@@ -216,12 +238,8 @@ func sweep(ctx context.Context, e command.Env, show func(context.Context, comman
 	if err := command.None(args); err != nil {
 		return err
 	}
-	p, err := policy.Load(e.Config)
-	if err != nil {
+	if err := mayStart(e.Config, e.Actor, e.Role); err != nil {
 		return err
-	}
-	if d := p.Authorize(ports.AuthRequest{Actor: e.Actor, Role: e.Role, Action: "start"}); !d.Allow {
-		return errors.New("refused: " + d.Reason)
 	}
 	did, err := afterwards.Merge(ctx, e)
 	for _, l := range did {
@@ -307,6 +325,15 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			f()
 		}
 	}()
+	var mine []string
+	defer func() { // after the last look at the requests
+		if watch && len(mine) == 0 {
+			return // a round without news, and there is one each minute
+		}
+		if recs, err := log.Records(); err == nil {
+			results.People(os.Stderr, results.Of(recs, c, time.Now()), mine, time.Now())
+		}
+	}()
 	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role, Load: now.load}, watch, func() bool { return total > 0 })()
 	bad, seen := 0, &sync.Map{}
 	first, _ := log.Checkpoint()
@@ -383,6 +410,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			b, _ := json.Marshal(res)
 			if !watch || now.told[res.Ticket] != string(b) {
 				fmt.Println(string(b))
+				mine = append(mine, res.Ticket)
 			}
 			now.told[res.Ticket] = string(b)
 			total++

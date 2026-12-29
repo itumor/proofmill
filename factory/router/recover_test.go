@@ -388,6 +388,23 @@ func TestTriesShareTheSpendingLimit(t *testing.T) {
 	}
 }
 
+// A worker that dies costs money too. When that reaches the limit, the reason still says why it died.
+// When the limit ended the worker, its exit code says nothing.
+func TestTheLimitDoesNotHideWhyAWorkerDied(t *testing.T) {
+	limit := &config.Config{Limits: map[string]float64{"usd_per_run": 1}}
+	p := &plant{usd: 2, exit: 137, build: step{n: 1000, err: errors.New("-")}, cfg: limit}
+	p.start(t)
+	if r := p.run(t.Context(), t); r.State != "failed" || !strings.Contains(r.Reason, "usd_per_run") || !strings.Contains(r.Reason, "the worker ended with exit code 137") {
+		t.Errorf("%s: %s", r.State, r.Reason)
+	}
+	p = &plant{exit: 137, build: step{n: 1000, err: errors.New("-")}, cfg: limit}
+	p.talk = func(ctx context.Context) { audit.Settle(ctx, contract.Usage{USD: 2, Measured: true}) }
+	p.start(t)
+	if r := p.run(t.Context(), t); r.State != "failed" || !strings.Contains(r.Reason, "usd_per_run") || strings.Contains(r.Reason, "137") {
+		t.Errorf("%s: %s", r.State, r.Reason)
+	}
+}
+
 // The settings change while the writer works. The job keeps its number of tries and the size of its
 // worker, also in the tries that come after the change.
 func TestAJobKeepsItsTries(t *testing.T) {

@@ -141,7 +141,7 @@ Runs the policy, plan, manifest, browser and security checks of the packs.
 
 ### after_merge
 
-Watches the release after a merge and drafts a revert when it breaks.
+Looks at the target branch after a merge. With `targets` it also watches the release and drafts a revert when it breaks.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
@@ -149,7 +149,7 @@ Watches the release after a merge and drafts a revert when it breaks.
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `settle_minutes` | number, 0 or more | `10` | Minutes after a merge before a good answer counts. |
 | `argocd_token` | text |  | Token for targets of the kind `argocd`. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
-| `targets` | entries |  | What to watch for each repo. |
+| `targets` | entries |  | What to watch for each repo. Without an entry the checks of the merged commit are followed, and a broken result is only shown. |
 
 ### memory
 
@@ -234,7 +234,7 @@ Whether projects may merge without earning it first, with `auto_mode` or the lev
 
 ## extra_protected_classes
 
-Adds to the built-in protected classes. Nothing here can remove one.
+Adds to the built-in protected classes. Nothing here can remove one. A class that you add counts at once for merges, also during a run. A class that you take out counts from the next round.
 
 ## External programs
 

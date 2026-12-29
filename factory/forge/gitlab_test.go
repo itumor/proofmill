@@ -490,12 +490,12 @@ func TestCommitCI(t *testing.T) {
 	runs := func(conclusion string) m {
 		return m{commit + "/check-runs": m{"check_runs": []m{{"name": "a", "status": "completed", "conclusion": "success"}, {"name": "b", "status": "completed", "conclusion": conclusion}}}, commit + "/status": m{}}
 	}
-	statuses := func(status string) m {
+	statuses := func(status string, why ...string) m {
 		return m{commit + "/status": func(page string) any {
 			if page > "1" {
 				return m{}
 			}
-			return m{"statuses": []m{{"status": status}}}
+			return m{"statuses": []m{{"status": status, "context": "test", "description": strings.Join(why, "")}}}
 		}}
 	}
 	for _, c := range []struct {
@@ -509,12 +509,16 @@ func TestCommitCI(t *testing.T) {
 			"GET /projects/o%2Fa/pipelines": []m{{"id": 4, "sha": shaA, "ref": "b", "status": "success"}}}, "none"},
 		{"github", runs("success"), "passed"}, {"github", runs("failure"), "failed"}, {"github", runs("cancelled"), "none"},
 		{"gitea", statuses("success"), "passed"}, {"gitea", statuses("failure"), "failed"}, {"gitea", statuses("pending"), "pending"}, {"gitea", statuses("skipped"), "none"},
+		{"gitea", statuses("failure", "Has been cancelled"), "none"},
 	} {
 		c.answers["GET /projects/o%2Fa/pipelines/3/jobs"] = []m{}
 		state, link, err := answers(t, c.typ, c.answers).CommitCI(t.Context(), "o/a", shaA)
 		if err != nil || state != c.want || !strings.HasPrefix(link, "http") {
 			t.Errorf("%s, want %s: %q %q %v", c.typ, c.want, state, link, err)
 		}
+	}
+	if log, err := answers(t, "gitea", statuses("failure", "Failing after 3s")).CommitLog(t.Context(), "o/a", shaA); err != nil || log != "test: failure Failing after 3s\n" {
+		t.Errorf("%q %v", log, err)
 	}
 	if _, _, err := answers(t, "github", m{}).CommitCI(t.Context(), "o/a", "main"); err == nil {
 		t.Error("a branch name is no commit")

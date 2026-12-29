@@ -123,7 +123,7 @@ func shown(c *config.Config) map[string]any {
 	for i, r := range c.Routes {
 		automation[cmp.Or(r.Name, c.Folder(i))] = r.Automation()
 	}
-	return map[string]any{"limits": limits, "models": models, "ways": c.Ways(), "automation": automation}
+	return map[string]any{"limits": limits, "models": models, "ways": c.Ways(), "automation": automation, "extra_protected_classes": c.ExtraProtected}
 }
 
 // usable says why no job could work with the models of c and the ways to reach them, when they differ

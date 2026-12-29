@@ -289,7 +289,9 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 		state, err = run(ctx)
 	}
 	if limit := audit.Limit(ctx); limit != nil && err != nil {
-		err = limit // it says more than "context canceled"
+		if !errors.Is(err, audit.ErrLimit) {
+			err = limit // it says more than "context canceled"
+		}
 	}
 	j.res.State = state
 	if err != nil {
@@ -669,8 +671,13 @@ func (j *job) leave() {
 // spent books what a stage used, also when the stage failed.
 func (j *job) spent(ctx context.Context, used contract.Usage, err error) error {
 	j.usage = j.usage.Add(used)
-	if limit := audit.Settle(ctx, used); err == nil {
-		err = limit
+	stopped := audit.Limit(ctx) != nil // then the error only says that the limit ended the step
+	limit := audit.Settle(ctx, used)
+	if err == nil {
+		return limit
+	}
+	if limit != nil && !stopped { // the price of a worker that died must not hide why it died
+		return fmt.Errorf("%w; %w", limit, err)
 	}
 	return err
 }
@@ -885,10 +892,10 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
 			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: "writer", Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
-		if err = j.spent(ctx, o.Usage, err); err == nil && o.ExitCode != 0 {
+		if err == nil && o.ExitCode != 0 {
 			err = fmt.Errorf("the worker ended with exit code %d", o.ExitCode)
 		}
-		return err
+		return j.spent(ctx, o.Usage, err)
 	})
 	return result, err
 }
