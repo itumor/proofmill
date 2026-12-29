@@ -239,7 +239,7 @@ func TestMergeAtOnceOnGitea(t *testing.T) {
 		l.stays(two, "the CI of the main branch has not finished after the merge of "+l.job(one))
 		l.ci(l.request(one).Commit, "failure")
 		l.stays(two, "until an admin turns it on again: the CI of the main branch failed")
-		if out := l.factory("merge-again", l.full); l.last(0, "autonomy.on") == "" {
+		if out := l.factory("--role", "admin", "merge-again", l.full); l.last(0, "autonomy.on") == "" {
 			t.Fatal(out)
 		}
 		l.merges(two)
@@ -350,12 +350,12 @@ func TestMergeAtOnceOnGitea(t *testing.T) {
 	t.Run("a CI file in a change of code", func(t *testing.T) {
 		t.Parallel()
 		l := newLine(t)
-		n := l.write(l.server, l.text("a.py", "WITHCI"))
-		l.opened(n)
-		began := time.Now()
-		l.until("a time in which it would have merged", func() bool { return time.Since(began) > 75*time.Second })
-		if got := l.last(n, "autonomy.opened"); l.request(n).Merged || !strings.Contains(got, `"level":"propose"`) {
-			t.Errorf("a protected change does not wait for a person: %s", got)
+		l.write(l.server, l.text("a.py", "WITHCI"))
+		out := l.factory("run")
+		var all []merge
+		l.api(t, "GET", "/repos/"+l.full+"/pulls?state=all", nil, &all)
+		if len(all) != 0 || !strings.Contains(out, "belongs to class ci_config") {
+			t.Errorf("%+v: %s", all, out)
 		}
 	})
 }

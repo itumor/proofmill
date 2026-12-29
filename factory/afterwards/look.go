@@ -1,6 +1,7 @@
 package afterwards
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
@@ -124,6 +126,13 @@ func Merge(ctx context.Context, e command.Env) ([]string, error) {
 		return nil, errors.New("nothing merges while the settings have a mistake")
 	}
 	e.Config = now
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	free, err := alone(ctx, e.Data) // two sweeps at once would each merge something
+	if err != nil {
+		return nil, err
+	}
+	defer free()
 	s, err := Open(e)
 	if err != nil {
 		return nil, err
@@ -190,6 +199,7 @@ type remembering struct {
 	ports.Forge
 	got map[string]remembered
 	may func() error // directly before a merge
+	off func() error // the same for a lock, which another process can write during a sweep
 }
 
 type remembered struct {
@@ -213,7 +223,7 @@ func (r *remembering) State(ctx context.Context, repo, id string) (ports.Request
 func (r *remembering) Unwrap() ports.Forge { return r.Forge }
 
 func (r *remembering) Merge(ctx context.Context, repo, id, head string) error {
-	if err := r.may(); err != nil {
+	if err := cmp.Or(r.may(), r.off()); err != nil {
 		return err
 	}
 	delete(r.got, repo+" "+id)
@@ -252,6 +262,18 @@ func (l *look) forge(route int) (*remembering, error) {
 			}
 			if !ok || !now.Routes[route].SameSwitches(l.Config.Routes[route]) {
 				return errors.New("the settings changed a moment ago")
+			}
+			return nil
+		}, func() error {
+			if l.Config.Routes[route].MayMerge() < 2 {
+				return nil
+			}
+			recs, err := l.log.Records()
+			if err != nil {
+				return err
+			}
+			if off := autonomy.Replay(recs, false).Locked(autonomy.RouteID(l.Config, l.Config.Routes[route])); off != nil {
+				return errors.New("merging without a person was turned off a moment ago: " + off.Why)
 			}
 			return nil
 		}}

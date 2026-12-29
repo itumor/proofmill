@@ -26,14 +26,14 @@ func TestOrigin(t *testing.T) {
 	label := func(name string, clocks ...string) string {
 		var nodes []string
 		for _, c := range clocks {
-			nodes = append(nodes, `{"createdAt":"`+at(c)+`","label":{"name":"`+name+`"}}`)
+			nodes = append(nodes, `{"createdAt":"`+at(c)+`","actor":{"login":"ann"},"label":{"name":"`+name+`"}}`)
 		}
 		return `{"totalCount":1,"nodes":[` + strings.Join(nodes, ",") + `]}`
 	}
 	ann, eve := `{"login":"ann"}`, `{"login":"eve"}`
 	gitlab := func(notes string) map[string]string {
 		return map[string]string{"/api/v4/projects/a%2Fb/issues/7": `{"title":"T","description":"B","author":{"username":"ann"}}`,
-			"/api/v4/projects/a%2Fb/issues/7/resource_label_events": `[{"action":"add","created_at":"` + at("11:00") + `","label":{"name":"factory"}},{"action":"remove","created_at":"` + at("13:00") + `","label":{"name":"factory"}}]`,
+			"/api/v4/projects/a%2Fb/issues/7/resource_label_events": `[{"action":"add","user":{"username":"ann"},"created_at":"` + at("11:00") + `","label":{"name":"factory"}},{"action":"remove","created_at":"` + at("13:00") + `","label":{"name":"factory"}}]`,
 			"/api/v4/projects/a%2Fb/issues/7/notes":                 `[` + notes + `]`}
 	}
 	note := func(clock, body string) string {
@@ -60,9 +60,12 @@ func TestOrigin(t *testing.T) {
 		"github, in the same second":     {"github", github(ann, edit("11:00", eve), none, label("factory", "11:00")), "ann eve", "after the label"},
 		"github, a new title after":      {"github", github(ann, none, `{"totalCount":1,"nodes":[{"createdAt":"`+at("12:00")+`","actor":`+eve+`}]}`, label("factory", "11:00")), "ann eve", "after the label"},
 		"github, the label came again":   {"github", github(ann, edit("11:30", eve), none, label("factory", "11:00", "12:00")), "ann eve", ""},
+		"github, a label by another":     {"github", github(ann, none, none, strings.ReplaceAll(label("factory", "11:00"), "ann", "eve")), "ann eve", ""},
+		"gitea, a label by another":      {"gitea", gitea("11:00", strings.ReplaceAll(labeled, "ann", "eve"), ""), "ann eve", ""},
+		"gitea, a team without rights":   {"gitea", gitea("11:00", labeled, `[{"name":"old"}]`), "ann", "does not say what the team old may do"},
 		"github, another label":          {"github", github(ann, none, none, label("bug", "11:00")), "ann", "when the label"},
 		"github, an editor who is gone":  {"github", github(ann, edit("10:30", "null"), none, label("factory", "11:00")), "ann ", "does not name everybody"},
-		"github, an author who is gone":  {"github", github("null", none, none, label("factory", "11:00")), "", "does not name everybody"},
+		"github, an author who is gone":  {"github", github("null", none, none, label("factory", "11:00")), " ann", "does not name everybody"},
 		"github, too many edits":         {"github", github(ann, `{"totalCount":101,"nodes":[]}`, none, label("factory", "11:00")), "ann", "too often"},
 		"github, no answer":              {"github", map[string]string{}, "", "404"},
 		"gitlab":                         {"gitlab", gitlab(""), "ann", ""},

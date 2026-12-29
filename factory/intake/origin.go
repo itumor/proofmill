@@ -18,6 +18,7 @@ import (
 type written struct {
 	title, body, author string
 	labeled             time.Time
+	setter              string // who set the label
 	edits               []edit
 }
 
@@ -45,7 +46,11 @@ func (t *tracker) origin(ctx context.Context, id string, read contract.Ticket) *
 		err = fmt.Errorf("%s does not know who may write to the repo", t.conn.Type)
 	}
 	o.People, o.Labeled = []string{w.author}, w.labeled
-	for _, e := range w.edits {
+	people := w.edits
+	if !w.labeled.IsZero() { // whoever sets the label starts work that ends on the main branch
+		people = append(slices.Clone(people), edit{by: w.setter})
+	}
+	for _, e := range people {
 		if !slices.Contains(o.People, e.by) {
 			o.People = append(o.People, e.by)
 		}
@@ -55,7 +60,7 @@ func (t *tracker) origin(ctx context.Context, id string, read contract.Ticket) *
 	case err != nil:
 		o.Why = err.Error()
 	case slices.Contains(o.People, ""):
-		o.Why = "the tracker does not name everybody who wrote the text"
+		o.Why = "the tracker does not name everybody who wrote the text or set the label"
 	case w.labeled.IsZero():
 		o.Why = fmt.Sprintf("the tracker does not say when the label %s was set", t.status["todo"])
 	case slices.ContainsFunc(w.edits, late):
@@ -121,7 +126,7 @@ func (t *tracker) writtenOnGitHub(ctx context.Context, id string) (w written, er
 			title body createdAt author { login }
 			edits: userContentEdits(first: $most) { totalCount nodes { editedAt editor { login } } }
 			renames: timelineItems(first: $most, itemTypes: RENAMED_TITLE_EVENT) { totalCount nodes { ... on RenamedTitleEvent { createdAt actor { login } } } }
-			labels: timelineItems(last: $most, itemTypes: LABELED_EVENT) { totalCount nodes { ... on LabeledEvent { createdAt label { name } } } } } } }`})
+			labels: timelineItems(last: $most, itemTypes: LABELED_EVENT) { totalCount nodes { ... on LabeledEvent { createdAt actor { login } label { name } } } } } } }`})
 	b, err := fetch(ctx, "POST", strings.TrimSuffix(t.endpoint, "/v3")+"/graphql", t.auth(), body)
 	if err != nil {
 		return w, err
@@ -149,7 +154,7 @@ func (t *tracker) writtenOnGitHub(ctx context.Context, id string) (w written, er
 		w.edits = append(w.edits, edit{named(e.Actor), e.CreatedAt})
 	}
 	for _, e := range i.Labels.Nodes {
-		w.label(t, e.Label.Name, e.CreatedAt)
+		w.label(t, e.Label.Name, e.CreatedAt, e.Actor)
 	}
 	return w, nil
 }
@@ -166,6 +171,7 @@ func (t *tracker) writtenOnGitLab(ctx context.Context, id string) (w written, er
 	w = written{title: i.Title, body: i.Description, author: named(i.Author)}
 	var set []struct {
 		Action    string
+		User      *person
 		CreatedAt time.Time `json:"created_at"`
 		Label     *struct{ Name string }
 	}
@@ -186,7 +192,7 @@ func (t *tracker) writtenOnGitLab(ctx context.Context, id string) (w written, er
 	}
 	for _, s := range set {
 		if s.Action == "add" && s.Label != nil {
-			w.label(t, s.Label.Name, s.CreatedAt)
+			w.label(t, s.Label.Name, s.CreatedAt, s.User)
 		}
 	}
 	for _, n := range notes { // a tick in a list of the text is a change of the text too
@@ -219,7 +225,7 @@ func (t *tracker) writtenOnGitea(ctx context.Context, id string) (w written, err
 		for _, e := range events {
 			switch {
 			case e.Type == "label" && e.Body == "1" && e.Label != nil: // without the 1 it was taken away
-				w.label(t, e.Label.Name, e.CreatedAt)
+				w.label(t, e.Label.Name, e.CreatedAt, e.User)
 			case e.Type == "change_title":
 				w.edits = append(w.edits, edit{named(e.User), e.CreatedAt})
 			}
@@ -261,6 +267,9 @@ func (t *tracker) onlyWritersEdit(ctx context.Context) error {
 	}
 	may := func(right string) bool { return slices.Contains([]string{"write", "admin", "owner"}, right) }
 	for _, team := range teams {
+		if team.Units == nil {
+			return fmt.Errorf("this Gitea does not say what the team %s may do", team.Name)
+		}
 		if may(team.Units["repo.issues"]) && !may(team.Units["repo.code"]) {
 			return fmt.Errorf("the team %s may change tickets but not the code, and Gitea does not say who changed this one", team.Name)
 		}
@@ -269,9 +278,9 @@ func (t *tracker) onlyWritersEdit(ctx context.Context) error {
 }
 
 // label remembers the last time that the label of the route was set.
-func (w *written) label(t *tracker, name string, at time.Time) {
+func (w *written) label(t *tracker, name string, at time.Time, by *person) {
 	if strings.EqualFold(name, t.status["todo"]) && at.After(w.labeled) {
-		w.labeled = at
+		w.labeled, w.setter = at, named(by)
 	}
 }
 

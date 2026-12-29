@@ -207,3 +207,72 @@ func TestAnUnansweredQuestionHolds(t *testing.T) {
 		t.Error(id, err, w.held())
 	}
 }
+
+// A connection can break in the middle of a merge. Until the forge has said how it ended, nothing else merges.
+func TestAnUnclearMergeHoldsTheOthers(t *testing.T) {
+	t.Parallel()
+	w := atOnce(t)
+	first, second := w.ready(safe), w.ready(safe)
+	w.forge.state[first].CI = "pending"
+	if err := w.record("autonomy.merging", "J-1", event{Route: RouteID(w.conf, w.route), Repo: "team/app", ID: first, Head: "h" + first}); err != nil {
+		t.Fatal(err)
+	}
+	if w.merges(second) || !strings.Contains(w.held(), "nobody knows yet whether the merge of J-1 worked") {
+		t.Fatal(w.held())
+	}
+	w.forge.state[first].State = "closed"
+	if !w.merges(second) {
+		t.Error("control: the first one is closed, and the second does not merge:", w.held())
+	}
+}
+
+// A slow job can fail after the CI looked good, and one question without an answer hides no other failure.
+func TestALateFailureTurnsItOff(t *testing.T) {
+	t.Parallel()
+	w := atOnce(t)
+	if !w.merges(w.ready(safe)) {
+		t.Fatal(w.held())
+	}
+	follow := func(s Sweeper, answers map[string]string) error {
+		t.Helper()
+		s.Read, s.Record, s.Config, s.Route = w.log.Records, w.record, w.conf, w.route
+		_, err := s.Follow(t.Context(), func(_ context.Context, _, id string) (string, string, error) {
+			if answers[id] == "" {
+				return "", "", errors.New("503")
+			}
+			return answers[id], "https://ci", nil
+		})
+		return err
+	}
+	main := func(i int) string {
+		recs, err := w.log.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Replay(recs, false).Units[i].Main
+	}
+	if err := follow(Sweeper{Quiet: time.Hour}, map[string]string{"1": "passed"}); err != nil || main(0) != "" {
+		t.Error("the first job that passed ended the wait for the others:", err)
+	}
+	if err := follow(Sweeper{}, map[string]string{"1": "passed"}); err != nil || main(0) != "passed" {
+		t.Fatal(main(0), err)
+	}
+	if !w.merges(w.ready(safe)) {
+		t.Fatal(w.held())
+	}
+	if err := follow(Sweeper{}, map[string]string{"2": "failed"}); err == nil || main(1) != "failed" {
+		t.Error("an unanswered question hid a failure:", main(1), err)
+	}
+	if err := TurnOn(w.record, RouteID(w.conf, w.route)); err != nil {
+		t.Fatal(err)
+	}
+	if err := follow(Sweeper{}, map[string]string{"1": "failed", "2": "failed"}); err != nil || main(0) != "failed" {
+		t.Error("a late failure:", main(0), err)
+	}
+	recs, _ := w.log.Records()
+	again := w.route
+	again.To.Connection, again.To.Repos = "renamed", []string{"Team/App"}
+	if Replay(recs, false).Locked(RouteID(w.conf, again)) == nil {
+		t.Error("another spelling of the repo merges at once although it is off")
+	}
+}

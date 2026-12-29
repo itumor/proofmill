@@ -109,7 +109,7 @@ func (q question) ask(ctx context.Context, u *autonomy.Unit) (reasons []string, 
 	return []string{
 		"the CI of the forge passed for this commit: " + strings.Join(st.Checks, ", "),
 		"there is no conflict, and nobody asked for changes",
-		fmt.Sprintf("the text of the ticket is the one that stood there when the label was set at %s, and everybody who wrote it may write to %s: %s",
+		fmt.Sprintf("the text of the ticket is the one that stood there when the label was set at %s, and everybody who wrote it or set the label may write to %s: %s",
 			u.Origin.Labeled.UTC().Format(time.RFC3339), u.Repo, strings.Join(u.Origin.People, ", ")),
 		review,
 	}, "", nil
@@ -132,7 +132,7 @@ func (q question) origin(ctx context.Context, f ports.Guarded, u *autonomy.Unit)
 		if may, err := f.MayWrite(ctx, u.Repo, who); err != nil {
 			return "", err
 		} else if !may {
-			return fmt.Sprintf("%s wrote a part of the ticket and may not write to %s", who, u.Repo), nil
+			return fmt.Sprintf("%s wrote a part of the ticket or set its label, and may not write to %s", who, u.Repo), nil
 		}
 	}
 	in, ok, err := ports.One[ports.Intake](q.env, "intake")

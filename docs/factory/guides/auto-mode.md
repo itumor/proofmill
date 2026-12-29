@@ -19,7 +19,7 @@ only for a project whose checks you would trust without looking.
    own token and does not go around that rule.
 3. **Who may set the label.** Whoever can label a ticket starts work that can reach the main branch. On GitHub
    that is everybody with the role triage or more. The factory merges at once only when everybody who wrote the
-   ticket may also write to the repo, and never for tickets from Jira, Linear or files.
+   ticket or set its label may also write to the repo, and never for tickets from Jira, Linear or files.
 4. **A second model** with the role `reviewer`. Without its review nothing merges at once.
 5. **Both limits of money,** `usd_per_run` and `usd_per_day`. They always count, also in auto mode. When one is
    `none`, the page says so in clear words.
@@ -166,7 +166,7 @@ proofmill undo <job>
    the status for review, so the factory does not build the same change once more.
 4. Add the check that was missing. Then run `proofmill start`.
 5. The project does not merge at once any more, whatever its switches say. When you trust it again, an admin presses
-   **Merge without a person again** on the page Automation, or runs `proofmill merge-again <repo>`.
+   **Merge without a person again** on the page Automation, or runs `proofmill --role admin merge-again <repo>`.
 
 An infrastructure change or a change of data is not undone by a revert of the code.
 

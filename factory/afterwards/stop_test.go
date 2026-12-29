@@ -39,9 +39,16 @@ func TestNothingMergesAfterAStop(t *testing.T) {
 		"the project is gone":  {func(_ *scene, next *config.Config) error { next.Routes = nil; return nil }, false},
 		"another setting":      {func(_ *scene, next *config.Config) error { next.Limits = config.Limits{"parallel": 1}; return nil }, true},
 		"the file is not good": {nil, false},
+		"another merge went wrong": {func(x *scene, c *config.Config) error {
+			_, err := x.log.Append("other", "autonomy.off", "J-9", map[string]string{"route": autonomy.RouteID(c, c.Routes[0]), "why": "the main branch is broken"})
+			return err
+		}, false},
 	} {
 		x := newScene(t, "acme/app")
 		x.env.Config.Routes[0].Autonomy = "auto"
+		if name == "another merge went wrong" {
+			x.env.Config.Routes[0].Autonomy = "auto_now"
+		}
 		next := *x.env.Config
 		next.Routes = append([]config.Route(nil), x.env.Config.Routes...)
 		var broken error

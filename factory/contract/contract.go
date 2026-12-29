@@ -36,7 +36,7 @@ type Ticket struct {
 // set the label. Why is empty only when the tracker proves both.
 type Origin struct {
 	Server  string    `json:"server"` // whose accounts People are
-	People  []string  `json:"people"` // the author first, then everybody who changed the text
+	People  []string  `json:"people"` // the author first, then everybody who changed the text, and who set the label
 	Text    string    `json:"text_sha256"`
 	Labeled time.Time `json:"labeled,omitzero"`
 	Why     string    `json:"why,omitempty"`

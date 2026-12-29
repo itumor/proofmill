@@ -87,8 +87,8 @@ func TestTheLastQuestion(t *testing.T) {
 	}{
 		"all is well":               {asked: true},
 		"with a second account":     {change: func(_ *autonomy.Unit, g *guard) { g.approver = "robot" }, asked: true},
-		"an author from outside":    {change: func(_ *autonomy.Unit, g *guard) { g.writers = []string{"bob"} }, want: "ann wrote a part of the ticket and may not write"},
-		"an editor from outside":    {change: func(_ *autonomy.Unit, g *guard) { g.writers = []string{"ann"} }, want: "bob wrote a part of the ticket and may not write"},
+		"an author from outside":    {change: func(_ *autonomy.Unit, g *guard) { g.writers = []string{"bob"} }, want: "ann wrote a part of the ticket or set its label, and may not write"},
+		"an editor from outside":    {change: func(_ *autonomy.Unit, g *guard) { g.writers = []string{"ann"} }, want: "bob wrote a part of the ticket or set its label, and may not write"},
 		"a text changed later":      {text: "t2", want: "was changed after the job had read it"},
 		"a tracker that is down":    {text: "-", want: "error: the tracker does not answer"},
 		"a tracker that cannot say": {text: "mute", want: "cannot say what the ticket says now"},

@@ -119,7 +119,7 @@ type Off struct {
 }
 
 // Locked returns why this route does not merge at once, or nil. A route is the same project when it writes
-// to one of the same repos, so another model or another label does not turn anything on again.
+// to one of the same repos, so another model, label or connection does not turn anything on again.
 func (s State) Locked(route string) *Off {
 	for i := range s.Off {
 		if shares(s.Off[i].Route, route) {
@@ -130,23 +130,18 @@ func (s State) Locked(route string) *Off {
 }
 
 func shares(a, b string) bool {
-	x, y := target(a), target(b)
-	return a == b || x.connection == y.connection && slices.ContainsFunc(x.repos, func(r string) bool { return slices.Contains(y.repos, r) })
+	return a == b || slices.ContainsFunc(target(a), func(x string) bool {
+		return slices.ContainsFunc(target(b), func(y string) bool { return strings.EqualFold(x, y) })
+	})
 }
 
-type place struct {
-	connection string
-	repos      []string
-}
-
-// target takes the forge and the repos out of what RouteID made.
-func target(route string) (p place) {
+// target takes the repos out of what RouteID made.
+func target(route string) (repos []string) {
 	var parts []json.RawMessage
 	if json.Unmarshal([]byte(route), &parts) == nil && len(parts) > 2 {
-		json.Unmarshal(parts[1], &p.connection)
-		json.Unmarshal(parts[2], &p.repos)
+		json.Unmarshal(parts[2], &repos)
 	}
-	return p
+	return repos
 }
 
 // Replay computes the state. Records marked as test data count only when test is true.
@@ -424,7 +419,8 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	}
 	now := Replay(recs, s.Test)
 	i := slices.IndexFunc(now.Units, func(o *Unit) bool { return o.Seq == u.Seq })
-	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() {
+	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() ||
+		s.Route.MayMerge() == 2 && now.Locked(u.Route) != nil { // a project that merges at once goes back as a whole
 		return line, nil
 	}
 	if s.May != nil {
@@ -437,6 +433,11 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 
 // merge records why, merges exactly the judged commit, and records how it went.
 func (s Sweeper) merge(ctx context.Context, u *Unit, reasons []string) (string, error) {
+	if reasons != nil { // the answers behind them get old while the forge makes the factory wait
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, 30*time.Second)
+		defer stop()
+	}
 	ev := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: u.Head, Reasons: reasons}
 	if err := s.Record("autonomy.merging", u.Job, ev); err != nil {
 		return "", err

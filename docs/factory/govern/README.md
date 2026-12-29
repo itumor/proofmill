@@ -223,9 +223,9 @@ page of the job says why:
 - There is no conflict, nobody asked for changes, and the request goes into the default branch.
 - The rules of the forge allow the merge. The factory never goes around a branch protection, also when its token could.
 - The class of the plan and the files of the diff are both not protected, and no file is of an unknown kind.
-- Everybody who wrote the ticket may write to the repo today, and its text is the one that stood there when the
-  label was set. To change a ticket, change the text first, then take the label away and set it again.
-- The last change that the factory merged in this repo has a finished CI on the main branch, or none after ten minutes.
+- Everybody who wrote the ticket or set its label may write to the repo today, and its text is the one that stood
+  there when the label was set. To change a ticket, change the text first, then take the label away and set it again.
+- The last change that the factory merged in this repo passed the CI on the main branch, or no CI came in ten minutes.
 - The switch is still on, nobody stopped the factory, and the policy allows it.
 
 The merge call names the commit, so the forge refuses it when somebody pushes in the last moment.
@@ -250,18 +250,24 @@ connections:
 
 It must be another account than the one that opens the requests, and it needs the right to write to the repo. It approves only
 what the factory is about to merge. Know what that means: a rule "one approval" is then met by a
-program. Where a person has to look, leave `approver` out or ask for the review of a code owner.
+program, and the approval stays when something stops the merge in the last moment. Where a person has to look, leave `approver` out or ask for the review of a code owner.
 
-**After a merge** the factory watches the CI of the main branch. When it fails, when `after-merge` finds a broken
+**After a merge** the factory watches the CI of the main branch for two hours. When it fails, when `after-merge` finds a broken
 release, or when the change is taken back with `undo`, `reverted` or the button, the project goes back to
 `propose` for every class. The config stays as it is. Only an admin turns it on again, with the button
 on the page Automation or with:
 
 ```bash
-proofmill merge-again acme/app
+proofmill --role admin merge-again acme/app
 ```
 
-The factory does not see a revert that somebody makes by hand on the forge. Run `reverted JOB` then.
+What the factory cannot see:
+
+- A revert that somebody makes by hand on the forge. Run `reverted JOB` then.
+- A check that starts more than a minute after the others, before the merge. A branch protection with required
+  checks holds that back.
+- On Gitea, a text that somebody changed before the label was set and who has lost the right to write since. Read
+  the ticket before you set the label.
 
 The log holds the whole story of each merge: `ticket.origin` (who wrote the text and when the label was set),
 `autonomy.checks`, `autonomy.held` (why it waited), `autonomy.merging` with all reasons, `autonomy.main` (the CI

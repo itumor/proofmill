@@ -2,6 +2,7 @@ package autonomy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -84,7 +85,11 @@ func (s Sweeper) against(state State, u *Unit, st ports.RequestState) string {
 		return "a check may still appear, so the factory waits a moment after the last new one"
 	}
 	for _, o := range state.Units { // one merge at a time, or a second one could follow a broken first one
-		if o.Ours && o.Merged && o.Level == "auto_now" && o.Main == "" && shares(o.Route, u.Route) && o.Repo == u.Repo {
+		switch {
+		case !o.Ours || o.Seq == u.Seq || o.Level != "auto_now" || !strings.EqualFold(o.Repo, u.Repo):
+		case !o.Done && !o.Failed():
+			return "nobody knows yet whether the merge of " + o.Job + " worked"
+		case o.Merged && o.Main == "":
 			return "the CI of the main branch has not finished after the merge of " + o.Job
 		}
 	}
@@ -136,6 +141,9 @@ func missing(want, have []string) (out []string) {
 // Following is how long a main branch may stay without any CI after a merge before nobody expects one.
 const Following = 10 * time.Minute
 
+// Watched is how long a main branch is asked again after its CI passed. A slow job can start and fail later.
+const Watched = 2 * time.Hour
+
 // Follow asks for the CI of the main branch after each merge that the factory did at once. When it failed,
 // the project does not merge at once any more.
 func (s Sweeper) Follow(ctx context.Context, main func(ctx context.Context, repo, id string) (state, link string, err error)) ([]string, error) {
@@ -144,30 +152,32 @@ func (s Sweeper) Follow(ctx context.Context, main func(ctx context.Context, repo
 		return nil, err
 	}
 	var did []string
+	var errs []error
 	for _, u := range Replay(recs, s.Test).Units {
-		if !u.Ours || !u.Merged || u.Level != "auto_now" || u.Main != "" || !shares(u.Route, RouteID(s.Config, s.Route)) {
+		if !u.Ours || !u.Merged || u.Level != "auto_now" || u.Main == "failed" || u.Main != "" && time.Since(u.At) > Watched || !shares(u.Route, RouteID(s.Config, s.Route)) {
 			continue
 		}
 		state, link, err := main(ctx, u.Repo, u.ID)
-		if err != nil {
-			return did, fmt.Errorf("the CI after the merge of %s: %w", u.Job, err)
-		}
 		switch {
+		case err != nil: // the others still get their question
+			errs = append(errs, fmt.Errorf("the CI after the merge of %s: %w", u.Job, err))
+			continue
 		case state == "failed":
 			why := "the CI of the main branch failed after the merge of " + u.Job + ", see " + link
 			if err := TurnOff(recs, s.Record, u.Job, u.Route, why); err != nil { // before the record that ends the questions
-				return did, err
+				return did, errors.Join(append(errs, err)...)
 			}
 			did = append(did, u.Job+" in "+u.Repo+": "+why)
-		case state == "passed", state == "none" && time.Since(u.At) > Following:
+		case state == "passed" && u.Main != "passed" && time.Since(u.At) > s.Quiet:
+		case state == "none" && u.Main == "" && time.Since(u.At) > Following:
 		default:
 			continue
 		}
 		if err := s.Record("autonomy.main", u.Job, event{Route: u.Route, Repo: u.Repo, ID: u.ID, CI: state}); err != nil {
-			return did, err
+			return did, errors.Join(append(errs, err)...)
 		}
 	}
-	return did, nil
+	return did, errors.Join(errs...)
 }
 
 // TurnOff ends merging at once for the project of a route. It does so once for each job, because a look
