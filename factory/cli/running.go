@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,8 +20,9 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 )
 
-// running holds the settings of a run that is under way. Models, the ways to reach them and limits follow the settings file.
-// Everything else stays as it was at the start.
+// running holds the settings of a run that is under way. Models, the ways to reach them, limits and the
+// switches of a project follow the settings file. Everything else stays as it was at the start, or at the start of the round
+// when the factory keeps running.
 type running struct {
 	load func() (*config.Config, error)
 	log  *audit.Log
@@ -29,6 +31,42 @@ type running struct {
 	mu   sync.Mutex
 	c    *config.Config
 	said string // why the newest settings are not in use
+
+	told map[string]string // what the last round printed about each ticket
+}
+
+// round takes the whole settings file for a new round: projects and connections too.
+func (l *running) round() *config.Config {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c, err := l.load()
+	if err != nil {
+		l.keep(broken, err)
+		return l.c
+	}
+	if err = usable(c, l.c); err == nil && !maps.Equal(shownText(c), shownText(l.c)) {
+		_, err = l.log.Append(l.who, "config.used", "", shown(c))
+	}
+	if err != nil {
+		l.keep(err.Error(), err)
+		return l.c
+	}
+	l.c, l.said = c, ""
+	return c
+}
+
+const broken = "the settings file has a mistake" // the error may quote what somebody typed at the wrong place, even a key
+
+// keep says once why the last good settings stay.
+func (l *running) keep(reason string, err error) {
+	if err.Error() == l.said {
+		return
+	}
+	l.said = err.Error()
+	fmt.Fprintln(os.Stderr, "the changed settings cannot be used, so the run goes on with the last good ones:", err)
+	if _, err := l.log.Append(l.who, "config.kept", "", map[string]string{"reason": reason}); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
 }
 
 // newest returns the last settings that work. It is the same pointer as long as nothing changed.
@@ -36,18 +74,19 @@ func (l *running) newest() *config.Config {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	c, err := l.load()
-	reason := "the settings file has a mistake" // the error may quote what somebody typed at the wrong place, even a key
+	reason := broken
 	if err == nil {
-		if maps.Equal(c.Models, l.c.Models) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
+		with := l.c.Follow(c)
+		if with == l.c && maps.Equal(c.Models, l.c.Models) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
 			l.said = ""
 			return l.c
 		}
-		next := *l.c
+		next := *with
 		next.Models, next.Limits, next.Features = c.Models, c.Limits, l.c.WithWays(c)
 		if err = usable(&next, l.c); err == nil {
 			// A change that is not in the log must not count.
 			if _, err = l.log.Append(l.who, "config.used", "", shown(&next)); err == nil {
-				fmt.Fprintln(os.Stderr, "the models, the ways to reach them or the limits changed, and the next job uses the new ones")
+				fmt.Fprintln(os.Stderr, "the settings changed, and the next job uses the new ones")
 				l.c, l.said = &next, ""
 			}
 		}
@@ -55,14 +94,20 @@ func (l *running) newest() *config.Config {
 			reason = err.Error()
 		}
 	}
-	if err != nil && err.Error() != l.said {
-		l.said = err.Error()
-		fmt.Fprintln(os.Stderr, "the changed settings cannot be used, so the run goes on with the last good ones:", err)
-		if _, err := l.log.Append(l.who, "config.kept", "", map[string]string{"reason": reason}); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-		}
+	if err != nil {
+		l.keep(reason, err)
 	}
 	return l.c
+}
+
+// shownText is shown for a comparison.
+func shownText(c *config.Config) map[string]string {
+	out := map[string]string{}
+	for k, v := range shown(c) {
+		b, _ := json.Marshal(v)
+		out[k] = string(b)
+	}
+	return out
 }
 
 // shown is what the log says about the settings. The key of a model is not in it.
@@ -74,7 +119,11 @@ func shown(c *config.Config) map[string]any {
 	for role, m := range c.Models {
 		models[role] = m.Harness + " " + m.Provider + "/" + m.Model
 	}
-	return map[string]any{"limits": limits, "models": models, "ways": c.Ways()}
+	automation := map[string]config.Automation{}
+	for i, r := range c.Routes {
+		automation[cmp.Or(r.Name, c.Folder(i))] = r.Automation()
+	}
+	return map[string]any{"limits": limits, "models": models, "ways": c.Ways(), "automation": automation, "extra_protected_classes": c.ExtraProtected}
 }
 
 // usable says why no job could work with the models of c and the ways to reach them, when they differ

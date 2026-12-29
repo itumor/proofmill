@@ -6,12 +6,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/control"
 )
 
 const checkButton = `action="/setup/check"`
@@ -135,4 +138,35 @@ func TestCheckEnds(t *testing.T) {
 			t.Error("control:", code, page)
 		}
 	})
+}
+
+// The check sees a switch that somebody changed a moment ago, and a stop does not keep it from working.
+func TestCheckSeesTheNewestSwitches(t *testing.T) {
+	p, file := automated(t)
+	var auto []bool
+	p.s.doctor = func(_ context.Context, e command.Env, n int) []string {
+		auto = append(auto, e.Config.Routes[n].AutoMode)
+		return nil
+	}
+	c, _, _ := p.login("otto@example.com", nil, nil)
+	check := func() {
+		t.Helper()
+		if code, page := p.post(c, "/setup/check", url.Values{"n": {"0"}}); code != 200 || !strings.Contains(page, "No problems found") {
+			t.Error(code, page)
+		}
+	}
+	check()
+	if err := control.Halt(p.s.log, p.dir, "ada", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(settings, "    pack: [go]\n", "    pack: [go]\n    auto_mode: true\n", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if !slices.Equal(auto, []bool{false, true}) {
+		t.Error("auto mode as the check saw it:", auto)
+	}
+	if control.Stopped(p.dir) == nil {
+		t.Error("the check started the factory again")
+	}
 }

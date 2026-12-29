@@ -49,14 +49,62 @@
 {{define "records"}}{{range .}}<details id="r{{.Seq}}"><summary><span class="seq">{{.Seq}}</span> <span class="act">{{t .Action}}</span> <time datetime="{{.At}}">{{when .At}}</time> <span class="who">{{t .Actor}}</span></summary><pre tabindex="0">{{t .Detail}}</pre></details>
 {{end}}{{end}}
 
+{{define "state"}}<div class="laid state-now{{if .Stopped}} stopped{{end}}"><div>
+{{if .Stopped}}<p><b>Stopped</b>{{with .Stopped.By}} by {{t .}}{{end}}. No job starts and nothing merges.{{with .Watch}}{{if .Working}} Running jobs go on to their end.{{end}}{{end}}</p>
+{{else if .Watch}}<p><b>Keeps running</b> since <time datetime="{{stamp .Watch.Since}}">{{when (stamp .Watch.Since)}}</time>. {{if .Watch.Working}}It works now.{{else}}Next look at <time datetime="{{stamp .Watch.Next}}">{{when (stamp .Watch.Next)}}</time>.{{end}}</p>{{if .Watch.Problem}}<p>The last round failed{{if gt .Watch.Failures 1}}, {{.Watch.Failures}} in a row{{end}}: {{t .Watch.Problem}}</p>{{end}}
+{{else if .Running}}<p><b>A run is active.</b> It ends when every waiting ticket had its turn.</p>
+{{else}}<p><b>Not running.</b> The factory works when somebody starts it. <code>proofmill run --watch</code> keeps it running.{{if .Last}} {{t .Last}}{{end}}</p>{{end}}
+<p>{{usd .Used}} {{if endless .Limit}}US dollars used today, no limit{{else}}of {{usd .Limit}} US dollars used today{{end}}{{if .Guess}} ({{.Guess}}){{end}}.{{if not .Here}} <a href="/setup/automation">Automation</a>{{end}}</p>
+{{if .Unlimited}}<p class="missing" role="alert"><b>{{.Unlimited}}</b> <a href="/setup/limits">Set a limit</a></p>{{end}}</div>
+<div class="bar">{{if .MayStart}}{{if .Stopped}}<form method="post" action="/start"><button>Start again</button></form>{{else if not .Watch}}<form method="post" action="/start"><button{{if .Running}} disabled{{end}}>Start waiting tickets</button></form>{{end}}{{end}}
+{{if .MayStop}}{{if not .Stopped}}<form method="post" action="/stop"><button class="halt">Stop</button></form>{{end}}{{if not (and .Stopped .Stopped.Now)}}<form method="post" action="/stop"><button name="now" value="on" class="quiet">{{if .Stopped}}End the running jobs now{{else}}Stop and end the running jobs{{end}}</button></form>{{end}}{{end}}</div></div>{{end}}
+
+{{define "told"}}<ul>{{range .}}<li><a href="/job?key={{.Job}}">{{t .Job}}</a> {{t .Title}} <time datetime="{{.At}}">{{when .At}}</time>{{if .Why}}<span class="why">{{t .Why}}</span>{{end}}</li>{{end}}</ul>{{end}}
+
+{{define "sum"}}{{if or .Merged .Waiting .Failed}}<div class="sum">
+<section><h2>Merged without a person <span>{{len .Merged}}</span></h2>{{if .Merged}}{{template "told" (.Few .Merged)}}{{with .Rest .Merged}}<p>and {{.}} more</p>{{end}}{{else}}<p>Nothing yet.</p>{{end}}</section>
+<section><h2>Waits for a person <span>{{len .Waiting}}</span></h2>{{if .Waiting}}{{template "told" (.Few .Waiting)}}{{with .Rest .Waiting}}<p>and {{.}} more</p>{{end}}{{else}}<p>Nothing.</p>{{end}}</section>
+<section><h2>Failed for good <span>{{len .Failed}}</span></h2>{{if .Failed}}{{template "told" (.Few .Failed)}}{{with .Rest .Failed}}<p>and {{.}} more</p>{{end}}{{else}}<p>Nothing.</p>{{end}}</section>
+</div>{{end}}{{end}}
+
+{{define "automation"}}{{template "top" .}}
+{{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
+{{if gt (len .Projects) 1}}<div class="tabs" role="group" aria-label="Which project">{{range .Projects}}<a href="/setup/automation?n={{.N}}"{{if eq .N $.N}} aria-current="true"{{end}}>{{t .Name}}{{if .Auto}} <span>auto</span>{{end}}</a>{{end}}</div>{{end}}
+{{template "state" .State}}
+{{if not .MayChange}}<p>Only an admin changes these switches.</p>{{end}}
+<form method="post" action="/setup/automation" class="fields narrow"><input type="hidden" name="n" value="{{.N}}"><input type="hidden" name="revision" value="{{.Revision}}">
+<fieldset{{if not .MayChange}} disabled{{end}}><legend>Auto mode</legend>
+<div class="group"><label><input type="checkbox" name="auto_mode" value="on"{{if .A.Auto}} checked{{end}}{{if .OffAuto}} disabled{{end}} aria-describedby="h-auto"> Do everything without a person</label>
+<small id="h-auto">{{if .NoAuto}}<b>Not in this version yet.</b> {{end}}It turns on every switch below, and the factory merges as soon as everything passes. When you turn it off, the switches count again as they stand here.</small></div>
+<p><b>Always waits for a person:</b> {{t .Guarded}}.</p>
+</fieldset>
+<fieldset{{if not .MayChange}} disabled{{end}}><legend>Single switches</legend>
+{{if .A.Auto}}<p>Auto mode covers these now.</p>{{end}}
+<p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Tries}}" type="number" min="0" max="{{.MaxTries}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">How often a job tries again when a step or the CI fails, all steps together. 0 is off. Empty means {{.Default}}, the number for all projects.</small></p>
+<div class="group"><label><input type="checkbox" name="resolve_conflicts" value="on"{{if .A.Conflicts}} checked{{end}}{{if .OffConflicts}} disabled{{end}} aria-describedby="h-conflicts"> Solve merge conflicts</label>
+<small id="h-conflicts">{{if .NoConflicts}}<b>Not in this version yet.</b> {{end}}When the main branch moves on, the factory brings its open request up to date, and every check runs again.</small></div>
+<div class="group" role="radiogroup" aria-labelledby="l-merge"><span id="l-merge">Who merges</span>
+<label><input type="radio" name="merge" value="propose"{{if eq .A.Merge "propose"}} checked{{end}}> A person</label>
+<label><input type="radio" name="merge" value="auto"{{if eq .A.Merge "auto"}} checked{{end}} aria-describedby="h-merge"> The factory, after it has earned trust</label>
+<label><input type="radio" name="merge" value="auto_now"{{if eq .A.Merge "auto_now"}} checked{{end}}{{if .OffNow}} disabled{{end}} aria-describedby="h-now"> The factory, as soon as everything passes</label>
+{{if .FileMerge}}<label><input type="radio" name="merge" value=""{{if eq .A.Merge ""}} checked{{end}}> As the file says: {{t .FileLevel}}</label>{{end}}
+<small id="h-merge">Trust is earned for each kind of change. <a href="/autonomy">See how far each one is</a></small>
+{{if .NoNow}}<small id="h-now"><b>As soon as everything passes: not in this version yet.</b></small>{{else}}<small id="h-now">As soon as everything passes needs no trust first, so a mistake that no check finds reaches the main branch.</small>{{end}}</div>
+<div class="group"><label><input type="checkbox" name="close_ticket" value="on"{{if .A.Close}} checked{{end}} aria-describedby="h-close"> Close the ticket after the merge</label>
+<small id="h-close">The ticket gets a comment and is closed when all its requests are merged, whoever merged them.</small></div>
+</fieldset>
+<div class="bar">{{if .MayChange}}<button name="step" value="check">Review the change</button> {{end}}<a href="/setup">Back to the setup</a></div>
+</form>
+{{template "bottom"}}{{end}}
+
 {{define "queue"}}{{template "top" .}}
 <div class="bar">
 <div class="tabs" role="group" aria-label="Which jobs">{{range .Tabs}}<a href="/?show={{.Group}}&amp;q={{$.Query}}"{{if eq .Group $.Group}} aria-current="true"{{end}}>{{.Name}} <span>{{.N}}</span></a>{{end}}</div>
 <form method="get" action="/" role="search"><input type="hidden" name="show" value="{{.Group}}"><label for="q">Find a job</label> <input id="q" type="search" name="q" value="{{.Query}}"></form>
-{{if .MayStart}}<form method="post" action="/start"><button{{if .Running}} disabled{{end}}>Start waiting tickets</button></form>{{end}}
 </div>
-{{if .Running}}<p>A run is active.</p>{{else if .Last}}<p>{{t .Last}}</p>{{end}}
+{{template "state" .State}}
 {{template "need" .}}
+{{if .Front}}{{template "sum" .Sum}}{{end}}
 {{if .Jobs}}<table class="line">
 <thead><tr><th scope="col">Job</th>{{range .Heads}}<th scope="col" class="station{{if .Waits}} waits{{end}}"><span class="name">{{.Name}}</span><span class="load">{{if .Here}}<span class="here">{{.Here}} here</span>{{end}}{{if .Stopped}}<span class="off">{{.Stopped}} stopped</span>{{end}}</span></th>{{end}}<th scope="col">State</th></tr></thead>
 <tbody>{{range .Jobs}}{{$j := .}}<tr class="{{.Group}}"><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a><span class="scope">{{t .Title}}</span></th>
@@ -210,14 +258,14 @@
 {{template "bottom"}}{{end}}
 
 {{define "setup"}}{{template "top" .}}
-<p>All of this stands in factory.yaml. Projects and connections count from the next run. Models, the way to reach them and limits count from the next job, also in a run that is under way; a job that has started keeps what it began with.</p>
-{{if .Laid}}<div class="laid"><p>{{if .Misfit}}The panel keeps changes of models, ways and limits that lie over factory.yaml, and the two may not fit together any more.{{else}}Changed in the panel, and not in factory.yaml: {{t .LaidNames}}. The change wins over the file until you go back to it.{{end}}</p>
+<p>All of this stands in factory.yaml. Projects and connections count from the next run. Models, the way to reach them, limits and the automation of a project count from the next job, also in a run that is under way; a job that has started keeps what it began with.</p>
+{{if .Laid}}<div class="laid"><p>{{if .Misfit}}The panel keeps changes that lie over factory.yaml, and the two may not fit together any more.{{else}}Changed in the panel, and not in factory.yaml: {{t .LaidNames}}. The change wins over the file until you go back to it.{{end}}</p>
 {{if .MayChange}}<form method="post" action="/setup/reset"><input type="hidden" name="revision" value="{{.Revision}}"><button name="step" value="check" class="quiet">Go back to factory.yaml</button></form>{{end}}</div>{{end}}
 <h2>Projects</h2>
 {{if .MayChange}}<p><a class="button" href="/setup/project">Add a project</a></p>{{end}}
-{{range .Routes}}<h3>{{t .Name}}{{if $.MayChange}} <a href="/setup/project?n={{.N}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}}</h3>
+{{range .Routes}}<h3>{{t .Name}}{{if $.MayChange}} <a href="/setup/project?n={{.N}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}} <a href="/setup/automation?n={{.N}}">Automation<span class="hidden"> of {{t .Name}}</span></a></h3>
 <div class="route"><p><b>{{t .From.Name}}</b><span>{{t .From.Type}}{{if .From.Host}} at {{t .From.Host}}{{end}}</span>{{if .From.Place}}<span>tickets of {{t .From.Place}}</span>{{end}}{{if .Labels}}<span>tickets with {{range $i, $l := .Labels}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
-<p class="mid"><b>{{t .Engine}} engine</b><span>level {{t .Level}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
+<p class="mid"><b>{{t .Engine}} engine</b><span>{{if .Auto}}auto mode{{else}}level {{t .Level}}{{end}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
 <p><b>{{t .To.Name}}</b><span>{{t .To.Type}}{{if .To.Host}} at {{t .To.Host}}{{end}}</span><span>{{range $i, $l := .Repos}}{{if $i}}, {{end}}{{t $l}}{{end}}</span></p></div>
 {{if $.MayAsk}}<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}" class="quiet">Check this project<span class="hidden">: {{t .Name}}</span></button><small>Asks the tracker and the repos, and changes nothing there. It takes up to a minute.</small></form>{{end}}
 {{else}}<p>There is no project yet, so no ticket is read.</p>{{end}}
@@ -333,6 +381,7 @@
 {{template "bottom"}}{{end}}
 
 {{define "confirm"}}{{template "top" .}}
+{{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
 {{if .Same}}<p>Nothing is different from what the file says now.</p>{{else}}
 <table class="diff"><thead><tr><th scope="col">What</th><th scope="col">Now</th><th scope="col">{{if .Gone}}Afterwards{{else}}New{{end}}</th></tr></thead>
 <tbody>{{range .Rows}}<tr><th scope="row">{{.What}}</th><td>{{if .Old}}{{t .Old}}{{else}}<i>empty</i>{{end}}</td><td>{{if .New}}{{t .New}}{{else}}<i>empty</i>{{end}}</td></tr>
@@ -340,7 +389,8 @@
 {{if .Notes}}<ul>{{range .Notes}}<li>{{t .}}</li>{{end}}</ul>{{end}}
 {{if not .Same}}<p>The old file is kept in the data folder, and the log records who changed what.{{if .Gone}} Nothing is deleted in your tracker or your repos.{{end}}</p>{{end}}
 <form method="post" action="{{.Action}}" class="bar">{{range .Fields}}<input type="hidden" name="{{.What}}" value="{{.New}}">{{end}}
-{{if not .Same}}<button name="step" value="{{if .Gone}}remove now{{else}}save{{end}}">{{if .Gone}}Remove it{{else}}Save{{end}}</button>{{end}} <button name="step" value="back" class="quiet">Back to the form</button> <a href="/setup">Cancel</a></form>
+{{if and .Sure (not .Same)}}<label class="sure"><input type="checkbox" name="sure" value="on" required> {{t .Sure}}</label>{{end}}
+{{if not .Same}}<button name="step" value="{{if .Gone}}remove now{{else}}save{{end}}">{{if .Gone}}Remove it{{else}}Save{{end}}</button>{{end}} <button name="step" value="back" class="quiet" formnovalidate>Back to the form</button> <a href="/setup">Cancel</a></form>
 {{template "bottom"}}{{end}}
 
 {{define "say"}}<!DOCTYPE html>

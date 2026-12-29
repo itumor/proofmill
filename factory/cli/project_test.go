@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,7 +14,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/ports"
 	_ "github.com/itumor/proofmill/internal/scm/gitea"
 )
@@ -158,5 +162,49 @@ func TestEachConnectionKeepsItsToken(t *testing.T) {
 	first, second := key(0), key(1)
 	if a, b := os.ExpandEnv(first), os.ExpandEnv(second); a != good || b != bad {
 		t.Errorf("the first has its own token: %v, the second: %v", a == good, b == bad)
+	}
+}
+
+// The check only reads: it works while the factory is stopped and while another process keeps it
+// running, and leaves the order, the state of that process, the log and everything else as they are.
+func TestTheCheckOnlyReads(t *testing.T) {
+	c, _, _ := project(t, "go", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	data := t.TempDir()
+	log, err := audit.Open(audit.File(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := control.Keep(data, "ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { k.Close() })
+	if err := control.Halt(log, data, "ada", true); err != nil {
+		t.Fatal(err)
+	}
+	state := func() map[string]string {
+		all := map[string]string{}
+		filepath.WalkDir(data, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				t.Error(err)
+			} else if !d.IsDir() {
+				b, _ := os.ReadFile(path)
+				all[path] = string(b)
+			} else {
+				all[path] = ""
+			}
+			return nil
+		})
+		return all
+	}
+	before := state()
+	if got := problems(t.Context(), c, data, false, 0); len(got) > 0 {
+		t.Errorf("%q", got)
+	}
+	if after := state(); !maps.Equal(before, after) {
+		t.Errorf("before: %v, after: %v", before, after)
+	}
+	if control.Stopped(data) == nil || control.Watching(data) == nil {
+		t.Error("the factory is not stopped or not kept any more")
 	}
 }

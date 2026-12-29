@@ -5,8 +5,8 @@
 A person merges on the forge. The factory then asks the forge what became of each open request, writes
 what changed into the audit log, and closes the ticket when the work is done. You need no setting for
 it. It asks at the start and the end of `proofmill run`, every five minutes while a run works, in
-`proofmill after-merge`, and every five minutes while the panel runs. So with neither a panel nor a timer,
-the ticket closes at the next run.
+`proofmill after-merge`, and every five minutes while the panel runs. So with neither a panel, a timer nor
+[`run --watch`](../guides/auto-mode.md#keep-it-running), the ticket closes at the next run.
 
 The ticket gets the status "done", one comment with links to the requests, and is closed. On GitHub,
 GitLab and Gitea the labels for "to do" and "review" go away. This goes through the API of the tracker,

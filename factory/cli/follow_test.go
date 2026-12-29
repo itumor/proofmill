@@ -54,7 +54,7 @@ func TestARunFollowsTheRequests(t *testing.T) {
 	}
 	followEvery = time.Millisecond
 	opened("1")
-	done := followMerges(t.Context(), e)
+	done := followMerges(t.Context(), e, false, nil)
 	want("at the start", "1")
 	opened("2")
 	want("while the jobs work", "2")
@@ -64,7 +64,7 @@ func TestARunFollowsTheRequests(t *testing.T) {
 		<-asked
 	}
 	followEvery = time.Hour
-	done = followMerges(t.Context(), e)
+	done = followMerges(t.Context(), e, false, nil)
 	opened("3")
 	done()
 	want("at the end", "3")

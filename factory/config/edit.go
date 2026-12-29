@@ -40,6 +40,9 @@ func (r Route) Project() Project {
 	if len(r.To.Order) > 0 {
 		p.Repos = r.To.Order
 	}
+	if r.AutoMode {
+		return p // it merges alone, whatever the level says
+	}
 	switch l := r.Autonomy.(type) {
 	case nil:
 		p.Level = "propose"
@@ -104,7 +107,7 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 			i = len(routes.Content) - 1
 		} else if p.Level == "" && !old.Routes[i].Project().named(p.Name).same(*p) {
 			// It may merge alone. The page must not carry that right to another repo or to fewer checks.
-			return errors.New("the file gives this project more than the level propose, so only its name can change here. Choose a level first, or change the file")
+			return errors.New("this project may merge without a person, so only its name can change here. Choose a level first, or change the file")
 		} else if !slices.Equal(old.Routes[i].To.Order, p.Repos) {
 			put(child(routes.Content[i], "to"), "order", nil) // the page shows one list in one order
 		}
@@ -121,6 +124,9 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 			put(to, "repos", list(p.Repos))
 		}
 		put(r, "pack", list(p.Packs))
+		if p.Level != "" { // a person merges at both levels
+			put(r, "auto_mode", nil)
+		}
 		if p.Level != "" && !(p.Level == "propose" && child(r, "autonomy") == nil) {
 			put(r, "autonomy", text(p.Level))
 		}
@@ -247,7 +253,7 @@ func (p Project) check() error {
 		}
 	}
 	if p.Level != "" && p.Level != "observe" && p.Level != "propose" {
-		return errors.New("only the file itself can give a project more than the level propose")
+		return errors.New("here a project gets the level observe or propose. More stands on its page Automation")
 	}
 	return nil
 }
@@ -428,10 +434,20 @@ func draft(file, revision string, changes []string, change func(top *yaml.Node, 
 	return d, d.worse()
 }
 
-// worse names a problem that the old settings did not have.
+var numbered = regexp.MustCompile(`^Route \d+ `)
+
+// worse names a problem that the old settings did not have. The number of a project is no part of the
+// problem, because it changes when a project before it goes away.
 func (d *Draft) worse() error {
-	if now, was := d.New.Problems(), d.Old.Problems(); len(now) > len(was) {
-		return errors.New(strings.TrimSuffix(now[len(now)-1], "."))
+	was := map[string]int{}
+	for _, p := range d.Old.Problems() {
+		was[numbered.ReplaceAllString(p, "")]++
+	}
+	for _, p := range d.New.Problems() {
+		same := numbered.ReplaceAllString(p, "")
+		if was[same]--; was[same] < 0 {
+			return errors.New(strings.TrimSuffix(p, "."))
+		}
 	}
 	return nil
 }
