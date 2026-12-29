@@ -108,10 +108,16 @@ people:
 %s`, version, issuer, people), 0o600)
 	}
 	policy(1, "  - { id: paul@example.com, role: approver }\n")
-	s.api(t, "POST", "/repos/factory/"+repo+"/labels", map[string]string{"name": "factory", "color": "#336699"}, nil)
 	var issue struct{ Number int }
-	s.api(t, "POST", "/repos/factory/"+repo+"/issues", map[string]string{"title": "times.sh gives a wrong result", "body": "3 times 4 should be 12"}, &issue)
-	s.api(t, "POST", fmt.Sprintf("/repos/factory/%s/issues/%d/labels", repo, issue.Number), map[string][]string{"labels": {"factory"}}, nil)
+	if c := s.api(t, "POST", "/repos/factory/"+repo+"/labels", map[string]string{"name": "factory", "color": "#336699"}, nil); c != 201 {
+		t.Fatal("label:", c)
+	}
+	if c := s.api(t, "POST", "/repos/factory/"+repo+"/issues", map[string]string{"title": "times.sh gives a wrong result", "body": "3 times 4 should be 12"}, &issue); c != 201 {
+		t.Fatal("issue:", c)
+	}
+	if c := s.api(t, "POST", fmt.Sprintf("/repos/factory/%s/issues/%d/labels", repo, issue.Number), map[string][]string{"labels": {"factory"}}, nil); c != 200 {
+		t.Fatal("set the label:", c)
+	}
 
 	panel := s.command(t, dir, "panel", "--listen", addr)
 	name := filepath.Join(dir, "panel.log")

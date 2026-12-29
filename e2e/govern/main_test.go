@@ -115,7 +115,8 @@ func gitea(t *testing.T) *server {
 		forge = s
 		docker(t, "run", "-d", "--pull", "missing", "--name", s.name, "--label", "proofmill.ws=govern",
 			"-p", fmt.Sprintf("127.0.0.1:%d:3000", port),
-			"-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3", "-e", "GITEA__database__SQLITE_TIMEOUT=30000", // many tests write at once
+			"-e", "GITEA__security__INSTALL_LOCK=true", "-e", "GITEA__database__DB_TYPE=sqlite3", "-e", "GITEA__database__SQLITE_TIMEOUT=30000",
+			"-e", "GITEA__database__SQLITE_JOURNAL_MODE=WAL", // many tests write at once, and a lost write leaves a request without its branch
 			"-e", "GITEA__server__ROOT_URL="+s.url+"/", "-e", "GITEA__server__OFFLINE_MODE=true",
 			"-e", "GITEA__service__DISABLE_REGISTRATION=true", giteaImage)
 		wait(t, "Gitea answers", func() bool {
@@ -137,7 +138,21 @@ func gitea(t *testing.T) *server {
 	return forge
 }
 
+// api asks again when Gitea answers 500: its SQLite refuses a table at once, without the timeout
+// above, while another test writes to it.
 func (s *server) api(t *testing.T, method, path string, in, out any) int {
+	t.Helper()
+	for try := 1; ; try++ {
+		code, text := s.once(t, method, path, in, out)
+		if code != 500 || try == 20 {
+			return code
+		}
+		t.Logf("Gitea answered 500 to %s %s: %s", method, path, text)
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func (s *server) once(t *testing.T, method, path string, in, out any) (int, string) {
 	t.Helper()
 	b, _ := json.Marshal(in)
 	req, _ := http.NewRequest(method, s.url+"/api/v1"+path, bytes.NewReader(b))
@@ -154,7 +169,7 @@ func (s *server) api(t *testing.T, method, path string, in, out any) int {
 			t.Fatal(err)
 		}
 	}
-	return resp.StatusCode
+	return resp.StatusCode, string(b)
 }
 
 func (s *server) file(t *testing.T, repo, path, text, branch, newBranch string) {
@@ -168,13 +183,19 @@ func (s *server) file(t *testing.T, repo, path, text, branch, newBranch string) 
 	}
 }
 
-// newRepo holds a small shell program with a planted bug: it adds instead of multiplying.
-func (s *server) newRepo(t *testing.T) string {
+func (s *server) emptyRepo(t *testing.T) string {
 	t.Helper()
 	name := "r" + random()
 	if c := s.api(t, "POST", "/user/repos", map[string]any{"name": name, "auto_init": true, "default_branch": "main"}, nil); c != 201 {
 		t.Fatal("create repo:", c)
 	}
+	return name
+}
+
+// newRepo holds a small shell program with a planted bug: it adds instead of multiplying.
+func (s *server) newRepo(t *testing.T) string {
+	t.Helper()
+	name := s.emptyRepo(t)
 	s.file(t, name, "times.sh", "#!/bin/sh\necho $(($1 + $2))\n", "main", "")
 	s.file(t, name, "test.sh", "#!/bin/sh\n[ \"$(sh times.sh 3 4)\" = 12 ]\n", "main", "")
 	return name
