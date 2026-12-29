@@ -159,7 +159,7 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 }
 
 // EditConnection adds or changes a connection, or removes it when to is nil. Fields that people do
-// not change in the panel, such as ca_file, stay.
+// not change in the panel, such as ca_file and approver, stay.
 func EditConnection(file, revision, name string, to *Connection, changes ...string) (*Draft, error) {
 	if !connectionName.MatchString(name) {
 		return nil, errors.New("the name of a connection has up to 40 letters, digits, - and _")
@@ -215,7 +215,7 @@ func EditConnection(file, revision, name string, to *Connection, changes ...stri
 	}
 	if to != nil {
 		got, want := d.New.Connections[name], *to
-		want.CAFile = got.CAFile
+		want.CAFile, want.Approver = got.CAFile, got.Approver
 		if !equal(got, want) {
 			return nil, errByHand
 		}

@@ -209,6 +209,9 @@ func (r *remembering) State(ctx context.Context, repo, id string) (ports.Request
 	return a.state, a.err
 }
 
+// Unwrap gives the forge itself to whoever needs an answer of this moment.
+func (r *remembering) Unwrap() ports.Forge { return r.Forge }
+
 func (r *remembering) Merge(ctx context.Context, repo, id, head string) error {
 	if err := r.may(); err != nil {
 		return err

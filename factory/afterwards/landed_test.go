@@ -316,7 +316,7 @@ func TestAFreezeDoesNotHideAWrongMerge(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "gate.sh"), []byte("grep -q '\"action\":\"[a-z]*"+c.refuse+"' && a=false || a=true; echo '{\"output\":{\"allow\":'$a',\"policy_version\":\"1\",\"reason\":\"freeze\"}}'\n"), 0o600)
 			conf := &config.Config{Dir: dir, Connections: map[string]config.Connection{"forge": {Type: "gitea", URL: "http://127.0.0.1:1"}},
 				Features: map[string]config.Feature{"gates": {On: true, Settings: map[string]any{"on": true, "provider": "exec:sh ./gate.sh"}}}}
-			r := config.Route{}
+			r := config.Route{Autonomy: "auto_now"}
 			r.To.Connection, r.To.Repos = "forge", []string{"a/one"}
 			conf.Routes = []config.Route{r}
 			s, err := Open(command.Env{Config: conf, Data: dir, Actor: "ann", Role: c.role})
@@ -343,6 +343,10 @@ func TestAFreezeDoesNotHideAWrongMerge(t *testing.T) {
 			b, _ := os.ReadFile(audit.File(dir))
 			if got := strings.Contains(string(b), `"action":"autonomy.revert"`); got != c.lost {
 				t.Errorf("%s, %s: the class lost its trust: %v", name, way, got)
+			}
+			// A merge that went wrong ends the merges at once, and no policy can hinder that.
+			if got := strings.Contains(string(b), `"action":"autonomy.off"`); got != (c.lost || way == "broken") {
+				t.Errorf("%s, %s: merging at once is off: %v", name, way, got)
 			}
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
@@ -48,7 +49,13 @@ type world struct {
 	n     int
 	watch bool
 	may   func(job, class string) ports.Decision
+
+	origin *contract.Origin
+	now    func(context.Context, *Unit) ([]string, string, error)
+	quiet  time.Duration
 }
+
+type auditRecord = audit.Record
 
 func newWorld(t *testing.T, level any) *world {
 	log, err := audit.Open(filepath.Join(t.TempDir(), "audit.jsonl"))
@@ -77,7 +84,7 @@ func (w *world) open(class string, ev []contract.Evidence, diffs ...string) stri
 		}
 		w.forge.state[id] = &ports.RequestState{State: "open", Head: "h" + id, CI: "passed"}
 		o := ports.Opened{Job: "J-" + fmt.Sprint(w.n), Repo: "team/app", Request: ports.Request{ID: id, Head: "h" + id}, Evidence: ev}
-		if _, err := Open(w.record, RouteID(w.conf, w.route), class, w.route.Level(class, w.prot), w.prot, o, []byte(diff)); err != nil {
+		if _, err := Open(w.record, RouteID(w.conf, w.route), class, w.route.Level(class, w.prot), w.prot, o, []byte(diff), w.origin); err != nil {
 			w.t.Fatal(err)
 		}
 	}
@@ -89,7 +96,7 @@ func (w *world) open(class string, ev []contract.Evidence, diffs ...string) stri
 
 func (w *world) sweep() {
 	w.t.Helper()
-	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Test: w.test, May: w.may, Watch: w.watch}
+	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Test: w.test, May: w.may, Watch: w.watch, Now: w.now, Quiet: w.quiet}
 	if _, err := s.Sweep(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
@@ -288,7 +295,7 @@ func TestWhatNeverMerges(t *testing.T) {
 		w.practise()
 		w.forge.state["x"] = &ports.RequestState{State: "open", Head: "hx", CI: "passed"}
 		o := ports.Opened{Job: "J-x", Repo: "team/app", Request: ports.Request{ID: "x", Head: "hx"}, Evidence: good}
-		Open(w.record, RouteID(w.conf, w.route), "code", "auto", w.prot, o, []byte(safe))
+		Open(w.record, RouteID(w.conf, w.route), "code", "auto", w.prot, o, []byte(safe), nil)
 		if w.merges("x") {
 			t.Error("merged")
 		}

@@ -43,6 +43,11 @@ func New(e ports.Env) (ports.Forge, error) {
 	if err != nil {
 		return nil, err
 	}
+	if conn.Approver != "" {
+		if c.approver, err = config.Secret(conn.Approver); err != nil {
+			return nil, fmt.Errorf("the second account: %w", err)
+		}
+	}
 	var k kind
 	switch conn.Type {
 	case "gitea":
@@ -76,10 +81,16 @@ type kind interface {
 	find(ctx context.Context, repo, base, branch string) ([]request, error)
 	open(ctx context.Context, in ports.OpenIn) (request, error)
 	get(ctx context.Context, repo, id string) (request, error)
-	// ci needs r.Head only, except on GitLab. Besides the four states it can say "canceled".
-	ci(ctx context.Context, repo string, r request) (state, log string, err error)
-	// approvals returns people with write access who approved exactly this head.
-	approvals(ctx context.Context, repo string, r request) ([]string, error)
+	// ci needs r.Head only, except on GitLab. Besides the four states it can say "canceled". names has
+	// every check that is there, whatever it says.
+	ci(ctx context.Context, repo string, r request) (state, log string, names []string, err error)
+	// reviews returns people with write access who approved exactly this head, and everybody who asked
+	// for changes, on whatever commit, and did not take it back.
+	reviews(ctx context.Context, repo string, r request) (approved, against []string, err error)
+	// mayWrite reports whether an account may push to repo today.
+	mayWrite(ctx context.Context, repo, login string) (bool, error)
+	// approve gives an approving review with the rights of c, for exactly this head.
+	approve(ctx context.Context, c *client, repo string, r request) error
 	// merge must let the forge itself compare the head, so that a push in between is caught.
 	merge(ctx context.Context, repo, id, head string) error
 	// path is the part of a request's address between the repo and the number.
@@ -97,6 +108,9 @@ type request struct {
 
 	conflict bool
 	by       string // who merged it
+	base     string // the branch that it merges into
+	author   string
+	barred   string // why the rules of the forge do not allow the merge now
 }
 
 // Forge implements ports.Forge.
@@ -104,6 +118,8 @@ type Forge struct {
 	*client
 	kind
 	wait time.Duration
+
+	second string // the name of the second account, once somebody asked for it
 }
 
 var fullSHA = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -224,7 +240,10 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 			return ports.RequestState{}, err
 		}
 	}
-	s := ports.RequestState{State: r.state, Head: r.Head, Approvals: []string{}, Conflict: r.state == "open" && r.conflict}
+	s := ports.RequestState{State: r.state, Head: r.Head, Approvals: []string{}, Conflict: r.state == "open" && r.conflict, Base: r.base}
+	if r.state == "open" {
+		s.Barred = r.barred
+	}
 	if r.state == "merged" {
 		s.MergedAt = r.landing.At
 		if !strings.Contains(r.by, "@") { // some servers use the address as the login
@@ -233,18 +252,23 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 	}
 	known := s
 	known.Approvals = nil
-	if s.CI, s.CILog, err = f.ci(ctx, repo, r); err != nil { // open or merged is known all the same
+	if s.CI, s.CILog, s.Checks, err = f.ci(ctx, repo, r); err != nil { // open or merged is known all the same
 		return known, err
 	}
 	if s.CI == "canceled" { // nothing was proven
 		s.CI, s.CILog = "failed", "canceled before the end\n"+s.CILog
 	}
 	s.CILog = f.clean(s.CILog)
-	people, err := f.approvals(ctx, repo, r)
+	people, against, err := f.reviews(ctx, repo, r)
 	if err != nil {
 		return ports.RequestState{}, err
 	}
-	s.Approvals = append(s.Approvals, people...)
+	for _, name := range people {
+		if f.approver == "" || name != f.approving(ctx) { // the factory itself is no person
+			s.Approvals = append(s.Approvals, name)
+		}
+	}
+	s.Against = against
 	return s, nil
 }
 
@@ -261,7 +285,7 @@ func (f *Forge) CommitCI(ctx context.Context, repo, commit string) (state, link 
 			return "", "", err
 		}
 	}
-	state, _, err = f.ci(ctx, repo, r)
+	state, _, _, err = f.ci(ctx, repo, r)
 	if state == "canceled" {
 		state = "none"
 	}
@@ -321,6 +345,9 @@ func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error 
 			return fmt.Errorf("merge refused: the head is %s, the judged one was %s", r.Head, expectedHead)
 		}
 		if r.settled {
+			if r.barred != "" { // GitHub lets the token of an admin merge all the same
+				return errors.New("merge refused: " + r.barred)
+			}
 			err := f.merge(ctx, repo, id, expectedHead)
 			var h *httpError
 			if err != nil && !errors.As(err, &h) { // no clear answer, for example a lost connection
@@ -379,6 +406,7 @@ func sameHost(link string) string {
 type client struct {
 	web, api, auth, gitUser string
 	token, ca               string
+	approver                string // the token of the second account
 	http                    *http.Client
 }
 
@@ -412,7 +440,11 @@ func (c *client) Remote(repo string) (string, []string, []string) {
 	if c.ca != "" {
 		env = append(env, "GIT_SSL_CAINFO="+c.ca)
 	}
-	return c.web + "/" + repo + ".git", env, []string{c.token, basic}
+	secrets := []string{c.token, basic}
+	if c.approver != "" {
+		secrets = append(secrets, c.approver)
+	}
+	return c.web + "/" + repo + ".git", env, secrets
 }
 
 type httpError struct {
@@ -487,6 +519,9 @@ func (c *client) basic() string {
 // clean removes the credential from a text of the forge. Do it before the text is cut, because half
 // a token is still a secret.
 func (c *client) clean(s string) string {
+	if c.approver != "" {
+		s = strings.ReplaceAll(s, c.approver, "[token]")
+	}
 	return strings.NewReplacer(c.token, "[token]", c.basic(), "[token]").Replace(s)
 }
 

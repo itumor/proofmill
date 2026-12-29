@@ -33,7 +33,9 @@ type Connection struct {
 	URL    string `json:"url"`
 	Token  string `json:"token"` // a reference, never the secret itself
 	CAFile string `json:"ca_file"`
-	Path   string `json:"path"` // a folder for type file, otherwise the project with the tickets
+	// Approver is the credential of a second account, which approves what the factory merges at once.
+	Approver string `json:"approver"`
+	Path     string `json:"path"` // a folder for type file, otherwise the project with the tickets
 	// Statuses names what todo, review and done are called in this tracker.
 	Statuses map[string]string `json:"statuses"`
 }

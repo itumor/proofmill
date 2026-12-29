@@ -186,3 +186,15 @@ How a role reaches its model was already a provider of the feature `model_choice
 - **The stop is a file in the data folder,** read directly before each start and each merge. So it holds for every process that shares the folder and stays after a restart. A file that cannot be read counts as a stop. `stop` works with a broken `factory.yaml` and with a broken log, because that is when somebody needs it.
 - **Turning off counts at once, turning on from the next job.** A merge asks the newest settings. When they cannot be read, nothing merges.
 - **No service is installed.** The guide has examples for launchd and systemd. What starts with a machine is the choice of its owner.
+
+## Merging at once asks again directly before the merge, and any doubt leaves it to a person
+`auto_now` has no history to rely on, so each merge has to prove everything anew. The log gives what was judged. The forge and the tracker are asked again directly before the merge call, and that call names the commit.
+
+- **A lock in the log puts the project back, not a change of `factory.yaml`.** The file can be read-only or belong to a company, and a map of levels for each class would be lost. The lock is a record, so it cannot be removed without a trace. It holds for all classes of the project. `auto` keeps its own rule for lost trust.
+- **The writers of a ticket need the right to write code.** A label alone proves only that somebody with the role triage liked the title. Rights are read when the merge happens, so somebody who left the team does not count.
+- **The text must be the one at the label.** GitHub and GitLab say when a text changed. Gitea does not, so there any event after the label counts as a change. Jira, Linear and files know no accounts of the forge, so they never merge at once.
+- **Unmet rules of the forge stop the merge, also when the token could pass them.** GitHub merges for an admin whose rules are not met. The factory therefore reads `mergeable_state` and accepts only a clean one.
+- **The second account is a setting of the connection,** because it is a credential of that forge. It approves last, and everything is asked once more after it. Its approval does not count as one of a person.
+- **One merge at a time in each repo.** The next one waits for the CI of the main branch, so a second change does not land on a broken first one. Without a CI on the main branch it waits ten minutes.
+- **A minute of quiet after each new check.** A forge does not say which checks will still come. A branch protection with required checks does, and the guide asks for one.
+- **No own key forbids the automatic plan approval.** `plan_approval` in the policy does that already, and it wins over every setting of a project.

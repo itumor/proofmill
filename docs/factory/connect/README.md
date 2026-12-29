@@ -89,6 +89,8 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 | CI | check runs and commit statuses | head pipeline or that of the merged result, with the logs of failed jobs | commit statuses |
 
 - **Merge** works only for an open request whose head is the judged commit. The factory compares it, and the forge compares it again in the merge call.
+- **`approver`** is the token of a second account, which approves what the factory [merges at once](../govern/README.md#merge-at-once). It needs the same scopes and the right to write to the repo. The token of a GitHub App does not work here.
+- **Who may write** is a question of the merge at once. On Gitea only an admin of the repo gets an answer about others, so the account of the factory needs that role there. Without it a person merges.
 - **Several repos:** requests open in the order of `order`. Each names the earlier ones in the line `Merge first: ...` below the patch hash, and the factory refuses to merge out of order. Text below that line cannot weaken it: every such line counts. Whoever removes the line, or merges by hand on the forge, removes the order.
 - **`doctor` does not see the scopes of a token.** It reads, and changes nothing. With a token that may read tickets but not write them, the request opens, the ticket keeps its label, and only the log of the run says so.
 - **Rate limits.** The factory waits up to a minute and tries a read four or five times, also when GitHub answers 403 instead of 429. After that the job fails, and the next run tries again.

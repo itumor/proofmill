@@ -71,6 +71,8 @@
 {{if gt (len .Projects) 1}}<div class="tabs" role="group" aria-label="Which project">{{range .Projects}}<a href="/setup/automation?n={{.N}}"{{if eq .N $.N}} aria-current="true"{{end}}>{{t .Name}}{{if .Auto}} <span>auto</span>{{end}}</a>{{end}}</div>{{end}}
 {{template "state" .State}}
 {{if not .MayChange}}<p>Only an admin changes these switches.</p>{{end}}
+{{if .Locked}}<div class="wrong" role="alert"><p><b>This project does not merge at once now.</b> {{t .Locked}}. A person merges until an admin turns it on again.</p>
+{{if .MayChange}}<form method="post" action="/setup/automation"><input type="hidden" name="n" value="{{.N}}"><button name="step" value="merge-again">Merge without a person again</button></form>{{end}}</div>{{end}}
 <form method="post" action="/setup/automation" class="fields narrow"><input type="hidden" name="n" value="{{.N}}"><input type="hidden" name="revision" value="{{.Revision}}">
 <fieldset{{if not .MayChange}} disabled{{end}}><legend>Auto mode</legend>
 <div class="group"><label><input type="checkbox" name="auto_mode" value="on"{{if .A.Auto}} checked{{end}}{{if .OffAuto}} disabled{{end}} aria-describedby="h-auto"> Do everything without a person</label>
@@ -88,7 +90,7 @@
 <label><input type="radio" name="merge" value="auto_now"{{if eq .A.Merge "auto_now"}} checked{{end}}{{if .OffNow}} disabled{{end}} aria-describedby="h-now"> The factory, as soon as everything passes</label>
 {{if .FileMerge}}<label><input type="radio" name="merge" value=""{{if eq .A.Merge ""}} checked{{end}}> As the file says: {{t .FileLevel}}</label>{{end}}
 <small id="h-merge">Trust is earned for each kind of change. <a href="/autonomy">See how far each one is</a></small>
-{{if .NoNow}}<small id="h-now"><b>As soon as everything passes: not in this version yet.</b></small>{{else}}<small id="h-now">As soon as everything passes needs no trust first, so a mistake that no check finds reaches the main branch.</small>{{end}}</div>
+{{if .NoNow}}<small id="h-now"><b>As soon as everything passes: not in this version yet.</b></small>{{else}}<small id="h-now">As soon as everything passes needs no trust first, so a mistake that no check finds reaches the main branch. It needs a review by a second model, a CI, and a ticket from somebody who may write to the repo.</small>{{end}}</div>
 <div class="group"><label><input type="checkbox" name="close_ticket" value="on"{{if .A.Close}} checked{{end}} aria-describedby="h-close"> Close the ticket after the merge</label>
 <small id="h-close">The ticket gets a comment and is closed when all its requests are merged, whoever merged them.</small></div>
 </fieldset>

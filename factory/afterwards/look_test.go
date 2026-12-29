@@ -453,7 +453,7 @@ func TestAMergeCountsOnce(t *testing.T) {
 	s := Session{Env: x.env, log: x.log}
 	diff := []byte("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+work\n")
 	if _, err := autonomy.Open(s.Record, autonomy.RouteID(x.env.Config, x.env.Config.Routes[0]), "code", "shadow", nil, ports.Opened{Job: jobName, Repo: "acme/app", Class: "code", Level: "shadow",
-		Request: ports.Request{ID: path.Base(x.urls[0]), URL: x.urls[0], Head: "h"}, Patch: diff}, diff); err != nil {
+		Request: ports.Request{ID: path.Base(x.urls[0]), URL: x.urls[0], Head: "h"}, Patch: diff}, diff, nil); err != nil {
 		t.Fatal(err)
 	}
 	x.add("job.opened", obj{"result": obj{"state": "opened", "requests": x.urls}}) // the job ends after that

@@ -135,6 +135,9 @@ func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, p
 	}
 	err = errors.Join(err, s.Record("revert", j.key, detail))
 	if slices.ContainsFunc(done, func(r Reverted) bool { return r.URL != "" }) {
+		if !practised {
+			err = errors.Join(err, s.off(j, "the change of "+j.key+" is taken back: "+oneLine(why)))
+		}
 		err = errors.Join(err, s.distrust(j.key, practised))
 	}
 	return done, err
@@ -143,6 +146,9 @@ func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, p
 // broken takes the trust of the class away and drafts the revert. The first also happens when a
 // person has to write the revert, or when the policy lets nobody open a request now.
 func (s Session) broken(ctx context.Context, env ports.Env, f ports.Forge, j job, why string) ([]Reverted, error) {
+	if err := s.off(j, oneLine(why)); err != nil { // nobody needs a right to stop merges that go wrong
+		return nil, err
+	}
 	if err := s.Allowed(env, j.key, "cancel"); err != nil {
 		return nil, err
 	}
@@ -153,6 +159,19 @@ func (s Session) broken(ctx context.Context, env ports.Env, f ports.Forge, j job
 		return nil, err
 	}
 	return s.revert(ctx, f, j, why, false)
+}
+
+// off ends merging at once for the project of the job, when it does that.
+func (s Session) off(j job, why string) error {
+	r := s.Config.Routes[j.route]
+	if r.MayMerge() < 2 {
+		return nil
+	}
+	recs, err := s.log.Records()
+	if err != nil {
+		return err
+	}
+	return autonomy.TurnOff(recs, s.Record, j.key, autonomy.RouteID(s.Config, r), why)
 }
 
 func (s Session) distrust(key string, practised bool) error {
@@ -250,7 +269,7 @@ func Undo(ctx context.Context, e command.Env, key string, practised bool) ([]Rev
 	env := s.RouteEnv(j.route)
 	if err := s.Allowed(env, key, "start"); err != nil {
 		if !practised && s.Allowed(env, key, "cancel") == nil {
-			err = errors.Join(err, s.distrust(key, false)) // the change is wrong, also while nobody may revert it
+			err = errors.Join(err, s.off(j, "somebody asked to take the change of "+key+" back"), s.distrust(key, false)) // the change is wrong, also while nobody may revert it
 		}
 		return nil, err
 	}
