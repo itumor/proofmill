@@ -144,7 +144,7 @@ func rows(recs []audit.Record) []*row {
 		state, ended := strings.CutPrefix(r.Action, "job.")
 		j := jobs[r.Job]
 		if j == nil {
-			if r.Action != "gate.start" && r.Action != "usage" && !ended {
+			if r.Action != "gate.start" && r.Action != "usage" && r.Action != "approval.wanted" && !ended { // whoever answers a plan gets to see its job
 				continue
 			}
 			j = &row{Job: r.Job, State: "running", Began: r.At, Spend: spend{Name: r.Job}}

@@ -20,7 +20,6 @@ import (
 	"github.com/sortie-ai/sortie/factory/config"
 	"github.com/sortie-ai/sortie/factory/contract"
 	"github.com/sortie-ai/sortie/factory/gates/policy"
-	"github.com/sortie-ai/sortie/factory/ports"
 )
 
 const people = `
@@ -241,7 +240,6 @@ func TestRolesAndForms(t *testing.T) {
 func (p *panel) want(requester, scope string) policy.Wanted {
 	w := policy.Wanted{Job: "T-" + requester, Requester: requester, Plan: contract.Plan{Scope: scope, RiskClass: "identity_access",
 		Changes: []contract.Change{{Repo: "team/app", Files: []string{"iam.tf"}}}}}
-	p.s.log.Append("x", "gate.start", w.Job, ports.Decision{Allow: true}) // every job begins with it
 	if _, err := p.s.log.Append("x", "approval.wanted", w.Job, w.Detail()); err != nil {
 		p.t.Fatal(err)
 	}
