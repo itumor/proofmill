@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -72,7 +73,33 @@ var secrets = map[string]*regexp.Regexp{
 	"Google key":         regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`),
 	"private key":        regexp.MustCompile(`-----BEGIN ([A-Z]+ )*PRIVATE KEY-----`),
 	"signed token":       regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
-	"assigned secret":    regexp.MustCompile(`(?i)(password|passwd|secret|token|api_?key)["']?\s*(:=|[:=])\s*["'][^"'\s$<{]{16,}["']`),
+}
+
+var (
+	assigned = regexp.MustCompile(`(?i)(password|passwd|secret|token|api_?key)["']?\s*(:=|[:=])\s*["'][^"'\s$<{]{16,}["']`)
+
+	// reference is an assigned value that only names a variable, such as "env:SHOP_API_TOKEN", up to
+	// the end of the value. The name is made of short words in capitals, because a token can be one
+	// long word of capitals and digits too.
+	reference = regexp.MustCompile(`(?m)((?i:password|passwd|secret|token|api_?key)["']?[ \t]*(?::=|[:=])[ \t]*)["']env:[A-Z]{1,15}[0-9]?(?:_(?:[A-Z]{1,15}[0-9]?|[0-9]{1,2}))+["']([ \t\r]*(?:[,;)}\]#\x60]|//|$))`)
+
+	word = regexp.MustCompile(`[A-Za-z0-9+/_=-]{16,}`)
+)
+
+// assigns reports whether b gives a password or a token a value of its own. A reference to a variable
+// passes, but only when nothing else on its line looks like a token.
+func assigns(b []byte) bool {
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		if !reference.Match(line) {
+			continue
+		}
+		for _, w := range word.FindAll(reference.ReplaceAll(line, []byte("$1$2")), -1) {
+			if bytes.ContainsAny(w, "0123456789") && bytes.ContainsFunc(w, unicode.IsLetter) {
+				return true
+			}
+		}
+	}
+	return assigned.Match(reference.ReplaceAll(b, []byte("$1$2")))
 }
 
 // FindSecret names the kind of secret found in b, or returns "". known holds the router's own secrets.
@@ -87,6 +114,9 @@ func FindSecret(b []byte, known []string) string {
 		if re.Match(b) {
 			return kind
 		}
+	}
+	if assigns(b) {
+		return "password or token"
 	}
 	return ""
 }
