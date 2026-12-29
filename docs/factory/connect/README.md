@@ -114,3 +114,65 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 | Jira Cloud | `PROOFMILL_JIRA_CLOUD_URL`, `PROOFMILL_JIRA_CLOUD_TOKEN`, `PROOFMILL_JIRA_CLOUD_PROJECT` |
 | Jira Data Center | `PROOFMILL_JIRA_DC_URL`, `PROOFMILL_JIRA_DC_TOKEN`, `PROOFMILL_JIRA_DC_PROJECT` |
 | Linear | `PROOFMILL_LINEAR_TOKEN`, `PROOFMILL_LINEAR_TEAM` |
+
+The tests below cover what `TestLive` does not. Each one skips when a variable is missing and names it. Each has a twin that ends in `OnStubs` and runs without the internet. Tokens and keys stay in the environment: never write one into the repo, a ticket or a command that you share. After a run, a person enters the result in `STATUS.md`: `proven` with the date, or `failed` with an issue of its own.
+
+### Models
+
+```sh
+go test -count=1 -v -run '^TestLiveModels$' ./factory/proxy
+```
+
+It sends one short request with a limit of 32 output tokens through the model proxy, and it costs a very small amount. The answer must have status 200 and a measured usage. A second request with a wrong key must fail.
+
+| Provider | Variables |
+|---|---|
+| Anthropic | `PROOFMILL_ANTHROPIC_KEY`, `PROOFMILL_ANTHROPIC_MODEL` |
+| OpenAI | `PROOFMILL_OPENAI_KEY`, `PROOFMILL_OPENAI_MODEL` |
+| Bedrock | `PROOFMILL_BEDROCK_KEY` (`ACCESS:SECRET`, with `:SESSION` if there is one, or a Bedrock API key), `PROOFMILL_BEDROCK_URL` (`https://bedrock-runtime.<region>.amazonaws.com`), `PROOFMILL_BEDROCK_MODEL` |
+| Vertex | `PROOFMILL_VERTEX_KEY` (JSON of a service account, or an access token), `PROOFMILL_VERTEX_URL` (ends with `/v1/projects/<project>/locations/<region>`), `PROOFMILL_VERTEX_MODEL` (a Claude model) |
+
+This proves the calls and not whole jobs. `go test ./e2e/run -run TestExam -v -timeout 3h` with `PROOFMILL_ANTHROPIC_KEY` runs whole jobs with OpenCode; it needs Docker, and `PROOFMILL_EXAM_USD` limits what it spends (default 20). Claude Code with an API key is still open: it needs an image that a person builds who accepts its terms, see [Run](../run/README.md).
+
+### Logins
+
+```sh
+go test -count=1 -v -timeout 20m -run '^TestLiveLogin$/^Entra$' ./factory/web
+```
+
+Use `Okta` or `Google` instead of `Entra` for the others. Register a client of the type "web" at the provider, with the redirect address `http://localhost:8470/callback`. The test starts the panel on `http://localhost:8470`, prints the address, and waits five minutes for the person to log in with a browser on the same machine. Stop a panel of your own that uses this port. The person gets the role viewer in a temporary policy, and the test checks the record of the login.
+
+| Provider | Variables |
+|---|---|
+| Entra | `PROOFMILL_ENTRA_ISSUER` (`https://login.microsoftonline.com/<tenant>/v2.0`), `PROOFMILL_ENTRA_CLIENT_ID`, `PROOFMILL_ENTRA_CLIENT_SECRET`, `PROOFMILL_ENTRA_PERSON` |
+| Okta | `PROOFMILL_OKTA_ISSUER`, `PROOFMILL_OKTA_CLIENT_ID`, `PROOFMILL_OKTA_CLIENT_SECRET`, `PROOFMILL_OKTA_PERSON` |
+| Google | `PROOFMILL_GOOGLE_ISSUER` (`https://accounts.google.com`), `PROOFMILL_GOOGLE_CLIENT_ID`, `PROOFMILL_GOOGLE_CLIENT_SECRET`, `PROOFMILL_GOOGLE_PERSON` |
+
+Leave the secret out only for a public client. The `_PERSON` is the mail address. `PROOFMILL_LOGIN_CLAIM` is optional and holds for all three: `email` is the default, and `sub` is for a provider that sends no `email_verified`, such as Entra. With `sub` the `_PERSON` is the `sub` of that person. If you do not know it, put in any word and log in once: the test fails and names the right one.
+
+### A merge without a person
+
+> **This test merges a request.** Use a repo made for this. It runs only when a `_MERGE_REQUEST` variable is set, never because of the variables that `TestLive` reads.
+
+```sh
+go test -count=1 -v -run '^TestLiveMerge$' ./factory/forge
+```
+
+| Forge | Variables | Optional |
+|---|---|---|
+| GitHub.com | `PROOFMILL_GITHUB_TOKEN`, `PROOFMILL_GITHUB_REPO`, `PROOFMILL_GITHUB_MERGE_REQUEST` | `PROOFMILL_GITHUB_APPROVER_TOKEN` |
+| GitLab.com | `PROOFMILL_GITLAB_TOKEN`, `PROOFMILL_GITLAB_REPO`, `PROOFMILL_GITLAB_MERGE_REQUEST` | `PROOFMILL_GITLAB_APPROVER_TOKEN` |
+
+`_MERGE_REQUEST` is the number of an open request, no draft, whose CI has passed and that nobody approved. The test checks that a wrong head is refused, by the factory and by the forge. With the token of a second account, that one approves first; it must not be the author. Then the test merges the request. The [token needs](#forges) the usual rights.
+
+This proves the calls to the forge. It does not prove the whole decision of [`auto_now`](../govern/README.md#merge-at-once), for example who asked for the change and what the checks said.
+
+### A revert request
+
+> **This test pushes a branch and opens a request.** Use a repo made for this. It runs only when `PROOFMILL_GITHUB_REVERT_REQUEST` is set.
+
+```sh
+go test -count=1 -v -run '^TestLiveRevert$' ./factory/afterwards
+```
+
+It needs `PROOFMILL_GITHUB_TOKEN`, `PROOFMILL_GITHUB_REPO` and `PROOFMILL_GITHUB_REVERT_REQUEST`, the number of a merged request in that repo, and `git`. It opens a draft that reverts the request, asks GitHub whether it is there as a draft, and prints its address. It merges nothing. Look at the draft and close it. Each merged request works once, because the factory finds the earlier revert again. GitHub has no drafts in private repos of its free plan, so take a public repo there.
