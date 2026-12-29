@@ -8,7 +8,7 @@ the docs and the program.
 
 | Claim | What was done | What was seen | Control | Result |
 |---|---|---|---|---|
-| No job lost, none delivered or paid twice, right places in `open_requests` | `TestCrashWithNumberedTickets`: 3 issues in 2 projects, both with a number 1, two places, `kill -9` before and after push, request and label | 3 rounds, 3 requests, right branches each time | @CONTROL@ | proven |
+| No job lost, none delivered or paid twice, right places in `open_requests` | `TestCrashWithNumberedTickets`: 3 issues in 2 projects, both with a number 1, two places, `kill -9` before and after push, request and label | 3 rounds, 3 requests, right branches each time | the same test on a copy whose router ignores finished work: without a kill green, with a kill after the push or before the request red (a branch without its request) | proven |
 | The same with ticket files, 6 jobs, edits, other people, failing CI, forge away | `TestCrash*`, `TestManyEditsAndOutages`, `TestForgeAway` and 5 more | all green | each has its own | proven |
 | One writer for each area, second run refused, leases, long job past its lease | `TestOneWriterPerArea`, `TestSecondRouterStopAndRole`, `TestLongJob` (6 minutes) | as written | areas off: both write | proven |
 | An approved plan is not asked or paid twice | unit tests with label, limit and stop | was planned again | old code fails | fixed |
