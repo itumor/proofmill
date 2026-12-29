@@ -291,7 +291,7 @@ that you can go back there.
 | propose | a person merges (default) |
 | shadow | a person merges; the factory records what it would have done |
 | auto | like shadow, until the class is unlocked; then the factory merges |
-| auto_now | the factory merges as soon as everything passes, without earning it first. Not in this version yet |
+| auto_now | the factory merges as soon as everything passes, without earning it first, see [Merge at once](#merge-at-once) |
 
 `auto_mode: true` in a route means `auto_now` for every class that is not protected, and turns on everything else
 that the factory does without a person, see [Auto mode](../guides/auto-mode.md).
@@ -317,6 +317,82 @@ no proof: a deletion hidden in ordinary code is a matter for the review and the 
 
 The panel looks at open requests every minute (`--every`). Without the panel, use
 `run --watch`, or run `autonomy` from a timer.
+
+### Merge at once
+
+**The risk:** with `auto_now` nobody looks at a change before it is on the main branch. A mistake that neither
+your checks nor the second model find goes there too, and so does everything that your CI releases from it. What a
+ticket asks for is done, so whoever may write tickets and code in a repo can now change its main branch without
+a second person. The level is off by default. Use it where a bad merge is cheap and quick to undo.
+
+The factory merges only when all of this is true directly before the merge. In doubt it does not merge, and the
+page of the job says why:
+
+- The CI of the forge passed for exactly the commit that was judged, and no check is gone that was there before.
+  After a new check the factory waits a minute, because a CI can start a job late.
+- Every check of the factory passed, and a second model reviewed the change (`review_agent`). A check that was
+  skipped does not count as passed, and the review alone is no check.
+- There is no conflict, nobody asked for changes, and the request goes into the default branch. What a deleted account
+  asked for stays, and so does a request on a GitLab that does not say what its reviewers want.
+- The rules of the forge allow the merge. The factory never goes around a branch protection, also when its token could.
+- The class of the plan and the files of the diff are both not protected, and no file is of an unknown kind.
+- Everybody who wrote the ticket or set one of the labels that the project needs may write to the repo today, and its
+  text is the one that stood there when the last of these labels was set. To change a ticket, change the text first,
+  then take a label away and set it again.
+- The last change that the factory merged in this repo, at `auto` too, passed the CI on the main branch, or no CI came
+  in ten minutes.
+- The switch is still on, nobody stopped the factory, and the policy allows it.
+
+The merge call names the commit, so the forge refuses it when somebody pushes in the last moment.
+
+| Tickets from | Can they merge at once? |
+|---|---|
+| GitHub, GitLab | yes, when the code is on the same server |
+| Gitea | yes, when tickets and code are in the same repo, and nothing happened to the ticket between the label and the first look of the factory. Gitea does not say who changed a text, so a comment in that time is enough to leave the merge to a person |
+| Jira, Linear, files, a schedule, a webhook, your own provider | no, because nobody can say there who may write to the repo |
+
+An own provider for the forge does not merge at once either.
+
+**The plan** needs no person for a class that is not protected, and the log says "approved automatically". A policy
+file with `plan_approval` for the class wins: then a person approves the plan first. That is how a company forbids it.
+
+**A second account** can give the approving review that a branch protection asks for:
+
+```yaml
+connections:
+  code: { type: github, token: "env:PROOFMILL_GITHUB_TOKEN", approver: "env:PROOFMILL_APPROVER_TOKEN" }
+```
+
+It must be another account than the one that opens the requests, and it needs the right to write to the repo. It approves only
+what the factory is about to merge. Know what that means: a rule "one approval" is then met by a
+program, and the approval stays when something stops the merge in the last moment. Where a person has to look, leave `approver` out or ask for the review of a code owner.
+
+**After a merge** the factory watches the CI of the main branch for two hours. When it fails, when `after-merge` finds a broken
+release, or when the change is taken back with `undo`, `reverted` or the button, the project goes back to
+`propose` for every class, and so does every other project that writes to one of its repos. The config stays as it is.
+Only an admin turns it on again, with the button on the page Automation or with:
+
+```bash
+proofmill --role admin merge-again acme/app
+```
+
+The button is for all repos of the project, the command only for the repo that it names. A project with several repos
+needs one command for each. When two servers have a repo of this name, put the connection before it: `merge-again code:acme/app`.
+The same failure does not turn it off a second time, but another one of the same job does.
+
+What the factory cannot see:
+
+- A revert that somebody makes by hand on the forge. Run `reverted JOB` then.
+- A main branch that broke after a person merged something. Only merges of the factory are followed.
+- Who made a ticket fit the filter (`query`) of a project, for example with a milestone. Only its labels are asked for.
+- A check that starts more than a minute after the others, before the merge. A branch protection with required
+  checks holds that back.
+- On Gitea, a text that somebody changed before the label was set and who has lost the right to write since. Read
+  the ticket before you set the label.
+
+The log holds the whole story of each merge: `ticket.origin` (who wrote the text and when the label was set),
+`autonomy.checks`, `autonomy.held` (why it waited), `autonomy.merging` with all reasons, `autonomy.main` (the CI
+afterwards), `autonomy.off` and `autonomy.on`.
 
 ## Audit log and cost
 

@@ -183,7 +183,7 @@ func (s *server) automation(v *visit, status int, c *config.Config, rev string, 
 	single.AutoMode = false // the choice names the level that counts again without auto mode
 	s.form(v, status, "automation", "Automation of "+routeName(c.Routes[n]), map[string]any{"N": n, "Revision": rev, "A": a, "Tries": tries, "Default": number(c.Limit("repair_rounds")),
 		"MaxTries": config.MaxRecover, "Projects": list, "Wrong": wrong, "MayChange": s.mayChange(v) && !c.FromBase(n), "Base": c.FromBase(n), "State": doing, "Guarded": guardedWords(c),
-		"NoConflicts": !conflicts, "NoNow": !now, "NoAuto": !conflicts || !now, "FileMerge": was.Merge == "", "FileLevel": single.Level("code", c.Protected()),
+		"Locked": s.locked(v, c, n), "MayUnlock": s.mayChange(v), "NoConflicts": !conflicts, "NoNow": !now, "NoAuto": !conflicts || !now, "FileMerge": was.Merge == "", "FileLevel": single.Level("code", c.Protected()),
 		"OffConflicts": !conflicts && !was.Conflicts, "OffNow": !now && was.Merge != "auto_now", "OffAuto": (!conflicts || !now) && !was.Auto})
 }
 
@@ -195,6 +195,10 @@ func (s *server) automationChange(v *visit) {
 	n, ok := chosen(v, c)
 	if !ok {
 		s.say(v.w, http.StatusBadRequest, "There is no such project.")
+		return
+	}
+	if v.r.PostFormValue("step") == "merge-again" {
+		s.mergeAgain(v, c, n)
 		return
 	}
 	rev, step, tries := v.r.PostFormValue("revision"), v.r.PostFormValue("step"), field(v, "recover")
@@ -264,6 +268,30 @@ func (s *server) automationChange(v *visit) {
 		status = http.StatusUnprocessableEntity
 	}
 	s.form(v, status, "confirm", "Save the automation of "+routeName(now), data)
+}
+
+// locked says why a merge has turned merging at once off for this project, or "".
+func (s *server) locked(v *visit, c *config.Config, n int) string {
+	if off := autonomy.Replay(v.recs, false).Locked(c, c.Routes[n]); off != nil {
+		return off.Why
+	}
+	return ""
+}
+
+func (s *server) mergeAgain(v *visit, c *config.Config, n int) {
+	if !s.allowed(v, ports.AuthRequest{Action: "configure"}) {
+		return
+	}
+	if s.locked(v, c, n) != "" {
+		if err := autonomy.TurnOn(func(action, job string, detail any) error {
+			_, err := s.log.Append(v.who.ID, action, job, detail)
+			return err
+		}, c, c.Routes[n]); err != nil {
+			s.fail(v.w, err)
+			return
+		}
+	}
+	http.Redirect(v.w, v.r, "/setup/automation?n="+strconv.Itoa(n), http.StatusSeeOther)
 }
 
 const tickFirst = "Tick the box first: changes will reach the main branch without a person."

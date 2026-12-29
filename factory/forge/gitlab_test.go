@@ -328,7 +328,7 @@ func TestLocate(t *testing.T) {
 
 // Merge decides on its own, before the forge is asked: no merge call may leave.
 func TestMergeRefusesBeforeItCalls(t *testing.T) {
-	pull := m{"number": 1, "state": "open", "mergeable": true, "head": m{"sha": shaA}}
+	pull := m{"number": 1, "state": "open", "mergeable": true, "mergeable_state": "clean", "head": m{"sha": shaA}}
 	calls, notReady := 0, 0
 	a := m{"GET /repos/o/a": m{"allow_merge_commit": true}, "PUT /repos/o/a/pulls/1/merge": func(m) (int, any) {
 		if calls++; notReady > 0 {
@@ -452,7 +452,7 @@ func TestDraft(t *testing.T) {
 		one              m
 		marked           func(in m) bool
 	}{
-		"github": {"/repos/o/a/pulls", "/repos/o/a/pulls/1", "PUT /repos/o/a/pulls/1/merge", m{"number": 1, "state": "open", "mergeable": true, "head": m{"sha": shaA}},
+		"github": {"/repos/o/a/pulls", "/repos/o/a/pulls/1", "PUT /repos/o/a/pulls/1/merge", m{"number": 1, "state": "open", "mergeable": true, "mergeable_state": "clean", "head": m{"sha": shaA}},
 			func(in m) bool { return in["draft"] == true }},
 		"gitlab": {"/projects/o%2Fa/merge_requests", "/projects/o%2Fa/merge_requests/1", "PUT /projects/o%2Fa/merge_requests/1/merge", gitlabMR(nil),
 			func(in m) bool { return strings.HasPrefix(in["title"].(string), "Draft: x") }},

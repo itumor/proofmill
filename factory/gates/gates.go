@@ -15,6 +15,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
@@ -25,6 +26,8 @@ import (
 func init() {
 	ports.Register("gates", "builtin", newGates)
 	command.All["autonomy"] = command.Command{Help: "record shadow decisions, merge where auto is unlocked, show the state", Run: sweep}
+	command.All["merge-again"] = command.Command{Help: "[CONNECTION:]REPO: let the factory merge at once again, after a merge went wrong; only for an admin", Run: again}
+	config.Can["auto_now"] = true
 	command.All["reverted"] = command.Command{Help: "JOB: a merged change was taken back; --practised for a planned exercise", Run: reverted}
 }
 
@@ -52,8 +55,17 @@ func (g *gates) Authorize(r ports.AuthRequest) ports.Decision { return g.policy.
 // for exactly this ticket and plan, and only while the policy still allows it.
 func (g *gates) Approved(_ context.Context, t contract.Ticket, p contract.Plan) (ports.Decision, error) {
 	d := ports.Decision{Policy: g.policy.ID}
+	atOnce := g.env.Route.Level(p.RiskClass, g.env.Config.Protected()) == "auto_now"
+	if atOnce && g.log != "" {
+		if err := g.remember(t); err != nil {
+			return d, err
+		}
+	}
 	if !g.policy.NeedsPerson(p.RiskClass) {
 		d.Allow, d.Reason = true, "by rule: plans of class "+p.RiskClass+" need no person"
+		if atOnce {
+			d.Reason = "approved automatically: this project works without a person, and the policy sends no plan of class " + p.RiskClass + " to one"
+		}
 		return d, nil
 	}
 	if g.log == "" {
@@ -103,8 +115,11 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 	if g.log == "" {
 		return d, nil
 	}
-	var err error
-	d.Reason, err = autonomy.Open(g.env.Record, autonomy.RouteID(g.env.Config, g.env.Route), o.Class, o.Level, g.env.Config.Protected(), o, diffOf(o))
+	recs, err := audit.Read(g.log)
+	if err != nil {
+		return d, err
+	}
+	d.Reason, err = autonomy.Open(g.env.Record, autonomy.RouteID(g.env.Config, g.env.Route), autonomy.Server(g.env.Config, g.env.Route), o.Class, o.Level, g.env.Config.Protected(), o, diffOf(o), originOf(recs, o.Job))
 	return d, err
 }
 
@@ -182,7 +197,16 @@ func Follow(ctx context.Context, e command.Env, forge func(route int) (ports.For
 			errs = append(errs, err)
 			continue
 		}
-		d, err := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected(), May: may, Watch: !merge}.Sweep(ctx)
+		s := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected(), May: may, Watch: !merge, Quiet: Quiet}
+		if r.MayMerge() == 2 {
+			last := question{env: ports.Env{Config: e.Config, Route: r, Record: record, Data: filepath.Join(e.Data, e.Config.Folder(i))}, forge: bare(f)}
+			s.Now = last.ask
+			if x, ok := last.forge.(ports.Guarded); ok {
+				d, err := s.Follow(ctx, x.MainCI)
+				did, errs = append(did, d...), append(errs, err)
+			}
+		}
+		d, err := s.Sweep(ctx)
 		did, errs = append(did, d...), append(errs, err)
 	}
 	return did, errors.Join(errs...)
@@ -235,6 +259,19 @@ func reverted(_ context.Context, e command.Env, args []string) error {
 	}
 	if !d.Allow {
 		return errors.New("refused: " + d.Reason)
+	}
+	if !*practised {
+		for _, u := range autonomy.Replay(recs, false).Units { // a merge of another project in the same repo counts too
+			for _, r := range e.Config.Routes {
+				if u.Job != job || r.MayMerge() < 2 || !(autonomy.Sweeper{Config: e.Config, Route: r}).Here(u) {
+					continue
+				}
+				if err := autonomy.TurnOff(e.Config, recs, env.Record, job, "reverted "+u.Repo+"#"+u.ID, r, "the change of "+job+" was taken back"); err != nil {
+					return err
+				}
+				break
+			}
+		}
 	}
 	return autonomy.Revert(recs, env.Record, job, *practised)
 }

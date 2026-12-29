@@ -27,6 +27,10 @@ type giteaPull struct {
 		Login string `json:"login"`
 	} `json:"merged_by"`
 
+	User *struct {
+		Login string `json:"login"`
+	} `json:"user"`
+
 	MergedAt  time.Time `json:"merged_at"`
 	MergeSHA  string    `json:"merge_commit_sha"`
 	MergeBase string    `json:"merge_base"`
@@ -36,16 +40,20 @@ type giteaPull struct {
 		Repo int64  `json:"repo_id"`
 	} `json:"head"`
 	Base struct {
-		Repo int64 `json:"repo_id"`
+		Ref  string `json:"ref"`
+		Repo int64  `json:"repo_id"`
 	} `json:"base"`
 }
 
 func (p giteaPull) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: true}
+	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: true, base: p.Base.Ref}
 	r.landing = ports.Landing{Commit: p.MergeSHA, Base: p.MergeBase, At: p.MergedAt}
 	r.conflict = p.Mergeable != nil && !*p.Mergeable && !p.Draft
 	if p.MergedBy != nil {
 		r.by = p.MergedBy.Login
+	}
+	if p.User != nil {
+		r.author = p.User.Login
 	}
 	if p.Merged {
 		r.state = "merged"
@@ -110,12 +118,13 @@ func (g gitea) get(ctx context.Context, repo, id string) (request, error) {
 	return p.request(), err
 }
 
-func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, error) {
+func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, []string, error) {
+	var names []string
 	// Gitea's own summary covers one page only, so every status is judged here.
 	log, pending, canceled, passed := "", false, false, false
 	for page := 1; ; page++ {
 		if page > 100 {
-			return "", "", fmt.Errorf("commit %s has more than 100 pages of statuses", r.Head)
+			return "", "", nil, fmt.Errorf("commit %s has more than 100 pages of statuses", r.Head)
 		}
 		var s struct {
 			Statuses []struct {
@@ -123,9 +132,10 @@ func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, 
 			} `json:"statuses"`
 		}
 		if err := g.do(ctx, "GET", fmt.Sprintf("/repos/%s/commits/%s/status?limit=50&page=%d", repo, r.Head, page), nil, &s); err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		for _, x := range s.Statuses {
+			names = append(names, x.Context)
 			switch x.Status {
 			case "success":
 				passed = true
@@ -144,7 +154,7 @@ func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, 
 			break
 		}
 	}
-	return verdict(log, pending, canceled, passed), tail(g.clean(log), 16<<10), nil
+	return verdict(log, pending, canceled, passed), tail(g.clean(log), 16<<10), names, nil
 }
 
 // verdict sums up jobs. Skipped ones prove nothing.
@@ -162,7 +172,7 @@ func verdict(failures string, pending, canceled, passed bool) string {
 	return "none"
 }
 
-func (g gitea) approvals(ctx context.Context, repo string, r request) ([]string, error) {
+func (g gitea) reviews(ctx context.Context, repo string, r request) ([]string, []string, error) {
 	reviews, err := pages[struct {
 		State     string
 		Stale     bool
@@ -172,24 +182,39 @@ func (g gitea) approvals(ctx context.Context, repo string, r request) ([]string,
 		User      *struct{ Login string }
 	}](ctx, g.client, "/repos/"+repo+"/pulls/"+r.ID+"/reviews")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// "Official" was decided when the review was written, so ask who may write now.
 	var writers []struct{ Login string }
 	if err := g.do(ctx, "GET", "/repos/"+repo+"/assignees", nil, &writers); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	may := map[string]bool{}
 	for _, w := range writers {
 		may[w.Login] = true
 	}
-	last := map[string]bool{}
+	last, against := map[string]bool{}, map[string]bool{}
 	for _, v := range reviews { // oldest first
+		switch name := somebody(v.User); v.State {
+		case "REQUEST_CHANGES":
+			against[name] = against[name] || !v.Dismissed
+		case "APPROVED": // one that was dismissed takes nothing back
+			against[name] = against[name] && (name == nobody || v.Dismissed)
+		}
 		if v.User != nil && (v.State == "APPROVED" || v.State == "REQUEST_CHANGES") {
 			last[v.User.Login] = v.State == "APPROVED" && v.Official && !v.Stale && !v.Dismissed && v.CommitID == r.Head && may[v.User.Login]
 		}
 	}
-	return yes(last), nil
+	return yes(last), yes(against), nil
+}
+
+func (g gitea) mayWrite(ctx context.Context, repo, login string) (bool, error) {
+	return g.writes(ctx, repo, login)
+}
+
+// approve cannot go around a rule either: Gitea counts the review only when this account may write.
+func (g gitea) approve(ctx context.Context, c *client, repo string, r request) error {
+	return c.do(ctx, "POST", "/repos/"+repo+"/pulls/"+r.ID+"/reviews", map[string]string{"commit_id": r.Head, "event": "APPROVED", "body": approving}, nil)
 }
 
 func yes(m map[string]bool) []string {

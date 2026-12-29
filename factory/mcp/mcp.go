@@ -148,7 +148,7 @@ func Serve(ctx context.Context, e command.Env, in io.Reader, out io.Writer) erro
 	s := server{Env: e, gates: g}
 	refs := []string{}
 	for _, c := range e.Config.Connections {
-		refs = append(refs, c.Token)
+		refs = append(refs, c.Token, c.Approver)
 	}
 	for _, m := range e.Config.Models {
 		refs = append(refs, m.Key)

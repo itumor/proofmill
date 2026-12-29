@@ -4,9 +4,12 @@ With auto mode a project does everything itself that the factory can do: it trie
 solves merge conflicts, merges when every check passes, and closes the ticket. It is off by default. Turn it on
 only for a project whose checks you would trust without looking.
 
-> **In this version** the factory cannot yet solve merge conflicts or merge without earned trust. The page
-> shows both switches as "Not in this version yet", and auto mode cannot be turned on. The other switches,
-> `run --watch` and the stop work.
+> **In this version** the factory cannot yet solve merge conflicts. The page shows that switch as "Not in this
+> version yet", and auto mode, which needs it, cannot be turned on. The other switches work, also the one that
+> merges as soon as everything passes.
+
+> **The risk:** nobody looks at a change before it is on the main branch. A mistake that neither your checks nor the second
+> model find goes there too, with everything that your CI releases from it.
 
 ## What to set up first
 
@@ -15,11 +18,13 @@ only for a project whose checks you would trust without looking.
 2. **Protection of the main branch** on the forge, with the CI as a required check. The factory merges with its
    own token and does not go around that rule.
 3. **Who may set the label.** Whoever can label a ticket starts work that can reach the main branch. On GitHub
-   that is everybody with the role triage or more.
-4. **Both limits of money,** `usd_per_run` and `usd_per_day`. They always count, also in auto mode. When one is
+   that is everybody with the role triage or more. The factory merges at once only when everybody who wrote the
+   ticket or set its label may also write to the repo, and never for tickets from Jira, Linear or files.
+4. **A second model** with the role `reviewer`. Without its review nothing merges at once.
+5. **Both limits of money,** `usd_per_run` and `usd_per_day`. They always count, also in auto mode. When one is
    `none`, the page says so in clear words.
-5. **A way to see a bad release:** targets for [`after_merge`](../learn/README.md#watch-a-release-and-undo-it).
-6. **Some time with a person.** Let the project run at the level `shadow` or `auto` first. The page Autonomy then shows how
+6. **A way to see a bad release:** targets for [`after_merge`](../learn/README.md#watch-a-release-and-undo-it).
+7. **Some time with a person.** Let the project run at the level `shadow` or `auto` first. The page Autonomy then shows how
    often the factory would have been right.
 
 ## Turn it on
@@ -41,6 +46,9 @@ needs an extra tick. Auto mode does not change the single switches. When you tur
 A change counts from the next job, also while the factory runs. A switch that you turn off counts at once
 for merges, and so does a class that you add to `extra_protected_classes`. When you change the labels, repos or
 connections of a project during a round, that round keeps its old switches but merges nothing of it without a person.
+
+What has to be true for a merge at once, and what a second account for approvals does, is in
+[Merge at once](../govern/README.md#merge-at-once).
 
 In a file that `extends` a company file, `auto_mode` and `auto_now` are refused until the company file says
 `allow_auto_mode: true`. In a file on its own, `allow_auto_mode: false` forbids them to every project.
@@ -158,7 +166,9 @@ proofmill undo <job>
 
 3. Read the draft on the forge and merge it yourself. The factory never merges a revert. The ticket opens again in
    the status for review, so the factory does not build the same change once more.
-4. Turn auto mode off for the project, or add the check that was missing. Then run `proofmill start`.
+4. Add the check that was missing. Then run `proofmill start`.
+5. The project does not merge at once any more, whatever its switches say. When you trust it again, an admin presses
+   **Merge without a person again** on the page Automation, or runs `proofmill --role admin merge-again <repo>` for each repo of the project.
 
 An infrastructure change or a change of data is not undone by a revert of the code.
 

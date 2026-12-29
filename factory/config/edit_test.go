@@ -233,3 +233,51 @@ func TestEditConnectionRefuses(t *testing.T) {
 		t.Error("a folder that nobody may write:", err)
 	}
 }
+
+// The token of the second account belongs to the server that the file names, and to nothing else.
+func TestTheSecondAccountStaysWithItsServer(t *testing.T) {
+	const second = "env:PROOFMILL_SECOND"
+	file, rev := written(t, strings.Replace(two, "ca_file: own.pem", "ca_file: own.pem, approver: \""+second+"\"", 1))
+	c, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh := c.Connections["gh"]
+	if gh.Approver != second {
+		t.Fatal("control: the file has no second account")
+	}
+	to := func(kind, address, token string) *Connection {
+		return &Connection{Type: kind, URL: address, Token: token}
+	}
+	for name, x := range map[string]struct {
+		conn, want string
+		to         *Connection
+	}{
+		"another server, a new token":   {"gh", "second account", to("gitea", "https://evil.example.com", "env:PROOFMILL_NEW")},
+		"another server":                {"gh", "second account", to("gitea", "https://evil.example.com", gh.Token)},
+		"another port":                  {"gh", "second account", to("gitea", "https://git.example.com:8443", gh.Token)},
+		"another kind":                  {"gh", "second account", to("gitlab", gh.URL, gh.Token)},
+		"as the token of another":       {"hub", "second account of the connection gh", to("gitea", "https://evil.example.com", second)},
+		"as a token on the same server": {"hub", "second account of the connection gh", to("gitea", gh.URL, second)},
+		"as its own token":              {"gh", "second account of the connection gh", to("gitea", gh.URL, second)},
+	} {
+		if _, err := EditConnection(file, rev, x.conn, x.to); err == nil || !strings.Contains(err.Error(), x.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := EditModels(file, rev, map[string]Model{"writer": {"opencode", "anthropic", "m", "", second}}); err == nil || !strings.Contains(err.Error(), "second account") {
+		t.Error("a model server gets the token of the second account:", err)
+	}
+	for name, x := range map[string]*Connection{"a new token": to("gitea", gh.URL, "env:PROOFMILL_NEW"), "another spelling": to("gitea", "https://GIT.example.com:443/", gh.Token)} {
+		d, err := EditConnection(file, rev, "gh", x)
+		if err != nil || d.New.Connections["gh"].Approver != second {
+			t.Errorf("control, %s: %v", name, err)
+		}
+	}
+	if _, err := EditConnection(file, rev, "hub", to("gitea", "https://other.example.com", "env:PROOFMILL_NEW")); err != nil {
+		t.Error("control, a token of its own:", err)
+	}
+	if name := c.approves("env:PROOFMILL_NEW") + c.approves(""); name != "" {
+		t.Error("control:", name)
+	}
+}

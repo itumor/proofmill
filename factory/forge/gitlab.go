@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/itumor/proofmill/factory/ports"
@@ -28,7 +29,11 @@ type mergeRequest struct {
 	HeadPipeline *pipeline `json:"head_pipeline"`
 	Conflicts    bool      `json:"has_conflicts"`
 	MergedAt     time.Time `json:"merged_at"`
-	MergeUser    *struct {
+	Branch       string    `json:"target_branch"`
+	Author       *struct {
+		Username string `json:"username"`
+	} `json:"author"`
+	MergeUser *struct {
 		Username string `json:"username"`
 	} `json:"merge_user"`
 	MergeSHA  string `json:"merge_commit_sha"`
@@ -47,13 +52,19 @@ type pipeline struct {
 }
 
 func (m mergeRequest) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, draft: m.Draft, raw: m,
+	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, draft: m.Draft, raw: m, base: m.Branch,
 		settled: !slices.Contains([]string{"preparing", "unchecked", "checking", "approvals_syncing"}, m.MergeStatus)}
 	// Without a merge commit it is the squashed one, and after a fast-forward the head itself.
 	r.landing = ports.Landing{Commit: cmp.Or(m.MergeSHA, m.SquashSHA, m.SHA), Base: m.Refs.Base, At: m.MergedAt}
 	r.conflict = m.Conflicts
 	if m.MergeUser != nil {
 		r.by = m.MergeUser.Username
+	}
+	if m.Author != nil {
+		r.author = m.Author.Username
+	}
+	if m.MergeStatus != "mergeable" {
+		r.barred = fmt.Sprintf("the rules of the project do not allow the merge now, GitLab calls it %q", m.MergeStatus)
 	}
 	if m.State == "opened" || m.State == "locked" { // locked: a merge is running
 		r.state = "open"
@@ -154,55 +165,102 @@ func (g gitlab) commit(ctx context.Context, repo, sha string) (request, string, 
 	return r, link, err
 }
 
-func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string, error) {
+func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string, []string, error) {
+	names := []string{"pipeline"} // the file of this commit decides which jobs it has
 	mr := r.raw.(mergeRequest)
 	p := mr.HeadPipeline
 	switch {
 	case p == nil && r.settled && mr.MergeStatus != "ci_still_running" && mr.MergeStatus != "ci_must_pass":
-		return "none", "", nil
+		return "none", "", nil, nil
 	case p == nil:
-		return "pending", "", nil
+		return "pending", "", nil, nil
 	case p.SHA != r.Head: // the pipeline of an older push, or of this head merged into the target
 		var c struct {
 			Parents []string `json:"parent_ids"`
 		}
 		err := g.do(ctx, "GET", project(repo)+"/repository/commits/"+url.PathEscape(p.SHA), nil, &c)
 		if err != nil && !errors.Is(err, ports.ErrNotFound) {
-			return "", "", err
+			return "", "", nil, err
 		}
 		if len(c.Parents) != 2 || c.Parents[1] != r.Head {
-			return "pending", "", nil
+			return "pending", "", nil, nil
 		}
 	}
 	switch p.Status {
 	case "success":
-		return "passed", "", nil
+		return "passed", "", names, nil
 	case "canceled", "skipped":
-		return "canceled", "pipeline " + p.Status + "\n", nil
+		return "canceled", "pipeline " + p.Status + "\n", names, nil
 	case "failed":
 	default:
-		return "pending", "", nil
+		return "pending", "", names, nil
 	}
 	jobs, err := pages[struct {
 		ID   int
 		Name string
 	}](ctx, g.client, fmt.Sprintf("%s/pipelines/%d/jobs?scope[]=failed", project(repo), p.ID))
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	log := "pipeline " + p.Status + "\n"
 	for _, j := range jobs[:min(len(jobs), 5)] {
 		b, err := g.raw(ctx, "GET", fmt.Sprintf("%s/jobs/%d/trace", project(repo), j.ID), nil)
 		if err != nil && !errors.Is(err, ports.ErrNotFound) {
-			return "", "", err
+			return "", "", nil, err
 		}
 		log += "job " + j.Name + ":\n" + tail(g.clean(string(b)), 4<<10) + "\n"
 	}
-	return "failed", tail(log, 16<<10), nil
+	return "failed", tail(log, 16<<10), names, nil
 }
 
 // approvals ignores an approval from before the last push. The free edition keeps those, so the
 // time of the newest version decides.
+func (g gitlab) reviews(ctx context.Context, repo string, r request) ([]string, []string, error) {
+	asked, err := pages[struct {
+		User  *struct{ Username string }
+		State string // versions before 17 do not send it
+	}](ctx, g.client, project(repo)+"/merge_requests/"+r.ID+"/reviewers")
+	if err != nil && !errors.Is(err, ports.ErrNotFound) {
+		return nil, nil, err
+	}
+	against := map[string]bool{}
+	if err != nil { // the other levels do not need the answer, so only a merge at once stops here
+		against["nobody knows whether anybody"] = true
+	}
+	for _, a := range asked {
+		name := nobody
+		if a.User != nil && a.User.Username != "" {
+			name = a.User.Username
+		}
+		switch a.State {
+		case "requested_changes":
+			against[name] = true
+		case "":
+			against["nobody knows whether "+name] = true
+		}
+	}
+	approved, err := g.approvals(ctx, repo, r)
+	return approved, yes(against), err
+}
+
+func (g gitlab) mayWrite(ctx context.Context, repo, login string) (bool, error) {
+	members, err := pages[struct {
+		Username string
+		State    string
+		Level    int `json:"access_level"`
+	}](ctx, g.client, project(repo)+"/members/all?query="+url.QueryEscape(login))
+	for _, m := range members {
+		if strings.EqualFold(m.Username, login) && m.State == "active" && m.Level >= 30 {
+			return true, err
+		}
+	}
+	return false, err
+}
+
+func (g gitlab) approve(ctx context.Context, c *client, repo string, r request) error {
+	return c.do(ctx, "POST", project(repo)+"/merge_requests/"+r.ID+"/approve", map[string]string{"sha": r.Head}, nil)
+}
+
 func (g gitlab) approvals(ctx context.Context, repo string, r request) ([]string, error) {
 	mr := project(repo) + "/merge_requests/" + r.ID
 	var a struct {

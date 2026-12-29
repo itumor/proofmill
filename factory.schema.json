@@ -57,6 +57,12 @@
             "minLength": 1,
             "description": "File with the certificate authority of a server with a private certificate, relative to this file. It is trusted for this server only."
           },
+          "approver": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(env|file|exec):.+$",
+            "description": "The credential of a second account on this forge, as a reference like `token`. It gives an approving review to what the factory merges with `auto_now`. Without it the factory approves nothing."
+          },
           "path": {
             "type": "string",
             "minLength": 1,

@@ -24,10 +24,15 @@ type githubPull struct {
 	MergedAt  string `json:"merged_at"`
 	MergeSHA  string `json:"merge_commit_sha"`
 	Mergeable *bool  `json:"mergeable"` // null while GitHub calculates
+	Rules     string `json:"mergeable_state"`
 	MergedBy  *struct {
 		Login string `json:"login"`
 	} `json:"merged_by"`
+	User *struct {
+		Login string `json:"login"`
+	} `json:"user"`
 	Base struct {
+		Ref string `json:"ref"`
 		SHA string `json:"sha"` // the tip of the base branch, which need not be in the request
 	} `json:"base"`
 	Head struct {
@@ -39,11 +44,18 @@ type githubPull struct {
 }
 
 func (p githubPull) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: p.Mergeable != nil}
+	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: p.Mergeable != nil && p.Rules != "unknown", base: p.Base.Ref}
 	r.landing.Commit, r.landing.Base = p.MergeSHA, p.Base.SHA
 	r.conflict = p.Mergeable != nil && !*p.Mergeable
 	if p.MergedBy != nil {
 		r.by = p.MergedBy.Login
+	}
+	if p.User != nil {
+		r.author = p.User.Login
+	}
+	// GitHub says "blocked" to an admin too, and then merges for the admin all the same.
+	if p.Rules != "clean" && p.Rules != "has_hooks" {
+		r.barred = fmt.Sprintf("the rules of the repo do not allow the merge now, GitHub calls it %q", p.Rules)
 	}
 	if p.MergedAt != "" {
 		r.state = "merged"
@@ -110,7 +122,8 @@ func (g github) get(ctx context.Context, repo, id string) (request, error) {
 }
 
 // ci joins check runs (Actions and apps) with the older commit statuses.
-func (g github) ci(ctx context.Context, repo string, r request) (string, string, error) {
+func (g github) ci(ctx context.Context, repo string, r request) (string, string, []string, error) {
+	var names []string
 	commit := "/repos/" + repo + "/commits/" + r.Head
 	log, pending, canceled, passed := "", false, false, false
 	for page := 1; ; page++ {
@@ -121,9 +134,10 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 			} `json:"check_runs"`
 		}
 		if err := g.do(ctx, "GET", fmt.Sprintf("%s/check-runs?per_page=100&page=%d", commit, page), nil, &runs); err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		for _, c := range runs.CheckRuns {
+			names = append(names, c.Name)
 			switch {
 			case c.Status != "completed":
 				pending = true
@@ -147,7 +161,7 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 		} `json:"statuses"`
 	}
 	if err := g.do(ctx, "GET", commit+"/status?per_page=100", nil, &s); err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if s.Total > 0 {
 		pending = pending || s.State == "pending"
@@ -156,38 +170,50 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 			log += "commit status: " + s.State + "\n"
 		}
 		for _, x := range s.Statuses {
+			names = append(names, x.Context)
 			if x.State == "failure" || x.State == "error" {
 				log += x.Context + ": " + x.Description + "\n"
 			}
 		}
 	}
-	return verdict(log, pending, canceled, passed), tail(g.clean(log), 16<<10), nil
+	return verdict(log, pending, canceled, passed), tail(g.clean(log), 16<<10), names, nil
 }
 
-func (g github) approvals(ctx context.Context, repo string, r request) ([]string, error) {
+func (g github) reviews(ctx context.Context, repo string, r request) ([]string, []string, error) {
 	reviews, err := pages[struct {
 		State    string
 		CommitID string `json:"commit_id"`
 		User     *struct{ Login string }
 	}](ctx, g.client, "/repos/"+repo+"/pulls/"+r.ID+"/reviews")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	last := map[string]bool{}
+	last, against := map[string]bool{}, map[string]bool{}
 	for _, v := range reviews { // oldest first
+		switch name := somebody(v.User); v.State {
+		case "CHANGES_REQUESTED":
+			against[name] = true
+		case "APPROVED":
+			against[name] = against[name] && name == nobody
+		}
 		if v.User != nil && (v.State == "APPROVED" || v.State == "CHANGES_REQUESTED" || v.State == "DISMISSED") {
 			last[v.User.Login] = v.State == "APPROVED" && v.CommitID == r.Head
 		}
 	}
 	for _, name := range yes(last) {
-		var p struct{ Permission string }
-		err := g.do(ctx, "GET", "/repos/"+repo+"/collaborators/"+url.PathEscape(name)+"/permission", nil, &p)
-		if err != nil && !errors.Is(err, ports.ErrNotFound) {
-			return nil, err
+		if last[name], err = g.mayWrite(ctx, repo, name); err != nil {
+			return nil, nil, err
 		}
-		last[name] = p.Permission == "write" || p.Permission == "admin"
 	}
-	return yes(last), nil
+	return yes(last), yes(against), nil
+}
+
+func (g github) mayWrite(ctx context.Context, repo, login string) (bool, error) {
+	return g.writes(ctx, repo, login)
+}
+
+func (g github) approve(ctx context.Context, c *client, repo string, r request) error {
+	return c.do(ctx, "POST", "/repos/"+repo+"/pulls/"+r.ID+"/reviews", map[string]string{"commit_id": r.Head, "event": "APPROVE", "body": approving}, nil)
 }
 
 func (g github) merge(ctx context.Context, repo, id, head string) error {

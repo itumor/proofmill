@@ -9,6 +9,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 )
 
 const at = "/setup/automation"
@@ -124,6 +125,48 @@ func TestAutomationIsForAdmins(t *testing.T) {
 	}
 	if code, _ := p.post(admin, at, p.flip("save", "n", "7")); code != 400 {
 		t.Error("a change of a project that is not there:", code)
+	}
+}
+
+// After a merge that went wrong, only an admin lets the project merge at once again.
+func TestMergingAgainIsForAdmins(t *testing.T) {
+	p, _ := automated(t)
+	c := p.s.config()
+	const why, button = "the main branch <b>broke</b>", "Merge without a person again"
+	admin, _, _ := p.login("admin@example.com", nil, nil)
+	if _, text := p.get(admin, at); strings.Contains(text, button) {
+		t.Error("the button is there although nothing is off")
+	}
+	if err := autonomy.TurnOff(c, nil, func(action, job string, detail any) error {
+		_, err := p.s.log.Append("run", action, job, detail)
+		return err
+	}, "J-1", "main", c.Routes[0], why); err != nil {
+		t.Fatal(err)
+	}
+	off := func() bool {
+		recs, err := p.s.log.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return autonomy.Replay(recs, false).Locked(c, c.Routes[0]) != nil
+	}
+	for _, who := range []string{"vera", "otto", "paul"} {
+		c, _, _ := p.login(who+"@example.com", nil, nil)
+		if code, text := p.get(c, at); code != 200 || !strings.Contains(text, "the main branch &lt;b&gt;broke") {
+			t.Error(who, "does not see why:", code)
+		}
+		if code, _ := p.post(c, at, p.flip("merge-again")); code != 403 || !off() {
+			t.Error(who, code)
+		}
+	}
+	if _, text := p.get(admin, at); !strings.Contains(text, button) {
+		t.Error("an admin finds no button")
+	}
+	if code, _ := p.post(admin, at, p.flip("merge-again")); code >= 400 || off() {
+		t.Error("an admin:", code)
+	}
+	if _, text := p.get(admin, at); strings.Contains(text, button) {
+		t.Error("the button stayed")
 	}
 }
 
@@ -305,6 +348,24 @@ func TestAutomationOfAnExtendingFile(t *testing.T) {
 	}
 	if c := p.s.config(); c.Routes[0].ResolveConflicts || !c.Routes[1].ResolveConflicts {
 		t.Errorf("%+v", c.Routes)
+	}
+	// Merging at once again is a record in our log and no change of the base, so an admin may do it here.
+	c := p.s.config()
+	if err := autonomy.TurnOff(c, nil, func(action, job string, detail any) error {
+		_, err := p.s.log.Append("run", action, job, detail)
+		return err
+	}, "J-1", "main", c.Routes[0], "it broke"); err != nil {
+		t.Fatal(err)
+	}
+	const button = "Merge without a person again"
+	if _, page := p.get(admin, at+"?n=0"); !strings.Contains(page, button) {
+		t.Error("no way back for a project of the base")
+	}
+	if code, _ := p.post(admin, at, p.flip("merge-again", "n", "0")); code >= 400 {
+		t.Error("merging at once again:", code)
+	}
+	if _, page := p.get(admin, at+"?n=0"); strings.Contains(page, button) {
+		t.Error("the button stayed")
 	}
 	if now, _ := os.ReadFile(base); string(now) != company {
 		t.Error("the base changed")

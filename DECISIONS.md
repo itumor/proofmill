@@ -187,6 +187,19 @@ How a role reaches its model was already a provider of the feature `model_choice
 - **Turning off counts at once, turning on from the next job.** A merge asks the newest settings. When they cannot be read, nothing merges.
 - **No service is installed.** The guide has examples for launchd and systemd. What starts with a machine is the choice of its owner.
 
+## Merging at once asks again directly before the merge, and any doubt leaves it to a person
+`auto_now` has no history to rely on, so each merge has to prove everything anew. The log gives what was judged. The forge and the tracker are asked again directly before the merge call, and that call names the commit.
+
+- **A lock in the log puts the project back, not a change of `factory.yaml`.** The file can be read-only or belong to a company, and a map of levels for each class would be lost. The lock is a record, so it cannot be removed without a trace. It holds for all classes of the project. `auto` keeps its own rule for lost trust.
+- **The lock is for repos on a server, and each failure has a name.** Projects can share a repo, and two servers can have one of the same name. An admin turns on only what is named. The name of the failure keeps a repeated look from undoing the admin, while another failure of the same job counts. A connection with a new name or a new address stays off.
+- **The writers of a ticket, and whoever set a label that the project needs, need the right to write code.** The last label starts the work, so all of them count and the time of the last one. A label can come from somebody with the role triage only, and it starts work that ends on the main branch. Rights are read when the merge happens, so somebody who left the team does not count.
+- **The text must be the one at the label.** GitHub and GitLab say when a text changed. Gitea does not, so there any event after the label counts as a change. Jira, Linear and files know no accounts of the forge, so they never merge at once.
+- **Unmet rules of the forge stop the merge, also when the token could pass them.** GitHub merges for an admin whose rules are not met. The factory therefore reads `mergeable_state` and accepts only a clean one.
+- **The second account is a setting of the connection,** because it is a credential of that forge. The panel does not show it, so it refuses to move the connection instead of sending the token along. It approves last, and everything is asked once more after it. Its approval does not count as one of a person.
+- **One merge at a time in each repo.** Merges at level `auto` count too, and of the old ones only the last. The next one waits for the CI of the main branch, so a second change does not land on a broken first one. Without a CI on the main branch it waits ten minutes. The CI of the last one is asked for two hours more, because a slow job can fail late.
+- **A minute of quiet after each new check.** A forge does not say which checks will still come. A branch protection with required checks does, and the guide asks for one.
+- **No own key forbids the automatic plan approval.** `plan_approval` in the policy does that already, and it wins over every setting of a project.
+
 ## D33. The results are a view of the log, and the look after a merge only tells
 Whether the factory works was a question that only the log could answer, by hand. `factory/results` computes the answer from the audit log, the settings and the time. It has no store of its own, because a second one would have to be kept equal with the log, and because old logs work this way at once.
 
