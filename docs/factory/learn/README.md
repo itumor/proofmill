@@ -53,7 +53,83 @@ the factory does not close it a second time.
 - A program of your own that serves as the forge has to answer `state` for all this. Without it `run` and
   `after-merge` print a line that starts with `requests:` and work as before.
 
+## See whether the factory works
+
+`proofmill results` and the page **Results** of the panel say what became of the tickets. Both read only
+the audit log, so they need no network, and a log from an older version works too.
+
+```
+proofmill results                        the last 30 days, all projects
+proofmill results --days 7 --project Shop
+proofmill results --json                 the same numbers for a program, with every ticket
+```
+
+Every ticket counts once, in the days in which its first job began, and has exactly one result:
+
+| Result | What it means |
+|---|---|
+| merged and good | every request is merged, and the checks of the merged commit passed on the target branch |
+| merged and not checked | merged, and nobody knows more: the checks still run, there are none, they cannot be read, they failed before this merge too, or the check is switched off. The page of the job says which |
+| merged and broke something | the checks of the merged commit failed, or a target of `after_merge` was broken |
+| reverted | a request that takes the change back was merged, or a person reported it |
+| waiting for a person | a plan to approve, or a request to merge |
+| still running | a job works on it |
+| closed without a merge | a person closed a request |
+| stopped | the job ended without a request that somebody can merge, or the log ends in the middle of it |
+
+These eight add up to all tickets. The other numbers:
+
+| Number | What it means |
+|---|---|
+| got a request | tickets with at least one request, whatever happened to it later |
+| how they got it | at the first try; after the writer repaired its change; after Auto-recover tried a step again; after a stop, in a later run; or with checks that stayed red. A ticket for which several apply counts as a later run first, then as red checks, as a repair, and as a new try, so they add up too |
+| from start to request | the median, from the first record of the ticket to the first request |
+| from request to merge | the median. It measures people more than the factory |
+| cost for each merged change | what the merged tickets cost, divided by their number. What failed is not in it |
+| cost of what stopped or was closed | money without a merged change |
+| where the others stopped | the step, the cause, how often, the newest job, and one next step |
+
+A cause belongs to one of four groups: the change was not good enough, the factory had trouble, a limit
+was reached, or a person or a rule said no. A reason that the factory does not know is shown as not known.
+A percentage appears from 20 tickets on. Dollars that are an estimate say so. "The highest possible price"
+means that a worker did not say what it used, so the most that it could have used was counted.
+
+**What the numbers do not prove.** They count the work of the factory. "Good" says that your checks passed
+after the merge, and no more: a mistake that no check finds counts as good. They do not say whether the
+ticket was worth it, how long a person read, or whether a person would have been faster. A project whose
+settings changed can lose its older tickets to "unknown project".
+
+`run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
+The JSON lines on standard output are as before. The first page of the panel names the same jobs.
+
+## Look at the target branch after a merge
+
+This needs no settings and no timer. When `run` or the panel looks at the requests, it also asks the forge
+for the checks of each merged commit, until they pass or 7 days are over.
+
+| Checks of the merged commit | What the job shows |
+|---|---|
+| passed, and `settle_minutes` (10) are over | good. This ends the watch for good |
+| failed | broken, with the link and the end of the log |
+| failed, and those of the commit before failed too | not checked: nobody can tell whether this change broke something |
+| still running, cancelled, or none | waiting, and after 7 days "not checked" |
+
+- A broken result is recorded and shown. The factory opens no request, reverts nothing, and takes no right
+  away from the class of the job. When the checks pass in a new run, the job becomes good.
+- **Draft a revert** on the page of the job does the same as `proofmill undo <job>`. It needs the right to
+  start a job. A person still reads and merges the draft. To take the draft back, close it.
+- To switch the check off, write `after_merge: { on: false }` under `features`. This also stops the watch
+  with targets. Then a merged job shows "merged and not checked".
+- A repo with `targets` (below) is watched by `proofmill after-merge` and not here. So is a factory whose
+  `after_merge` is a program of your own.
+- The token needs the right to read checks. On GitHub a fine-grained token cannot read check runs; use the
+  token that the [guide](../guides/github.md) describes.
+- For the commit before, the factory clones the repo once, only after a failure.
+- After a fast-forward on Gitea and GitHub the checks of the request count for the target branch too.
+
 ## Watch a release and undo it
+
+With targets the factory also looks at what runs, and it drafts the revert by itself.
 
 ```yaml
 features:

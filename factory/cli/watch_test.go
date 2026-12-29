@@ -356,3 +356,32 @@ func TestAChangedProjectKeepsItsLevelInARound(t *testing.T) {
 		t.Errorf("level %s, closes the ticket %v", r.Level("code", nil), r.Closes())
 	}
 }
+
+// What needs a person is told after a run, and not again in each round of a factory that keeps running.
+func TestARoundWithoutNewsIsQuiet(t *testing.T) {
+	x := watched(t)
+	x.end()
+	if _, err := x.log().Append("test", "job.failed", "T-1", map[string]any{"reason": "the worker ended with exit code 1"}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := x.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for watch, told := range map[bool]bool{false: true, true: false} {
+		read, write, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := os.Stderr
+		os.Stderr = write
+		now := &running{c: c, load: x.load, log: x.log(), who: "test", told: map[string]string{}}
+		_, bad := round(t.Context(), now, x.data, "operator", func(context.Context, []string, io.Writer, io.Writer) int { return 0 }, watch)
+		os.Stderr = old
+		write.Close()
+		out, _ := io.ReadAll(read)
+		if bad != nil || strings.Contains(string(out), "T-1") != told {
+			t.Errorf("watch %v: %v, %s", watch, bad, out)
+		}
+	}
+}

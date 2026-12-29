@@ -464,3 +464,20 @@ func TestFlagsBehindTheCommand(t *testing.T) {
 		t.Error("a word that means nothing is ignored:", err)
 	}
 }
+
+// The usage list is long, so the last line must name the word that was wrong.
+// With no command at all there is no word to name.
+func TestUnknownCommandNamesTheCommand(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"dcotor"}, `unknown command "dcotor"`},
+		{nil, "unknown command"},
+	} {
+		err := run(t.Context(), tc.args, nil)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%v: got %v, want %q", tc.args, err, tc.want)
+		}
+	}
+}

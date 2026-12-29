@@ -251,21 +251,32 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 // CommitCI returns the CI result of a commit, for example on main after a merge, and an address to
 // look at. A canceled run is "none": often a newer push stopped it, and nobody may be blamed for it.
 func (f *Forge) CommitCI(ctx context.Context, repo, commit string) (state, link string, err error) {
+	state, link, _, err = f.judged(ctx, repo, commit)
+	return state, link, err
+}
+
+// CommitLog returns the end of the log of the checks that failed for a commit.
+func (f *Forge) CommitLog(ctx context.Context, repo, commit string) (string, error) {
+	_, _, log, err := f.judged(ctx, repo, commit)
+	return log, err
+}
+
+func (f *Forge) judged(ctx context.Context, repo, commit string) (state, link, log string, err error) {
 	if !fullSHA.MatchString(commit) {
-		return "", "", fmt.Errorf("%q is not a full commit id", commit)
+		return "", "", "", fmt.Errorf("%q is not a full commit id", commit)
 	}
 	link = f.web + "/" + repo + "/commit/" + commit
 	r := request{Request: ports.Request{Head: commit}}
 	if g, ok := f.kind.(gitlab); ok {
 		if r, link, err = g.commit(ctx, repo, commit); err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 	}
-	state, _, err = f.ci(ctx, repo, r)
+	state, log, err = f.ci(ctx, repo, r)
 	if state == "canceled" {
 		state = "none"
 	}
-	return state, link, err
+	return state, link, f.clean(log), err
 }
 
 // Landed says how a request came to its base branch.
