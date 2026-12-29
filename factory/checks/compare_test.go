@@ -18,8 +18,8 @@ func TestEnvironmentIsNoTest(t *testing.T) {
 
 func TestLost(t *testing.T) {
 	for _, c := range []struct{ was, now, want string }{
-		{"--- PASS: A\n--- PASS: B\n", "--- PASS: B\n--- PASS: C\n", "--- PASS: A"},
-		{"ok - a\nok - a\n", "ok - a\n", "ok - a"}, // the same name twice
+		{"--- PASS: A\n--- PASS: B\n", "--- PASS: B\n--- PASS: C\n", `"A"`},
+		{"ok - a\nok - a\n", "ok - a\n", `"a"`}, // the same name twice
 		{"ok - a\n", "ok - b\nok - a\n", ""},
 		{"", "", ""},
 	} {

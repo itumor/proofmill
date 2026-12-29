@@ -22,7 +22,7 @@ docker save proofmill:latest proofmill-opencode:1.19.6 $(proofmill packs images 
 
 Images whose name starts with `proofmill/` are [built on your machine](../judge/README.md#settings); do that before you save. `packs images` lists only what the packs of your routes need.
 
-Print the settings with the plain names, and put them into `factory.yaml`:
+Print the settings with the plain names, and put them into `factory.yaml`. If it has a `features:` block, add the lines to that one, because a second block with the same name is an error:
 
 ```bash
 proofmill packs settings

@@ -5,7 +5,7 @@ config: [pytest.ini, tox.ini, .coveragerc, noxfile.py, .bandit]
 tests:
   - name: python tests
     image: python
-    run: sh .proofmill-run/pack/test.sh
+    run: python3 -P .proofmill-run/pack/discover.py
     # Output of the code can stand between the name of a test and its "ok".
     passed: '(^|[^[:alnum:]_])ok$|::.* PASSED'
 checks:

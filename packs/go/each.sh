@@ -14,7 +14,9 @@ while IFS= read -r d; do
 	unset GOWORK
 	! (cd "$d" && go list ./... 2>&1) | grep -q 'not one of the workspace modules' || export GOWORK=off
 	if [ "$verb" = test ]; then
-		(cd "$d" && go test -count=1 -v ./...) < /dev/null || bad=1
+		# A TestMain of the repo can end with 0 although a test failed.
+		{ (cd "$d" && go test -count=1 -v ./...) < /dev/null 2>&1 || echo x > /tmp/failed; } | tee /tmp/tests
+		[ ! -e /tmp/failed ] && ! grep -q '^--- FAIL: ' /tmp/tests || bad=1
 		continue
 	fi
 	(cd "$d" && go vet ./...) < /dev/null > /tmp/vet 2>&1 && continue

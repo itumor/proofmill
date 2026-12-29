@@ -36,8 +36,8 @@ const (
 
 // wrap runs $1 and keeps the end of its output. With the pattern $2 it also counts matching lines
 // and prints the count behind $3, a word that the code under test does not know. A test that TAP
-// calls skipped did not run, so it does not count. When the command fails, the matching lines
-// follow without numbers and times, so that the same test looks the same in two runs.
+// calls skipped did not run, so it does not count. The matching lines follow without numbers and
+// times, so that the same test looks the same in two runs.
 const wrap = `log=/tmp/proofmill.log
 t=
 command -v timeout >/dev/null 2>&1 && t="timeout -s KILL $4"
@@ -47,7 +47,7 @@ tail -c 20000 "$log"
 if [ -n "$2" ]; then
 	grep -E -- "$2" "$log" | grep -viE ' # (skip|todo)' >/tmp/proofmill.passed
 	printf '\n%s %s\n' "$3" "$(grep -c '' /tmp/proofmill.passed)"
-	[ $rc = 0 ] || sed -E 's/ *\([0-9.]+m?s\)//; s/^( *)ok [0-9]+/\1ok/; s/ # time=.*//; s/ *\[ *[0-9]+%\]//' /tmp/proofmill.passed | head -c $5
+	sed -E 's/^.*(--- PASS: )/\1/; s/ *\([0-9.]+m?s\)//; s/^( *)ok [0-9]+/\1ok/; s/ # time=.*//; s/ *\[ *[0-9]+%\]//' /tmp/proofmill.passed | head -c $5
 fi
 [ $rc = 125 ] && rc=1
 exit $rc`
@@ -55,7 +55,7 @@ exit $rc`
 // base is what a command did before the change. It is the same for every round and job.
 type outcome struct {
 	exit, passed int
-	names        string // the passed tests, when the command failed
+	names        string // the passed tests
 	step         int    // the step of a check that ended it
 	log          string
 	out          map[string][]byte
@@ -169,12 +169,15 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 		res.names = names
 		res.log = res.log[:i]
 	}
-	res.log = clean(res.log)
+	res.log = clean(skew.ReplaceAllString(res.log, ""))
 	if c.out {
 		res.out, err = readOut(job.Result)
 	}
 	return res, err
 }
+
+// skew is what tar says about each file when the clock of the container is a little behind.
+var skew = regexp.MustCompile(`(?m)^tar: .*time ?stamp .* in the future\n?`)
 
 // killed is the exit code of a command that ran out of time or memory.
 const killed = 137
@@ -297,14 +300,16 @@ func short(names []string) string {
 	return b.String()
 }
 
-// lost names a test that passed before the change and does not now. Both commands failed, so the
-// exit code says nothing, and the count alone would take one repaired test for one broken one.
+var mark = regexp.MustCompile(`^(ok - |--- PASS: )|( \.\.\. ok| PASSED)$`)
+
+// lost names a test that passed in the first run and not in the second. It is for runs whose exit
+// code does not say it, and the count alone would take one more test for the one that is missing.
 func lost(was, now outcome) string {
 	if len(was.names) >= maxNames || len(now.names) >= maxNames {
 		return ""
 	}
 	if gone := newLines([]byte(now.names), []byte(was.names)); len(gone) > 0 {
-		return strings.TrimSpace(gone[0])
+		return strconv.Quote(mark.ReplaceAllString(strings.TrimSpace(gone[0]), ""))
 	}
 	return ""
 }

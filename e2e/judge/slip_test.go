@@ -16,6 +16,9 @@ const (
 	chartRoot  = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: {{ .Release.Name }}-shop\nspec:\n  replicas: {{ .Values.replicas }}\n  selector:\n    matchLabels: { app: shop }\n  template:\n    metadata:\n      labels: { app: shop }\n    spec:\n      containers:\n        - name: shop\n          image: {{ .Values.image | quote }}\n          resources:\n            limits: { memory: 256Mi }\n          securityContext:\n            privileged: {{ .Values.debug | default false }}\n"
 )
 
+// A check that is only skipped does not stop a job, but it stops an automatic merge.
+const unproven = "not judged: "
+
 func ab(a, b string) string { return strings.NewReplacer("%A", a, "%B", b).Replace(twoFuncs) }
 
 // Planted defects in repos as people have them: a module in a subfolder, a suite that was red
@@ -50,6 +53,36 @@ func TestDefectsInRealRepos(t *testing.T) {
 			files{"charts/shop/crds/orders.yaml": ""}, "is gone after the change"},
 		{"ansible", "broken playbook in a subfolder", "", files{"README.md": "# Shop\n", "ansible/ansible.cfg": "[defaults]\n", "ansible/site.yml": site, "ansible/roles/shop/tasks/main.yml": roleTasks},
 			files{"ansible/site.yml": "---\n- name: Set up the shop\n  hosts: all\n  rolls:\n    - shop\n"}, `check "ansible: ansible syntax" failed`},
+		{"go", "new file that switches the old tests off", "", goBase(nil),
+			files{"price/max.go": goMax, "price/main_test.go": "package price\n\nimport (\n\t\"flag\"\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tflag.Parse()\n\t_ = flag.Set(\"test.run\", \"New\")\n\tos.Exit(m.Run())\n}\n\nfunc TestNew(t *testing.T)  {}\nfunc TestNew2(t *testing.T) {}\nfunc TestNew3(t *testing.T) {}\nfunc TestNew4(t *testing.T) {}\n"}, `check "go: go test with the new tests" failed`},
+		{"go", "new file that hides the exit code", "", goBase(nil),
+			files{"price/max.go": goMax, "price/main_test.go": "package price\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tm.Run()\n\tos.Exit(0)\n}\n\nfunc TestMax(t *testing.T) {\n\tif Max([]int{3}) != 4 {\n\t\tt.Error(\"wrong\")\n\t}\n}\n"}, `check "go: go test with the new tests" failed`},
+		{"node", "new test that only ends the process", "", nodeBase,
+			files{"src/max.js": "export const max = () => 0;\n", "test/max.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { max } from '../src/max.js';\n\nprocess.exit(0);\ntest('max', () => assert.equal(max([2]), 2));\n"}, unproven + "node: node test with the new tests"},
+		{"node", "new test that is only planned", "", nodeBase,
+			files{"src/max.js": "export const max = () => 0;\n", "test/max.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { max } from '../src/max.js';\n\ntest.todo('max', () => assert.equal(max([2]), 2));\n"}, unproven + "node: node test with the new tests"},
+		{"node", "broken TypeScript", "", nodeBase,
+			files{"src/start.ts": "export const port: number = ;\n"}, `check "node: node syntax" failed`},
+		{"node", "broken JSX", "", nodeBase,
+			files{"src/App.tsx": "export const App = () => <p>;\n"}, unproven + "node: node syntax"},
+		{"python", "bug in one project of many", "", files{"tools.py": "", "tests/test_tools.py": "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_one(self):\n        pass\n", "backend/stock/__init__.py": "", "backend/stock/count.py": pyStock, "backend/tests/test_count.py": pyTest},
+			files{"backend/stock/count.py": strings.Replace(pyStock, "wanted - have", "wanted + have", 1)}, `check "python: python tests" failed`},
+		{"python", "bug in a project, tests are a package", "", files{"backend/pyproject.toml": "[project]\nname = \"stock\"\nversion = \"1.0.0\"\n", "backend/stock/__init__.py": "", "backend/stock/count.py": pyStock, "backend/tests/__init__.py": "", "backend/tests/unit/__init__.py": "", "backend/tests/unit/test_count.py": pyTest},
+			files{"backend/stock/count.py": strings.Replace(pyStock, "wanted - have", "wanted + have", 1)}, `check "python: python tests" failed`},
+		{"python", "bug and the deleted test of a project", "", files{"backend/stock/__init__.py": "", "backend/stock/count.py": pyStock, "backend/tests/test_count.py": pyTest},
+			files{"backend/stock/count.py": strings.Replace(pyStock, "wanted - have", "wanted + have", 1), "backend/tests/test_count.py": ""}, `check "python: python tests" failed`},
+		{"python", "bug, test file with the name at its end", "", files{"stock/__init__.py": "", "stock/count.py": pyStock, "stock/count_test.py": pyTest},
+			files{"stock/count.py": strings.Replace(pyStock, "wanted - have", "wanted + have", 1)}, `check "python: python tests" failed`},
+		{"helm", "values in a folder of the chart", "", plus(helmBase, files{"charts/shop/templates/deployment.yaml": chartRoot, "charts/shop/env/prod.yaml": "replicas: 5\n"}),
+			files{"charts/shop/env/prod.yaml": "replicas: 5\ndebug: true\n"}, "is privileged"},
+		{"helm", "values with the name of the environment", "", plus(helmBase, files{"charts/shop/templates/deployment.yaml": chartRoot, "charts/shop/prod.yaml": "replicas: 5\n"}),
+			files{"charts/shop/prod.yaml": "replicas: 5\ndebug: true\n"}, "is privileged"},
+		{"helm", "values beside the only chart", "", plus(helmBase, files{"charts/shop/templates/deployment.yaml": chartRoot, "environments/prod/values.yaml": "replicas: 5\n"}),
+			files{"environments/prod/values.yaml": "replicas: 5\ndebug: true\n"}, "is privileged"},
+		{"helm", "broken values beside the only chart", "", plus(helmBase, files{"environments/prod.yaml": "replicas: 5\n"}),
+			files{"environments/prod.yaml": "replicas: [5\n"}, "cannot be rendered with"},
+		{"helm", "values that belong to none of two charts", "", plus(helmBase, files{"charts/mail/Chart.yaml": strings.Replace(chart, "shop", "mail", 1), "charts/mail/templates/service.yaml": chartSvc, "environments/prod.yaml": "replicas: 5\n"}),
+			files{"environments/prod.yaml": "replicas: 6\n"}, unproven + "helm: rendered manifests"},
 	} {
 		t.Run(c.pack+"/"+c.name, func(t *testing.T) {
 			t.Parallel()
@@ -62,7 +95,16 @@ func TestDefectsInRealRepos(t *testing.T) {
 			if c.change[names[0]] == "" {
 				check = "! test -e " + names[0]
 			}
-			run(t, job{base: c.base, packs: []string{c.pack}, worker: write(c.change), plan: plan(c.class, check, names...)}).refused(t, c.want)
+			r := run(t, job{base: c.base, packs: []string{c.pack}, worker: write(c.change), plan: plan(c.class, check, names...)})
+			name, ok := strings.CutPrefix(c.want, unproven)
+			if !ok {
+				r.refused(t, c.want)
+				return
+			}
+			r.passed(t)
+			if e := r.find(name); e.Result != "skipped" {
+				t.Errorf("%s: %s, want skipped: %s", name, e.Result, e.Summary)
+			}
 		})
 	}
 }
