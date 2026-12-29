@@ -25,6 +25,7 @@ func TestTouches(t *testing.T) {
 		{"r:*.go", "r:a.go", true}, {"r:web/*", "r:web/", true}, {"r:*", "r:web/", true}, {"r:[", "r:a", true}, {"r:/", "r:/", true},
 		{"r:a.go", "r:b.go", false}, {"r:a.go", "s:a.go", false}, {"r:web/", "r:website/", false}, {"r:web/", "r:web.go", false},
 		{"r:*.go", "r:a.js", false}, {"r:api/*", "r:web/", false},
+		{"r:CHANGELOG.md", "r:CHANGELOG.md", false}, {"r:docs/A.MD", "r:docs/A.MD", false}, {"r:docs/", "r:docs/a.md", true}, {"r:a.mdx", "r:a.mdx", true},
 	} {
 		if touches(c.a, c.b) != c.want || touches(c.b, c.a) != c.want {
 			t.Errorf("%s and %s: want %v", c.a, c.b, c.want)
