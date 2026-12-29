@@ -24,7 +24,10 @@ type githubPull struct {
 	MergedAt  string `json:"merged_at"`
 	MergeSHA  string `json:"merge_commit_sha"`
 	Mergeable *bool  `json:"mergeable"` // null while GitHub calculates
-	Base      struct {
+	MergedBy  *struct {
+		Login string `json:"login"`
+	} `json:"merged_by"`
+	Base struct {
 		SHA string `json:"sha"` // the tip of the base branch, which need not be in the request
 	} `json:"base"`
 	Head struct {
@@ -38,6 +41,10 @@ type githubPull struct {
 func (p githubPull) request() request {
 	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: p.Mergeable != nil}
 	r.landing.Commit, r.landing.Base = p.MergeSHA, p.Base.SHA
+	r.conflict = p.Mergeable != nil && !*p.Mergeable
+	if p.MergedBy != nil {
+		r.by = p.MergedBy.Login
+	}
 	if p.MergedAt != "" {
 		r.state = "merged"
 		r.landing.At, _ = time.Parse(time.RFC3339, p.MergedAt)

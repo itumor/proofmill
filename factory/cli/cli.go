@@ -20,6 +20,7 @@ import (
 	"time"
 
 	proofmill "github.com/itumor/proofmill"
+	"github.com/itumor/proofmill/factory/afterwards"
 	_ "github.com/itumor/proofmill/factory/all" // every built-in provider
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
@@ -226,6 +227,7 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return err
 	}
 	now := &running{c: c, load: load, log: log, who: who}
+	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role})()
 	total, bad, seen := 0, 0, &sync.Map{}
 	one := func(i int, route config.Route) error {
 		dir := filepath.Join(data, c.Folder(i))
@@ -306,6 +308,39 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return fmt.Errorf("%d of %d runs did not reach a request", bad, total)
 	}
 	return ctx.Err()
+}
+
+// followEvery is how often a run looks at the open requests while its jobs work.
+var followEvery = 5 * time.Minute
+
+// followMerges looks at the open requests now, regularly, and once more when the caller is done. What goes
+// wrong is told and never stops a job.
+func followMerges(ctx context.Context, e command.Env) (done func()) {
+	look := func(age time.Duration) {
+		if err := afterwards.Look(ctx, e, afterwards.Options{Age: age}); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "requests:", err)
+		}
+	}
+	look(0) // whoever starts a run after a merge wants to see it
+	stop, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		tick := time.NewTicker(followEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				look(time.Minute)
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-over
+		look(time.Minute)
+	}
 }
 
 // clean removes the sandboxes that a killed run left behind, also those of a route that was changed
@@ -568,6 +603,8 @@ func live(ctx context.Context, c *config.Config) []string {
 		}
 		if err := reachTracker(ctx, env); err != nil {
 			out = append(out, fmt.Sprintf("Route %d cannot read tickets from %s: %v.", i+1, r.From.Connection, err))
+		} else if err := closable(ctx, env); err != nil {
+			out = append(out, fmt.Sprintf("Route %d cannot close a ticket on %s after the merge: %v. Correct it, or set close_ticket: false.", i+1, r.From.Connection, err))
 		}
 		f, err := router.Forge(env)
 		if err != nil {
@@ -587,6 +624,18 @@ func live(ctx context.Context, c *config.Config) []string {
 		}
 	}
 	return out
+}
+
+// closable asks whether the tracker can set the status for finished tickets.
+func closable(ctx context.Context, env ports.Env) error {
+	if !env.Route.Closes() {
+		return nil
+	}
+	in, _, err := ports.One[ports.Intake](env, "intake")
+	if c, ok := in.(ports.Closer); err == nil && ok {
+		return c.Closable(ctx)
+	}
+	return err
 }
 
 // reachTracker asks the tracker once for its tickets, in the way the orchestrator does.

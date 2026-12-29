@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // GitHub answers like a GitHub Enterprise Server below /api/v3 and serves real git repos.
@@ -76,6 +77,7 @@ type Issue struct {
 	Deleted             bool
 	Milestone           string
 	StateReason         string
+	Reopened            []string // when it was opened again
 }
 
 func NewGitHub(t testing.TB) *GitHub {
@@ -176,7 +178,10 @@ func (g *GitHub) json(p *Pull, one bool) map[string]any {
 		out["merged_at"] = "2026-01-01T00:00:00Z"
 	}
 	if one { // the list has neither field
-		out["merged"], out["mergeable"] = p.Merged, nil
+		out["merged"], out["mergeable"], out["merged_by"] = p.Merged, nil, nil
+		if p.Merged {
+			out["merged_by"] = map[string]any{"login": "ann"}
+		}
 	}
 	return out
 }
@@ -463,7 +468,8 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// edits answers the one GraphQL question of the factory: who changed an issue.
+// edits answers the two GraphQL questions of the factory: who changed an issue, and when it was last
+// opened again (https://docs.github.com/en/graphql/reference/objects#reopenedevent).
 func (g *GitHub) edits(r *http.Request, reply func(int, any)) {
 	var in struct {
 		Query     string
@@ -477,6 +483,20 @@ func (g *GitHub) edits(r *http.Request, reply func(int, any)) {
 		reply(200, map[string]any{"data": data, "errors": []any{map[string]string{"message": reason}}})
 	}
 	v := in.Variables
+	if strings.Contains(in.Query, "timelineItems(last: 1, itemTypes: REOPENED_EVENT) { nodes { ... on ReopenedEvent { createdAt } } }") {
+		for _, i := range g.Issues[v.Owner+"/"+v.Name] {
+			if i.Number == v.Number && !i.Deleted {
+				nodes := []any{}
+				for _, at := range i.Reopened[max(0, len(i.Reopened)-1):] {
+					nodes = append(nodes, map[string]any{"createdAt": at})
+				}
+				reply(200, map[string]any{"data": map[string]any{"repository": map[string]any{"issue": map[string]any{"timelineItems": map[string]any{"nodes": nodes}}}}})
+				return
+			}
+		}
+		refuse(map[string]any{"repository": map[string]any{"issue": nil}}, "Could not resolve to an Issue with the number of "+strconv.Itoa(v.Number)+".")
+		return
+	}
 	if !strings.Contains(in.Query, "userContentEdits(") || !strings.Contains(in.Query, "timelineItems(") {
 		refuse(nil, "this server knows only userContentEdits and timelineItems")
 		return
@@ -710,6 +730,9 @@ func (g *GitHub) issues(method string, in map[string]any, repo string, rest []st
 				invalid(reply, "Issue", "invalid value for "+field)
 				return
 			}
+		}
+		if now.State == "closed" && next.State == "open" {
+			next.Reopened = append(slices.Clone(next.Reopened), time.Now().UTC().Format(time.RFC3339))
 		}
 		*now = next
 		reply(200, g.issue(repo, next))

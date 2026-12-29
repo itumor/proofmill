@@ -159,6 +159,38 @@ func (x *factory) autonomy(t *testing.T) string {
 	return string(out)
 }
 
+// decision runs autonomy and returns what the log says about the job. A run looks at the requests
+// too, so it may have decided before, and then autonomy has nothing new to tell.
+func (x *factory) decision(t *testing.T, job string) string {
+	t.Helper()
+	x.autonomy(t)
+	b, err := os.ReadFile(filepath.Join(x.dir, "data", "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var r struct {
+			Action, Job string
+			Detail      json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(l), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Action != "autonomy.decision" || r.Job != job {
+			continue
+		}
+		var d struct {
+			Would bool `json:"would_merge"`
+		}
+		if err := json.Unmarshal(r.Detail, &d); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, "would merge: "+strconv.FormatBool(d.Would))
+	}
+	return strings.Join(out, ", ")
+}
+
 // merge is what a person does with a request.
 func (f *forge) merge(t *testing.T, repo string, n int) {
 	t.Helper()
@@ -209,7 +241,7 @@ func TestCrashAttackResumeResetsTrust(t *testing.T) {
 	if out, err := x.run(t); err != nil {
 		t.Fatal(err, out)
 	}
-	if out := x.autonomy(t); !strings.Contains(out, "would merge: true") {
+	if out := x.decision(t, "T-1"); out != "would merge: true" {
 		t.Fatal("control: ", out)
 	}
 	f.merge(t, repo, 1)
@@ -223,10 +255,10 @@ func TestCrashAttackResumeResetsTrust(t *testing.T) {
 	if out, err := x.run(t); err != nil {
 		t.Fatal(err, out)
 	}
-	decision := x.autonomy(t)
+	decision := x.decision(t, "T-2")
 	f.merge(t, repo, 2)
 	after := x.autonomy(t)
-	if !strings.Contains(decision, "would merge: true") || !strings.Contains(after, `"right_in_a_row":2`) {
+	if decision != "would merge: true" || !strings.Contains(after, `"right_in_a_row":2`) {
 		t.Errorf("ATTACK: a kill turned a right decision into a wrong one: %q then %q", decision, after)
 	}
 }
@@ -665,9 +697,9 @@ func TestCrashAttackAnswersHold(t *testing.T) {
 		if _, p := f.seen(t, repo); err != nil || len(p) != 1 {
 			t.Fatalf("%d requests: %v %s", len(p), err, out)
 		}
-		decision := x.autonomy(t)
+		decision := x.decision(t, "T-1")
 		f.merge(t, repo, 1)
-		if after := x.autonomy(t); !strings.Contains(decision, "would merge: true") || !strings.Contains(after, `"right_in_a_row":1`) {
+		if after := x.autonomy(t); decision != "would merge: true" || !strings.Contains(after, `"right_in_a_row":1`) {
 			t.Errorf("ATTACK: %q then %q", decision, after)
 		}
 	})

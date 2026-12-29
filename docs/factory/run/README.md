@@ -21,7 +21,7 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
   When a person has pushed to the branch, the push fails and the ticket waits for that person.
 
 On GitHub, GitLab and Gitea the new status label goes on before the old one comes off. After a crash between the
-two a ticket keeps both. It counts as in review and is not taken again; remove the old label by hand.
+two a ticket keeps both. It counts as in review and is not taken again. The old label goes when the factory closes the ticket after the merge, or remove it by hand.
 
 The branch of a ticket is named after its key. Two trackers whose tickets have the same key must therefore
 not write to the same repo: the second ticket would be taken for the first one.

@@ -38,6 +38,7 @@ assert ok(config, example), list(V(config).iter_errors(example))
 rejected = {
     "literal secret": changed(["connections", "gh", "token"], "ghp_FAKEFAKEFAKE"),
     "unknown autonomy level": changed(["routes", 0, "autonomy"], "yolo"),
+    "close_ticket as a word": changed(["routes", 0, "close_ticket"], "never"),
     "unknown feature": changed(["features", "teleport"], {"on": True}),
     "missing token": changed(["connections", "gh"], {"type": "github"}),
     "zero parallel": changed(["limits", "parallel"], 0),

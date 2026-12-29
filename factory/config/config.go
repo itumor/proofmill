@@ -54,10 +54,16 @@ type Route struct {
 	Pack     []string `json:"pack"`
 	Engine   string   `json:"engine"`
 	Autonomy any      `json:"autonomy"` // a level, or a map of change class to level
+	// Whether the ticket is closed after the merge; see Closes. It is left out when it is not set, so that
+	// finished work of an older version keeps its print.
+	CloseTicket *bool `json:"close_ticket,omitempty"`
 	// How often a job tries again after a failure. Without it, limits.repair_rounds counts. It is left
 	// out when it is not set, so that finished work of an older version keeps its print.
 	Recover *int `json:"recover,omitempty"`
 }
+
+// Closes says whether the ticket of a job is closed when all its requests are merged.
+func (r Route) Closes() bool { return r.CloseTicket == nil || *r.CloseTicket }
 
 // Level returns the autonomy for one change class. Protected classes never rise above propose.
 func (r Route) Level(class string, protected []string) string {

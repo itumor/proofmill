@@ -877,9 +877,21 @@ func (f *forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 		State, Head, CI string
 		Approvals       []string
 		CILog           string `json:"ci_log"`
+		Conflict        bool
+		MergedAt        time.Time `json:"merged_at"`
+		MergedBy        string    `json:"merged_by"`
 	}
 	err := f.p.Call(ctx, "request", "state", Key("state", in, time.Now().UnixNano()), in, &out)
-	return ports.RequestState{State: out.State, Head: out.Head, CI: out.CI, Approvals: out.Approvals, CILog: out.CILog}, err
+	return ports.RequestState{State: out.State, Head: out.Head, CI: out.CI, Approvals: out.Approvals, CILog: out.CILog,
+		Conflict: out.Conflict, MergedAt: out.MergedAt, MergedBy: login(out.MergedBy)}, err
+}
+
+// login keeps an address out of the log and the panel.
+func login(name string) string {
+	if strings.Contains(name, "@") {
+		return ""
+	}
+	return name
 }
 
 func (f *forge) Merge(ctx context.Context, repo, id, expectedHead string) error {

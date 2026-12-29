@@ -10,6 +10,8 @@ The tickets are in Jira, the code is somewhere else. The steps for models, image
 | Token | an API token. The variable holds `email:token` | a personal access token |
 | Rights in the project | browse, transition issues, add comments | the same |
 
+[After the merge](../learn/README.md#see-the-merge-and-close-the-ticket) the factory comments on the ticket and moves it to the status `done`. The workflow needs a step from the status `review` to that one which asks for no other field. `doctor` says so when the project has no such status, but it cannot see the step. When Jira refuses, the page of the job says why, and the ticket stays in review.
+
 ## 2. Write factory.yaml
 
 Data Center, with a private certificate, to GitLab:

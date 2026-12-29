@@ -46,6 +46,7 @@ type world struct {
 	prot  []string
 	test  bool
 	n     int
+	watch bool
 	may   func(job, class string) ports.Decision
 }
 
@@ -88,7 +89,7 @@ func (w *world) open(class string, ev []contract.Evidence, diffs ...string) stri
 
 func (w *world) sweep() {
 	w.t.Helper()
-	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Test: w.test, May: w.may}
+	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Test: w.test, May: w.may, Watch: w.watch}
 	if _, err := s.Sweep(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
@@ -154,6 +155,23 @@ func TestUnlock(t *testing.T) {
 	w.sweep()
 	if !w.merges(w.open("code", good, safe)) {
 		t.Fatal("control: 20 since the revert unlock again")
+	}
+}
+
+// A run and after-merge look at the requests too. Who may merge does not change by that.
+func TestWatchingNeverMerges(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "auto")
+	w.agree(Needed)
+	w.practise()
+	id := w.open("code", good, safe)
+	w.watch = true
+	if w.merges(id) {
+		t.Fatal("merged while it only watched")
+	}
+	w.watch = false
+	if !w.merges(id) {
+		t.Fatal("control: the same request merges")
 	}
 }
 

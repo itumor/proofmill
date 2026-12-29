@@ -27,6 +27,16 @@ routes:
 
 **Labels.** A ticket must have all labels of the route. On Gitea they must be labels of the repo itself: its search ignores labels of the organization, so the factory refuses them after the first one. On GitHub, GitLab and Gitea a status is a label too, and the first label of the route means "to do". If `statuses` gives another name for `todo`, a ticket needs that label and all labels of the route. After the job it is replaced by `proofmill-review`. A ticket that has both counts as reviewed: to put one back, remove `proofmill-review` too. Other labels change nothing in the job, also not a plan that waits for approval.
 
+**After the merge** the ticket gets the status `done` and is closed: [how, when not, and how to turn it off](../learn/README.md#see-the-merge-and-close-the-ticket). The token needs these rights in the tracker:
+
+| | To comment, change the status and close |
+|---|---|
+| GitHub | a classic token with the scope `repo`, or `public_repo` when the repo is public; the account needs the role Write, because the first use of a label makes it. Triage is enough when the labels exist |
+| GitLab | scope `api`; the role Reporter or higher |
+| Gitea | scope `write:issue` and `read:user`; write access to the issues of the repo |
+| Jira | the project permissions browse projects, add comments and transition issues, and a step in the workflow from "review" to "done" |
+| Linear | a personal API key that may write, of a member of the team |
+
 **Status names.** Defaults are `To Do` (Linear: `Todo`), `In Review` and `Done`. Other names, for each connection:
 
 ```yaml
@@ -74,7 +84,7 @@ A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each w
 
 | | GitHub | GitLab | Gitea |
 |---|---|---|---|
-| Token needs | a classic token with the scope `repo`, or one of a GitHub App with contents, pull requests, issues: write and checks, commit statuses: read. Fine-grained tokens cannot read checks | role Developer, or Maintainer to merge into a protected branch; scope `api` | an account that may write to the repo; scopes `write:repository`, `write:issue`, `read:user` |
+| Token needs | a classic token with the scope `repo` (`public_repo` is enough when all repos are public), or one of a GitHub App with contents, pull requests, issues: write and checks, commit statuses: read. Fine-grained tokens cannot read checks | role Developer, or Maintainer to merge into a protected branch; scope `api` | an account that may write to the repo; scopes `write:repository`, `write:issue`, `read:user` |
 | Approvals that count | of this head, by people with write access | of this head, by Developer and above; one from the first seconds after opening may not count | of this head, official, not stale, and the person can still write |
 | CI | check runs and commit statuses | head pipeline or that of the merged result, with the logs of failed jobs | commit statuses |
 

@@ -125,6 +125,12 @@ ul { margin: 0; padding-left: 1.2rem; }
 code, pre { font: .9em/1.5 ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace; }
 pre { background: var(--sheet); border: 1px solid var(--rule); margin: .5rem 0 1rem; max-height: 30rem; overflow: auto; padding: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.asked { list-style: none; padding: 0; white-space: normal; }
+.asked li { display: grid; gap: .6rem; grid-template-columns: 26px minmax(0, 1fr); margin-bottom: .6rem; }
+.asked b, .asked .why { display: block; }
+.asked + form { margin: 0 0 .5rem; }
+.asked .age { color: var(--soft); font-size: .9rem; }
+
 .rounds { padding-left: 1.5rem; }
 .rounds > li { border-bottom: 1px solid var(--rule); margin-bottom: 1rem; padding: 0 0 1rem .5rem; }
 .rounds > li::marker { font: 700 1.2rem var(--din); }

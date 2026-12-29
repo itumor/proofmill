@@ -140,6 +140,8 @@ limits: { parallel: 1, open_requests: 2 }
 			for range 2 {
 				log, _ = x.run(t)
 			}
+			var merged struct{ Head struct{ Ref string } }
+			f.api(t, "GET", "/repos/factory/"+repo+"/pulls/3", nil, &merged)
 			b, p := f.seen(t, repo)
 			slices.Sort(b)
 			want := []string{"proofmill/factory-" + other + "-1", "proofmill/factory-" + repo + "-1", "proofmill/factory-" + repo + "-2"}
@@ -153,7 +155,7 @@ limits: { parallel: 1, open_requests: 2 }
 			if left, _ := os.ReadDir(filepath.Join(x.dir, "tmp")); len(left) != 0 {
 				t.Error("a killed run left copies of the repos behind:", left)
 			}
-			stale := 0
+			stale, done := 0, 0
 			for _, i := range []struct {
 				project string
 				number  int
@@ -162,14 +164,19 @@ limits: { parallel: 1, open_requests: 2 }
 				if slices.Contains(l, "factory") {
 					stale++
 				}
-				if !slices.Contains(l, "proofmill-review") {
-					t.Errorf("%s#%d has the labels %v", i.project, i.number, l)
+				state := "proofmill-review"
+				if merged.Head.Ref == fmt.Sprintf("proofmill/factory-%s-%d", i.project, i.number) {
+					state = "proofmill-done"
+					done++
+				}
+				if !slices.Contains(l, state) {
+					t.Errorf("%s#%d has the labels %v, want %s", i.project, i.number, l, state)
 				}
 			}
 			// The new label goes on before the old one comes off. A kill between the two leaves both on that
-			// ticket: it counts as in review, and nobody takes the old label off.
-			if want := map[bool]int{true: 1}[name == "after the ticket has moved on"]; stale != want {
-				t.Errorf("%d tickets still have the old label, want %d", stale, want)
+			// ticket: it counts as in review, and the old label goes when the ticket is closed after the merge.
+			if stale != 0 || done != 1 {
+				t.Errorf("%d tickets still have the old label, and %d of 1 are done", stale, done)
 			}
 			for i := 1; i <= 3; i++ {
 				branch := ""
