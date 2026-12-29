@@ -109,9 +109,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 		return nil, err
 	}
 	s := &server{env: e, log: log, public: u, start: Start, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
-	if e.File != "" {
-		s.revision, _ = config.Revision(e.File)
-	}
+	s.reload()
 	p, err := s.policy()
 	if err != nil {
 		return nil, err
@@ -123,7 +121,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	} else if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(embedded, "page.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(embedded, "page.html")
 	return s, err
 }
 
@@ -145,7 +143,7 @@ func (s *server) reload() {
 	if e.Load == nil || e.File == "" {
 		return
 	}
-	rev, err := config.Revision(e.File)
+	rev, err := config.Revision(e.File, s.changes())
 	s.mu.Lock()
 	same := err == nil && rev == s.revision
 	s.mu.Unlock()
@@ -208,6 +206,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /setup/connection", s.as("read", s.connectionForm))
 	mux.HandleFunc("POST /setup/project", s.as("read", s.projectChange)) // only the save is recorded, and it asks for configure
 	mux.HandleFunc("POST /setup/connection", s.as("read", s.connectionChange))
+	mux.HandleFunc("GET /setup/models", s.as("read", s.modelsForm))
+	mux.HandleFunc("GET /setup/limits", s.as("read", s.limitsForm))
+	mux.HandleFunc("POST /setup/models", s.as("read", s.modelsChange))
+	mux.HandleFunc("POST /setup/limits", s.as("read", s.limitsChange))
+	mux.HandleFunc("POST /setup/reset", s.as("read", s.reset))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))

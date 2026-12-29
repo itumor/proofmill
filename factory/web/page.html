@@ -195,7 +195,9 @@
 {{template "bottom"}}{{end}}
 
 {{define "setup"}}{{template "top" .}}
-<p>All of this stands in factory.yaml. Each run reads the file again, so a change counts from the next run.</p>
+<p>All of this stands in factory.yaml. Projects and connections count from the next run. Models and limits count from the next job, also in a run that is under way; a job that has started keeps what it began with.</p>
+{{if .Laid}}<div class="laid"><p>{{if .Misfit}}The panel keeps changes of models and limits that lie over factory.yaml, and the two may not fit together any more.{{else}}Changed in the panel, and not in factory.yaml: {{t .LaidNames}}. The change wins over the file until you go back to it.{{end}}</p>
+{{if .MayChange}}<form method="post" action="/setup/reset"><input type="hidden" name="revision" value="{{.Revision}}"><button name="step" value="check" class="quiet">Go back to factory.yaml</button></form>{{end}}</div>{{end}}
 <h2>Projects</h2>
 {{if .MayChange}}<p><a class="button" href="/setup/project">Add a project</a></p>{{end}}
 {{range .Routes}}<h3>{{t .Name}}{{if $.MayChange}} <a href="/setup/project?n={{.N}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}}</h3>
@@ -212,9 +214,10 @@
 <div class="two">
 <table><caption>Features</caption><thead><tr><th scope="col">What</th><th scope="col">State</th><th scope="col">Done by</th></tr></thead>
 <tbody>{{range .Features}}<tr><th scope="row">{{t .Name}}</th><td>{{if .On}}on{{else}}off{{end}}</td><td>{{if .On}}{{t .By}}{{end}}</td></tr>{{end}}</tbody></table>
-<div>{{if .Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role</th><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Harness</th></tr></thead>
+<div>{{if .MayChange}}<p class="bar"><a class="button" href="/setup/models">Change the models</a> <a class="button" href="/setup/limits">Change the limits</a></p>{{end}}
+{{if .Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role</th><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Harness</th></tr></thead>
 <tbody>{{range .Models}}<tr><th scope="row">{{t .Role}}</th><td>{{t .Model}}</td><td>{{t .Provider}}</td><td>{{t .Harness}}</td></tr>{{end}}</tbody></table>{{end}}
-<table><caption>Limits</caption><thead><tr><th scope="col">Limit</th><th scope="col" class="n">Value</th></tr></thead><tbody>{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Value}}</td></tr>{{end}}</tbody></table></div>
+<table><caption>Limits</caption><thead><tr><th scope="col">Limit</th><th scope="col" class="n">Value</th></tr></thead><tbody>{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Value}}{{if .Default}} <small>default</small>{{end}}</td></tr>{{end}}</tbody></table></div>
 </div>
 {{template "bottom"}}{{end}}
 
@@ -259,6 +262,31 @@
 <p><label for="review">In review</label><input id="review" name="review" value="{{.Review}}"></p>
 <p><label for="done">Done</label><input id="done" name="done" value="{{.Done}}"></p></fieldset>
 <div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a>{{if not .New}} <button name="step" value="remove" class="quiet" formnovalidate>Remove this connection</button>{{end}}</div>
+</form>
+{{template "bottom"}}{{end}}
+
+{{define "limits"}}{{template "top" .}}
+{{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
+<p>{{.When}}</p>
+<form method="post" action="/setup/limits" class="fields narrow"><input type="hidden" name="revision" value="{{.Revision}}">
+{{range .Rows}}<p><label for="{{.Name}}">{{.Text}}</label><input id="{{.Name}}" name="{{.Name}}" value="{{.Value}}" type="number" min="{{number .Min}}" max="{{number .Max}}" step="{{if .Whole}}1{{else}}any{{end}}" inputmode="{{if .Whole}}numeric{{else}}decimal{{end}}" placeholder="{{.Default}}" aria-describedby="h-{{.Name}}"><small id="h-{{.Name}}">{{if eq .Name "open_requests"}}Above it a job waits until a person merges one. {{else if eq .Name "repair_rounds"}}How often the writer may try again after a failed check. {{else if eq .Name "usd_per_run"}}A job over it is stopped. {{else if eq .Name "usd_per_day"}}For all jobs of a day together. {{end}}Empty means {{.Default}}.</small></p>
+{{end}}<div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a></div>
+</form>
+{{template "bottom"}}{{end}}
+
+{{define "models"}}{{template "top" .}}
+{{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
+<p>{{.When}}</p>
+<form method="post" action="/setup/models" class="fields"><input type="hidden" name="revision" value="{{.Revision}}">
+<div class="cards">
+{{range .Roles}}<fieldset><legend>{{t .Role}}</legend><input type="hidden" name="role{{.N}}" value="{{.Role}}">
+<p><label for="kind{{.N}}">Runs in</label><select id="kind{{.N}}" name="kind{{.N}}"><option value="">No model</option>{{range .Kinds}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Text}}</option>{{end}}</select></p>
+<p><label for="model{{.N}}">Name of the model</label><input id="model{{.N}}" name="model{{.N}}" value="{{.M.Model}}" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="h-model{{.N}}"><small id="h-model{{.N}}">As the server calls it.</small></p>
+<p><label for="key{{.N}}">Variable that holds the key</label><input id="key{{.N}}" name="key{{.N}}" value="{{.Key}}" placeholder="PROOFMILL_MODEL_KEY" autocomplete="off" spellcheck="false" aria-describedby="h-key{{.N}}"><small id="h-key{{.N}}">Only the name, never the key itself. It starts with PROOFMILL_ and is set where the factory runs.{{if .Kept}} The key comes from a file or a command now. Leave this empty to keep that.{{end}}</small></p>
+<p><label for="url{{.N}}">Address of the server</label><input id="url{{.N}}" name="url{{.N}}" type="url" value="{{.M.URL}}" placeholder="https://" aria-describedby="h-url{{.N}}"><small id="h-url{{.N}}">Empty for Anthropic and OpenAI themselves. The others need one.</small></p>
+</fieldset>
+{{end}}</div>
+<div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a></div>
 </form>
 {{template "bottom"}}{{end}}
 

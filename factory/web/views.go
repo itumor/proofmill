@@ -383,11 +383,25 @@ func (s *server) setup(v *visit) {
 		models = append(models, model{role, m.Harness, m.Provider, m.Model})
 	}
 	slices.SortFunc(models, func(a, b model) int { return strings.Compare(a.Role, b.Role) })
+	type limit struct {
+		Name, Value string
+		Default     bool
+	}
+	var limits []limit
+	for _, r := range config.Ranges {
+		_, set := c.Limits[r.Name]
+		value := number(c.Limit(r.Name))
+		if !r.Whole {
+			value = fmt.Sprintf("%.2f", c.Limit(r.Name))
+		}
+		limits = append(limits, limit{r.Text, value, !set})
+	}
+	s.mu.Lock()
+	rev, broken := s.revision, s.broken
+	s.mu.Unlock()
+	names, laid := s.laid(c)
 	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "Features": features, "Models": models,
-		"Limits": []struct {
-			Name, Value string
-		}{{"Jobs at the same time", fmt.Sprint(c.Limit("parallel"))}, {"Open requests", fmt.Sprint(c.Limit("open_requests"))}, {"Repair rounds", fmt.Sprint(c.Limit("repair_rounds"))},
-			{"US dollars for each run", fmt.Sprintf("%.2f", c.Limit("usd_per_run"))}, {"US dollars for each day", fmt.Sprintf("%.2f", c.Limit("usd_per_day"))}}})
+		"Limits": limits, "Laid": laid, "LaidNames": strings.Join(names, ", "), "Misfit": laid && broken, "Revision": rev})
 }
 
 var featureNames = map[string]string{"intake": "Reads tickets", "plan": "Plans the change", "scheduler": "Keeps jobs out of each other's way", "sandbox": "Isolates the writer",

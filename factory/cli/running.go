@@ -1,0 +1,158 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/ports"
+)
+
+// running holds the settings of a run that is under way. Models and limits follow the settings file.
+// Everything else stays as it was at the start.
+type running struct {
+	load func() (*config.Config, error)
+	log  *audit.Log
+	who  string
+
+	mu   sync.Mutex
+	c    *config.Config
+	said string // why the newest settings are not in use
+}
+
+// newest returns the last settings that work. It is the same pointer as long as nothing changed.
+func (l *running) newest() *config.Config {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c, err := l.load()
+	if err == nil {
+		if maps.Equal(c.Models, l.c.Models) && maps.Equal(c.Limits, l.c.Limits) {
+			l.said = ""
+			return l.c
+		}
+		next := *l.c
+		next.Models, next.Limits = c.Models, c.Limits
+		if err = usable(&next, l.c); err == nil {
+			// A change that is not in the log must not count.
+			if _, err = l.log.Append(l.who, "config.used", "", shown(&next)); err == nil {
+				fmt.Fprintln(os.Stderr, "the models and limits changed, and the next job uses the new ones")
+				l.c, l.said = &next, ""
+			}
+		}
+	}
+	if err != nil && err.Error() != l.said {
+		l.said = err.Error()
+		fmt.Fprintln(os.Stderr, "the changed settings cannot be used, so the run goes on with the last good ones:", err)
+		if _, err := l.log.Append(l.who, "config.kept", "", map[string]string{"reason": l.said}); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}
+	return l.c
+}
+
+// shown is what the log says about the settings. The key of a model is not in it.
+func shown(c *config.Config) map[string]any {
+	limits, models := map[string]float64{}, map[string]string{}
+	for _, r := range config.Ranges {
+		limits[r.Name] = c.Limit(r.Name)
+	}
+	for role, m := range c.Models {
+		models[role] = m.Harness + " " + m.Provider + "/" + m.Model
+	}
+	return map[string]any{"limits": limits, "models": models}
+}
+
+// usable says why no job could work with the models of c, when they differ from those of old.
+func usable(c, old *config.Config) error {
+	if p := c.Problems(); len(p) > 0 {
+		return errors.New(strings.TrimSuffix(p[0], "."))
+	}
+	if maps.Equal(c.Models, old.Models) || len(c.Routes) == 0 {
+		return nil
+	}
+	m, ok, err := ports.One[ports.Models](ports.Env{Config: c, Route: c.Routes[0]}, "model_choice")
+	if err != nil || !ok {
+		return errors.Join(errors.New("there is no model choice"), err)
+	}
+	if _, err := m.Worker("writer"); err != nil {
+		return err
+	}
+	for role := range c.Models {
+		if _, err := m.Worker(role); err != nil { // such as a variable that this process does not have
+			return err
+		}
+	}
+	if p := reviewer(c); len(p) > 0 {
+		return errors.New(strings.TrimSuffix(p[0], "."))
+	}
+	return nil
+}
+
+// look is how often a run reads the settings while no job begins.
+var look = 5 * time.Second
+
+// follow gives the orchestrator of one route the new limits. It reads its file again before it
+// starts a job, so more places are filled while other jobs still work.
+func follow(ctx context.Context, l *running, c *config.Config, flow string) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(look):
+		}
+		n := l.newest()
+		if n == c {
+			continue
+		}
+		if err := limit(flow, n); err != nil {
+			fmt.Fprintln(os.Stderr, "the new limits do not reach the orchestrator, and the next look tries again:", err)
+			continue
+		}
+		c = n
+	}
+}
+
+// limit writes the limits of c into the orchestrator's own config. The router enforces the money, for
+// each job with the limits that it began with. The orchestrator only stands behind that, so its
+// amounts never go down while jobs from before may still run.
+func limit(flow string, c *config.Config) error {
+	b, err := os.ReadFile(flow)
+	if err != nil {
+		return err
+	}
+	parts := bytes.SplitN(b, []byte("---\n"), 3)
+	if len(parts) != 3 {
+		return errors.New("the orchestrator's config has another form")
+	}
+	var front map[string]any
+	if err := json.Unmarshal(parts[1], &front); err != nil {
+		return err
+	}
+	agent, ok := front["agent"].(map[string]any)
+	if !ok {
+		return errors.New("the orchestrator's config has no agent")
+	}
+	agent["max_concurrent_agents"] = int(c.Limit("parallel"))
+	for key, name := range map[string]string{"max_cost_usd": "usd_per_run", "max_daily_cost_usd": "usd_per_day"} {
+		was, _ := agent[key].(float64)
+		agent[key] = max(was, c.Limit(name))
+	}
+	if b, err = json.MarshalIndent(front, "", "  "); err != nil {
+		return err
+	}
+	part := filepath.Join(filepath.Dir(flow), ".WORKFLOW.part")
+	if err := os.WriteFile(part, []byte("---\n"+string(b)+"\n---\n"+string(parts[2])), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(part, flow)
+}
