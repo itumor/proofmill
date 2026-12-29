@@ -54,11 +54,8 @@ func (l *line) account(writer bool) *server {
 func newLine(t *testing.T) *line {
 	t.Helper()
 	s := gitea(t)
-	l := &line{server: s, t: t, repo: "r" + random(), dir: t.TempDir()}
+	l := &line{server: s, t: t, repo: s.emptyRepo(t), dir: t.TempDir()}
 	l.full = "factory/" + l.repo
-	if c := s.api(t, "POST", "/user/repos", map[string]any{"name": l.repo, "auto_init": true, "default_branch": "main"}, nil); c != 201 {
-		t.Fatal("create repo:", c)
-	}
 	for _, f := range []string{"a", "b"} {
 		s.file(t, l.repo, f+".py", "def times(x, y):\n    return x + y\n", "main", "")
 	}
@@ -308,12 +305,16 @@ func TestMergeAtOnceOnGitea(t *testing.T) {
 			}
 			l.api(l.t, "GET", at, nil, &before)
 			wait(l.t, "an edit in a later second", func() bool {
-				l.api(l.t, "PATCH", at, map[string]string{"body": l.text("a.py", "And more.")}, &now)
+				if c := l.api(l.t, "PATCH", at, map[string]string{"body": l.text("a.py", "And more.")}, &now); c != 201 {
+					l.t.Fatal("change the text:", c)
+				}
 				return now.Updated.After(before.Updated)
 			})
 		}, want: "nobody can vouch for the text of the ticket"},
 		"a text changed after the job": {attack: func(l *line, n int, _ merge) {
-			l.api(l.t, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", l.full, n), map[string]string{"body": l.text("a.py", "And more.")}, nil)
+			if c := l.api(l.t, "PATCH", fmt.Sprintf("/repos/%s/issues/%d", l.full, n), map[string]string{"body": l.text("a.py", "And more.")}, nil); c != 201 {
+				l.t.Fatal("change the text:", c) // an attack that never happened proves nothing
+			}
 		}, want: "was changed after the job had read it"},
 		"a push after the review": {attack: func(l *line, _ int, p merge) {
 			l.file(l.t, l.repo, "late.py", "print(1)\n", p.Head.Ref, "")
