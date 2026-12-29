@@ -522,8 +522,13 @@ func (s *server) background(ctx context.Context, every time.Duration) {
 	for {
 		s.reload()
 		e := s.current()
-		if err := trace.Sweep(s.env.Data, int(e.Config.Limit("transcript_days"))); err != nil {
-			fmt.Fprintln(os.Stderr, "panel: old transcripts:", err)
+		s.mu.Lock()
+		broken := s.broken // then nobody knows for how many days they should stay
+		s.mu.Unlock()
+		if !broken {
+			if err := trace.Sweep(s.env.Data, int(e.Config.Limit("transcript_days"))); err != nil {
+				fmt.Fprintln(os.Stderr, "panel: old transcripts:", err)
+			}
 		}
 		endpoint, _ := e.Config.Feature("audit").Settings["otlp"].(string)
 		// A public forge limits how often it answers, so requests without a level of autonomy wait longer.
