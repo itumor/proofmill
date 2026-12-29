@@ -25,6 +25,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/ports"
@@ -36,7 +37,9 @@ import (
 
 const usage = `usage: proofmill [flags] <command>
   doctor             check the config and every connection
-  run                handle every waiting ticket once
+  run                handle every waiting ticket once; --watch keeps running
+  stop               no job starts and nothing merges until start; --now ends running jobs too
+  start              let a stopped factory work again
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash`
 
@@ -61,6 +64,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	offline := fs.Bool("offline", false, "doctor: skip the live checks")
 	seq := fs.Int("seq", 0, "audit verify: record number of the checkpoint")
 	hash := fs.String("hash", "", "audit verify: hash of the checkpoint")
+	watch := fs.Bool("watch", false, "run: keep running until somebody ends it, and merge where a project allows it")
+	every := fs.Duration("every", time.Minute, "run --watch: the pause between two rounds")
+	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, usage)
 		for _, name := range slices.Sorted(maps.Keys(command.All)) {
@@ -72,7 +78,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
 	cmd, what := fs.Arg(0), ""
-	if cmd == "doctor" || cmd == "run" || cmd == "audit" {
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start"}, cmd) {
 		rest := fs.Args()[1:]
 		if cmd == "audit" && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
@@ -121,7 +127,20 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if err != nil {
 			return err
 		}
-		return start(ctx, c, actor(), *role)
+		if !*watch {
+			return start(ctx, c, actor(), *role)
+		}
+		if p := c.Problems(); len(p) > 0 {
+			return fmt.Errorf("the config has problems, run doctor: %s", p[0])
+		}
+		return keep(ctx, c, again, *data, logFile, actor(), *role, engine, *every)
+	case "stop", "start":
+		c, err := again()
+		if err != nil { // a file with a mistake must not keep anybody from stopping
+			fmt.Fprintln(os.Stderr, "the settings cannot be read:", err)
+			c = &config.Config{}
+		}
+		return order(c, *data, logFile, cmd, actor(), *role, *end)
 	case "audit":
 		if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
 			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
@@ -151,6 +170,11 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 	}
 	if extra, ok := command.All[cmd]; ok {
+		if cmd == "autonomy" { // it merges
+			if err := control.Check(*data); err != nil {
+				return err
+			}
+		}
 		c, err := load()
 		if cmd == "kit" && slices.Equal(fs.Args()[1:], []string{"guide"}) {
 			c, err = &config.Config{}, nil // it says how to write the first config
@@ -190,28 +214,55 @@ func actor() string {
 // and does not let it read, and the other routes would wait with it.
 var idle = 5 * time.Minute
 
-// jobs hands each route to the orchestrator, one after the other.
-// ponytail: one route at a time, one poll. A service that polls all routes is feature 1 and 3.
+// jobs does one round.
 func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, error), data, logFile, who, role string, engine Engine) error {
-	if err := os.MkdirAll(data, 0o700); err != nil {
+	if err := control.Check(data); err != nil {
 		return err
+	}
+	now, free, err := begin(c, load, data, logFile, who)
+	if err != nil {
+		return err
+	}
+	defer free()
+	_, err = round(ctx, now, data, role, engine, false)
+	return err
+}
+
+// begin takes the data folder for this process.
+func begin(c *config.Config, load func() (*config.Config, error), data, logFile, who string) (now *running, free func(), err error) {
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return nil, nil, err
 	}
 	// Two runs would write one audit log and one database. The kernel frees the lock after a crash.
 	lock, err := os.OpenFile(filepath.Join(data, "run.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer lock.Close()
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return fmt.Errorf("another run works with the data folder %s", data)
+		err = fmt.Errorf("another run works with the data folder %s", data)
+	} else {
+		err = upgrade(data)
 	}
-	if err := upgrade(data); err != nil {
-		return err
+	log := audit.Discard()
+	if err == nil && c.Feature("audit").On {
+		log, err = audit.Open(logFile)
 	}
+	if err != nil {
+		lock.Close()
+		return nil, nil, err
+	}
+	return &running{c: c, load: load, log: log, who: who, told: map[string]string{}}, func() { lock.Close() }, nil
+}
+
+// round hands each route to the orchestrator, one after the other, and says how many tickets it saw.
+// With watch it is one of many: it merges too, and prints only what is new.
+// ponytail: one route at a time, one poll, so a ticket that comes during a round waits for the next one.
+func round(ctx context.Context, now *running, data, role string, engine Engine, watch bool) (total int, err error) {
+	c, log, who := now.newest(), now.log, now.who
 	clean(c, data)
 	gone, err := scratch(data)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer gone()
 	defer func() {
@@ -219,22 +270,16 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 			f()
 		}
 	}()
-	log := audit.Discard()
-	if c.Feature("audit").On {
-		log, err = audit.Open(logFile)
-	}
-	if err != nil {
-		return err
-	}
-	now := &running{c: c, load: load, log: log, who: who}
-	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role})()
-	total, bad, seen := 0, 0, &sync.Map{}
-	one := func(i int, route config.Route) error {
+	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role, Load: now.load}, watch, func() bool { return total > 0 })()
+	bad, seen := 0, &sync.Map{}
+	first, _ := log.Checkpoint()
+	one := func(i int) error {
 		dir := filepath.Join(data, c.Folder(i))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
 		c := now.newest()
+		route := c.Routes[i]
 		r, err := router.New(c, route, log, who, role, dir)
 		if err != nil {
 			return err
@@ -245,7 +290,16 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 			return err
 		}
 		r.Seen = seen
-		factoryjob.Active = r
+		g := &gate{Router: r, may: func() error {
+			if err := control.Check(data); err != nil {
+				return err
+			}
+			if !now.newest().Routes[i].SameSwitches(route) {
+				return errSwitched
+			}
+			return nil
+		}}
+		factoryjob.Active = g
 		turn, end := context.WithCancel(ctx)
 		defer end()
 		stuck := false
@@ -256,7 +310,15 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 				select {
 				case <-turn.Done():
 					return
-				case <-time.After(idle / 20):
+				case <-time.After(min(idle/20, glance)):
+				}
+				if o := control.Stopped(data); o != nil {
+					if g.shut(o); o.Now {
+						end()
+					}
+				}
+				if g.empty() {
+					end()
 				}
 				if r.Idle(start) > idle {
 					stuck = true
@@ -275,11 +337,17 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		<-followed
 		for _, res := range r.Results() {
 			b, _ := json.Marshal(res)
-			fmt.Println(string(b))
+			if !watch || now.told[res.Ticket] != string(b) {
+				fmt.Println(string(b))
+			}
+			now.told[res.Ticket] = string(b)
 			total++
 			if res.Bad() {
 				bad++
 			}
+		}
+		if err := g.closed(); err != nil {
+			return err
 		}
 		if stuck {
 			return fmt.Errorf("the tracker held tickets back, and no job worked for %s; the next run tries them again", idle)
@@ -293,8 +361,15 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return nil
 	}
 	var problems []error
-	for i, route := range c.Routes { // a tracker that is down must not stop the other routes
-		if err := one(i, route); err != nil {
+	for i := range c.Routes { // a tracker that is down must not stop the other routes
+		err := one(i)
+		for errors.Is(err, errSwitched) && ctx.Err() == nil {
+			err = one(i) // the jobs that did not start yet, with the new switches
+		}
+		if o := (*control.Order)(nil); errors.As(err, &o) {
+			return total, err
+		}
+		if err != nil {
 			problems = append(problems, fmt.Errorf("route %d: %w", i+1, err))
 		}
 		if ctx.Err() != nil {
@@ -302,26 +377,31 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		}
 	}
 	if len(problems) > 0 {
-		return errors.Join(problems...)
+		return total, errors.Join(problems...)
 	}
-	if bad > 0 {
-		return fmt.Errorf("%d of %d runs did not reach a request", bad, total)
+	if bad > 0 && (!watch || failedSince(log, first)) {
+		return total, fmt.Errorf("%d of %d runs did not reach a request", bad, total)
 	}
-	return ctx.Err()
+	return total, ctx.Err()
 }
 
 // followEvery is how often a run looks at the open requests while its jobs work.
 var followEvery = 5 * time.Minute
 
 // followMerges looks at the open requests now, regularly, and once more when the caller is done. What goes
-// wrong is told and never stops a job.
-func followMerges(ctx context.Context, e command.Env) (done func()) {
+// wrong is told and never stops a job. With merge it also merges where a project allows it, and asks a
+// forge less often, because it is called every minute; the last look is only for a round that did something.
+func followMerges(ctx context.Context, e command.Env, merge bool, did func() bool) (done func()) {
 	look := func(age time.Duration) {
-		if err := afterwards.Look(ctx, e, afterwards.Options{Age: age}); err != nil && ctx.Err() == nil {
+		if err := afterwards.Look(ctx, e, afterwards.Options{Age: age, Merge: merge}); err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "requests:", err)
 		}
 	}
-	look(0) // whoever starts a run after a merge wants to see it
+	if merge {
+		look(followEvery)
+	} else {
+		look(0) // whoever starts a run after a merge wants to see it
+	}
 	stop, over := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(over)
@@ -339,7 +419,9 @@ func followMerges(ctx context.Context, e command.Env) (done func()) {
 	return func() {
 		close(stop)
 		<-over
-		look(time.Minute)
+		if !merge || did() {
+			look(time.Minute)
+		}
 	}
 }
 

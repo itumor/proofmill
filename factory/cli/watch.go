@@ -1,0 +1,240 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
+	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/internal/domain"
+)
+
+// errSwitched ends the turn of a route whose switches changed. The next turn begins with the new ones.
+var errSwitched = errors.New("the switches of the project changed")
+
+// gate stands before the router and asks directly before each job whether it may start.
+type gate struct {
+	*router.Router
+	may func() error
+
+	mu      sync.Mutex
+	working int
+	over    error // no job starts any more
+}
+
+// Do runs one job. When it may not start, it waits for the end of the turn, which comes when the last
+// running job has ended.
+func (g *gate) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
+	if !g.enter() {
+		<-ctx.Done()
+		return domain.TokenUsage{}, ctx.Err()
+	}
+	defer g.leave()
+	return g.Router.Do(ctx, issue)
+}
+
+func (g *gate) leave() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.working--
+}
+
+func (g *gate) enter() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.over == nil {
+		g.over = g.may()
+	}
+	if g.over != nil {
+		return false
+	}
+	g.working++
+	return true
+}
+
+func (g *gate) shut(why error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if o := (*control.Order)(nil); !errors.As(g.over, &o) {
+		g.over = why
+	}
+}
+
+func (g *gate) closed() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.over
+}
+
+// empty reports whether no job runs and none will.
+func (g *gate) empty() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.over != nil && g.working == 0
+}
+
+// failedSince reports whether a job failed after record n. A ticket that failed for good is told in
+// every round and is no new failure.
+func failedSince(log *audit.Log, n int) bool {
+	recs, err := log.Records()
+	return err != nil || slices.ContainsFunc(recs, func(r audit.Record) bool {
+		return r.Seq > n && (r.Action == "job.failed" || r.Action == "job.refused")
+	})
+}
+
+var (
+	glance = time.Second      // how soon a stop reaches a run
+	most   = 15 * time.Minute // the longest pause after failures
+)
+
+// pause is the time to the next round. It doubles with each failure in a row.
+func pause(every time.Duration, failures int) time.Duration {
+	for range failures {
+		if every *= 2; every >= most {
+			break
+		}
+	}
+	return every
+}
+
+// keep does one round after the other until ctx ends. Nothing that goes wrong in a round ends it.
+func keep(ctx context.Context, c *config.Config, load func() (*config.Config, error), data, logFile, who, role string, engine Engine, every time.Duration) error {
+	if every <= 0 {
+		return errors.New("--every must be positive")
+	}
+	if !c.Feature("audit").On || !c.Feature("gates").On {
+		return errors.New("run --watch needs the features gates and audit")
+	}
+	k, err := control.Keep(data, who)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	now, free, err := begin(c, load, data, logFile, who)
+	if err != nil {
+		return err
+	}
+	defer free()
+	say := func(change func(w *control.Watch)) {
+		if err := k.Say(change); err != nil {
+			fmt.Fprintln(os.Stderr, "the panel cannot see what this process does:", err)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "the factory keeps running")
+	for failures, told := 0, false; ctx.Err() == nil; {
+		if o := control.Stopped(data); o != nil {
+			if !told {
+				fmt.Fprintln(os.Stderr, o)
+				say(func(w *control.Watch) { w.Working, w.Next, w.Failures, w.Problem = false, time.Time{}, 0, "" })
+			}
+			failures, told = 0, true
+			sleep(ctx, glance)
+			continue
+		}
+		told = false
+		say(func(w *control.Watch) { w.Working, w.Next = true, time.Time{} })
+		err := turn(ctx, now, data, role, engine)
+		if ctx.Err() != nil || control.Stopped(data) != nil {
+			continue
+		}
+		problem := ""
+		if failures++; err == nil {
+			failures = 0
+		} else if problem = err.Error(); !errors.Is(err, errSpent) {
+			fmt.Fprintln(os.Stderr, "round:", problem)
+		}
+		next := time.Now().Add(pause(every, failures))
+		say(func(w *control.Watch) {
+			w.Working, w.Next, w.Failures, w.Problem = false, next.UTC(), failures, strings.ToValidUTF8(router.Visible(problem), "")
+		})
+		for ctx.Err() == nil && control.Stopped(data) == nil && time.Now().Before(next) {
+			sleep(ctx, min(glance, time.Until(next)))
+		}
+	}
+	return nil // whoever ends it wanted that
+}
+
+var errSpent = errors.New("the money for today is used up, so no job starts before midnight UTC")
+
+// turn is one round with the newest settings.
+func turn(ctx context.Context, now *running, data, role string, engine Engine) (err error) {
+	defer func() { // one ticket that nobody thought of must not end the factory
+		if p := recover(); p != nil {
+			err = fmt.Errorf("the round broke off: %v", p)
+		}
+	}()
+	c := now.round()
+	if day := c.Limit("usd_per_day"); !math.IsInf(day, 1) {
+		used, err := now.log.Today()
+		if err != nil {
+			return err
+		}
+		if used >= day && day > 0 { // each ticket would fail, and the log would say so in every round
+			e := command.Env{Config: c, Data: data, Actor: now.who, Role: role, Load: now.load}
+			followMerges(ctx, e, true, func() bool { return false })()
+			return errSpent
+		}
+	}
+	_, err = round(ctx, now, data, role, engine, true)
+	return err
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+// order stops the factory or lets it go on. It needs no login and no healthy settings, because
+// whoever has this terminal can also end the process.
+func order(c *config.Config, data, logFile, what, who, role string, now bool) error {
+	p, err := policy.Load(c)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "the policy cannot be read, so only the role counts:", err)
+		p = &policy.File{}
+	}
+	if d := p.Authorize(ports.AuthRequest{Actor: who, Role: role, Action: map[string]string{"stop": "cancel", "start": "start"}[what]}); !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return err
+	}
+	log, err := audit.Open(logFile)
+	if err != nil && what == "stop" { // stop all the same
+		return errors.Join(control.Stop(data, who, now), err)
+	} else if err != nil {
+		return err
+	}
+	if what == "stop" {
+		err = control.Halt(log, data, who, now)
+	} else {
+		err = control.Release(log, data, who)
+	}
+	if err != nil {
+		return err
+	}
+	switch w := control.Watching(data); {
+	case what == "stop" && now:
+		fmt.Println("Stopped. Running jobs end now, and the next start goes on with them.")
+	case what == "stop":
+		fmt.Println("Stopped. No job starts and nothing merges. Running jobs go on to their end; stop --now ends them too.")
+	case w != nil:
+		fmt.Println("The factory works again.")
+	default:
+		fmt.Println("The factory may work again, but nothing keeps it running: use run, or run --watch.")
+	}
+	return nil
+}

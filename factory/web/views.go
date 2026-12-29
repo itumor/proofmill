@@ -75,9 +75,6 @@ func count(n int, one, many string) string {
 }
 
 func (s *server) queue(v *visit) {
-	s.mu.Lock()
-	running, last := s.running, s.lastRun
-	s.mu.Unlock()
 	all := rows(v.recs)
 	type tab struct {
 		Name, Group string
@@ -104,7 +101,7 @@ func (s *server) queue(v *visit) {
 		title += ", " + count(tabs[1].N, "waits", "wait")
 	}
 	s.show(v, "queue", title, map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
-		"Any": len(all) > 0, "Running": running, "Last": last, "MayStart": s.start != nil && v.may(ports.AuthRequest{Action: "start"}).Allow})
+		"Any": len(all) > 0, "State": s.state(v), "Sum": summed(v.recs, all), "Front": group == "" && q == "" && v.r.FormValue("page") == ""})
 }
 
 type line struct {
@@ -367,11 +364,12 @@ func (s *server) setup(v *visit) {
 		From, To             end
 		Labels, Repos, Packs []string
 		Engine, Level        string
+		Auto                 bool
 	}
 	var routes []route
 	for i, r := range c.Routes {
 		to := at(r.To.Connection, c.Connections[r.To.Connection])
-		routes = append(routes, route{i, routeName(r), at(r.From.Connection, c.Tracker(r)), to, r.From.Labels, r.Project().Repos, r.Pack, cmp.Or(r.Engine, "builtin"), r.Level("code", c.Protected())})
+		routes = append(routes, route{i, routeName(r), at(r.From.Connection, c.Tracker(r)), to, r.From.Labels, r.Project().Repos, r.Pack, cmp.Or(r.Engine, "builtin"), r.Level("code", c.Protected()), r.AutoMode})
 	}
 	type connection struct {
 		end

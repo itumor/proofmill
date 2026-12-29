@@ -348,6 +348,15 @@ func (s *server) review(v *visit, d *config.Draft, title, action string, notes [
 			rows = append(rows, diff{title + ", address", "another path on this server", cmp.Or(is.URL, "the usual one")})
 		}
 	}
+	if action == "/setup/reset" {
+		for i, r := range d.New.Routes {
+			title, is, was := routeName(r), r.Automation(), config.Automation{}
+			if i < len(old.Routes) {
+				was = old.Routes[i].Automation()
+			}
+			rows = append(rows, diff{title + ", automation", automationWords(was), automationWords(is)})
+		}
+	}
 	rows = differences(rows...)
 	if d.Old != nil && len(rows) == 0 && action != "/setup/reset" {
 		s.form(v, http.StatusOK, "confirm", title, map[string]any{"Same": true, "Action": action, "Fields": carried(v)})
@@ -377,12 +386,24 @@ func tuned(c *config.Config) map[string]any {
 	for role, m := range c.Models {
 		models[role] = map[string]string{"harness": m.Harness, "provider": m.Provider, "model": m.Model, "server": m.Home(), "key": variable(m.Key)}
 	}
-	return map[string]any{"limits": limits, "models": models}
+	automation := map[string]config.Automation{}
+	for _, r := range c.Routes {
+		automation[routeName(r)] = r.Automation()
+	}
+	return map[string]any{"limits": limits, "models": models, "automation": automation}
 }
 
 // laid says which settings come from the panel and not from factory.yaml.
 func (s *server) laid(c *config.Config) (names []string, there bool) {
 	for _, key := range c.Changed() {
+		if folder, ok := strings.CutPrefix(key, "automation."); ok {
+			for i, r := range c.Routes {
+				if c.Folder(i) == folder {
+					names = append(names, "automation of "+routeName(r))
+				}
+			}
+			continue
+		}
 		names = append(names, settingName(key))
 	}
 	_, err := os.Stat(s.changes())

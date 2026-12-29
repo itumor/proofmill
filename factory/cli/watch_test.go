@@ -1,0 +1,305 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
+	"github.com/itumor/proofmill/internal/agent/factoryjob"
+	"github.com/itumor/proofmill/internal/waittest"
+)
+
+// scene is a factory that keeps running with an orchestrator that the test plays.
+type scene struct {
+	t          *testing.T
+	file, data string
+	turns      chan turnOf
+	end        func() error
+}
+
+type turnOf struct {
+	ctx  context.Context
+	gate *gate
+	over chan int // the exit code of the orchestrator
+}
+
+func watched(t *testing.T) *scene {
+	t.Helper()
+	oldGlance, oldMost := glance, most
+	glance, most = time.Millisecond, 4*time.Millisecond
+	t.Cleanup(func() { glance, most = oldGlance, oldMost })
+	x := &scene{t: t, file: configured(t, sound), data: t.TempDir(), turns: make(chan turnOf)}
+	x.start()
+	t.Cleanup(func() { x.end() })
+	return x
+}
+
+func (x *scene) load() (*config.Config, error) {
+	return config.Load(x.file, config.ChangesFile(x.data))
+}
+
+func (x *scene) start() {
+	x.t.Helper()
+	c, err := x.load()
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	engine := func(turn context.Context, _ []string, _, _ io.Writer) int {
+		one := turnOf{turn, factoryjob.Active.(*gate), make(chan int, 1)}
+		select {
+		case x.turns <- one:
+		case <-ctx.Done():
+			return 0
+		}
+		select {
+		case code := <-one.over:
+			return code
+		case <-turn.Done():
+			return 0
+		}
+	}
+	over := make(chan error, 1)
+	go func() {
+		over <- keep(ctx, c, x.load, x.data, audit.File(x.data), "test", "operator", engine, time.Millisecond)
+	}()
+	ended := false
+	x.end = func() error {
+		cancel()
+		if ended {
+			return nil
+		}
+		ended = true
+		return waittest.Receive(x.t, over, "the end of the factory")
+	}
+}
+
+func (x *scene) turn(what string) turnOf {
+	x.t.Helper()
+	return waittest.Receive(x.t, x.turns, what)
+}
+
+func (x *scene) log() *audit.Log {
+	log, err := audit.Open(audit.File(x.data))
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	return log
+}
+
+func (x *scene) count(action string) (n int) {
+	recs, _ := x.log().Records()
+	for _, r := range recs {
+		if r.Action == action {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAFailedRoundDoesNotEndIt(t *testing.T) {
+	x := watched(t)
+	x.turn("the first round").over <- 1
+	x.turn("a round after a failure").over <- 1
+	three := x.turn("a round after two failures")
+	if w := control.Watching(x.data); w == nil || w.Failures != 2 || !strings.Contains(w.Problem, "the orchestrator could not start") {
+		t.Errorf("%+v", w)
+	}
+	before, _ := x.log().Checkpoint()
+	three.over <- 0
+	x.turn("round 4").over <- 0
+	x.turn("round 5")
+	if w := control.Watching(x.data); w.Failures != 0 || w.Problem != "" {
+		t.Errorf("a good round leaves %+v", w)
+	}
+	if now, _ := x.log().Checkpoint(); now != before {
+		t.Errorf("rounds without work wrote %d records", now-before)
+	}
+	if err := x.end(); err != nil {
+		t.Error(err)
+	}
+	if control.Watching(x.data) != nil {
+		t.Error("it still counts as running")
+	}
+}
+
+func TestThePauseGrows(t *testing.T) {
+	for failures, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 16 * time.Minute} {
+		if got := pause(time.Minute, failures); got != want {
+			t.Errorf("%d failures: %s, want %s", failures, got, want)
+		}
+	}
+	if got := pause(time.Hour, 0); got != time.Hour {
+		t.Error("the pause that somebody chose became", got)
+	}
+}
+
+func TestStopLetsAJobEnd(t *testing.T) {
+	x := watched(t)
+	one := x.turn("a round")
+	if !one.gate.enter() { // a job starts
+		t.Fatal("a job may not start:", one.gate.closed())
+	}
+	if err := control.Halt(x.log(), x.data, "otto", false); err != nil {
+		t.Fatal(err)
+	}
+	if one.gate.enter() {
+		t.Error("a job started after the stop")
+	}
+	if one.ctx.Err() != nil {
+		t.Error("the running job was ended")
+	}
+	one.gate.leave()
+	waittest.Receive(t, one.ctx.Done(), "the end of the round after the last job")
+	if err := control.Release(x.log(), x.data, "otto"); err != nil {
+		t.Fatal(err)
+	}
+	if !x.turn("a round after the start").gate.enter() {
+		t.Error("no job may start after the start")
+	}
+}
+
+func TestStopNowEndsAJob(t *testing.T) {
+	x := watched(t)
+	one := x.turn("a round")
+	one.gate.enter()
+	if err := control.Halt(x.log(), x.data, "otto", true); err != nil {
+		t.Fatal(err)
+	}
+	waittest.Receive(t, one.ctx.Done(), "the end of the running job")
+	one.gate.leave()
+}
+
+func TestStopSurvivesARestart(t *testing.T) {
+	x := watched(t)
+	x.turn("a round")
+	if err := control.Halt(x.log(), x.data, "otto", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.end(); err != nil {
+		t.Fatal(err)
+	}
+	engine := func(context.Context, []string, io.Writer, io.Writer) int { t.Error("a job may have started"); return 0 }
+	command := func(args ...string) error {
+		return run(context.Background(), append([]string{"--config", x.file, "--data", x.data}, args...), engine)
+	}
+	for _, args := range [][]string{{"run"}, {"autonomy"}} {
+		if err := command(args...); err == nil || !strings.Contains(err.Error(), "stopped by otto") {
+			t.Error(args, err)
+		}
+	}
+	if err := command("--role", "viewer", "start"); err == nil || control.Stopped(x.data) == nil {
+		t.Error("a viewer started the factory:", err)
+	}
+	x.start() // it runs again and waits; a round would stand in x.turns
+	waittest.Until(t, func() error {
+		if control.Watching(x.data) == nil {
+			return errors.New("the new process does not run yet")
+		}
+		return nil
+	})
+	if err := command("start"); err != nil {
+		t.Fatal(err)
+	}
+	x.turn("a round after the start")
+	if n := x.count("factory.started"); n != 1 {
+		t.Error(n, "records of the start")
+	}
+}
+
+func TestStopWorksWithBrokenSettings(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "factory.yaml")
+	os.WriteFile(file, []byte("routes: ["), 0o600)
+	if err := run(context.Background(), []string{"--config", file, "--data", dir, "stop"}, nil); err != nil || control.Stopped(dir) == nil {
+		t.Error("not stopped:", err)
+	}
+}
+
+func TestBrokenSettingsDuringARun(t *testing.T) {
+	x := watched(t)
+	one := x.turn("a round")
+	os.WriteFile(x.file, []byte("routes: ["), 0o600)
+	if !one.gate.enter() {
+		t.Error("a mistake in the file stops the jobs:", one.gate.closed())
+	}
+	one.gate.leave()
+	one.over <- 0
+	x.turn("a round with the last good settings").over <- 0
+	x.turn("one more").over <- 0
+	if n := x.count("config.kept"); n != 1 {
+		t.Error(n, "records of one mistake")
+	}
+	os.WriteFile(x.file, []byte(sound+"limits: { parallel: 2 }\n"), 0o600)
+	for range 2 {
+		x.turn("a round with the corrected file").over <- 0
+	}
+	if n := x.count("config.used"); n != 1 {
+		t.Error(n, "records of the new settings")
+	}
+}
+
+func TestASwitchCountsFromTheNextJob(t *testing.T) {
+	x := watched(t)
+	one := x.turn("a round")
+	if !one.gate.enter() {
+		t.Fatal(one.gate.closed())
+	}
+	b, _ := os.ReadFile(x.file)
+	text := strings.Replace(string(b), "pack: [go]", "pack: [go]\n    recover: 1", 1)
+	if text == string(b) {
+		t.Fatal("the sample has another form")
+	}
+	os.WriteFile(x.file, []byte(text), 0o600)
+	if one.gate.enter() {
+		t.Error("a job started with the old switches")
+	}
+	if one.ctx.Err() != nil || !errors.Is(one.gate.closed(), errSwitched) {
+		t.Error("the running job does not end cleanly:", one.gate.closed())
+	}
+	one.gate.leave()
+	waittest.Receive(t, one.ctx.Done(), "the end of the old turn")
+	if two := x.turn("the next turn"); !two.gate.enter() {
+		t.Error("no job starts with the new switches:", two.gate.closed())
+	}
+}
+
+func TestTheMoneyOfTheDayIsUsedUp(t *testing.T) {
+	x := watched(t)
+	x.end()
+	if _, err := x.log().Append("test", "usage", "T-1", map[string]any{"usage": map[string]any{"usd": 20, "measured": true}}); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := x.load()
+	now, free, err := begin(c, x.load, x.data, audit.File(x.data), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer free()
+	started := 0
+	engine := func(context.Context, []string, io.Writer, io.Writer) int { started++; return 0 }
+	if err := turn(t.Context(), now, x.data, "operator", engine); !errors.Is(err, errSpent) || started != 0 {
+		t.Error(started, "routes started:", err)
+	}
+	os.WriteFile(x.file, []byte(sound+"limits: { usd_per_day: 21 }\n"), 0o600)
+	if err := turn(t.Context(), now, x.data, "operator", engine); err != nil || started != 1 {
+		t.Error("control:", started, err)
+	}
+}
+
+func TestOneFactoryForEachFolder(t *testing.T) {
+	x := watched(t)
+	x.turn("a round")
+	c, _ := x.load()
+	if err := keep(t.Context(), c, x.load, x.data, audit.File(x.data), "test", "operator", nil, time.Minute); !errors.Is(err, control.ErrKept) {
+		t.Error("a second one:", err)
+	}
+}

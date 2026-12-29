@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,6 +33,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
@@ -118,7 +120,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	} else if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).ParseFS(embedded, "page.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "stamp": func(t time.Time) string { return t.UTC().Format(time.RFC3339) }, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).ParseFS(embedded, "page.html")
 	return s, err
 }
 
@@ -208,7 +210,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /setup/models", s.as("read", s.modelsChange))
 	mux.HandleFunc("POST /setup/limits", s.as("read", s.limitsChange))
 	mux.HandleFunc("POST /setup/reset", s.as("read", s.reset))
+	mux.HandleFunc("GET /setup/automation", s.as("read", s.automationForm))
+	mux.HandleFunc("POST /setup/automation", s.as("read", s.automationChange))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
+	mux.HandleFunc("POST /stop", s.as("read", s.stop)) // it asks for the right to cancel itself
 	mux.HandleFunc("POST /check", s.as("start", s.check))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
@@ -318,9 +323,10 @@ func (s *server) tag(v *visit) string {
 	if v.r.URL.Path == "/job" { // it tells how old the answer of the forge is
 		day, asked = "2006-01-02 15:04", fmt.Sprint(afterwards.AskedOf(s.env.Data))
 	}
+	doing, _ := json.Marshal([]any{control.Stopped(s.env.Data), control.Watching(s.env.Data)})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{size, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, asked, time.Now().UTC().Format(day)}))
+	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{doing, size, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, asked, time.Now().UTC().Format(day)}))
 	return `"` + hex.EncodeToString(h[:16]) + `"`
 }
 
@@ -357,6 +363,14 @@ func (s *server) decided(v *visit, q ports.AuthRequest, d ports.Decision) bool {
 func (s *server) startRun(v *visit) {
 	if s.start == nil {
 		s.say(v.w, http.StatusNotImplemented, "This panel cannot start jobs. Use the run command.")
+		return
+	}
+	if err := control.Release(s.log, s.env.Data, v.who.ID); err != nil {
+		s.fail(v.w, err)
+		return
+	}
+	if control.Watching(s.env.Data) != nil { // it goes on by itself
+		http.Redirect(v.w, v.r, "/", http.StatusSeeOther)
 		return
 	}
 	s.mu.Lock()

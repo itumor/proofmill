@@ -39,6 +39,9 @@ func (s *spent) add(r Record) {
 	s.usd += d.Usage.USD
 }
 
+// Today returns the US dollars that all jobs used today (UTC).
+func (l *Log) Today() (float64, error) { return l.refresh() }
+
 func (l *Log) today() float64 {
 	if l.spent.day != time.Now().UTC().Format(time.DateOnly) {
 		return 0

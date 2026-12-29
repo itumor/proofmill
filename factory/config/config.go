@@ -70,7 +70,7 @@ type Route struct {
 func (r Route) Conflicts() bool { return r.AutoMode || r.ResolveConflicts }
 
 // Closes says whether the ticket of a job is closed when all its requests are merged.
-func (r Route) Closes() bool { return r.CloseTicket == nil || *r.CloseTicket }
+func (r Route) Closes() bool { return r.AutoMode || r.CloseTicket == nil || *r.CloseTicket }
 
 // Level returns the autonomy for one change class. auto_now merges without earning it first. Protected classes never rise above propose.
 func (r Route) Level(class string, protected []string) string {
@@ -138,11 +138,14 @@ type Config struct {
 	Models         map[string]Model      `json:"models"`
 	Limits         Limits                `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
-	Dir            string                `json:"-"` // folder of the file, base for relative paths
-	changed        []string              // settings that come from the changes file
-	below          map[string]float64    // the limits of the base of an overlay
-	homes          map[string]string     // the folder of a command that comes from the base of an overlay
-	Unsafe         bool                  `json:"-"` // start flag --unsafe: sandbox, gates and audit may be off
+	// AllowAutoMode says whether a project may merge without earning it first. Without it a file may do
+	// so for its own projects, and a file that extends a company file may not.
+	AllowAutoMode *bool              `json:"allow_auto_mode"`
+	Dir           string             `json:"-"` // folder of the file, base for relative paths
+	changed       []string           // settings that come from the changes file
+	below         map[string]float64 // the limits of the base of an overlay
+	homes         map[string]string  // the folder of a command that comes from the base of an overlay
+	Unsafe        bool               `json:"-"` // start flag --unsafe: sandbox, gates and audit may be off
 }
 
 // Ports lists features 1 to 13 in order.
@@ -155,6 +158,8 @@ var (
 	Trackers []string // connection types that work in from
 	Forges   []string // connection types that work in to
 	Engines  = []string{"", "builtin"}
+	// Can names the switches of a project whose feature is in this version: resolve_conflicts, auto_now.
+	Can = map[string]bool{}
 )
 
 var alwaysOn = []string{"sandbox", "gates", "audit"}
@@ -258,9 +263,10 @@ func (c *Config) Limit(name string) float64 {
 // MaxRecover is the highest number of tries that a project can set.
 const MaxRecover = 5
 
-// Tries says how often a job of r may try again after a failure, all steps together.
+// Tries says how often a job of r may try again after a failure, all steps together. Auto mode turns
+// a switched off recovery on, with the number for all projects.
 func (c *Config) Tries(r Route) int {
-	if r.Recover != nil {
+	if r.Recover != nil && !(r.AutoMode && *r.Recover == 0) {
 		return *r.Recover
 	}
 	return int(c.Limit("repair_rounds"))
@@ -393,6 +399,15 @@ func (c *Config) Problems() []string {
 		}
 		if engine, _, _ := strings.Cut(r.Engine, ":"); !slices.Contains(Engines, engine) {
 			add("Route %d uses an external engine, which this version cannot do yet.", n)
+		}
+		if r.Conflicts() && !Can["resolve_conflicts"] {
+			add("Route %d solves merge conflicts, which this version cannot do yet.", n)
+		}
+		if r.atOnce() && !Can["auto_now"] {
+			add("Route %d merges as soon as everything passes, which this version cannot do yet.", n)
+		}
+		if r.atOnce() && c.AllowAutoMode != nil && !*c.AllowAutoMode {
+			add("Route %d merges as soon as everything passes, but allow_auto_mode is false.", n)
 		}
 		if m, ok := r.Autonomy.(map[string]any); ok {
 			for class, l := range m {

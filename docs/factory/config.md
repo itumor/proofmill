@@ -225,6 +225,10 @@ What the factory may use. A run that is under way takes a new value for its next
 | `check_cpus` | number, 0.1 or more | `2` | CPUs of one check. A job runs up to two checks side by side. |
 | `check_memory_mb` | whole number, 256 or more | `2048` | Memory of one check in MB. |
 
+## allow_auto_mode
+
+Whether projects may merge without earning it first, with `auto_mode` or the level `auto_now`. In a company file, `true` allows it to the files that extend it; without it they cannot. In a file on its own, `false` forbids it to every project.
+
 ## extra_protected_classes
 
 Adds to the built-in protected classes. Nothing here can remove one.
