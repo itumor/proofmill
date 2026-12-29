@@ -16,13 +16,13 @@ five reports name the test that holds each one. Most came from samples that were
 | Suite | Result | Time |
 |---|---|---|
 | Unit tests of `factory`, `cmd` and `contracts/check.py` | passed | |
-| `run` | 36 passed | 8 min |
-| `judge`, with the attacks | 30 passed; TestPytest passed in a run of its own, with an image that has pytest | 22 min |
+| `run` | 36 passed | 7 min |
+| `judge`, with the attacks | 30 passed; TestPytest passed in a run of its own, with an image that has pytest | 19 min |
 | `connect` | 15 passed; TestLive skipped its five live services | 12 min |
-| `learn` | 21 passed | 14 min |
-| `govern` | 6 passed, and again with the last fixes of the panel | 11 min |
-| `security` | 21 passed | 10 min |
-| skeleton | 1 passed | 11 min |
+| `learn` | 21 passed | 11 min |
+| `govern` | 6 passed | 12 min |
+| `security` | 20 of 21 passed, and all 21 after a fix, see below | 8 min |
+| skeleton | 1 passed | 9 min |
 | Argo CD on kind | passed | 3 min |
 | Sandbox, guard and chart on kind | 3 passed | 3 min |
 | GitLab CE: whole jobs and pairs, 15 parts | passed after a fix, see below | 1 min |
@@ -30,6 +30,11 @@ five reports name the test that holds each one. Most came from samples that were
 
 The numbers count top-level tests. The times include the wait for a free slot. The tests for GitLab and
 Kubernetes are skipped inside their normal suites and have their own lines here.
+
+Which code: the seven suites ran on `9efcc54a`. After it only the panel changed (`5bc9ac74`), and `security`,
+`govern` and the tests of the panel ran again on that. Argo CD, kind and pytest ran on `f9b5e756` and the
+GitLab lines on `1940695e`; what changed after them is the panel, and for the first three also the reading
+of GitLab requests.
 
 ## Mistakes that would have hurt most
 
@@ -50,6 +55,10 @@ and the factory looked its requests up there. No job was harmed, because the rou
 judged. The factory now reads the request itself (`TestGitLabListIsOld`). Before that, the test of the
 reverts hung in four of six cases, then in two when it ran alone. One more check in the GitLab test was
 older than a change made on purpose and is corrected.
+
+The last run of `security` found a mistake that the lead had made an hour before: after an answer the
+panel opened the page of the job, and a job with nothing but a waiting plan in the log had none. The answer
+counted, but the person read "No such job" (`TestApprovals`).
 
 ## What the join changed
 
