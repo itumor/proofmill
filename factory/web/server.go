@@ -51,6 +51,7 @@ var embedded embed.FS
 const (
 	sessionAge = 8 * time.Hour
 	loginAge   = 10 * time.Minute
+	askedAge   = time.Minute // from a refused page to /login, which the browser opens at once
 )
 
 type server struct {
@@ -268,7 +269,7 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 		ses, ok := s.session(r)
 		if !ok || !s.local && (ses.issuer != p.Login.Issuer || ses.claim != p.Login.Claim) { // the policy file may name another provider or claim since
 			if r.Method == "GET" {
-				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				s.toLogin(w, r)
 			} else {
 				s.say(w, http.StatusUnauthorized, "Log in first.")
 			}
