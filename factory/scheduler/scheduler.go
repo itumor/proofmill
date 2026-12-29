@@ -218,7 +218,9 @@ func touches(a, b string) bool {
 	pb, wb := fixed(sb)
 	switch {
 	case !wa && !wb:
-		return sa == sb
+		// Nearly every change adds a line to the changelog or a guide. The forge merges those side by
+		// side, and what it cannot merge is a conflict like any other, so nobody waits for a document.
+		return sa == sb && !strings.EqualFold(path.Ext(sa), ".md")
 	case !wa && !strings.HasSuffix(sb, "/"):
 		ok, err := path.Match(sb, sa)
 		return ok || err != nil
