@@ -24,3 +24,21 @@ Yes, with a stub model on 2026-12-28. The stub knew the answers to seven issues,
 | answer that passes the tests of the repo and misses the issue | request opened, `wrong` |
 | change that breaks a test of the repo | refused by the factory |
 | no change | refused by the factory |
+
+## Review agent
+
+**UNPROVEN: not measured with a real model yet.** The measurement itself is proven with stub models only. It needs a model key, and a person runs it:
+
+```bash
+proofmill review-score e2e/judge/testdata/review
+```
+
+[Measure a reviewer](docs/factory/judge/README.md#measure-a-reviewer) explains the settings and every step. The target is at least 8 of 10 planted defects found, and at most 2 false alarms on 10 clean changes.
+
+| Field | Result |
+|---|---|
+| Model | not measured |
+| Date | not measured |
+| Score | not measured |
+| Cost | not measured |
+| Misses | not measured |

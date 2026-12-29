@@ -135,11 +135,63 @@ A resource or a volume that goes away is a finding. If you want it gone, write a
 
 ## Measure a reviewer
 
+20 changes, 10 with one planted defect. `review-score` asks the model with the role `reviewer` about each of them and fails below 8 found defects or above 2 false alarms. A defect counts only if a finding points to its place. You need Docker, a clone of this repo and a model key.
+
+1. Build the program and the images, in the root of the repo:
+
 ```bash
-proofmill review-score e2e/judge/testdata/review
+make factory && make -C deploy image harness
 ```
 
-20 changes, 10 with one planted defect. It asks the model with the role `reviewer` and fails below 8 found defects or above 2 false alarms. A defect counts only if a finding points to its place.
+2. Make a folder outside the repo, here `~/measure`, and write this file to `~/measure/factory.yaml`. No ticket is read and the repo is never contacted; the file only has to be complete. The model is the default reviewer of the [exam](../../../e2e/run/exam_test.go).
+
+```yaml
+version: 1
+connections:
+  cases: { type: file, path: tickets }
+  forge: { type: github, token: "env:PROOFMILL_GITHUB_TOKEN" } # not used, so the variable may be missing
+routes:
+  - from: { connection: cases }
+    to: { connection: forge, repos: [example/never-contacted] }
+features:
+  review_agent: { on: true, model: reviewer }
+models:
+  reviewer: { harness: opencode, provider: anthropic, model: claude-opus-5-5, key: "env:PROOFMILL_ANTHROPIC_KEY" }
+```
+
+3. Give the key to this shell only. Never write it into `factory.yaml` or any other file of the repo.
+
+```bash
+export PROOFMILL_ANTHROPIC_KEY=...
+```
+
+4. Check the settings. Without `--offline`, `doctor` would ask for the repo and for a writer, and this file has neither. It does not look at Docker, the images or the model server; the measurement shows whether they work.
+
+```bash
+bin/proofmill --config ~/measure/factory.yaml --data ~/measure/data doctor --offline
+```
+
+5. Measure. This costs money.
+
+```bash
+bin/proofmill --config ~/measure/factory.yaml --data ~/measure/data review-score e2e/judge/testdata/review
+```
+
+`limits.usd_per_run` (default 5) holds for each question and not for all 20 cases together. `limits.usd_per_day` (default 20) counts all that the data folder booked on this day (UTC). When it is reached, the other cases get no answer.
+
+After the cases, in which `missed` and `false alarm` name every miss, come these lines:
+
+| Line | Meaning |
+|---|---|
+| `model: PROVIDER/MODEL` | who was asked |
+| `date: YYYY-MM-DD` | the day, in UTC |
+| `cost: ...` | US dollars and tokens of all cases. It says when the figure is not measured or only an estimate |
+| `no usable answer: N of M cases` | cases in which the reviewer did not answer, or not in the right form. They count as wrong |
+| `found N of N defects, N false alarms on N clean changes` | the score |
+
+- **Some cases have no usable answer:** the score may show a broken setup and not the model. The line of each such case ends with the reason. Repair it and measure again.
+- **All cases have an answer:** copy the model, the date, the score, the cost and every miss into [RESULTS.md](../../../RESULTS.md#review-agent). Then a person sets the state of the review agent in [STATUS.md](../../../STATUS.md) to `proven` or `failed`.
+- **The score is too low:** improve the prompt [review.md](../../../factory/checks/review.md), build the program again and measure again. Never change the cases to fit the model.
 
 ## Test it
 

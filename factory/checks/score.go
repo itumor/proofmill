@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
@@ -49,11 +51,64 @@ type Score struct {
 	Clean, Alarms  int
 	Lines          []string // one for each case
 	Usage          contract.Usage
+	Model          string // PROVIDER/MODEL
+	Unusable       int    // cases without a usable answer; they count as wrong too
 }
 
 // OK asks for 8 of 10 defects and at most 2 false alarms on 10 clean changes.
 func (s Score) OK() bool {
 	return s.Defects > 0 && s.Clean > 0 && s.Found*10 >= s.Defects*8 && s.Alarms*10 <= s.Clean*2
+}
+
+// report is what a person copies: the cases, how the measurement was made, and the score.
+func (s Score) report(day time.Time) string {
+	cases := s.Defects + s.Clean
+	lines := append(slices.Clone(s.Lines), "model: "+s.Model, "date: "+day.UTC().Format(time.DateOnly), "cost: "+cost(s.Usage),
+		fmt.Sprintf("no usable answer: %d of %d cases", s.Unusable, cases))
+	if s.Unusable > 0 {
+		lines = append(lines, "the score may show a broken setup and not the model: repair what the cases without a usable answer name, and measure again")
+	}
+	lines = append(lines, fmt.Sprintf("found %d of %d defects, %d false alarms on %d clean changes", s.Found, s.Defects, s.Alarms, s.Clean))
+	return strings.Join(lines, "\n")
+}
+
+// cost says what u cost, and when that is no bill.
+func cost(u contract.Usage) string {
+	tokens := fmt.Sprintf("%d input and %d output tokens", u.InputTokens, u.OutputTokens)
+	if !u.Measured && u.USD == 0 {
+		return "not measured, " + tokens
+	}
+	text := fmt.Sprintf("%.2f US dollars, %s", u.USD, tokens)
+	if u.Estimated {
+		text += " (estimate, not billed)"
+	}
+	if !u.Measured {
+		text += " (not measured in full: the highest possible price counts for a call that did not say what it used)"
+	}
+	return text
+}
+
+// metered books what each question uses, as a job does. Without a meter the sandbox stops a worker
+// after its first call to a model that has a price.
+type metered struct {
+	ports.Sandbox
+	log      *audit.Log
+	actor    string
+	run, day float64
+}
+
+func (m metered) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
+	// The colon keeps it out of the list of jobs.
+	ctx, done := audit.Watch(ctx, m.log, m.actor, "measure:review-score", m.run, m.day)
+	defer done()
+	if limit := audit.Limit(ctx); limit != nil {
+		return ports.Outcome{}, limit
+	}
+	o, err := m.Sandbox.Run(ctx, r)
+	if limit := audit.Settle(ctx, o.Usage); err == nil {
+		err = limit
+	}
+	return o, err
 }
 
 func readCases(dir string) ([]reviewCase, error) {
@@ -98,7 +153,7 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 	if writer, err := models.Worker("writer"); err == nil && writer.Model == w.Model {
 		return Score{}, fmt.Errorf("the reviewer uses the same model as the writer: %s", w.Model)
 	}
-	s := Score{Lines: make([]string, len(cases))}
+	s := Score{Lines: make([]string, len(cases)), Model: w.Model}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
@@ -132,6 +187,7 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 				}
 			}
 			if err != nil {
+				s.Unusable++
 				line += " (" + err.Error() + ")"
 			}
 			for _, f := range v.Findings {
@@ -158,12 +214,18 @@ func scoreCommand(ctx context.Context, e command.Env, args []string) error {
 		return errors.Join(errors.New("the sandbox is off"), err)
 	}
 	env.Settings = e.Config.Feature("review_agent").Settings
+	log := audit.Discard()
+	if e.Config.Feature("audit").On {
+		if log, err = audit.Open(audit.File(e.Data)); err != nil {
+			return err
+		}
+	}
+	box = metered{box, log, e.Actor, e.Config.Limit("usd_per_run"), e.Config.Limit("usd_per_day")}
 	s, err := score(ctx, review{env: env}, box, models, args[0])
 	if err != nil {
 		return err
 	}
-	fmt.Println(strings.Join(s.Lines, "\n"))
-	fmt.Printf("found %d of %d defects, %d false alarms on %d clean changes\n", s.Found, s.Defects, s.Alarms, s.Clean)
+	fmt.Println(s.report(time.Now()))
 	if !s.OK() {
 		return errors.New("the reviewer is not good enough: it needs 8 of 10 defects and at most 2 false alarms")
 	}
