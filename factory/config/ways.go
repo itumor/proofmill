@@ -198,7 +198,8 @@ func remembered(old *Config, d map[string]any) []string {
 
 // besidesWays are the features without what EditWays may change.
 func besidesWays(c *Config) map[string]Feature {
-	out := maps.Clone(c.Features)
+	out := map[string]Feature{} // also for a file without features
+	maps.Copy(out, c.Features)
 	f, ok := out["model_choice"]
 	if !ok {
 		return out

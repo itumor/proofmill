@@ -264,7 +264,7 @@ func (s *server) reset(v *visit) {
 	s.review(v, d, "Go back to factory.yaml", "/setup/reset", notes)
 }
 
-// review shows what a change of models and limits does, and saves it in the second step.
+// review shows what a change of models, ways or limits does, and saves it in the second step.
 func (s *server) review(v *visit, d *config.Draft, title, action string, notes []string) {
 	old := d.Old
 	if old == nil {

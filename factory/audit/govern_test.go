@@ -294,3 +294,41 @@ func TestCutLastLine(t *testing.T) {
 		}
 	}
 }
+
+// Dollars of a way that nobody bills count for the limits, and each message and record says what they are.
+func TestAnEstimate(t *testing.T) {
+	for name, guess := range map[string]bool{"billed (control)": false, "estimated": true} {
+		file := filepath.Join(t.TempDir(), "a.jsonl")
+		l, _ := Open(file)
+		ctx, done := Watch(t.Context(), l, "me", "J", .5, 5)
+		if guess {
+			ctx = Estimate(ctx)
+		}
+		err := Report(ctx, "writer", "m", usd(.6))
+		done()
+		if !errors.Is(err, ErrLimit) || strings.Contains(err.Error(), "estimate that is not billed") != guess {
+			t.Errorf("%s: %v", name, err)
+		}
+		ctx, done = Watch(t.Context(), l, "me", "K", 9, 5)
+		if guess {
+			ctx = Estimate(ctx)
+		}
+		if err := Settle(ctx, contract.Usage{USD: 1, Measured: true}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		done()
+		recs, _ := l.Records()
+		for _, r := range recs {
+			if r.Action == "usage" && strings.Contains(string(r.Detail), `"estimated":true`) != guess {
+				t.Errorf("%s: %s", name, r.Detail)
+			}
+		}
+		// A new process knows it from the log.
+		l, _ = Open(file)
+		ctx, done = Watch(t.Context(), l, "me", "L", 9, 1)
+		if err := Limit(ctx); err == nil || strings.Contains(err.Error(), "estimate that is not billed") != guess {
+			t.Errorf("%s: %v", name, err)
+		}
+		done()
+	}
+}

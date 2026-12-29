@@ -100,7 +100,7 @@ func TestARunFollowsTheSettings(t *testing.T) {
 		t.Error("a missing file stopped the run")
 	}
 
-	// A project or a connection waits for the next run. Only models and limits change.
+	// A project or a connection waits for the next run. Only models, ways and limits change.
 	write(strings.Replace(bigger, "a/two", "a/three", 1))
 	if c := l.newest(); c.Routes[0].To.Repos[0] != "a/two" {
 		t.Error("the route changed below a run")

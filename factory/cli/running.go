@@ -46,7 +46,7 @@ func (l *running) newest() *config.Config {
 		if err = usable(&next, l.c); err == nil {
 			// A change that is not in the log must not count.
 			if _, err = l.log.Append(l.who, "config.used", "", shown(&next)); err == nil {
-				fmt.Fprintln(os.Stderr, "the models and limits changed, and the next job uses the new ones")
+				fmt.Fprintln(os.Stderr, "the models, the ways to reach them or the limits changed, and the next job uses the new ones")
 				l.c, l.said = &next, ""
 			}
 		}

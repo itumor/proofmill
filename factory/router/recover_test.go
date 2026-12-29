@@ -71,6 +71,7 @@ type plant struct {
 	scheduler ports.Scheduler
 	kill      func() // runs in the middle of run number killAt of the writer
 	killAt    int
+	talk      func(context.Context) // what the writer leaves behind to look at
 }
 
 func (p *plant) Ticket(context.Context, domain.Issue) (contract.Ticket, *contract.Plan, error) {
@@ -154,6 +155,9 @@ type builder struct {
 
 func (b builder) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	b.fed = append(b.fed, r.Feedback)
+	if b.talk != nil {
+		b.talk(ctx)
+	}
 	used := contract.Usage{USD: b.usd, Measured: true}
 	if len(b.fed) == b.killAt {
 		b.kill()
@@ -222,7 +226,7 @@ func (p *plant) run(ctx context.Context, t *testing.T) Result {
 		t.Fatal(err)
 	}
 	r := &Router{cfg: p.cfg, log: p.log, actor: "test", Intake: p, planner: p, gates: p.gates, forge: p, ledger: book, models: p,
-		writer: builder{plant: p}, checks: []ports.Check{p}, data: p.dir, scheduler: p.scheduler}
+		writer: builder{plant: p}, checks: []ports.Check{p}, data: p.dir, Trace: p.dir, scheduler: p.scheduler}
 	r.route.To.Repos = []string{"a/app"}
 	r.Do(ctx, domain.Issue{Identifier: "1"})
 	return r.Results()[0]
