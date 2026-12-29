@@ -373,7 +373,8 @@ func reachTracker(ctx context.Context, env ports.Env) error {
 	var refused []error // a run leaves these tickets out and goes on
 	env.Record = func(action, file string, detail any) error {
 		if action == "ticket.refused" {
-			refused = append(refused, fmt.Errorf("ticket file %s is refused: %v", file, detail))
+			why, _ := detail.(map[string]string)
+			refused = append(refused, fmt.Errorf("ticket file %s is refused: %s", file, why["reason"]))
 		}
 		return nil
 	}
