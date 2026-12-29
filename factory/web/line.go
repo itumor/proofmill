@@ -128,6 +128,17 @@ func (j *row) set(station int, state, note string) {
 	j.at = station
 }
 
+// repair shows that a job goes on after a failed check or a failed CI: the writer gets the log and
+// tries again. A job without a try left ends, so it is not running any more.
+func (j *row) repair() {
+	if j.State != "running" || j.at < atBuild || j.Marks[j.at].State != "failed" {
+		return
+	}
+	why := j.Marks[j.at].Note
+	j.Marks[atBuild], j.at = mark{"now", "the writer repairs the change"}, atBuild
+	j.Reason = "The writer repairs the change, because this failed: " + why
+}
+
 func verdict(ok bool) string {
 	if ok {
 		return "passed"
@@ -154,6 +165,9 @@ func rows(recs []audit.Record) []*row {
 		if j.take(r, state, ended) {
 			j.Last = r.At
 		}
+	}
+	for _, j := range out {
+		j.repair()
 	}
 	slices.SortStableFunc(out, func(a, b *row) int { return cmp.Compare(b.Last, a.Last) })
 	return out
