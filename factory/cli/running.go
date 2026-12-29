@@ -35,6 +35,7 @@ func (l *running) newest() *config.Config {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	c, err := l.load()
+	reason := "the settings file has a mistake" // the error may quote what somebody typed at the wrong place, even a key
 	if err == nil {
 		if maps.Equal(c.Models, l.c.Models) && maps.Equal(c.Limits, l.c.Limits) {
 			l.said = ""
@@ -49,11 +50,14 @@ func (l *running) newest() *config.Config {
 				l.c, l.said = &next, ""
 			}
 		}
+		if err != nil {
+			reason = err.Error()
+		}
 	}
 	if err != nil && err.Error() != l.said {
 		l.said = err.Error()
 		fmt.Fprintln(os.Stderr, "the changed settings cannot be used, so the run goes on with the last good ones:", err)
-		if _, err := l.log.Append(l.who, "config.kept", "", map[string]string{"reason": l.said}); err != nil {
+		if _, err := l.log.Append(l.who, "config.kept", "", map[string]string{"reason": reason}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	}

@@ -87,6 +87,14 @@ func TestARunFollowsTheSettings(t *testing.T) {
 			t.Errorf("%s: not good again", name)
 		}
 	}
+	typed := "ghp_" + "FAKE0123456789" // a key at the wrong place
+	write(strings.Replace(bigger, "limits:", typed+": 1\nlimits:", 1))
+	if l.newest() != second || !strings.Contains(l.said, typed) {
+		t.Error("control:", l.said)
+	}
+	if b, _ := os.ReadFile(log); strings.Contains(string(b), typed) {
+		t.Error("the log holds a key that somebody typed at the wrong place")
+	}
 	os.Remove(file)
 	if l.newest() != second {
 		t.Error("a missing file stopped the run")
