@@ -16,11 +16,11 @@ the docs and the program.
 | Docker: only the proxy leads out, no secrets, no host files, limits, nothing left | `TestSandboxDocker`, a probe of every way out | only the allowed host answers | an ordinary container is open in 16 of them | proven |
 | Kubernetes and gVisor there: the same | `TestSandboxKubernetes`, `TestGuardFailsInAnOpenCluster` | the same | ordinary pod is open; guard fails in an open cluster | proven |
 | A second network policy opens no second way out | policy with one address for the workers, on kind | the worker reached it | without the policy: closed | fixed |
-| After a kill the next run removes workers, proxies, networks and policies | `kill -9` on Docker, Compose and kind | gone within a second of the next run | they still ran before it | proven |
+| After a kill the next run removes workers, proxies, networks and policies | `kill -9` on Docker, Compose and kind | gone within a second of the next run; copies of the repos stayed in the temporary folder, until `f60a2043` | they still ran before it; the old code leaves `proofmill-job-...` | fixed |
 | gVisor with plain Docker | `TestSandboxDocker` with `runtime: gvisor` in a privileged `docker:dind` of our own, arm64 | all 6 parts, kernel `4.19.0-gvisor`; without runsc `doctor` names it and no job starts | `runtime: default`: kernel `7.0.14-linuxkit` | proven |
 | Planner, writer and reviewer in one job, harness OpenCode and Codex, each API | `TestPlannerWriterAndReviewerInOneJob`, `TestJobWithHarness`, `TestHarness` with stub models | requests with evidence | a review that says no gives none | proven |
 | Limits of a run and a day stop a harness between two calls | `TestALimitStopsAHarnessBetweenTwoCalls` | stopped, reason in the result | no meter: stopped too | proven |
-| One whole job with a real small model | @LLAMA@ |
+| One whole job with a real small model | Qwen3 1.7B (Apache-2.0) in a llama.cpp container, harness OpenCode, tickets on Gitea: twice from the planner, once with the plan in the ticket, once with prices | writer and reviewer each called their own model name; 23 and 29 calls, in our audit log exactly the tokens that the server counted (173,974 in, 791 out); the limit stopped the job after one call and named itself | without a price the same job went on for 23 calls | path, usage and limit proven; a request is UNPROVEN, see below |
 | Compose: job, stop, kill, `down`, volume, rights, two tags of the image | by hand on Gitea issues | one request each, `audit verify` valid | `down -v` removes the volume, wrong hash fails | proven |
 | Compose without internet | `TestComposeWithoutInternet` | job done | a call to another host is seen and fails | proven |
 | Chart: job, `Forbid`, limits, refused secrets, upgrade, rollback, uninstall keeps the volume | by hand on kind, `TestChart` | issue to request in 43 s | issue without label untouched | proven |
@@ -40,6 +40,8 @@ the docs and the program.
 | `scripts/release.sh` was not executable; Helm refused the chart; the tag command signed with GPG; a failed build blocked the next | `2cf9c7e3` | `TestRelease` |
 | Kubernetes: a worker with a process in the background lost its work after ten minutes; another policy opened a way out; "did not start in time" without a reason; `<nil>` in `doctor` | `5e151a2d` | `TestSandboxKubernetes`, `TestAnotherPolicyOpensTheWay`, `TestWhyAPodDidNotStart` |
 | `SHA256SUMS` and the chart differed with the language and the git settings of the machine; the quickstart did not start offline although its images were there; a copy that failed on a full disk stayed | `d0478746` | `TestRelease`, `TestQuickstartOffline`, `TestAFailedCopyStopsTheUpgrade` |
+| "no problems found" with a model server that does not exist | this commit | `TestDoctorSaysWhatItDidNotAsk` |
+| A killed `run` left its copies of the repos in the temporary folder of the machine for ever | `f60a2043` | `TestTheNextRunRemovesTheCopies`, `TestCrashWithNumberedTickets` |
 | Two mistakes that this branch had made itself, found by its own last rerun: a stopped job left its plan behind although the plan stood in the ticket; a free model call answered 502 to a client that only closed its sending side | `6b79c9e0` | `TestSecondRouterStopAndRole`, `TestSandboxModelProxy` (both unchanged), `TestAClientThatOnlyListensGetsItsAnswer` |
 | `doctor` was content with a data folder that no run accepts; more tickets than `parallel` waited 30 seconds for a free place; a model address without `http://` was called missing (all three found by the attacker) | `9b70b563` | `TestDoctorLooksAtTheDataFolder`, `TestAFreePlaceIsFilledSoon`, `TestAWrongAddressIsExplained` |
 | A downloaded `proofmill_0.1.0_linux_amd64` started as Sortie; `ca_file` was looked up in the current folder | `6d911ea0` | `TestNameOfTheProgram`, `TestCAFileIsNextToTheConfig` |
@@ -56,6 +58,10 @@ it already; `6d911ea0` takes the second check back and keeps the one for ports.
 
 ## Not proven, and known limits
 
+- No job with the small model reached a request: it wrote no plan and no review that can be used. Each time the job ended with
+  that reason. Requests are proven with stub models only.
+- Not tried with a real server: a wrong address, a wrong model name, a context that is too small, a stop in the middle of an
+  answer. `doctor` calls no model server and says so now. A failed job leaves no comment on the ticket.
 - Only names are compared for "the reviewer uses another model": one model under two names passes.
 - OpenCode and Codex hear of a context of 200,000 tokens for every model. A small model says no itself.
 - `ca_file` does not exist for model servers. `usd_per_run` starts anew after a kill.

@@ -149,3 +149,19 @@ func TestTheNextRunRemovesTheCopies(t *testing.T) {
 		t.Error("it removed a folder that no run made")
 	}
 }
+
+// "no problems found" sounded as if the model servers had answered.
+func TestDoctorSaysWhatItDidNotAsk(t *testing.T) {
+	out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	was := os.Stdout
+	os.Stdout = out
+	doctor(t.Context(), &config.Config{Models: map[string]config.Model{"writer": {}}}, t.TempDir(), true)
+	os.Stdout = was
+	if b, _ := os.ReadFile(out.Name()); !strings.Contains(string(b), "note: no model server was called") {
+		t.Errorf("%s", b)
+	}
+}

@@ -66,7 +66,9 @@ features:
       MODEL-B: { input: 0, output: 0 }
 ```
 
-- The model server has to speak the OpenAI API, as vLLM, llama.cpp and Ollama do. `doctor` says so when harness and server do not fit.
+- The model server has to speak the OpenAI API, as vLLM, llama.cpp and Ollama do. `doctor` says so when harness and server do not fit, but it does not call the server.
+- The models have to call tools, and the first call of a role already has about 7,000 tokens. With llama.cpp, start the server with `--jinja` and a context of at least 32,768 tokens (`-c 32768`), and use a second server for the reviewer: two names for one model are no second opinion.
+- When the model server is a container on the same machine, set `sandbox.network` to its Docker network, or its name is not found.
 - The model server may have a private address without any other setting. Only when a worker also needs a host of your network, such as a package mirror, name it in `sandbox.allow_hosts` and its network in `sandbox.private_ranges`.
 - `ca_file` exists for trackers and forges, not for models. A model server needs `http`, or a certificate that a public authority signed.
 - A price of 0 is fine for a model of your own. `limits.usd_per_run` then stops nothing, so watch the ten minutes that each round may take.

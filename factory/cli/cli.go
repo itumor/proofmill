@@ -365,6 +365,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 			fmt.Printf("note: route %d has %d repos. The planner reads all of them, and its text stands in the request of each, so everybody who can read one of them must be allowed to read all.\n", i+1, len(r.To.Repos))
 		}
 	}
+	if len(c.Models) > 0 {
+		fmt.Println("note: no model server was called. The first job shows whether address, key and model name are right.")
+	}
 	for _, p := range problems {
 		fmt.Println("PROBLEM:", p)
 	}
