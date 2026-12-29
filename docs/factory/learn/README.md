@@ -114,8 +114,9 @@ for the checks of each merged commit, until they pass or 7 days are over.
 | failed, and those of the commit before failed too | not checked: nobody can tell whether this change broke something |
 | still running, cancelled, or none | waiting, and after 7 days "not checked" |
 
-- A broken result is recorded and shown. The factory opens no request, reverts nothing, and takes no right
-  away from the class of the job. When the checks pass in a new run, the job becomes good.
+- A broken result is recorded and shown. The factory reverts nothing, and takes no right away from the class of
+  the job. When the checks pass in a new run, the job becomes good.
+- With `repair_main: true` in the project the factory also [repairs the branch](#repair-the-main-branch).
 - **Draft a revert** on the page of the job does the same as `proofmill undo <job>`. It needs the right to
   start a job. A person still reads and merges the draft. To take the draft back, close it.
 - To switch the check off, write `after_merge: { on: false }` under `features`. This also stops the watch
@@ -126,6 +127,34 @@ for the checks of each merged commit, until they pass or 7 days are over.
   token that the [guide](../guides/github.md) describes.
 - For the commit before, the factory clones the repo once, only after a failure.
 - After a fast-forward on Gitea and GitHub the checks of the request count for the target branch too.
+
+### Repair the main branch
+
+`repair_main: true` in a project, or `auto_mode: true`, lets `proofmill run --watch` repair the target branch when
+its checks fail after a merge of the factory:
+
+1. The failed checks of the merged commit run once more. When they pass, the job is good, and its page says that
+   a check failed only once. Gitea has no call for this, so there the next step comes at once.
+2. When they fail again, the factory writes **one ticket** with the labels of the project. It names the job, the
+   commit and the checks, and holds the end of their log. This ticket goes before all others, also in a round that
+   has begun. The repair is a job like any other, with a plan, tests, a review and a request.
+3. When the checks pass on a newer commit of the branch, the first job is good. It does not matter who repaired it.
+
+Until then the job does not stand under "What needs a person now". It comes back there when the repair broke the
+branch too, when somebody drafted a revert, or when no ticket can be written: the tickets are files, on Jira or on
+Linear, the project picks them with a `query`, or the account may not set labels. A repair that stops stands
+there as a job of its own.
+
+- Each merged commit gets one repeat and one ticket. Merges that fail while a repair is under way share its ticket
+  for a day.
+- A log that holds a secret is not copied. The ticket then says so and has the link only.
+- The factory merges the repair only where it merges other changes too. A repair of the CI or of another protected
+  class waits for a person.
+- The token must be allowed to write issues with labels, and on GitHub to run Actions again. Without the second
+  right the repeat is left out.
+- `proofmill stop` stops this too. To switch it off, take `repair_main` out. A ticket that is written already stays:
+  close it, or take its label away.
+- What happened is in the log as `main.rerun`, `main.ticket` and `main.kept`.
 
 ## Watch a release and undo it
 

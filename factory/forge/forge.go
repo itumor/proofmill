@@ -282,6 +282,9 @@ func (f *Forge) CommitCI(ctx context.Context, repo, commit string) (state, link 
 // CommitLog returns the end of the log of the checks that failed for a commit.
 func (f *Forge) CommitLog(ctx context.Context, repo, commit string) (string, error) {
 	_, _, log, err := f.judged(ctx, repo, commit)
+	if g, ok := f.kind.(github); ok && err == nil && log != "" {
+		log = f.clean(log + g.jobLogs(ctx, repo, commit))
+	}
 	return log, err
 }
 

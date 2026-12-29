@@ -52,6 +52,18 @@ type Watcher interface {
 	Closed(ctx context.Context, t contract.Ticket) (bool, error)
 }
 
+// Opener is an intake that can write a ticket which its own route takes. An external program does not have
+// it. The first line of body tells the ticket from all others: when it is there already, Open returns it.
+type Opener interface {
+	Open(ctx context.Context, title, body string) (url string, err error)
+}
+
+// ErrNoTicket says that the tracker of a route takes no ticket from us, and that asking again is no use.
+var ErrNoTicket = errors.New("the factory cannot write a ticket here")
+
+// ErrNoRerun says that a forge cannot start the checks of a commit again.
+var ErrNoRerun = errors.New("the checks cannot be started again from here")
+
 type Ended struct {
 	Ticket  contract.Ticket // as the job read it
 	Since   time.Time       // the last merge

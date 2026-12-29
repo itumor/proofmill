@@ -33,6 +33,7 @@ The page has one switch for everything, and the single ones:
 | Auto mode | `auto_mode: true` | the single switches count |
 | Try again after a failure | `recover: 3`, and 0 is off | `limits.repair_rounds` counts |
 | [Solve merge conflicts](../run/README.md#merge-conflicts) | `resolve_conflicts: true` | a person solves them |
+| [Repair the main branch](../learn/README.md#repair-the-main-branch) | `repair_main: true` | a person repairs it after a merge that broke it |
 | Who merges | `autonomy: propose`, `auto` or `auto_now` | a person merges |
 | Close the ticket after the merge | `close_ticket: false` turns it off | it is on |
 

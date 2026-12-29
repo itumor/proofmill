@@ -101,6 +101,10 @@ func TestEveryResult(t *testing.T) {
 		"broke":                 {with(merged, `after.broken {"repo":"a/app","reason":"test failed","link":"https://ci/1"}`), cfg, late, Broke, "draft a revert"},
 		"broke with targets":    {with(merged, `after.broken {"repo":"a/app","signals":[{"kind":"pipeline","ok":false,"detail":"test failed"}]}`), cfg, late, Broke, "pipeline: test failed"},
 		"healed":                {with(merged, `after.broken {"repo":"a/app","reason":"x"}`, `after.healthy {"repo":"a/app"}`), cfg, late, Good, ""},
+		"checks once more":      {with(merged, `after.broken {"repo":"a/app"}`, `main.rerun {"repo":"a/app"}`), cfg, soon, Broke, "nobody has to do anything"},
+		"a repeat that hangs":   {with(merged, `after.broken {"repo":"a/app"}`, `main.rerun {"repo":"a/app"}`), cfg, late, Broke, "draft a revert"},
+		"repair under way":      {with(merged, `after.broken {"repo":"a/app"}`, `main.ticket {"repo":"a/app","url":"https://forge.example/i/9"}`), cfg, soon, Broke, "a ticket of its own"},
+		"no repair possible":    {with(merged, `after.broken {"repo":"a/app","reason":"x"}`, `main.kept {"repo":"a/app","reason":"no label"}`), cfg, soon, Broke, "did not repair it: no label"},
 		"draft of a revert":     {with(merged, `after.broken {"repo":"a/app"}`, `revert {"reverts":[{"url":"https://forge.example/2"}]}`), cfg, late, Broke, "Read the draft"},
 		"reverted":              {with(merged, `after.broken {"repo":"a/app"}`, `revert {"reverts":[{"url":"https://forge.example/2"}]}`, `request.state {"url":"https://forge.example/2","state":"merged","reverts":true}`), cfg, late, Reverted, ""},
 		"reported reverted":     {with(merged, `autonomy.revert {}`), cfg, late, Reverted, ""},
@@ -357,5 +361,16 @@ func TestPeople(t *testing.T) {
 	People(&b, nil, nil, begin)
 	if b.Len() > 0 {
 		t.Error(b.String())
+	}
+}
+
+// While the factory repairs the target branch, nobody is asked. When it cannot, somebody is.
+func TestARepairOfTheTargetBranchNeedsNobody(t *testing.T) {
+	broken := `after.broken {"repo":"a/app","reason":"x","link":"https://ci/1"}`
+	for step, needs := range map[string]bool{`main.rerun {}`: false, `main.ticket {"url":"https://forge.example/i/9"}`: false, `main.kept {"reason":"no"}`: true, `after.broken {"repo":"a/app"}`: true} {
+		jobs := Of(tape("a-app-1", start, plan, allowed, passed, opened, merged, broken, step), cfg, begin.Add(2*time.Hour))
+		if got := len(Need(jobs, begin.Add(2*time.Hour), 24*time.Hour)) > 0; got != needs {
+			t.Errorf("%s: needs a person: %v", step, got)
+		}
 	}
 }

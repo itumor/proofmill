@@ -37,6 +37,7 @@ import (
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/factory/web"
 	"github.com/itumor/proofmill/internal/agent/factoryjob"
+	"github.com/itumor/proofmill/internal/orchestrator"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -373,6 +374,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			return nil
 		}}
 		factoryjob.Active = g
+		orchestrator.First = afterwards.Urgent
 		turn, end := context.WithCancel(ctx)
 		defer end()
 		stuck := false

@@ -89,7 +89,9 @@ type Job struct {
 	Requests []string `json:"requests,omitempty"`
 	How      string   `json:"how,omitempty"` // first, repaired, recovered, restarted or red, once there is a request
 	After    []Check  `json:"after,omitempty"`
-	Revert   string   `json:"revert,omitempty"` // the address of an open draft that takes the change back
+	Revert   string   `json:"revert,omitempty"`  // the address of an open draft that takes the change back
+	Healing  bool     `json:"healing,omitempty"` // it broke the target branch, and the factory repairs that now
+	Repair   string   `json:"repair,omitempty"`  // the address of the ticket for it
 
 	Began     time.Time `json:"began,omitzero"`
 	Last      time.Time `json:"last,omitzero"`
@@ -121,6 +123,9 @@ type Job struct {
 	kept          map[string]bool // the requests whose conflict the factory leaves to a person
 	tried         string          // the cause of the last new try of this run
 	gone          string          // why nobody wants the ticket any more
+	mend          string          // the last step to repair the target branch: rerun, ticket or kept
+	mended        time.Time
+	unmended      string // why a person has to do it
 }
 
 type followed struct {
@@ -314,6 +319,12 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 			}
 		}
 	default:
+		if state, ok := strings.CutPrefix(r.Action, "main."); ok {
+			var m struct{ URL, Reason string }
+			read(&m)
+			j.mend, j.mended, j.Repair, j.unmended = state, at, m.URL, m.Reason
+			return false // it says nothing about the job itself
+		}
 		if state, ok := strings.CutPrefix(r.Action, "after."); ok {
 			j.check(r, state, at)
 			return true
@@ -485,8 +496,15 @@ func (j *Job) landed(c *config.Config, forge string, now time.Time) {
 		case "broken":
 			j.Outcome, j.Step, j.Reason, j.Link = Broke, atMerge, a.Reason, a.Link
 			j.Next = "Look at the failed checks. Then repair the target branch, or draft a revert on the page of the job."
-			if j.Revert != "" {
+			switch {
+			case j.Revert != "":
 				j.Next, j.Link = "Read the draft that takes the change back, and merge or close it.", j.Revert
+			case j.mend == "rerun" && now.Sub(j.mended) < 24*time.Hour:
+				j.Healing, j.Next, j.Note = true, "", "the factory runs the failed checks once more, and nobody has to do anything now"
+			case j.mend == "ticket" && now.Sub(j.mended) < Watched:
+				j.Healing, j.Next, j.Link, j.Note = true, "", j.Repair, "the factory repairs the target branch with a ticket of its own, and nobody has to do anything now"
+			case j.mend == "kept":
+				j.Reason += ". The factory did not repair it: " + j.unmended
 			}
 			return
 		case "healthy":
@@ -559,7 +577,9 @@ func (j *Job) waits(c *config.Config) {
 }
 
 // Needs says whether a person has to do something for this job.
-func (j *Job) Needs() bool { return j.Outcome == Waiting || j.Outcome == Stopped || j.Outcome == Broke }
+func (j *Job) Needs() bool {
+	return j.Outcome == Waiting || j.Outcome == Stopped || j.Outcome == Broke && !j.Healing
+}
 
 // Need returns the jobs that need a person, what is broken first and then the newest. A job that has
 // been quiet for longer than age is left out.

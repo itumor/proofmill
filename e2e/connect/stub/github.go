@@ -47,6 +47,9 @@ type GitHub struct {
 
 	LabelsRefused bool // the token may read issues and not change them
 
+	Runs map[string]string // the conclusion of the one run of Actions, by commit
+	Logs map[string]string // the log of a job of Actions, by its number
+
 	Statuses    map[string][]map[string]any // by commit
 	Comments    map[string][]map[string]any // by repo/number
 	Refused     map[string]int              // answer this status to a call, keyed as in Calls
@@ -457,6 +460,20 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			state = "pending"
 		}
 		page(all, func(part []any) any { return map[string]any{"state": state, "total_count": len(all), "statuses": part} })
+	case route == "GET actions/runs":
+		var all []any
+		if c, ok := g.Runs[q.Get("head_sha")]; ok {
+			all = append(all, map[string]any{"id": 900, "conclusion": c, "head_sha": q.Get("head_sha")})
+		}
+		page(all, func(part []any) any { return map[string]any{"total_count": len(all), "workflow_runs": part} })
+	case route == "POST actions/runs/900/rerun-failed-jobs":
+		reply(201, map[string]any{})
+	case len(rest) == 4 && rest[0] == "actions" && rest[1] == "jobs" && rest[3] == "logs":
+		if text, ok := g.Logs[rest[2]]; ok {
+			w.Write([]byte(text))
+			return
+		}
+		fail(404, "Not Found")
 	case route == "GET labels":
 		var all []any
 		var seen []string
@@ -468,6 +485,19 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		page(all, nil)
+	case route == "POST issues":
+		i := Issue{Number: 100 + len(g.Issues[repo]), Title: str("title"), Body: str("body"), Author: "factory", State: "open"}
+		if i.Title == "" || len(i.Body) > 65536 {
+			invalid(reply, "Issue", "title is missing or body is too long")
+			return
+		}
+		if list, _ := in["labels"].([]any); !g.LabelsRefused { // without the right GitHub drops them in silence
+			for _, l := range list {
+				i.Labels = append(i.Labels, l.(string))
+			}
+		}
+		g.Issues[repo] = append(g.Issues[repo], i)
+		reply(201, g.issue(repo, i))
 	case len(rest) > 0 && rest[0] == "issues":
 		g.issues(r.Method, in, repo, rest, q, page, reply, fail)
 	default:

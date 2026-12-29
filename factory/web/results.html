@@ -42,6 +42,7 @@
 {{define "after"}}{{with after .Fate}}<dt>After the merge</dt><dd><ul class="asked">{{range .}}<li>{{template "sign" (sign .Sign)}}<div>{{with .Repo}}{{t .}} {{end}}<b>{{.Text}}.</b>{{with .Reason}}<span class="why">{{t .}}</span>{{end}}
 {{if eq .State "broken" "unclear"}}{{with .Before}}<span class="why">The checks of the commit before the merge: {{t .}}.</span>{{end}}{{end}}
 {{if web .Link}}<a class="long" href="{{.Link}}" rel="noreferrer">See the checks</a>{{end}}
+{{if web .Ticket}}<a class="long" href="{{.Ticket}}" rel="noreferrer">See the ticket for the repair</a>{{end}}
 {{with .Log}}<details><summary>End of the log</summary><pre tabindex="0">{{t .}}</pre></details>{{end}}</div></li>
 {{end}}</ul>
 {{if $.MayUndo}}<form method="post" action="/undo"><input type="hidden" name="job" value="{{$.Fate.Key}}">
