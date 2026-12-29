@@ -8,6 +8,7 @@ For the owner of the project. The source goes to `github.com/itumor/proofmill` w
 |---|---|---|
 | Name of the product | `proofmill` | `Name` in `embed.go`; the docs and `examples/` name it too. Search first whether somebody else uses it for software |
 | Go module | `github.com/itumor/proofmill`, changed from the path of Sortie | the command below shows how it was done; use it again when the address changes |
+| Address and version of the image | open; `proofmill:latest` is only a local name | the Compose file and the values of the chart, before the tag, see [step 3](#3-build-the-release) |
 | Author of the commits | `proofmill <proofmill@localhost>` | the history keeps it; set your own from now on |
 
 ```bash
@@ -38,6 +39,8 @@ ssh-keygen -t ed25519 -f ~/.ssh/proofmill-release -C proofmill-release
 
 The script needs git 2.40 or later, and `version` and `appVersion` in `deploy/helm/proofmill/Chart.yaml` must be those of the release. For a later release, change and commit them first.
 
+Before the tag, put the address of the image into the files that users take: `image` and `version` in `deploy/helm/proofmill/values.yaml`, and the default of `PROOFMILL_IMAGE` and `PROOFMILL_VERSION` in `deploy/compose.yaml`. Until then both name `proofmill:latest`, which exists only where somebody built it. After that, somebody who builds the image with `make -C deploy image` has to name `proofmill:latest` in `.env` or `values.yaml`, so say so in the guide.
+
 ```bash
 git -c gpg.format=ssh -c user.signingkey="$HOME/.ssh/proofmill-release" tag -s v0.1.0 -m "Proofmill 0.1.0"
 ```
@@ -67,5 +70,6 @@ Do not publish the harness images. OpenCode and Codex have licences that allow i
 
 ## 5. Afterwards
 
+- In the README, fill in the placeholders of "Without a build" and take out the words "draft" and "No release exists yet".
 - Run the quickstart of the README from the public address on a clean machine.
 - Tell the Sortie project about it, as good manners, and offer the fixes that you made in its files.
