@@ -129,8 +129,8 @@ spec:
 {{- if not (hasPrefix "https://" .Values.panel.url) }}
 {{- fail "panel.url must be the https address at which people open the panel" }}
 {{- end }}
-{{- if not (dig "features" "gates" "policy" "" $config) }}
-{{- fail "the panel needs a policy file with a login: set config.features.gates.policy, and mount the file with volumes and volumeMounts" }}
+{{- if not (or (dig "features" "gates" "policy" "" $config) (dig "panel" "login" "password" "" $config)) }}
+{{- fail "the panel needs a login: name a password of the Secret in config.panel.login.password, as in env:PROOFMILL_PANEL_PASSWORD, or set config.features.gates.policy to a policy file with a login server, and mount the file with volumes and volumeMounts" }}
 {{- end }}
 ---
 apiVersion: apps/v1

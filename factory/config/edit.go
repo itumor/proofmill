@@ -340,9 +340,9 @@ func (c *Config) safe(name string, before, to Connection) error {
 	return nil
 }
 
-// inFeature reports whether the settings of a feature hold this reference.
+// inFeature reports whether the settings of a feature or of the panel hold this reference.
 func (c *Config) inFeature(ref string) bool {
-	found := false
+	found := c.Panel.Login.Password == ref
 	var look func(v any)
 	look = func(v any) {
 		switch v := v.(type) {
@@ -394,7 +394,7 @@ func equal(a, b any) bool {
 // rest reports whether everything besides connections and routes is as before.
 func (d *Draft) rest() bool {
 	other := func(c *Config) any {
-		return []any{c.Features, c.Models, c.Limits, c.ExtraProtected}
+		return []any{c.Features, c.Models, c.Limits, c.ExtraProtected, c.Panel}
 	}
 	return equal(other(d.Old), other(d.New))
 }

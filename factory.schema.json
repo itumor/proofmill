@@ -824,7 +824,7 @@
             "policy": {
               "type": "string",
               "minLength": 1,
-              "description": "File with people, roles, approval rules and login, relative to this file. Without it the builtin rules apply and nobody can log in."
+              "description": "File with people, roles, approval rules and login, relative to this file. Without it the builtin rules apply, and the panel asks for the password of `panel.login`."
             }
           },
           "description": "Decides who may start and approve, and what may merge alone. Off only with the start flag `--unsafe`."
@@ -1135,6 +1135,34 @@
         "minLength": 1
       },
       "description": "Adds to the built-in protected classes. Nothing here can remove one. A class that you add counts at once for merges, also during a run. A class that you take out counts from the next round."
+    },
+    "panel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "login": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "user": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$",
+              "default": "admin",
+              "description": "The user name. The log names this person with it."
+            },
+            "password": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(env|file|exec):.+$",
+              "description": "The password, at least 12 characters. Without it the first start of the panel makes one, prints it once and keeps a hash of it, and `proofmill panel password` sets another one. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate."
+            }
+          },
+          "description": "The login with a user name and a password: one person with the role admin. It counts when the policy file names no login server and the panel runs without `--local`."
+        }
+      },
+      "description": "The web panel."
     }
   }
 }

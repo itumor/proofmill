@@ -22,3 +22,4 @@ models:
   writer:   { harness: claude-code, provider: bedrock, model: example-writer }
   reviewer: { harness: codex, provider: openai-compatible, url: http://llm.local/v1, model: example-reviewer }
 limits: { parallel: 4, open_requests: 10, repair_rounds: 2, usd_per_run: 5, usd_per_day: 20 }
+# panel: { login: { user: admin, password: "env:PROOFMILL_PANEL_PASSWORD" } } # without it the first start of the panel makes a password
