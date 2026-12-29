@@ -13,7 +13,7 @@ request closed or merged by a person; the data folder lost.
 | Claim | What was done | What was seen | Control | Result |
 |---|---|---|---|---|
 | A ticket is planned once, waits, and is built from the approved plan | life cycle on Gitea, repos `shop` and `Web_Shop.2` | one plan, one request with exactly this plan, a new plan only after an edit | the same test fails with the router, ledger and gates from before this round: two plans, no request | proven |
-| The same on an own GitLab, with a Developer account | life cycle on GitLab CE, nested groups, private certificate | PENDING-GITLAB | as above | UNPROVEN |
+| The same on an own GitLab, with a Developer account | life cycle on GitLab CE, nested groups, private certificate | not run to its end: one try stopped at a wrong address in the test itself (`4d0212e5`), and the corrected test found no 6 GB of free disk | as above | UNPROVEN |
 | The same number in two projects, and on two routes, is two tickets | three routes, two projects, one code repo on Gitea | three plans, two approved, two requests; the ticket nobody approved kept its label | each request holds the change of its own ticket | proven |
 | Every tracker works with every forge | Jira Data Center, Jira Cloud, Linear, GitHub, Gitea to GitHub and Gitea: doctor, plan, wait, approve, build, run again | 10 of 10 pairs: one plan, one request with this plan, the ticket moved to review; only Gitea is real here | the plan built is compared with the plan approved | proven |
 | The same pairs with GitLab on one side | the five trackers to GitLab, GitLab to GitHub, Gitea and another GitLab project | 8 of 8 pairs, the same way; GitLab and Gitea are real | as above | proven |
@@ -29,6 +29,18 @@ request closed or merged by a person; the data folder lost.
 | The config examples of the guides load | cut out of the GitHub, GitLab, Jira and air-gapped guides, `doctor --offline` | all five: no problems found; `packs images` lists the images | a route with a wrong form and a key given twice are refused | proven |
 | `ca_file` is relative to `factory.yaml` | started the factory in another folder | the file was not found | an absolute path worked | fixed |
 | An author cannot approve their own text | creator and later editors on Jira, GitHub and GitLab | not counted; a full page of changes counts as somebody unknown | another person is counted | fixed |
+
+### The second round
+
+A fresh agent got the documents and the binary only, and tried 29 things on a real Gitea. 18 held: odd
+names of repos, no second request after closing, merging, a deleted branch or lost data, `undo`,
+`open_requests`, the lock of a data folder, the rules of plan text, a ticket that is repaired and runs
+again, status names, labels of an organization, renamed repos, the off switches, webhook, schedules,
+`audit verify`, `query`. Nine did not. The last seven rows below are the mistakes; the other results
+were wrong sentences in the documents (tabs, folded sections, scopes of a token), now corrected.
+The six cases that a run can show were repeated on a real Gitea with the fixed program, and each now does
+what the documents say: the plan in a ticket file opens a request, 8 bad tickets get no comment, only the
+ticket with both labels moves, `doctor` names folder and file, the flag is refused, the open request is found.
 
 ## Mistakes found and fixed
 
@@ -51,6 +63,13 @@ request closed or merged by a person; the data folder lost.
 | `undo` did not find a repo written with other capitals than the forge uses | `54fbacda` | `TestUndoKnowsTheRepoInAnySpelling` |
 | The documents asked for "write access" on Gitea; a token without the scope `read:user` was refused | `7ec5accb` | `TestLifecycleOnGitea` |
 | `ca_file` was looked up in the current folder, not beside `factory.yaml` | `866956cd` | `TestTheCertificateLiesBesideTheConfig` |
+| A plan in the text of a ticket file was not used: "the ticket has no plan" | `5f9f7520` | `TestPlanInTheTextOfATicketFile` |
+| With another name for `todo`, a ticket without the label of the route was worked on too | `5f9f7520` | `TestAnotherTodoKeepsTheLabelsOfTheRoute` |
+| Gitea: after the data was lost and another branch became the default, a ticket with an open request failed in every run | `5f9f7520` | `TestGiteaFindsAnOpenRequestWithAnotherBase` |
+| Failed tickets got the comment "raise agent.max_sessions", which is not the reason and not a setting of the factory | `cf2adeac` | `TestNoCommentAboutTheOrchestrator` |
+| `doctor` found no problems with a missing ticket folder and with ticket files that a run refuses | `cf2adeac` | `TestDoctorNamesTicketsThatNeverRun` |
+| `doctor -offline` ignored the flag without a word and called the servers | `cf2adeac` | `TestFlagsAfterTheCommand` |
+| A wrong status name was reported at a wrong place of `factory.yaml` | `cf2adeac` | `TestAWrongStatusNameHasNoWrongPlace` |
 
 The fakes of GitHub, Jira and Linear in `e2e/connect/stub` were more lenient than the public API. They
 now refuse unknown fields, wrong versions, wrong states and missing rights (`285a0196`,
@@ -58,6 +77,10 @@ now refuse unknown fields, wrong versions, wrong states and missing rights (`285
 
 ## Unproven, and what it needs
 
+- **The life cycle on a real GitLab:** 6 GB of free disk and the `big` slot; the last command below runs it.
+  All other parts of `TestGitLab` passed on the real server (pairs, paging, refusals, state and merge), before the
+  last seven fixes; the one that reaches GitLab changes
+  the labels a ticket needs when `statuses` renames `todo`, and it is tested without a server only.
 - **GitHub.com and Enterprise Server:** `PROOFMILL_GITHUB_*`, `PROOFMILL_GHES_*`. That Enterprise Server
   refuses the newer API version is read from its documents, not seen. A token of a GitHub App is untried.
 - **Jira Cloud, Jira Data Center, Linear:** `PROOFMILL_JIRA_*`, `PROOFMILL_LINEAR_*`. The queries for Linear
@@ -74,12 +97,18 @@ now refuse unknown fields, wrong versions, wrong states and missing rights (`285
 - The plan of a closed ticket stays in the panel until it is answered.
 - One ticket on two routes with the same repos is planned by both.
 - Jira steps with required fields fail, and the job says so. A deleted issue in a Jira Cloud key search is still a 400.
-- Gitea finds a closed request only while the default branch keeps its name.
+- Gitea finds a closed or merged request only while the default branch keeps its name.
+- `doctor` does not see the scopes of a token. With one that may read tickets but not write them, the request
+  opens, `run` ends well, and the ticket keeps its label; only a warning in the log of the run says so.
+- A plan in a folded section (`<details>`) counts. An older test wants it so; a reader may miss it.
+- Of two routes with the same tracker, the same labels and other repos, only the first one works, without a word.
+- Two factories with a data folder each on one repo can open two requests for one ticket at the same moment.
+- The place of a wrong name in `factory.yaml` is left out, because the schema library reports a wrong one.
 
 ## Show it again
 
 ```bash
 go test ./factory/... ./internal/scm/github ./internal/tracker/... ./e2e/connect/stub
 scripts/slot.sh docker go test -count=1 -timeout 45m ./e2e/connect
-PROOFMILL_E2E_GITLAB=1 scripts/slot.sh big go test -count=1 -timeout 50m -run '^TestGitLab$' ./e2e/connect
+PROOFMILL_E2E_GITLAB=1 scripts/slot.sh big go test -count=1 -timeout 50m -run '^TestGitLab$/one_ticket_over_many_runs' ./e2e/connect # without the part after the slash: all of it
 ```
