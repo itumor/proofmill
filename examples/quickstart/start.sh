@@ -17,7 +17,7 @@ docker version --format '{{.Server.Version}}' >/dev/null || { say "Docker does n
 
 sh "$here/stop.sh"
 say "getting two images: the forge and the system for the workers"
-docker pull -q alpine:3.25 >/dev/null
+docker image inspect alpine:3.25 >/dev/null 2>&1 || docker pull -q alpine:3.25 >/dev/null
 docker run -d --name $name --label proofmill.demo=1 -p "127.0.0.1:$port:3000" \
   -e GITEA__security__INSTALL_LOCK=true -e GITEA__database__DB_TYPE=sqlite3 \
   -e "GITEA__server__ROOT_URL=$url/" -e GITEA__server__OFFLINE_MODE=true \

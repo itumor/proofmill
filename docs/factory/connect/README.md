@@ -38,7 +38,7 @@ features:
 
 **One name for one job.** Approvals, costs and `undo` know a job by its key. Two servers with the same project, for example two Jira servers with `KAN`, or `acme/app` on GitHub and on GitLab, need a factory with its own data folder each; it refuses to start otherwise. Keep the spelling of `path`, also its capital letters: another spelling makes other names.
 
-**What an approval survives.** A plan that waits or is approved is kept when labels, the status or `limits` change, and when the ticket is closed and opened again. It is made again, and has to be approved again, when the text of the ticket, `features`, `models` or the route change.
+**What an approval survives.** A plan that waits or is approved is kept when labels, the status, `limits`, `features`, `models` or other parts of the route change, and when the ticket is closed and opened again. It is made again, and has to be approved again, when the text of the ticket, the plan in it, or the list of repos changes. Other labels or another `query` of the route give it a new folder, and waiting plans are made again.
 
 **Plan in a ticket.** Until a model writes plans, a person can put one in the text. It starts with a line `proofmill-plan:` and ends with the first line that is not indented. A code block around it is fine.
 

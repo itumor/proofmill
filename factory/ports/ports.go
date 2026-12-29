@@ -96,6 +96,16 @@ type Forge interface {
 
 var ErrNotFound = errors.New("not found")
 
+// ErrNotStarted marks the error of a sandbox whose worker never ran: Docker is stopped, an image is
+// missing, a cluster is away. It costs nothing, so it is no failed try of the ticket.
+var ErrNotStarted = errors.New("the sandbox did not start")
+
+// Cleaner is a sandbox that can remove what a killed router left behind for its data folder.
+type Cleaner interface{ Clean() error }
+
+// AfterRun holds what providers give back when all routes had their turn.
+var AfterRun []func()
+
 type OpenIn struct {
 	Repo, Base, Branch, Title, Body string
 	DependsOn                       []string // addresses of requests that must merge first

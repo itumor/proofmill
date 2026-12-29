@@ -61,6 +61,7 @@ func configured(t testing.TB, f *forge, forgeURL, repo, sandbox, features, more 
 	t.Helper()
 	dir := t.TempDir()
 	os.Mkdir(filepath.Join(dir, "tickets"), 0o700)
+	os.Mkdir(filepath.Join(dir, "tmp"), 0o700)
 	text := fmt.Sprintf(`version: 1
 connections:
   tickets: { type: file, path: tickets }
@@ -94,7 +95,7 @@ func (x *factory) start(t testing.TB, flags ...string) (*exec.Cmd, *bytes.Buffer
 	t.Helper()
 	cmd := exec.Command(must(t, binary), append(flags, "run")...)
 	cmd.Dir = x.dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + x.dir, "DOCKER_HOST=" + dockerHost(), "PROOFMILL_E2E_GITEA=" + x.f.token, "PROOFMILL_FAKE_MODEL_KEY=" + fakeKey}
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + x.dir, "TMPDIR=" + filepath.Join(x.dir, "tmp"), "DOCKER_HOST=" + dockerHost(), "PROOFMILL_E2E_GITEA=" + x.f.token, "PROOFMILL_FAKE_MODEL_KEY=" + fakeKey}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {

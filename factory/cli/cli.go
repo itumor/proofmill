@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,7 +99,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if err != nil {
 			return err
 		}
-		return doctor(ctx, c, *offline)
+		return doctor(ctx, c, *data, *offline)
 	case "run":
 		c, err := load()
 		if err != nil {
@@ -106,6 +107,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 		return start(ctx, c, actor(), *role)
 	case "audit":
+		if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
+			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
+		}
 		switch fs.Arg(1) {
 		case "checkpoint":
 			log, err := audit.Open(logFile)
@@ -172,6 +176,17 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	if err := upgrade(data); err != nil {
 		return err
 	}
+	clean(c, data)
+	gone, err := scratch(data)
+	if err != nil {
+		return err
+	}
+	defer gone()
+	defer func() {
+		for _, f := range ports.AfterRun {
+			f()
+		}
+	}()
 	log := audit.Discard()
 	if c.Feature("audit").On {
 		log, err = audit.Open(logFile)
@@ -253,6 +268,44 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	return ctx.Err()
 }
 
+// clean removes the sandboxes that a killed run left behind, also those of a route that was changed
+// since or that has no ticket today. A sandbox that cannot be asked does not stop the run.
+func clean(c *config.Config, data string) {
+	owners, _ := filepath.Glob(filepath.Join(data, "route-*", "sandbox.owner"))
+	for _, f := range owners {
+		s, ok, err := ports.One[ports.Sandbox](ports.Env{Config: c, Route: c.Routes[0], Data: filepath.Dir(f)}, "sandbox")
+		if x, can := s.(ports.Cleaner); err == nil && ok && can {
+			err = x.Clean()
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "the sandboxes of an earlier run could not be removed:", err)
+			return // the next one would fail for the same reason
+		}
+	}
+}
+
+// scratch gives this run a temporary folder of its own, and removes the one of a run that was killed: it
+// holds copies of the repos. The caller holds the lock.
+func scratch(data string) (gone func(), err error) {
+	file := filepath.Join(data, "scratch")
+	if old, err := os.ReadFile(file); err == nil && strings.HasPrefix(filepath.Base(string(old)), "proofmill-run-") {
+		os.RemoveAll(string(old))
+	}
+	dir, err := os.MkdirTemp("", "proofmill-run-")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(file, []byte(dir), 0o600); err != nil {
+		return nil, errors.Join(err, os.RemoveAll(dir))
+	}
+	before := os.Getenv("TMPDIR") // empty means the same as not set
+	os.Setenv("TMPDIR", dir)
+	return func() {
+		os.Setenv("TMPDIR", before)
+		os.RemoveAll(dir)
+	}, nil
+}
+
 // workflow writes the orchestrator's own config for one route and returns its path.
 func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
@@ -274,6 +327,9 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		return "", err
 	}
 	front["db_path"] = filepath.Join(pass, "sortie.db")
+	// A free place is filled at the next look at the tracker. Six looks in a minute stay far below the limits
+	// of every tracker, also of the search of GitHub.
+	front["polling"] = map[string]any{"interval_ms": 10_000}
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
 	// Without this entry each failed ticket gets a comment about max_sessions below, which is not the
 	// reason and which nobody can set in factory.yaml.
@@ -294,7 +350,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	return flow, os.WriteFile(flow, []byte("---\n"+string(b)+"\n---\n{{ .issue.title }}\n"), 0o600)
 }
 
-func doctor(ctx context.Context, c *config.Config, offline bool) error {
+func doctor(ctx context.Context, c *config.Config, data string, offline bool) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for _, port := range config.Ports {
@@ -306,7 +362,7 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 		}
 		fmt.Printf("%-14s %s\n", port, state)
 	}
-	problems := c.Problems()
+	problems := append(c.Problems(), stored(data)...)
 	if !offline {
 		problems = append(problems, live(ctx, c)...)
 	}
@@ -314,6 +370,9 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 		if len(r.To.Repos) > 1 {
 			fmt.Printf("note: route %d has %d repos. The planner reads all of them, and its text stands in the request of each, so everybody who can read one of them must be allowed to read all.\n", i+1, len(r.To.Repos))
 		}
+	}
+	if len(c.Models) > 0 {
+		fmt.Println("note: no model server was called. The first job shows whether address, key and model name are right.")
 	}
 	for _, p := range problems {
 		fmt.Println("PROBLEM:", p)
@@ -325,6 +384,51 @@ func doctor(ctx context.Context, c *config.Config, offline bool) error {
 	return nil
 }
 
+// stored looks for what would stop a run in the data folder. It changes nothing there.
+func stored(data string) (problems []string) {
+	if _, err := layout(data); err != nil {
+		problems = append(problems, fmt.Sprintf("No run can start: %v.", err))
+	}
+	file := filepath.Join(data, "audit.jsonl")
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		return problems
+	}
+	if bad, problem, err := audit.Verify(file, 0, ""); err != nil {
+		problems = append(problems, fmt.Sprintf("The audit log cannot be read: %v.", err))
+	} else if problem != "" {
+		problems = append(problems, fmt.Sprintf("No run can start: record %d of the audit log was %s.", bad, problem))
+	}
+	return problems
+}
+
+// others looks at the models besides the writer. A job would find the same problems only after the
+// writer was paid.
+func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandbox, writer ports.Worker) []string {
+	var out []string
+	for port, role := range map[string]string{"plan": "planner", "review_agent": "reviewer"} {
+		f := c.Feature(port)
+		if name, ok := f.Settings["model"].(string); ok {
+			role = name
+		}
+		if _, set := c.Models[role]; !set || !f.On {
+			continue
+		}
+		w, err := m.Worker(role)
+		if err == nil && w.Image != writer.Image {
+			err = s.Ready(ctx, w.Image)
+		}
+		if err != nil {
+			out = append(out, fmt.Sprintf("The %s cannot work: %v", role, err))
+		} else if port == "review_agent" && w.Model == writer.Model {
+			out = append(out, fmt.Sprintf("The %s uses the same model as the writer, %s, so every review would be refused.", role, w.Model))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+var errOff = errors.New("the feature is off")
+
 func live(ctx context.Context, c *config.Config) []string {
 	var out []string
 	for i, r := range c.Routes {
@@ -333,13 +437,15 @@ func live(ctx context.Context, c *config.Config) []string {
 		}
 		env := ports.Env{Config: c, Route: r}
 		if m, ok, err := ports.One[ports.Models](env, "model_choice"); err != nil || !ok {
-			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, err))
+			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, cmp.Or(err, errOff)))
 		} else if w, err := m.Worker("writer"); err != nil {
 			out = append(out, fmt.Sprintf("Route %d has no writer: %v.", i+1, err))
 		} else if s, ok, err := ports.One[ports.Sandbox](env, "sandbox"); err != nil || !ok {
-			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, err))
+			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, cmp.Or(err, errOff)))
 		} else if err := s.Ready(ctx, w.Image); err != nil {
 			out = append(out, err.Error())
+		} else {
+			out = append(out, others(ctx, c, m, s, w)...)
 		}
 		if err := reachTracker(ctx, env); err != nil {
 			out = append(out, fmt.Sprintf("Route %d cannot read tickets from %s: %v.", i+1, r.From.Connection, err))

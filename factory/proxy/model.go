@@ -48,6 +48,8 @@ type Model struct {
 	report func(Event)
 	now    func() time.Time
 
+	patience time.Duration // how long a free call goes on without its worker
+
 	slots   chan struct{} // open calls
 	reading sync.Mutex    // one body at a time is taken apart, because that needs much memory
 
@@ -65,9 +67,9 @@ func NewModel(up Upstream, report func(Event)) (*Model, error) {
 	}
 	base, err := url.Parse(strings.TrimSuffix(up.URL, "/"))
 	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" || base.User != nil {
-		return nil, fmt.Errorf("model server %s needs a url", up.Provider)
+		return nil, fmt.Errorf("model server %s needs a url such as https://models.example.com/v1, without a name or a password in it", up.Provider)
 	}
-	m := &Model{up: up, base: base, report: report, now: time.Now, slots: make(chan struct{}, 8), client: &http.Client{
+	m := &Model{up: up, base: base, report: report, now: time.Now, patience: 30 * time.Second, slots: make(chan struct{}, 8), client: &http.Client{
 		Timeout:       30 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key stays with the configured host
 	}}
@@ -190,9 +192,19 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The worker may hang up, but what the model server does is still paid for, so the call goes on.
-	resp, sent, err := m.call(context.WithoutCancel(r.Context()), path, r.Header, body)
+	// The worker may hang up, but what the model server does is still paid for, so the call goes on. A
+	// call that costs nothing ends soon after the worker: a model of one's own may answer one at a time.
+	// Not at once, because a client that only closed its sending side looks the same and still listens.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	if asked == 0 {
+		defer context.AfterFunc(r.Context(), func() { time.AfterFunc(m.patience, cancel) })()
+	}
+	resp, sent, err := m.call(ctx, path, r.Header, body)
 	if err != nil {
+		if ctx.Err() == nil {
+			m.report(Event{Type: "refused", Text: err.Error()})
+		}
 		if sent && asked > 0 { // the server may have done the work
 			m.settle(asked, asked)
 			m.report(Event{Type: "usage", USD: asked})
@@ -211,6 +223,7 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			m.deny(w, http.StatusBadGateway, fmt.Sprintf("the model server answered with status %d", c))
 			return
 		}
+		m.report(Event{Type: "refused", Text: fmt.Sprintf("the model server answered with status %d%s", resp.StatusCode, reason(text))})
 		copyHeader(w, resp)
 		w.WriteHeader(resp.StatusCode)
 		w.Write(text)
@@ -235,6 +248,11 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	defer func() {
+		if !complete { // the harness must not take half an answer for a whole one
+			panic(http.ErrAbortHandler)
+		}
+	}()
 	tokens, found := count.done()
 	if free {
 		m.settle(asked, 0)
@@ -246,6 +264,16 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	m.settle(asked, usd)
 	m.report(Event{Type: "usage", InputTokens: tokens.Input + tokens.CacheRead + tokens.CacheWrite + tokens.CacheWriteLong, OutputTokens: tokens.Output, USD: usd, Measured: found})
+}
+
+// reason returns the message in the error of a model server, for example that the text is too long.
+func reason(text []byte) string {
+	var e struct{ Error struct{ Message string } }
+	if json.Unmarshal(text, &e) != nil || e.Error.Message == "" {
+		return ""
+	}
+	s := e.Error.Message
+	return ": " + strings.ToValidUTF8(s[:min(len(s), 200)], "")
 }
 
 // secret reports whether a text repeats a credential of the request.

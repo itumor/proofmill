@@ -103,6 +103,7 @@ echo end-of-probe`
 			if gvisor := strings.Contains(strings.ToLower(o.Log), "gvisor"); gvisor != (runtime == "gvisor") {
 				t.Errorf("runtime %s: %s", runtime, o.Log)
 			}
+			background(t, s)
 		})
 	}
 	t.Run("control: an ordinary pod is open", func(t *testing.T) {

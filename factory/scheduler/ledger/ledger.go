@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -34,18 +33,13 @@ type entry struct {
 	State  string `json:"state"`
 	Reason string `json:"reason"`
 	Failed int    `json:"failed"`
-	// Plan is the plan that a person was asked about. An approval counts for exactly this plan, and a
-	// model would write another one the next time.
+	// Plan is the plan that a person was asked about, or that a run had when it was killed. An approval
+	// counts for exactly this plan, and a model would write another one the next time, for money.
 	Plan json.RawMessage `json:"plan,omitempty"`
-}
-
-// With adds what the result depends on and the plan does not, such as the limits: more money must
-// not cost the approval of a plan.
-func With(print string, parts ...any) string { return print + "." + Print(parts...) }
-
-func about(print string) string {
-	print, _, _ = strings.Cut(print, ".")
-	return print
+	// For is what the plan was made for. It holds less than Print: a label or a limit changes no plan.
+	For string `json:"for,omitempty"`
+	// Asked is the last answer to the question about the plan, or empty when nobody was asked yet.
+	Asked string `json:"asked,omitempty"`
 }
 
 // Open uses a folder below data, the private folder of a route.
@@ -94,7 +88,7 @@ func (l *Ledger) Settled(key, print string) (state, why string, err error) {
 	e, err := l.read(key)
 	switch {
 	case err != nil || e.Print != print:
-		return "", "", err // another ticket, or limits that may give another result
+		return "", "", err
 	case e.State == "failed" && e.Failed >= tries:
 		return e.State, fmt.Sprintf("not tried again until the ticket or the config changes: it failed %d times, the last time with: %s", e.Failed, e.Reason), nil
 	case e.State == "refused":
@@ -118,8 +112,8 @@ func (l *Ledger) Save(key, print, state, reason string, worked bool) error {
 		if old.Print == print {
 			e.Failed = old.Failed
 		}
-		if about(old.Print) == about(print) {
-			e.Plan = old.Plan
+		if old.Asked != "" || !worked { // a worker that fails may need a better plan, unless a person chose this one
+			e.Plan, e.For, e.Asked = old.Plan, old.For, old.Asked
 		}
 		if worked {
 			e.Failed++
@@ -128,26 +122,45 @@ func (l *Ledger) Save(key, print, state, reason string, worked bool) error {
 	return Replace(l.file(key), e)
 }
 
-// Wait stores the plan of a ticket that waits for a person.
-func (l *Ledger) Wait(key, print, reason string, plan any) error {
+// Hold stores the plan of a ticket: with an empty asked before a person or the policy is asked about
+// it, and with their answer while that is not yes.
+func (l *Ledger) Hold(key, print, made, asked string, plan any) error {
 	b, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return Replace(l.file(key), entry{Print: print, State: "waiting", Reason: reason, Plan: b})
+	e := entry{Print: print, State: "waiting", Reason: asked}
+	if asked == "" {
+		old, err := l.read(key)
+		if err != nil {
+			return err
+		}
+		if old.Print == print { // it failed before, and that still counts
+			e.State, e.Reason, e.Failed = old.State, old.Reason, old.Failed
+		}
+	}
+	e.Plan, e.For, e.Asked = b, made, asked
+	return Replace(l.file(key), e)
 }
 
-// Planned reads the plan that Wait stored into plan, and reports whether there is one for this print.
-func (l *Ledger) Planned(key, print string, plan any) (bool, error) {
+// Planned reads the plan that Hold stored into plan. ok says that there is one for the same text, and
+// asked is the last answer about it.
+func (l *Ledger) Planned(key, print, made string, plan any) (ok bool, asked string, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e, err := l.read(key)
-	if err != nil || about(e.Print) != about(print) || len(e.Plan) == 0 {
-		return false, err
+	if err != nil || len(e.Plan) == 0 {
+		return false, "", err
 	}
-	return true, json.Unmarshal(e.Plan, plan)
+	if e.For == "" { // an earlier release wrote it, and only for a person who was asked
+		return e.Print == print, e.Reason, json.Unmarshal(e.Plan, plan)
+	}
+	if e.For != made {
+		return false, "", nil
+	}
+	return true, e.Asked, json.Unmarshal(e.Plan, plan)
 }
 
 // Request is a request that a job opened.

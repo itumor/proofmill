@@ -38,7 +38,7 @@ func (k Kubernetes) command(ctx context.Context, args ...string) *exec.Cmd {
 	if k.set.Context != "" {
 		flags = append(flags, "--context", k.set.Context)
 	}
-	return exec.CommandContext(ctx, "kubectl", append(flags, args...)...)
+	return apart(exec.CommandContext(ctx, "kubectl", append(flags, args...)...))
 }
 
 func (k Kubernetes) kubectl(ctx context.Context, stdin []byte, args ...string) (string, error) {
@@ -52,6 +52,12 @@ func (k Kubernetes) kubectl(ctx context.Context, stdin []byte, args ...string) (
 }
 
 func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err error) {
+	started := false
+	defer func() {
+		if err != nil && !started {
+			err = fmt.Errorf("%w: %w", ports.ErrNotStarted, err)
+		}
+	}()
 	if err := k.claim(k.reap); err != nil {
 		return out, err
 	}
@@ -67,12 +73,16 @@ func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, er
 	var p *session
 	defer func() {
 		k.remove("pod", name) // the worker first, so that no new call starts
-		out.Usage = p.end(func() { k.remove("pod", name+"-proxy") })
+		s := p.end(func() { k.remove("pod", name+"-proxy") })
+		out.Usage, err = s.usage, s.explain(out, err)
 		k.remove("pod", name+"-proxy")
 		k.remove("networkpolicy", name)
 		k.remove("networkpolicy", name+"-proxy")
 	}()
 
+	if err := k.alone(ctx); err != nil {
+		return out, err
+	}
 	objects := []any{k.policy(name, way)}
 	if way != nil {
 		objects = append(objects, k.proxyPolicy(name), k.pod(name+"-proxy", "proxy", r.Limits.TimeoutS, object{
@@ -100,6 +110,7 @@ func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, er
 	}
 	cmd := k.command(ctx, append([]string{"exec", "-i", name, "-c", "main", "--", "sh", "-c", script, "sh"}, r.Command...)...)
 	cmd.WaitDelay = 5 * time.Second
+	started = true
 	out, err = exchange(ctx, cancel, cmd, r)
 	if err == nil && out.ExitCode != 0 && !strings.Contains(out.Log, "command terminated with exit code") {
 		return out, fmt.Errorf("the connection to the sandbox broke: %s", out.Log)
@@ -209,6 +220,41 @@ func (k Kubernetes) create(ctx context.Context, objects ...any) error {
 	return err
 }
 
+// alone refuses a namespace in which another network policy opens a way out for the workers: policies add
+// up, so the one of the sandbox could not close it again. A selector with expressions counts as a match.
+func (k Kubernetes) alone(ctx context.Context) error {
+	text, err := k.kubectl(ctx, nil, "get", "networkpolicy", "-l", "!proofmill.sandbox", "-o", "json")
+	if err != nil {
+		return err
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct{ Name string }
+			Spec     struct {
+				PodSelector struct{ MatchLabels map[string]string }
+				Egress      []any
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(text), &list); err != nil {
+		return err
+	}
+	worker := k.labels("", "worker")
+next:
+	for _, p := range list.Items {
+		if len(p.Spec.Egress) == 0 {
+			continue
+		}
+		for key, v := range p.Spec.PodSelector.MatchLabels {
+			if worker[key] != v {
+				continue next
+			}
+		}
+		return fmt.Errorf("the network policy %s in the namespace %s also opens a way out for the workers: give the factory a namespace of its own", p.Metadata.Name, k.set.Namespace)
+	}
+	return nil
+}
+
 // ready waits for the main container and returns the address of the pod.
 func (k Kubernetes) ready(ctx context.Context, name string) (string, error) {
 	for {
@@ -219,6 +265,7 @@ func (k Kubernetes) ready(ctx context.Context, name string) (string, error) {
 		var p struct {
 			Status struct {
 				Phase, PodIP, Message                    string
+				Conditions                               []struct{ Type, Status, Message string }
 				InitContainerStatuses, ContainerStatuses []status
 			}
 		}
@@ -245,7 +292,13 @@ func (k Kubernetes) ready(ctx context.Context, name string) (string, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("pod %s did not start in time", name)
+			why := ""
+			for _, c := range s.Conditions {
+				if c.Type == "PodScheduled" && c.Status == "False" {
+					why = ": " + c.Message
+				}
+			}
+			return "", fmt.Errorf("pod %s did not start in time%s", name, why)
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
@@ -269,6 +322,9 @@ func (k Kubernetes) remove(kind, name string) {
 	k.kubectl(ctx, nil, "delete", kind, name, "--ignore-not-found", "--wait=false")
 }
 
+// Clean removes what a killed router left behind.
+func (k Kubernetes) Clean() error { return k.claim(k.reap) }
+
 func (k Kubernetes) reap(owner string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -285,6 +341,9 @@ func (k Kubernetes) Ready(ctx context.Context, image string) error {
 		if _, err := k.kubectl(ctx, nil, "get", "runtimeclass", "gvisor"); err != nil {
 			return errors.New("The cluster has no runtime class gvisor.")
 		}
+	}
+	if err := k.alone(ctx); err != nil {
+		return fmt.Errorf("No sandbox can start: %w.", err)
 	}
 	return nil
 }

@@ -171,11 +171,22 @@ func TestCostOfBrokenAnswers(t *testing.T) {
 	} {
 		server := httptest.NewServer(c.h)
 		var got []Event
-		m, err := NewModel(Upstream{Provider: "anthropic", Key: fakeKey, Model: "m", URL: server.URL, Price: price, LimitUSD: 1}, func(e Event) { got = append(got, e) })
+		m, err := NewModel(Upstream{Provider: "anthropic", Key: fakeKey, Model: "m", URL: server.URL, Price: price, LimitUSD: 1}, func(e Event) {
+			if e.Type == "usage" {
+				got = append(got, e)
+			}
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"max_tokens":1000}`)))
+		func() {
+			defer func() { // the server of the proxy catches it and cuts the connection
+				if p := recover(); p != nil && p != http.ErrAbortHandler {
+					panic(p)
+				}
+			}()
+			m.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"max_tokens":1000}`)))
+		}()
 		server.Close()
 		if len(got) != 1 || got[0].Measured != c.measured || got[0].USD < c.usd*0.999 || c.measured && got[0].USD > c.usd*1.001 || m.reserved > 1e-12 {
 			t.Errorf("%s: %+v, still reserved %v", name, got, m.reserved)
@@ -184,7 +195,11 @@ func TestCostOfBrokenAnswers(t *testing.T) {
 	// A server that was never reached costs nothing.
 	server := httptest.NewServer(nil)
 	server.Close()
-	m, _ := NewModel(Upstream{Provider: "anthropic", Key: fakeKey, Model: "m", URL: server.URL, Price: price, LimitUSD: 1}, func(e Event) { t.Errorf("%+v", e) })
+	m, _ := NewModel(Upstream{Provider: "anthropic", Key: fakeKey, Model: "m", URL: server.URL, Price: price, LimitUSD: 1}, func(e Event) {
+		if e.Type == "usage" {
+			t.Errorf("%+v", e)
+		}
+	})
 	m.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{}`)))
 	if m.spent != 0 || m.reserved > 1e-12 {
 		t.Error(m.spent, m.reserved)

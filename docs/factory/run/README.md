@@ -6,6 +6,7 @@ This page covers features 3, 4, 13 and 14. All settings are in `factory.yaml`.
 
 The scheduler lets many jobs run at the same time (`limits.parallel`), with one writer for each area
 of a repo. Two areas overlap when one path contains the other. A job whose area is taken waits.
+When more tickets wait than `limits.parallel` allows, a free place is filled within ten seconds.
 
 Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
 a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.
@@ -18,6 +19,9 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
   the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
   commit follows the old one on the same branch. A ticket whose request is already open gets no second one.
   When a person has pushed to the branch, the push fails and the ticket waits for that person.
+
+On GitHub, GitLab and Gitea the new status label goes on before the old one comes off. After a crash between the
+two a ticket keeps both. It counts as in review and is not taken again; remove the old label by hand.
 
 The branch of a ticket is named after its key. Two trackers whose tickets have the same key must therefore
 not write to the same repo: the second ticket would be taken for the first one.
@@ -35,6 +39,8 @@ to read the CI of each repo that has one.
 You can change the labels, the connections or the repos of a route at any time. Its data folder is named
 after them, and a ticket that comes back finds its finished work in the folder of the old route, as long as
 one repo is in both. The same holds for a ticket that you move to another route of the same tracker. If no repo is in both, the ticket starts from the beginning.
+Only finished work comes along: a plan that waits for an approval is made and asked again, a refused or
+failed ticket is tried again, and requests in a repo that the route no longer has do not count for `open_requests`.
 
 One run at a time works with a data folder. A second one ends at once with an error. The lock and the
 leases work on one machine, so do not share the data folder between machines.
@@ -45,10 +51,12 @@ leases work on one machine, so do not share the data folder between machines.
 
 A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). It runs as user 65532
 without capabilities, with a read-only system, without mounts of the host, and with limits for memory,
-processor and time (ten minutes for each round). Its only way out is a proxy of its own. The sandbox has no off switch.
+processor and time (ten minutes for each round). `/work` and `/tmp` are in memory and hold 512 MB each
+(1 GB for the checks); no setting changes that. Its only way out is a proxy of its own. Only the start
+flag `--unsafe` allows you to switch the sandbox off.
 
 When the router is killed, its Docker workers lose the model and the network at once, but the container
-runs on until the next run that starts a sandbox removes it. In Kubernetes a pod also has its own time limit.
+runs on until the next `proofmill run` removes it. In Kubernetes a pod also has its own time limit.
 
 | Setting in `features.sandbox` | Meaning |
 |---|---|
@@ -57,16 +65,22 @@ runs on until the next run that starts a sandbox removes it. In Kubernetes a pod
 | `proxy_image` | The image of the factory. Default: `proofmill:latest`. |
 | `network` | Docker: the network through which the proxy goes out. Default: `bridge`. |
 | `runtime` | `default` or `gvisor`. |
-| `namespace`, `context`, `kubeconfig`, `pull_secret` | Kubernetes only. |
+| `namespace`, `context`, `kubeconfig`, `pull_secret` | Kubernetes only. Without `context` the current one of the kubeconfig counts, so name it. |
 
 Docker needs version 28 or later. Kubernetes needs a network plugin that enforces network policies:
 the first container of each worker tests this, and the worker does not start when the test fails.
+Give the factory a namespace of its own: network policies add up, so another one that opens a way out for
+the workers would weaken the sandbox. The factory looks for such a policy before each worker and refuses to
+start. It does not see the policies of a network plugin's own kind, such as those of Cilium or Calico.
 
 Kubernetes has no setting for the number of processes of one pod. Set `podPidsLimit` on the nodes.
 
-These addresses are closed whatever the settings say: metadata services of the clouds, the machine
-itself, link-local addresses, and IPv4 addresses hidden in IPv6 ones. In an IPv6-only network with NAT64
-the workers therefore reach no IPv4 host.
+An unknown word in this block stops the factory, so that a typo leaves no protection off.
+
+These addresses are closed whatever the settings say: metadata services of the clouds, loopback and
+link-local addresses, and IPv4 addresses hidden in IPv6 ones. In an IPv6-only network with NAT64 the workers therefore
+reach no IPv4 host. The other addresses of the machine itself are closed unless `private_ranges` covers
+them, so keep these ranges small.
 
 The allow list sees names, not content. A worker can send data to every host on the list, so keep the
 list short.
@@ -110,6 +124,8 @@ name it in `images`.
 - **One machine:** `docker compose -f deploy/compose.yaml --project-directory <folder> up -d`. The folder
   holds `factory.yaml` and `.env` with the `PROOFMILL_` variables. Set `features.sandbox.network` to
   `proofmill`. The factory gets the Docker socket, which is as strong as root on that machine.
+  On Linux two things more: the factory runs as user 65532, so this user must be able to read the folder and its
+  files, and `.env` needs `PROOFMILL_DOCKER_GID=<group>`, the number that `stat -c %g /var/run/docker.sock` prints.
 - **Kubernetes:** `helm install factory deploy/helm/proofmill -f values.yaml`. Put the content of
   `factory.yaml` under `config`, and the variables in a Secret that `secretName` names. The service
   account can only start pods and network policies in its own namespace.
@@ -120,5 +136,19 @@ words such as `no` and numbers such as `0123` in quotes, or Helm changes them.
 The factory calls only the trackers, forges, models and hosts in `factory.yaml`.
 
 **Undo:** `docker compose down` or `helm uninstall` stops the factory. The volume with the audit log and
-the leases stays until you remove it yourself. Afterwards check that no container or pod with the
-label `proofmill.sandbox=1` is left.
+the leases stays until you remove it yourself. [Stop it first](../guides/upgrade.md#commands-on-compose-and-helm)
+and let a running job end: after `helm uninstall` the factory has no right any more to remove its pods.
+Then remove what a stopped job left. These commands take the sandboxes of every factory on the machine or in the
+namespace, so stop the others too:
+
+```bash
+docker ps -aq --filter label=proofmill.sandbox=1 | xargs docker rm -f
+```
+
+```bash
+docker network ls -q --filter label=proofmill.sandbox=1 | xargs docker network rm
+```
+
+```bash
+kubectl delete pod,networkpolicy -l proofmill.sandbox=1
+```
