@@ -267,6 +267,7 @@
 <div class="route"><p><b>{{t .From.Name}}</b><span>{{t .From.Type}}{{if .From.Host}} at {{t .From.Host}}{{end}}</span>{{if .From.Place}}<span>tickets of {{t .From.Place}}</span>{{end}}{{if .Labels}}<span>tickets with {{range $i, $l := .Labels}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
 <p class="mid"><b>{{t .Engine}} engine</b><span>{{if .Auto}}auto mode{{else}}level {{t .Level}}{{end}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
 <p><b>{{t .To.Name}}</b><span>{{t .To.Type}}{{if .To.Host}} at {{t .To.Host}}{{end}}</span><span>{{range $i, $l := .Repos}}{{if $i}}, {{end}}{{t $l}}{{end}}</span></p></div>
+{{if $.MayAsk}}<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}" class="quiet">Check this project<span class="hidden">: {{t .Name}}</span></button><small>Asks the tracker and the repos, and changes nothing there. It takes up to a minute.</small></form>{{end}}
 {{else}}<p>There is no project yet, so no ticket is read.</p>{{end}}
 <h2>Connections</h2>
 {{if .MayChange}}<p><a class="button" href="/setup/connection">Add a connection</a></p>{{end}}
@@ -285,6 +286,14 @@
 <tbody>{{range .Models}}<tr><th scope="row">{{t .Role}}</th><td>{{t .Model}}</td><td>{{t .Provider}}</td><td>{{t .Harness}}</td></tr>{{end}}</tbody></table>{{end}}
 <table><caption>Limits</caption><thead><tr><th scope="col">Limit</th><th scope="col" class="n">Value</th></tr></thead><tbody>{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Value}}{{if .Default}} <small>default</small>{{end}}</td></tr>{{end}}</tbody></table></div>
 </div>
+{{template "bottom"}}{{end}}
+
+{{define "checked"}}{{template "top" .}}
+{{if .Late}}<p class="wrong" role="alert">The check was stopped, because something did not answer within a minute. Run <code>proofmill doctor</code> where the factory runs to see how far it comes.</p>
+{{else if .Problems}}<p>Each of these can stop a job. "Route {{.Route}}" is this project.</p>
+<div class="wrong"><ul>{{range .Problems}}<li>{{t .}}</li>{{end}}</ul></div>
+{{else}}<p>No problems found. No model was asked: the first job shows whether address, key and model name are right.</p>{{end}}
+<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}">Check again</button> <a href="/setup">Back to the setup</a></form>
 {{template "bottom"}}{{end}}
 
 {{define "project"}}{{template "top" .}}

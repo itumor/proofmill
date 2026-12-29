@@ -26,7 +26,6 @@ import (
 func jiraIntake(t *testing.T, s *stub.Tracker, flavor string, statuses map[string]any) (*tracker, domain.TrackerAdapter) {
 	t.Helper()
 	t.Setenv("PROOFMILL_TEST_TOKEN", s.Token)
-	t.Setenv("PROOFMILL_TRACKER_TOKEN", "") // Workflow sets it; this restores it
 	e := ports.Env{Config: &config.Config{Connections: map[string]config.Connection{"j": {Type: "jira", Flavor: flavor, URL: s.URL + "/", Token: "env:PROOFMILL_TEST_TOKEN", Path: "KAN"}}},
 		Settings: map[string]any{"statuses": map[string]any{"j": statuses}}}
 	e.Route.From.Connection, e.Route.From.Labels, e.Route.To.Repos = "j", []string{"factory"}, []string{"o/r"}
