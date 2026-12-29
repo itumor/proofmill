@@ -78,6 +78,9 @@ The pause before a try is 10 seconds, and it doubles each time.
 token; a wrong address, model name or command, and other mistakes in the settings; the spending limit. When
 somebody else changed or closed a request while the factory was away, nobody repairs its CI.
 
+A CI that failed once has to pass. When it gives no result for the repair within 30 minutes, the run ends as
+`failed`, and the next run looks again.
+
 Each try is a record `recover` in the audit log, with step, number, limit and cause. The panel shows "try 2 of 3"
 and what failed. When no try is left, the reason of the job says so.
 

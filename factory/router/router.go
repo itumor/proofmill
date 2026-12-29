@@ -323,6 +323,7 @@ type unit struct {
 	good              string // the sum of the last patch that passed every check, and what they said
 	proof             []contract.Evidence
 	leak              bool // the last patch holds a secret
+	red               bool // the CI failed before, so there is one, and its silence is no good news
 }
 
 func (j *job) branch() string { return proofmill.Name + "/" + j.ticket.Key }
@@ -843,6 +844,7 @@ type boxUnit struct {
 	Repo, Base, Git, Commit, Text string
 	Patch                         []byte
 	Evidence                      []contract.Evidence
+	Red                           bool `json:",omitempty"` // the CI failed for an earlier commit
 }
 
 // unpacked returns the finished work of an earlier run, or nil.
@@ -1199,6 +1201,7 @@ func (j *job) ci(ctx context.Context, u *unit, id string, b *box, i int) (string
 			return "refused", j.red()
 		}
 		// Before the writer runs, or a job that is killed in each repair would never end.
+		u.red, b.Units[i].Red = true, true
 		if err := j.store(b); err != nil {
 			return "failed", err
 		}
@@ -1272,7 +1275,7 @@ func (j *job) lateCI(ctx context.Context, dir string, u *boxUnit, id string) (e 
 			}
 			s.Head = u.Commit
 		}
-		s, err = j.waitCI(ctx, &unit{repo: u.Repo, pushed: s.Head}, id)
+		s, err = j.waitCI(ctx, &unit{repo: u.Repo, pushed: s.Head, red: u.Red}, id)
 	}
 	if err != nil {
 		return e, false, fmt.Errorf("%s is open, but its CI cannot be read: %w", j.res.Requests, err)
@@ -1292,8 +1295,10 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 		switch {
 		case !old && (s.CI == "passed" || s.CI == "failed"):
 			return s, nil
-		case s.CI == "none" && waited > ciBegin:
+		case s.CI == "none" && waited > ciBegin && !(u.red && s.State == "open"):
 			return s, nil
+		case waited > ciEnd && u.red && s.State == "open":
+			return s, ports.Final(errors.New("it failed before, and there is no result for the repair yet"))
 		case waited > ciEnd:
 			if old {
 				s.CI = "pending" // the result belongs to another commit

@@ -140,7 +140,7 @@ func (j *job) revive(ctx context.Context, b *box, i int) (*unit, string, error) 
 		}
 	}
 	u := &unit{repo: old.Repo, base: old.Base, clone: filepath.Join(j.tmp, fmt.Sprintf("clone-%d", i)), scope: b.Plan.Changes[at].Files,
-		patch: old.Patch, round: j.tries, pushed: old.Commit}
+		patch: old.Patch, round: j.tries, pushed: old.Commit, red: true}
 	u.url, u.env, u.secrets = j.forge.Remote(u.repo)
 	u.tree = u.clone
 	for _, e := range old.Evidence {

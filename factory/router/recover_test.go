@@ -24,7 +24,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	recoverWait, ciPoll, ciBegin = time.Millisecond, time.Millisecond, 10*time.Millisecond
+	recoverWait, ciPoll, ciBegin, ciEnd = time.Millisecond, time.Millisecond, 10*time.Millisecond, 300*time.Millisecond
 	m.Run()
 }
 
@@ -405,6 +405,26 @@ func TestTheSameChangeIsNotCheckedTwice(t *testing.T) {
 	p.start(t)
 	if r := p.run(t.Context(), t); r.State != "refused" || p.check.calls != 4 || p.opened {
 		t.Errorf("refused: %s: %s, %d checks", r.State, r.Reason, p.check.calls)
+	}
+}
+
+// A CI that failed once exists. When it says nothing about the repair, the job must not look fine.
+func TestSilenceAfterARedCI(t *testing.T) {
+	p := &plant{ci: []string{"failed", "none"}}
+	p.start(t)
+	for range 2 { // also in a later run
+		if r := p.run(t.Context(), t); r.State != "failed" || !strings.Contains(r.Reason, "no result for the repair") {
+			t.Errorf("%s: %s", r.State, r.Reason)
+		}
+	}
+	p.ci = []string{"passed"}
+	if r := p.run(t.Context(), t); r.State != "opened" {
+		t.Errorf("the CI is well again: %s: %s", r.State, r.Reason)
+	}
+	p = &plant{ci: []string{"none"}} // control: nobody knows of a CI
+	p.start(t)
+	if r := p.run(t.Context(), t); r.State != "opened" {
+		t.Errorf("control: %s: %s", r.State, r.Reason)
 	}
 }
 
