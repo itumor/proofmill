@@ -26,7 +26,7 @@ import (
 func init() {
 	ports.Register("gates", "builtin", newGates)
 	command.All["autonomy"] = command.Command{Help: "record shadow decisions, merge where auto is unlocked, show the state", Run: sweep}
-	command.All["merge-again"] = command.Command{Help: "REPO: let the factory merge at once again, after a merge went wrong; only for an admin", Run: again}
+	command.All["merge-again"] = command.Command{Help: "[CONNECTION:]REPO: let the factory merge at once again, after a merge went wrong; only for an admin", Run: again}
 	config.Can["auto_now"] = true
 	command.All["reverted"] = command.Command{Help: "JOB: a merged change was taken back; --practised for a planned exercise", Run: reverted}
 }
@@ -119,7 +119,7 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 	if err != nil {
 		return d, err
 	}
-	d.Reason, err = autonomy.Open(g.env.Record, autonomy.RouteID(g.env.Config, g.env.Route), o.Class, o.Level, g.env.Config.Protected(), o, diffOf(o), originOf(recs, o.Job))
+	d.Reason, err = autonomy.Open(g.env.Record, autonomy.RouteID(g.env.Config, g.env.Route), autonomy.Server(g.env.Config, g.env.Route), o.Class, o.Level, g.env.Config.Protected(), o, diffOf(o), originOf(recs, o.Job))
 	return d, err
 }
 
@@ -259,6 +259,19 @@ func reverted(_ context.Context, e command.Env, args []string) error {
 	}
 	if !d.Allow {
 		return errors.New("refused: " + d.Reason)
+	}
+	if !*practised {
+		for _, u := range autonomy.Replay(recs, false).Units { // a merge of another project in the same repo counts too
+			for _, r := range e.Config.Routes {
+				if u.Job != job || r.MayMerge() < 2 || !(autonomy.Sweeper{Config: e.Config, Route: r}).Here(u) {
+					continue
+				}
+				if err := autonomy.TurnOff(e.Config, recs, env.Record, job, "reverted "+u.Repo+"#"+u.ID, r, "the change of "+job+" was taken back"); err != nil {
+					return err
+				}
+				break
+			}
+		}
 	}
 	return autonomy.Revert(recs, env.Record, job, *practised)
 }

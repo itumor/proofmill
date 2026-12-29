@@ -84,7 +84,7 @@ func (w *world) open(class string, ev []contract.Evidence, diffs ...string) stri
 		}
 		w.forge.state[id] = &ports.RequestState{State: "open", Head: "h" + id, CI: "passed"}
 		o := ports.Opened{Job: "J-" + fmt.Sprint(w.n), Repo: "team/app", Request: ports.Request{ID: id, Head: "h" + id}, Evidence: ev}
-		if _, err := Open(w.record, RouteID(w.conf, w.route), class, w.route.Level(class, w.prot), w.prot, o, []byte(diff), w.origin); err != nil {
+		if _, err := Open(w.record, RouteID(w.conf, w.route), Server(w.conf, w.route), class, w.route.Level(class, w.prot), w.prot, o, []byte(diff), w.origin); err != nil {
 			w.t.Fatal(err)
 		}
 	}
@@ -295,7 +295,7 @@ func TestWhatNeverMerges(t *testing.T) {
 		w.practise()
 		w.forge.state["x"] = &ports.RequestState{State: "open", Head: "hx", CI: "passed"}
 		o := ports.Opened{Job: "J-x", Repo: "team/app", Request: ports.Request{ID: "x", Head: "hx"}, Evidence: good}
-		Open(w.record, RouteID(w.conf, w.route), "code", "auto", w.prot, o, []byte(safe), nil)
+		Open(w.record, RouteID(w.conf, w.route), "", "code", "auto", w.prot, o, []byte(safe), nil)
 		if w.merges("x") {
 			t.Error("merged")
 		}

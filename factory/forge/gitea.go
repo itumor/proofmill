@@ -197,9 +197,9 @@ func (g gitea) reviews(ctx context.Context, repo string, r request) ([]string, [
 	for _, v := range reviews { // oldest first
 		switch name := somebody(v.User); v.State {
 		case "REQUEST_CHANGES":
-			against[name] = !v.Dismissed
-		case "APPROVED":
-			against[name] = false
+			against[name] = against[name] || !v.Dismissed
+		case "APPROVED": // one that was dismissed takes nothing back
+			against[name] = against[name] && (name == nobody || v.Dismissed)
 		}
 		if v.User != nil && (v.State == "APPROVED" || v.State == "REQUEST_CHANGES") {
 			last[v.User.Login] = v.State == "APPROVED" && v.Official && !v.Stale && !v.Dismissed && v.CommitID == r.Head && may[v.User.Login]

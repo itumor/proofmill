@@ -137,10 +137,10 @@ func TestMergingAgainIsForAdmins(t *testing.T) {
 	if _, text := p.get(admin, at); strings.Contains(text, button) {
 		t.Error("the button is there although nothing is off")
 	}
-	if err := autonomy.TurnOff(nil, func(action, job string, detail any) error {
+	if err := autonomy.TurnOff(c, nil, func(action, job string, detail any) error {
 		_, err := p.s.log.Append("run", action, job, detail)
 		return err
-	}, "J-1", autonomy.RouteID(c, c.Routes[0]), why); err != nil {
+	}, "J-1", "main", c.Routes[0], why); err != nil {
 		t.Fatal(err)
 	}
 	off := func() bool {
@@ -148,7 +148,7 @@ func TestMergingAgainIsForAdmins(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return autonomy.Replay(recs, false).Locked(autonomy.RouteID(c, c.Routes[0])) != nil
+		return autonomy.Replay(recs, false).Locked(c, c.Routes[0]) != nil
 	}
 	for _, who := range []string{"vera", "otto", "paul"} {
 		c, _, _ := p.login(who+"@example.com", nil, nil)

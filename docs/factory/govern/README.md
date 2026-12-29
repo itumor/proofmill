@@ -226,13 +226,16 @@ page of the job says why:
 - The CI of the forge passed for exactly the commit that was judged, and no check is gone that was there before.
   After a new check the factory waits a minute, because a CI can start a job late.
 - Every check of the factory passed, and a second model reviewed the change (`review_agent`). A check that was
-  skipped does not count as passed.
-- There is no conflict, nobody asked for changes, and the request goes into the default branch.
+  skipped does not count as passed, and the review alone is no check.
+- There is no conflict, nobody asked for changes, and the request goes into the default branch. What a deleted account
+  asked for stays, and so does a request on a GitLab that does not say what its reviewers want.
 - The rules of the forge allow the merge. The factory never goes around a branch protection, also when its token could.
 - The class of the plan and the files of the diff are both not protected, and no file is of an unknown kind.
-- Everybody who wrote the ticket or set its label may write to the repo today, and its text is the one that stood
-  there when the label was set. To change a ticket, change the text first, then take the label away and set it again.
-- The last change that the factory merged in this repo passed the CI on the main branch, or no CI came in ten minutes.
+- Everybody who wrote the ticket or set one of the labels that the project needs may write to the repo today, and its
+  text is the one that stood there when the last of these labels was set. To change a ticket, change the text first,
+  then take a label away and set it again.
+- The last change that the factory merged in this repo, at `auto` too, passed the CI on the main branch, or no CI came
+  in ten minutes.
 - The switch is still on, nobody stopped the factory, and the policy allows it.
 
 The merge call names the commit, so the forge refuses it when somebody pushes in the last moment.
@@ -261,16 +264,22 @@ program, and the approval stays when something stops the merge in the last momen
 
 **After a merge** the factory watches the CI of the main branch for two hours. When it fails, when `after-merge` finds a broken
 release, or when the change is taken back with `undo`, `reverted` or the button, the project goes back to
-`propose` for every class. The config stays as it is. Only an admin turns it on again, with the button
-on the page Automation or with:
+`propose` for every class, and so does every other project that writes to one of its repos. The config stays as it is.
+Only an admin turns it on again, with the button on the page Automation or with:
 
 ```bash
 proofmill --role admin merge-again acme/app
 ```
 
+The button is for all repos of the project, the command only for the repo that it names. A project with several repos
+needs one command for each. When two servers have a repo of this name, put the connection before it: `merge-again code:acme/app`.
+The same failure does not turn it off a second time, but another one of the same job does.
+
 What the factory cannot see:
 
 - A revert that somebody makes by hand on the forge. Run `reverted JOB` then.
+- A main branch that broke after a person merged something. Only merges of the factory are followed.
+- Who made a ticket fit the filter (`query`) of a project, for example with a milestone. Only its labels are asked for.
 - A check that starts more than a minute after the others, before the merge. A branch protection with required
   checks holds that back.
 - On Gitea, a text that somebody changed before the label was set and who has lost the right to write since. Read

@@ -25,7 +25,7 @@ func TestARevertTakesTrustBack(t *testing.T) {
 		bare := remoteWith(t, "1", "harmless")
 		f := &fakeForge{remotes: map[string]string{"a/one": bare}}
 		diff := []byte("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n")
-		if _, err := autonomy.Open(s.Record, "r", "code", level, nil, ports.Opened{Job: "T-1", Repo: "a/one", Class: "code", Level: level,
+		if _, err := autonomy.Open(s.Record, "r", "", "code", level, nil, ports.Opened{Job: "T-1", Repo: "a/one", Class: "code", Level: level,
 			Request: ports.Request{ID: "1", URL: "u1", Head: "h"}, Patch: diff}, diff, nil); err != nil {
 			t.Fatal(err)
 		}

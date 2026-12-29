@@ -307,8 +307,14 @@ func (c *Config) safe(name string, before, to Connection) error {
 			return errors.New("the address must start with https://, because the token goes there")
 		}
 	}
+	if before.Approver != "" && (home(to) != home(before) || to.Type != before.Type) {
+		return errors.New("this connection has a second account (approver), and its token must not go to another server, so change or remove it in the file first")
+	}
 	if to.Token == before.Token && to.URL == before.URL && to.Type == before.Type {
 		return nil
+	}
+	if name := c.approves(to.Token); name != "" {
+		return fmt.Errorf("this variable holds the token of the second account of the connection %s, which only approves, so use a variable of its own", name)
 	}
 	if to.Token != before.Token && !ownVariable.MatchString(to.Token) {
 		return errors.New("the token must be the name of a variable that starts with PROOFMILL_, such as PROOFMILL_GITHUB_TOKEN")
@@ -327,6 +333,16 @@ func (c *Config) safe(name string, before, to Connection) error {
 		return errors.New("a feature uses this variable already, and it must not go to a tracker or a forge")
 	}
 	return nil
+}
+
+// approves names the connection whose second account has this reference, or "".
+func (c *Config) approves(ref string) string {
+	for _, name := range slices.Sorted(maps.Keys(c.Connections)) {
+		if ref != "" && c.Connections[name].Approver == ref {
+			return name
+		}
+	}
+	return ""
 }
 
 // inFeature reports whether the settings of a feature hold this reference.
@@ -372,6 +388,16 @@ func (c Connection) Home() string {
 		return u.Host // the address may hold a password
 	}
 	return map[string]string{"github": "github.com", "gitlab": "gitlab.com", "linear": "api.linear.app"}[c.Type]
+}
+
+// Server names the server behind c in one way, however the address is written.
+func (c Connection) Server() string {
+	host := strings.ToLower(c.Home())
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return host
+	}
+	return strings.TrimSuffix(host, map[string]string{"http": ":80", "https": ":443"}[u.Scheme]) + strings.TrimRight(u.Path, "/")
 }
 
 func equal(a, b any) bool {

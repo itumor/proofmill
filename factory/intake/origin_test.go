@@ -30,6 +30,10 @@ func TestOrigin(t *testing.T) {
 		}
 		return `{"totalCount":1,"nodes":[` + strings.Join(nodes, ",") + `]}`
 	}
+	two := func(first, second string) string {
+		one := `{"createdAt":"%s","actor":{"login":"%s"},"label":{"name":"%s"}}`
+		return `{"totalCount":2,"nodes":[` + fmt.Sprintf(one, at("11:00"), first, "Factory") + "," + fmt.Sprintf(one, at("12:00"), second, "shop") + `]}`
+	}
 	ann, eve := `{"login":"ann"}`, `{"login":"eve"}`
 	gitlab := func(notes string) map[string]string {
 		return map[string]string{"/api/v4/projects/a%2Fb/issues/7": `{"title":"T","description":"B","author":{"username":"ann"}}`,
@@ -79,6 +83,13 @@ func TestOrigin(t *testing.T) {
 		"gitea, the label is gone":       {"gitea", gitea("11:00", `{"type":"label","body":"","label":{"name":"factory"},"created_at":"`+at("11:00")+`"}`, ""), "ann", "when the label"},
 		"gitea, a team that may do both": {"gitea", gitea("11:00", labeled, `[{"name":"dev","units_map":{"repo.code":"write","repo.issues":"write"}}]`), "ann", ""},
 		"gitea, a team for tickets only": {"gitea", gitea("11:00", labeled, `[{"name":"support","units_map":{"repo.code":"read","repo.issues":"write"}}]`), "ann", "team support"},
+		"github, two labels":             {"github, shop", github(ann, none, none, two("ann", "ann")), "ann", ""},
+		"github, the last by another":    {"github, shop", github(ann, none, none, two("ann", "eve")), "ann eve", ""},
+		"github, the first by another":   {"github, shop", github(ann, none, none, two("eve", "ann")), "ann eve", ""},
+		"github, changed between them":   {"github, shop", github(ann, edit("11:30", eve), none, two("ann", "ann")), "ann eve", ""},
+		"github, changed after both":     {"github, shop", github(ann, edit("12:30", eve), none, two("ann", "ann")), "ann eve", "after the label"},
+		"github, one label is unknown":   {"github, shop", github(ann, none, none, label("factory", "11:00")), "ann", "when the label shop was set"},
+		"github, both in one second":     {"github", github(ann, none, none, strings.Replace(label("factory", "11:00", "11:00"), "ann", "eve", 1)), "ann eve", ""},
 		"jira":                           {"jira", map[string]string{}, "", "does not know who may write"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -96,7 +107,12 @@ func TestOrigin(t *testing.T) {
 				}
 			}))
 			defer s.Close()
+			kind, more, _ := strings.Cut(c.kind, ", ")
+			c.kind = kind
 			tr := &tracker{conn: config.Connection{Type: c.kind, URL: s.URL}, endpoint: s.URL, project: "a/b", repos: []string{"a/b"}, token: "x", status: map[string]string{"todo": "factory"}}
+			if more != "" {
+				tr.labels = []string{more}
+			}
 			o := tr.origin(t.Context(), "7", contract.Ticket{Title: "T", Body: "B\r\n"})
 			if o.Why == "" != (c.why == "") || !strings.Contains(o.Why, c.why) || !slices.Equal(o.People, strings.Split(c.people, " ")) {
 				t.Errorf("%q %q", o.People, o.Why)

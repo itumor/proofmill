@@ -50,6 +50,8 @@ type (
 		// Only at level auto_now:
 		Review string           `json:"review,omitempty"` // what the second model said, when it had nothing against it
 		Origin *contract.Origin `json:"origin,omitempty"` // where the text of the ticket comes from
+
+		Server string `json:"server,omitempty"` // of the repo; older records do not have it
 	}
 	event struct {
 		Route  string `json:"route"`
@@ -111,37 +113,72 @@ type State struct {
 	Off   []Off // projects that do not merge at once any more, because a merge went wrong
 }
 
-// Off is the end of merging at once for a project, until an admin turns it on again.
+// Off is the end of merging at once in the repos of a project, until an admin turns them on again.
 type Off struct {
-	Route string `json:"route"`
-	Job   string `json:"-"`
-	Why   string `json:"why"`
+	Connection string   `json:"connection"`
+	Server     string   `json:"server,omitempty"`
+	Repos      []string `json:"repos"`
+	Job        string   `json:"-"`
+	Why        string   `json:"why"`
+	Cause      string   `json:"cause,omitempty"` // what went wrong with the job, in words that stay the same in every look
 }
 
-// Locked returns why this route does not merge at once, or nil. A route is the same project when it writes
-// to one of the same repos, so another model, label or connection does not turn anything on again.
-func (s State) Locked(route string) *Off {
-	for i := range s.Off {
-		if shares(s.Off[i].Route, route) {
+// Locked returns why this route does not merge at once, or nil. One repo that is off is enough. Another
+// model, label or spelling turns nothing on again, and neither does a connection with a new name or address.
+func (s State) Locked(c *config.Config, r config.Route) *Off {
+	want := off(c, r)
+	for i, o := range s.Off {
+		if o.near(want) && slices.ContainsFunc(o.Repos, want.has) {
 			return &s.Off[i]
 		}
 	}
 	return nil
 }
 
-func shares(a, b string) bool {
-	return a == b || slices.ContainsFunc(target(a), func(x string) bool {
-		return slices.ContainsFunc(target(b), func(y string) bool { return strings.EqualFold(x, y) })
-	})
+func off(c *config.Config, r config.Route) Off {
+	return Off{Connection: r.To.Connection, Server: Server(c, r), Repos: r.To.Repos}
 }
 
-// target takes the repos out of what RouteID made.
-func target(route string) (repos []string) {
+// Shared reports whether two routes write to one repo.
+func Shared(c *config.Config, a, b config.Route) bool {
+	return State{Off: []Off{off(c, a)}}.Locked(c, b) != nil
+}
+
+func (o Off) near(p Off) bool {
+	return o.Connection == p.Connection || o.Server != "" && o.Server == p.Server
+}
+
+func (o Off) has(repo string) bool {
+	return slices.ContainsFunc(o.Repos, func(x string) bool { return strings.EqualFold(x, repo) })
+}
+
+// Server is the forge that a route writes to. One repo name on two servers is two repos.
+func Server(c *config.Config, r config.Route) string { return c.Connections[r.To.Connection].Server() }
+
+// connection takes the name of the connection out of what RouteID made.
+func connection(route string) (name string) {
 	var parts []json.RawMessage
-	if json.Unmarshal([]byte(route), &parts) == nil && len(parts) > 2 {
-		json.Unmarshal(parts[2], &repos)
+	if json.Unmarshal([]byte(route), &parts) == nil && len(parts) > 1 {
+		json.Unmarshal(parts[1], &name)
 	}
-	return repos
+	return name
+}
+
+// on reports whether the request is in this repo.
+func (u *Unit) on(server, conn, repo string) bool {
+	same := connection(u.Route) == conn
+	if u.Server != "" && server != "" {
+		same = u.Server == server
+	}
+	return same && strings.EqualFold(u.Repo, repo)
+}
+
+// watched reports whether the CI of the main branch matters after this merge. At level auto nobody asked
+// for it at the time, so of the old ones only the last merge in a repo says how the main branch is.
+func (s State) watched(u *Unit) bool {
+	return u.Ours && u.Merged && (u.Level == "auto_now" || time.Since(u.At) < Watched || !slices.ContainsFunc(s.Units, func(o *Unit) bool {
+		return o.Ours && o.Merged && o.At.After(u.At) && o.on(u.Server, connection(u.Route), u.Repo)
+	}))
 }
 
 // Replay computes the state. Records marked as test data count only when test is true.
@@ -184,7 +221,7 @@ func Replay(recs []audit.Record, test bool) State {
 				s.revert(r, d.Practised)
 				for _, u := range s.Units {
 					if u.Job == r.Job && u.Level == "auto_now" && !d.Practised {
-						s.Off = append(s.Off, Off{u.Route, r.Job, "the change of " + r.Job + " was taken back"})
+						s.Off = append(s.Off, Off{Connection: connection(u.Route), Server: u.Server, Repos: []string{u.Repo}, Job: r.Job, Why: "the change of " + r.Job + " was taken back"})
 					}
 				}
 			}
@@ -197,9 +234,14 @@ func Replay(recs []audit.Record, test bool) State {
 			}
 			if o.Job = r.Job; kind == "off" {
 				s.Off = append(s.Off, o)
-			} else {
-				s.Off = slices.DeleteFunc(s.Off, func(x Off) bool { return shares(x.Route, o.Route) })
+				continue
 			}
+			for i, x := range s.Off {
+				if x.near(o) {
+					s.Off[i].Repos = slices.DeleteFunc(x.Repos, o.has)
+				}
+			}
+			s.Off = slices.DeleteFunc(s.Off, func(x Off) bool { return len(x.Repos) == 0 })
 			continue
 		}
 		var e event
@@ -278,7 +320,7 @@ type Record func(action, job string, detail any) error
 
 // Open handles a new request: it records it when a machine may have a say, and explains the
 // decision. It never merges, because the CI of the forge has not run yet.
-func Open(record Record, route, declared, level string, protected []string, o ports.Opened, diff []byte, origin *contract.Origin) (string, error) {
+func Open(record Record, route, server, declared, level string, protected []string, o ports.Opened, diff []byte, origin *contract.Origin) (string, error) {
 	class := declared
 	if c := Detect(diff); c != "" {
 		class = c
@@ -292,6 +334,9 @@ func Open(record Record, route, declared, level string, protected []string, o po
 	if level == "auto_now" {
 		reason = "level auto_now: the factory merges when the CI of the forge passes and nothing speaks against it"
 		review = reviewed(o.Evidence)
+		if why == "" { // the word of a model is no check
+			why = green(slices.DeleteFunc(slices.Clone(o.Evidence), func(e contract.Evidence) bool { return e.Name == "review" }))
+		}
 	} else {
 		origin = nil
 	}
@@ -299,7 +344,7 @@ func Open(record Record, route, declared, level string, protected []string, o po
 		// It is recorded all the same, so that the other requests of the job wait for a person too.
 		level, reason = "propose", fmt.Sprintf("class %q always needs a person", class)
 	}
-	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why, Review: review, Origin: origin}
+	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why, Review: review, Origin: origin, Server: server}
 	return reason, record("autonomy.opened", o.Job, d)
 }
 
@@ -359,7 +404,9 @@ func (s Sweeper) Sweep(ctx context.Context) ([]string, error) {
 	var did []string
 	var errs []error
 	for _, u := range Replay(recs, s.Test).Units {
-		if u.Route != RouteID(s.Config, s.Route) || u.Done || !u.Ready {
+		// A merge of another route in the same repo without a known end holds this one back, so ask for it too.
+		unclear := s.Route.MayMerge() == 2 && u.Ours && s.Here(u)
+		if u.Route != RouteID(s.Config, s.Route) && !unclear || u.Done || !u.Ready {
 			continue
 		}
 		line, err := s.one(ctx, u)
@@ -386,6 +433,9 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	case "open":
 	default:
 		return "", fmt.Errorf("the forge reports the unknown state %q", st.State)
+	}
+	if u.Route != RouteID(s.Config, s.Route) {
+		return "", nil // only its own route may merge it
 	}
 	if u.Level == "auto_now" && !s.Watch && s.Route.Level(u.Class, s.Protected) == "auto_now" {
 		return s.now(ctx, u, st)
@@ -420,7 +470,7 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	now := Replay(recs, s.Test)
 	i := slices.IndexFunc(now.Units, func(o *Unit) bool { return o.Seq == u.Seq })
 	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() ||
-		s.Route.MayMerge() == 2 && now.Locked(u.Route) != nil { // a project that merges at once goes back as a whole
+		s.Route.MayMerge() == 2 && now.Locked(s.Config, s.Route) != nil { // a project that merges at once goes back as a whole
 		return line, nil
 	}
 	if s.May != nil {

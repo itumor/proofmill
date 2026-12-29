@@ -278,7 +278,7 @@ func (l *look) forge(route int) (*remembering, error) {
 			if err != nil {
 				return err
 			}
-			if off := autonomy.Replay(recs, false).Locked(autonomy.RouteID(l.Config, l.Config.Routes[route])); off != nil {
+			if off := autonomy.Replay(recs, false).Locked(l.Config, l.Config.Routes[route]); off != nil {
 				return errors.New("merging without a person was turned off a moment ago: " + off.Why)
 			}
 			return nil

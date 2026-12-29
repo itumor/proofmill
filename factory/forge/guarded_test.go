@@ -39,6 +39,14 @@ func TestWhoAskedForChanges(t *testing.T) {
 		"gitea, stale":                       {"gitea", []m{review("ann", "REQUEST_CHANGES", shaB, m{"stale": true})}, []string{"ann"}},
 		"gitea, dismissed":                   {"gitea", []m{review("ann", "REQUEST_CHANGES", shaA, m{"dismissed": true})}, nil},
 		"gitea, a team":                      {"gitea", []m{review("", "REQUEST_CHANGES", shaA, m{"user": nil})}, []string{"somebody"}},
+		"github, two accounts that are gone": {"github", []m{review("", "CHANGES_REQUESTED", shaA, m{"user": nil}), review("", "APPROVED", shaA, m{"user": nil})}, []string{"somebody"}},
+		"github, two ghosts":                 {"github", []m{review("ghost", "CHANGES_REQUESTED", shaA), review("ghost", "APPROVED", shaA)}, []string{"somebody"}},
+		"gitea, two ghosts":                  {"gitea", []m{review("Ghost", "REQUEST_CHANGES", shaA), review("Ghost", "APPROVED", shaA)}, []string{"somebody"}},
+		"gitea, one of two is dismissed":     {"gitea", []m{review("", "REQUEST_CHANGES", shaA, m{"user": nil}), review("", "REQUEST_CHANGES", shaA, m{"user": nil, "dismissed": true})}, []string{"somebody"}},
+		"gitea, approved later":              {"gitea", []m{review("ann", "REQUEST_CHANGES", shaA), review("ann", "APPROVED", shaA)}, nil},
+		"gitea, a dismissed approval":        {"gitea", []m{review("ann", "REQUEST_CHANGES", shaA), review("ann", "APPROVED", shaA, m{"dismissed": true})}, []string{"ann"}},
+		"gitlab, nobody":                     {"gitlab", []m{{"user": login("bob"), "state": "reviewed"}, {"user": login("ann"), "state": "unreviewed"}}, nil},
+		"gitlab, an old version":             {"gitlab", []m{{"user": login("bob")}}, []string{"nobody knows whether bob"}},
 		"gitlab":                             {"gitlab", []m{{"user": login("ann"), "state": "requested_changes"}, {"user": login("bob"), "state": "reviewed"}}, []string{"ann"}},
 	} {
 		pull := m{"number": 1, "state": "open", "mergeable": true, "mergeable_state": "clean", "head": m{"sha": shaA}, "base": m{"ref": "main"}}
@@ -49,6 +57,37 @@ func TestWhoAskedForChanges(t *testing.T) {
 		if err != nil || !slices.Equal(st.Against, c.want) || st.Base != "main" || st.Barred != "" {
 			t.Errorf("%s: %+v %v", name, st, err)
 		}
+	}
+}
+
+// GitLab gives 20 reviewers for each page, and the one who asks for changes can be on the last.
+func TestManyReviewers(t *testing.T) {
+	mr := "GET /projects/o%2Fa/merge_requests/1"
+	last := "requested_changes"
+	page := func(page string) any {
+		switch page {
+		case "1":
+			return []m{{"user": login("bob"), "state": "reviewed"}}
+		case "2":
+			return []m{{"user": login("ann"), "state": last}}
+		}
+		return []m{}
+	}
+	a := m{mr: gitlabMR(m{"target_branch": "main"}), mr + "/reviewers": page, mr + "/approvals": m{}}
+	for state, want := range map[string][]string{"requested_changes": {"ann"}, "approved": nil} {
+		last = state
+		if st, err := answers(t, "gitlab", a).State(t.Context(), "o/a", "1"); err != nil || !slices.Equal(st.Against, want) {
+			t.Errorf("%s: %q %v", state, st.Against, err)
+		}
+	}
+	// An answer that is none leaves the merge to a person, and the other levels still see the request.
+	delete(a, mr+"/reviewers")
+	if st, err := answers(t, "gitlab", a).State(t.Context(), "o/a", "1"); err != nil || st.State != "open" || !slices.Equal(st.Against, []string{"nobody knows whether anybody"}) {
+		t.Errorf("%q %v", st.Against, err)
+	}
+	a[mr+"/reviewers"] = func(m) (int, any) { return 403, m{"message": "no"} }
+	if _, err := answers(t, "gitlab", a).State(t.Context(), "o/a", "1"); err == nil {
+		t.Error("a refusal is read as an answer")
 	}
 }
 

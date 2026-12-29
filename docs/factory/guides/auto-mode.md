@@ -168,7 +168,7 @@ proofmill undo <job>
    the status for review, so the factory does not build the same change once more.
 4. Add the check that was missing. Then run `proofmill start`.
 5. The project does not merge at once any more, whatever its switches say. When you trust it again, an admin presses
-   **Merge without a person again** on the page Automation, or runs `proofmill --role admin merge-again <repo>`.
+   **Merge without a person again** on the page Automation, or runs `proofmill --role admin merge-again <repo>` for each repo of the project.
 
 An infrastructure change or a change of data is not undone by a revert of the code.
 

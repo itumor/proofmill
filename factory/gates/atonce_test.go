@@ -3,6 +3,7 @@ package gates
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -195,6 +196,15 @@ func TestAPlanIsApprovedWithoutAPerson(t *testing.T) {
 	if last := originOf(recs, ticket.Key); last == nil || last.People[0] != "ann" || !last.Labeled.Equal(labeled) {
 		t.Errorf("%+v", last)
 	}
+	// Somebody else sets the label again: the old proof is worth nothing, also when a comment hides the new one.
+	for i, why := range []string{"", "it was updated later"} {
+		ticket.Origin = &contract.Origin{Server: "s", People: []string{"ann", "eve"}, Text: proof.Text, Labeled: labeled.Add(time.Duration(i+1) * time.Hour), Why: why}
+		ask("code", nil)
+		recs, _ = d.log.Records()
+		if last := originOf(recs, ticket.Key); !slices.Equal(last.People, ticket.Origin.People) || last.Why != why || !last.Labeled.Equal(ticket.Origin.Labeled) {
+			t.Errorf("a newer label is not in the log: %+v", last)
+		}
+	}
 	before := origins()
 	ticket.Body, ticket.Origin = "other", nil
 	ask("code", nil)
@@ -225,7 +235,7 @@ func TestMergeAgain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return autonomy.Replay(recs, false).Locked(autonomy.RouteID(c, r)) != nil
+		return autonomy.Replay(recs, false).Locked(c, r) != nil
 	}
 	if err := run("admin", "acme/app"); err == nil || !strings.Contains(err.Error(), "no merge has turned anything off") {
 		t.Error("nothing was off:", err)
@@ -234,7 +244,7 @@ func TestMergeAgain(t *testing.T) {
 		_, err := log.Append("run", action, job, detail)
 		return err
 	}
-	if err := autonomy.TurnOff(nil, record, "J-1", autonomy.RouteID(c, r), "the main branch is broken"); err != nil || !locked() {
+	if err := autonomy.TurnOff(c, nil, record, "J-1", "main", r, "the main branch is broken"); err != nil || !locked() {
 		t.Fatal("not off:", err)
 	}
 	for _, role := range []string{"viewer", "approver", "operator"} {
@@ -250,5 +260,53 @@ func TestMergeAgain(t *testing.T) {
 	}
 	if err := run("admin", "acme/app"); err != nil || locked() {
 		t.Error("an admin:", err)
+	}
+	// One name on two servers: nobody may guess which one is meant.
+	other := r
+	r.To.Connection, other.To.Connection, other.To.Repos = "one", "two", []string{"acme/app", "acme/lib"}
+	c.Connections = map[string]config.Connection{"one": {Type: "gitea", URL: "https://one.example.com"}, "two": {Type: "gitea", URL: "https://two.example.com"}}
+	c.Routes = []config.Route{r, other}
+	for _, r := range c.Routes {
+		if err := autonomy.TurnOff(c, nil, record, "J-2", "main", r, "the main branch is broken"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run("admin", "acme/app"); err == nil || !strings.Contains(err.Error(), "merge-again two:acme/app") || !locked() {
+		t.Error("two servers:", err)
+	}
+	of := func(r config.Route, repo string) bool {
+		recs, _ := log.Records()
+		r.To.Repos = []string{repo}
+		return autonomy.Replay(recs, false).Locked(c, r) != nil
+	}
+	if err := run("admin", "two:acme/app"); err != nil || !locked() || of(other, "acme/app") || !of(other, "acme/lib") {
+		t.Error("only the repo that was named may be on again:", err)
+	}
+	if err := run("admin", "ACME/app"); err != nil || locked() {
+		t.Error("the other server:", err)
+	}
+}
+
+// A person takes back what another project had merged into the same repo.
+func TestRevertedInASharedRepo(t *testing.T) {
+	for level, want := range map[string]bool{"auto_now": true, "auto": false} {
+		dir := t.TempDir()
+		r, docs := config.Route{Autonomy: level}, config.Route{Autonomy: "auto"}
+		r.To.Repos, docs.To.Repos = []string{"acme/app"}, []string{"acme/app"}
+		c := &config.Config{Dir: dir, Routes: []config.Route{r, docs}, Features: map[string]config.Feature{"gates": {On: true}, "audit": {On: true}}}
+		log, err := audit.Open(audit.File(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := log.Append("run", "autonomy.opened", "J-1", autonomy.Opened{Key: autonomy.Key{Route: autonomy.RouteID(c, docs), Class: "docs"}, Level: "auto", Repo: "acme/app", ID: "1", Head: "h", Green: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := command.All["reverted"].Run(t.Context(), command.Env{Config: c, Data: dir, Actor: "x", Role: "operator"}, []string{"J-1"}); err != nil {
+			t.Fatal(err)
+		}
+		recs, _ := log.Records()
+		if got := autonomy.Replay(recs, false).Locked(c, r) != nil; got != want {
+			t.Errorf("%s: off %v", level, got)
+		}
 	}
 }

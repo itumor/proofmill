@@ -40,7 +40,10 @@ func TestNothingMergesAfterAStop(t *testing.T) {
 		"another setting":      {func(_ *scene, next *config.Config) error { next.Limits = config.Limits{"parallel": 1}; return nil }, true},
 		"the file is not good": {nil, false},
 		"another merge went wrong": {func(x *scene, c *config.Config) error {
-			_, err := x.log.Append("other", "autonomy.off", "J-9", map[string]string{"route": autonomy.RouteID(c, c.Routes[0]), "why": "the main branch is broken"})
+			err := autonomy.TurnOff(c, nil, func(action, job string, detail any) error {
+				_, err := x.log.Append("other", action, job, detail)
+				return err
+			}, "J-9", "main", c.Routes[0], "the main branch is broken")
 			return err
 		}, false},
 	} {

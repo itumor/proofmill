@@ -2,6 +2,7 @@ package autonomy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/ports"
 )
 
@@ -72,7 +74,7 @@ func (s Sweeper) now(ctx context.Context, u *Unit, st ports.RequestState) (strin
 
 // against returns the first thing in the log or on the forge that speaks against a merge, or "".
 func (s Sweeper) against(state State, u *Unit, st ports.RequestState) string {
-	if off := state.Locked(u.Route); off != nil {
+	if off := state.Locked(s.Config, s.Route); off != nil {
 		return "merging without a person is off for this project until an admin turns it on again: " + off.Why
 	}
 	if why := Speaks(u, st); why != "" {
@@ -86,10 +88,10 @@ func (s Sweeper) against(state State, u *Unit, st ports.RequestState) string {
 	}
 	for _, o := range state.Units { // one merge at a time, or a second one could follow a broken first one
 		switch {
-		case !o.Ours || o.Seq == u.Seq || o.Level != "auto_now" || !strings.EqualFold(o.Repo, u.Repo):
+		case !o.Ours || o.Seq == u.Seq || !o.on(Server(s.Config, s.Route), s.Route.To.Connection, u.Repo):
 		case !o.Done && !o.Failed():
 			return "nobody knows yet whether the merge of " + o.Job + " worked"
-		case o.Merged && o.Main == "":
+		case state.watched(o) && o.Main == "":
 			return "the CI of the main branch has not finished after the merge of " + o.Job
 		}
 	}
@@ -144,8 +146,13 @@ const Following = 10 * time.Minute
 // Watched is how long a main branch is asked again after its CI passed. A slow job can start and fail later.
 const Watched = 2 * time.Hour
 
-// Follow asks for the CI of the main branch after each merge that the factory did at once. When it failed,
-// the project does not merge at once any more.
+// Here reports whether the request is in a repo of the route.
+func (s Sweeper) Here(u *Unit) bool {
+	return slices.ContainsFunc(s.Route.To.Repos, func(repo string) bool { return u.on(Server(s.Config, s.Route), s.Route.To.Connection, repo) })
+}
+
+// Follow asks for the CI of the main branch after each merge of the factory in the repos of a route that
+// merges at once, also after those at level auto. When it failed, the project does not merge at once any more.
 func (s Sweeper) Follow(ctx context.Context, main func(ctx context.Context, repo, id string) (state, link string, err error)) ([]string, error) {
 	recs, err := s.Read()
 	if err != nil {
@@ -153,8 +160,9 @@ func (s Sweeper) Follow(ctx context.Context, main func(ctx context.Context, repo
 	}
 	var did []string
 	var errs []error
-	for _, u := range Replay(recs, s.Test).Units {
-		if !u.Ours || !u.Merged || u.Level != "auto_now" || u.Main == "failed" || u.Main != "" && time.Since(u.At) > Watched || !shares(u.Route, RouteID(s.Config, s.Route)) {
+	all := Replay(recs, s.Test)
+	for _, u := range all.Units {
+		if !all.watched(u) || u.Main == "failed" || u.Main != "" && time.Since(u.At) > Watched || !s.Here(u) {
 			continue
 		}
 		state, link, err := main(ctx, u.Repo, u.ID)
@@ -164,7 +172,7 @@ func (s Sweeper) Follow(ctx context.Context, main func(ctx context.Context, repo
 			continue
 		case state == "failed":
 			why := "the CI of the main branch failed after the merge of " + u.Job + ", see " + link
-			if err := TurnOff(recs, s.Record, u.Job, u.Route, why); err != nil { // before the record that ends the questions
+			if err := TurnOff(s.Config, recs, s.Record, u.Job, "main "+u.Repo+" "+u.ID, s.Route, why); err != nil { // before the record that ends the questions
 				return did, errors.Join(append(errs, err)...)
 			}
 			did = append(did, u.Job+" in "+u.Repo+": "+why)
@@ -180,16 +188,23 @@ func (s Sweeper) Follow(ctx context.Context, main func(ctx context.Context, repo
 	return did, errors.Join(errs...)
 }
 
-// TurnOff ends merging at once for the project of a route. It does so once for each job, because a look
-// that is repeated must not undo what an admin decided after the first one.
-func TurnOff(recs []audit.Record, record Record, job, route, why string) error {
-	if slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == job && r.Action == "autonomy.off" }) {
+// TurnOff ends merging at once in the repos of a route. It does so once for each cause in a job: a look that
+// is repeated must not undo what an admin decided after the first one, and another failure is news.
+func TurnOff(c *config.Config, recs []audit.Record, record Record, job, cause string, r config.Route, why string) error {
+	if slices.ContainsFunc(recs, func(r audit.Record) bool {
+		var o Off
+		return r.Job == job && r.Action == "autonomy.off" && json.Unmarshal(r.Detail, &o) == nil && o.Cause == cause
+	}) {
 		return nil
 	}
-	return record("autonomy.off", job, Off{Route: route, Why: why})
+	o := off(c, r)
+	o.Why, o.Cause = why, cause
+	return record("autonomy.off", job, o)
 }
 
-// TurnOn lets the project of a route merge at once again. Only an admin may ask for it.
-func TurnOn(record Record, route string) error {
-	return record("autonomy.on", "", Off{Route: route, Why: "an admin turned it on again"})
+// TurnOn lets the repos of a route merge at once again, and no others. Only an admin may ask for it.
+func TurnOn(record Record, c *config.Config, r config.Route) error {
+	o := off(c, r)
+	o.Why = "an admin turned it on again"
+	return record("autonomy.on", "", o)
 }

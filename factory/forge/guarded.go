@@ -99,9 +99,13 @@ func (f *Forge) MainCI(ctx context.Context, repo, id string) (state, link string
 	return f.CommitCI(ctx, repo, l.Commit)
 }
 
+// nobody is the name for an account that is gone, or for a team. Many of them share it, so what one of them
+// says later takes nothing back that another one said.
+const nobody = "somebody"
+
 func somebody(u *struct{ Login string }) string {
-	if u == nil || u.Login == "" {
-		return "somebody" // an account that is gone, or a team
+	if u == nil || u.Login == "" || strings.EqualFold(u.Login, "ghost") { // so the forges call a deleted account
+		return nobody
 	}
 	return u.Login
 }

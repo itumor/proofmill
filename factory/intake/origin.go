@@ -17,9 +17,15 @@ import (
 // written is what a tracker says about the text of a ticket.
 type written struct {
 	title, body, author string
-	labeled             time.Time
-	setter              string // who set the label
+	labeled             time.Time      // when the last label came that the route needs
+	set                 map[string]set // by label, in small letters
 	edits               []edit
+}
+
+// set is the last time that somebody set a label.
+type set struct {
+	at time.Time
+	by []string // more than one only when a tracker gives them the same second
 }
 
 type edit struct {
@@ -46,13 +52,20 @@ func (t *tracker) origin(ctx context.Context, id string, read contract.Ticket) *
 		err = fmt.Errorf("%s does not know who may write to the repo", t.conn.Type)
 	}
 	o.People, o.Labeled = []string{w.author}, w.labeled
-	people := w.edits
-	if !w.labeled.IsZero() { // whoever sets the label starts work that ends on the main branch
-		people = append(slices.Clone(people), edit{by: w.setter})
+	var people []string
+	for _, e := range w.edits {
+		people = append(people, e.by)
 	}
-	for _, e := range people {
-		if !slices.Contains(o.People, e.by) {
-			o.People = append(o.People, e.by)
+	missing := ""
+	for _, l := range t.needed() { // whoever sets one of them starts work that ends on the main branch
+		s, ok := w.set[strings.ToLower(l)]
+		if people = append(people, s.by...); !ok && missing == "" {
+			missing = l
+		}
+	}
+	for _, p := range people {
+		if !slices.Contains(o.People, p) {
+			o.People = append(o.People, p)
 		}
 	}
 	late := func(e edit) bool { return !e.at.Before(w.labeled) } // the same second is too late: the clock says no more
@@ -61,8 +74,8 @@ func (t *tracker) origin(ctx context.Context, id string, read contract.Ticket) *
 		o.Why = err.Error()
 	case slices.Contains(o.People, ""):
 		o.Why = "the tracker does not name everybody who wrote the text or set the label"
-	case w.labeled.IsZero():
-		o.Why = fmt.Sprintf("the tracker does not say when the label %s was set", t.status["todo"])
+	case missing != "":
+		o.Why = fmt.Sprintf("the tracker does not say when the label %s was set", missing)
 	case slices.ContainsFunc(w.edits, late):
 		o.Why = "the text of the ticket was changed after the label was set"
 	case contract.TextHash(w.title, w.body) != o.Text:
@@ -169,13 +182,13 @@ func (t *tracker) writtenOnGitLab(ctx context.Context, id string) (w written, er
 		return w, err
 	}
 	w = written{title: i.Title, body: i.Description, author: named(i.Author)}
-	var set []struct {
+	var events []struct {
 		Action    string
 		User      *person
 		CreatedAt time.Time `json:"created_at"`
 		Label     *struct{ Name string }
 	}
-	if err := t.read(ctx, fmt.Sprintf("%s/resource_label_events?per_page=%d", t.address(id), fullPage), &set); err != nil {
+	if err := t.read(ctx, fmt.Sprintf("%s/resource_label_events?per_page=%d", t.address(id), fullPage), &events); err != nil {
 		return w, err
 	}
 	var notes []struct {
@@ -187,10 +200,10 @@ func (t *tracker) writtenOnGitLab(ctx context.Context, id string) (w written, er
 	if err := t.read(ctx, fmt.Sprintf("%s/notes?per_page=%d", t.address(id), fullPage), &notes); err != nil {
 		return w, err
 	}
-	if len(set) >= fullPage || len(notes) >= fullPage {
+	if len(events) >= fullPage || len(notes) >= fullPage {
 		return w, errors.New("the ticket has too much history to follow it")
 	}
-	for _, s := range set {
+	for _, s := range events {
 		if s.Action == "add" && s.Label != nil {
 			w.label(t, s.Label.Name, s.CreatedAt, s.User)
 		}
@@ -277,10 +290,24 @@ func (t *tracker) onlyWritersEdit(ctx context.Context) error {
 	return nil
 }
 
-// label remembers the last time that the label of the route was set.
+// needed are the labels that a ticket must have before the route takes it. The last one starts the work.
+func (t *tracker) needed() []string { return append([]string{t.status["todo"]}, t.labels...) }
+
+// label remembers the last time that each label of the route was set.
 func (w *written) label(t *tracker, name string, at time.Time, by *person) {
-	if strings.EqualFold(name, t.status["todo"]) && at.After(w.labeled) {
-		w.labeled, w.setter = at, named(by)
+	name = strings.ToLower(name)
+	if !slices.ContainsFunc(t.needed(), func(l string) bool { return strings.EqualFold(l, name) }) || at.Before(w.set[name].at) {
+		return
+	}
+	s := set{at: at, by: []string{named(by)}}
+	if at.Equal(w.set[name].at) {
+		s.by = append(s.by, w.set[name].by...)
+	}
+	if w.set == nil {
+		w.set = map[string]set{}
+	}
+	if w.set[name] = s; at.After(w.labeled) {
+		w.labeled = at
 	}
 }
 

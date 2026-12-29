@@ -11,6 +11,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/ports"
@@ -19,8 +20,9 @@ import (
 // Quiet is how long no new check may have appeared before a merge at once. A CI can start a job late.
 var Quiet = time.Minute
 
-// remember writes down where the text of the ticket comes from, before the work on it begins. A proof for
-// the same text and the same label stays: on Gitea the comments of the factory itself hide it later.
+// remember writes down where the text of the ticket comes from, before the work on it begins. A proof stays
+// when a later look finds the same text, label and people but no proof: on Gitea the comments of the factory
+// itself hide it. Whoever sets a label again starts new work, so that look always counts.
 func (g *gates) remember(t contract.Ticket) error {
 	now := t.Origin
 	if now == nil {
@@ -30,7 +32,8 @@ func (g *gates) remember(t contract.Ticket) error {
 	if err != nil {
 		return err
 	}
-	if was := originOf(recs, t.Key); was != nil && was.Text == now.Text && (was.Why == now.Why || was.Why == "" && was.Labeled.Equal(now.Labeled)) {
+	if was := originOf(recs, t.Key); was != nil && was.Server == now.Server && was.Text == now.Text && was.Labeled.Equal(now.Labeled) &&
+		slices.Equal(was.People, now.People) && (was.Why == now.Why || was.Why == "") {
 		return nil
 	}
 	return g.env.Record("ticket.origin", t.Key, now)
@@ -150,7 +153,8 @@ func (q question) origin(ctx context.Context, f ports.Guarded, u *autonomy.Unit)
 	return "", err
 }
 
-// again lets a project merge at once again, after a merge had turned it off.
+// again lets the factory merge at once in a repo again, after a merge had turned it off. Other repos of the
+// same project stay off, because nobody named them.
 func again(_ context.Context, e command.Env, args []string) error {
 	if len(args) != 1 {
 		return errors.New("merge-again needs one repo, for example: merge-again acme/app")
@@ -166,14 +170,45 @@ func again(_ context.Context, e command.Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	name, repo, exact := strings.Cut(args[0], ":")
+	if !exact {
+		repo = name
+	}
+	state := autonomy.Replay(recs, false)
+	var found *config.Route
 	for _, r := range e.Config.Routes {
-		id := autonomy.RouteID(e.Config, r)
-		if slices.Contains(r.To.Repos, args[0]) && autonomy.Replay(recs, false).Locked(id) != nil {
-			return autonomy.TurnOn(func(action, job string, detail any) error {
-				_, err := log.Append(e.Actor, action, job, detail)
-				return err
-			}, id)
+		if exact && r.To.Connection != name || !slices.ContainsFunc(r.To.Repos, func(x string) bool { return strings.EqualFold(x, repo) }) {
+			continue
+		}
+		r.To.Repos = []string{repo}
+		if state.Locked(e.Config, r) == nil {
+			continue
+		}
+		if found != nil && autonomy.Server(e.Config, *found) != autonomy.Server(e.Config, r) {
+			return fmt.Errorf("%s is off on two servers, so name the connection too: merge-again %s:%s", repo, r.To.Connection, repo)
+		}
+		found = &r
+	}
+	if found == nil {
+		return fmt.Errorf("no merge has turned anything off for %s", args[0])
+	}
+	if err := autonomy.TurnOn(func(action, job string, detail any) error {
+		_, err := log.Append(e.Actor, action, job, detail)
+		return err
+	}, e.Config, *found); err != nil {
+		return err
+	}
+	if recs, err = log.Records(); err != nil {
+		return err
+	}
+	state = autonomy.Replay(recs, false)
+	for _, r := range e.Config.Routes {
+		for _, x := range r.To.Repos {
+			one := r
+			if one.To.Repos = []string{x}; r.To.Connection == found.To.Connection && slices.ContainsFunc(r.To.Repos, func(x string) bool { return strings.EqualFold(x, repo) }) && state.Locked(e.Config, one) != nil {
+				fmt.Printf("%s is on again. Its project still waits for a person, because %s is off too.\n", repo, x)
+			}
 		}
 	}
-	return fmt.Errorf("no merge has turned anything off for %s", args[0])
+	return nil
 }

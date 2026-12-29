@@ -216,21 +216,27 @@ func (g gitlab) ci(ctx context.Context, repo string, r request) (string, string,
 // approvals ignores an approval from before the last push. The free edition keeps those, so the
 // time of the newest version decides.
 func (g gitlab) reviews(ctx context.Context, repo string, r request) ([]string, []string, error) {
-	var asked []struct {
+	asked, err := pages[struct {
 		User  *struct{ Username string }
 		State string // versions before 17 do not send it
-	}
-	if err := g.do(ctx, "GET", project(repo)+"/merge_requests/"+r.ID+"/reviewers", nil, &asked); err != nil && !errors.Is(err, ports.ErrNotFound) {
+	}](ctx, g.client, project(repo)+"/merge_requests/"+r.ID+"/reviewers")
+	if err != nil && !errors.Is(err, ports.ErrNotFound) {
 		return nil, nil, err
 	}
 	against := map[string]bool{}
+	if err != nil { // the other levels do not need the answer, so only a merge at once stops here
+		against["nobody knows whether anybody"] = true
+	}
 	for _, a := range asked {
-		if a.State == "requested_changes" {
-			name := "somebody"
-			if a.User != nil {
-				name = a.User.Username
-			}
+		name := nobody
+		if a.User != nil && a.User.Username != "" {
+			name = a.User.Username
+		}
+		switch a.State {
+		case "requested_changes":
 			against[name] = true
+		case "":
+			against["nobody knows whether "+name] = true
 		}
 	}
 	approved, err := g.approvals(ctx, repo, r)

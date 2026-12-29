@@ -171,16 +171,16 @@ func TestAFailureTurnsItOff(t *testing.T) {
 	}
 	w.conf.Models = map[string]config.Model{"writer": {Model: "another"}} // no other setting turns it on again
 	recs, _ := w.log.Records()
-	if Replay(recs, false).Locked(RouteID(w.conf, w.route)) == nil {
+	if Replay(recs, false).Locked(w.conf, w.route) == nil {
 		t.Error("another model turned it on again")
 	}
 	w.conf.Models = nil
 	elsewhere := w.route
 	elsewhere.To.Repos = []string{"team/other"}
-	if Replay(recs, false).Locked(RouteID(w.conf, elsewhere)) != nil {
+	if Replay(recs, false).Locked(w.conf, elsewhere) != nil {
 		t.Error("another project is off too")
 	}
-	if err := TurnOn(w.record, RouteID(w.conf, w.route)); err != nil {
+	if err := TurnOn(w.record, w.conf, w.route); err != nil {
 		t.Fatal(err)
 	}
 	if !w.merges(second) {
@@ -230,6 +230,7 @@ func TestAnUnclearMergeHoldsTheOthers(t *testing.T) {
 func TestALateFailureTurnsItOff(t *testing.T) {
 	t.Parallel()
 	w := atOnce(t)
+	w.conf.Connections = map[string]config.Connection{"forge": {Type: "gitea", URL: "https://Git.example.com:443/"}, "renamed": {Type: "gitea", URL: "https://git.example.com"}}
 	if !w.merges(w.ready(safe)) {
 		t.Fatal(w.held())
 	}
@@ -263,7 +264,7 @@ func TestALateFailureTurnsItOff(t *testing.T) {
 	if err := follow(Sweeper{}, map[string]string{"2": "failed"}); err == nil || main(1) != "failed" {
 		t.Error("an unanswered question hid a failure:", main(1), err)
 	}
-	if err := TurnOn(w.record, RouteID(w.conf, w.route)); err != nil {
+	if err := TurnOn(w.record, w.conf, w.route); err != nil {
 		t.Fatal(err)
 	}
 	if err := follow(Sweeper{}, map[string]string{"1": "failed", "2": "failed"}); err != nil || main(0) != "failed" {
@@ -272,7 +273,195 @@ func TestALateFailureTurnsItOff(t *testing.T) {
 	recs, _ := w.log.Records()
 	again := w.route
 	again.To.Connection, again.To.Repos = "renamed", []string{"Team/App"}
-	if Replay(recs, false).Locked(RouteID(w.conf, again)) == nil {
+	if Replay(recs, false).Locked(w.conf, again) == nil {
 		t.Error("another spelling of the repo merges at once although it is off")
+	}
+}
+
+// mainIs tells the factory what the CI of the main branch says, and returns the requests it asked for.
+func (w *world) mainIs(r config.Route, state string) (asked []string) {
+	w.t.Helper()
+	s := Sweeper{Read: w.log.Records, Record: w.record, Config: w.conf, Route: r}
+	if _, err := s.Follow(w.t.Context(), func(_ context.Context, _, id string) (string, string, error) {
+		asked = append(asked, id)
+		return state, "https://ci", nil
+	}); err != nil {
+		w.t.Fatal(err)
+	}
+	return asked
+}
+
+func (w *world) locked(repos ...string) bool {
+	w.t.Helper()
+	recs, err := w.log.Records()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	r := w.route
+	r.To.Repos = repos
+	return Replay(recs, false).Locked(w.conf, r) != nil
+}
+
+// An admin decides about one failure. The same one does not come back, and another one of the same job does.
+func TestAnotherFailureOfTheSameJob(t *testing.T) {
+	t.Parallel()
+	w := atOnce(t)
+	if !w.merges(w.ready(safe)) {
+		t.Fatal(w.held())
+	}
+	broken := func() {
+		t.Helper()
+		recs, err := w.log.Records()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := TurnOff(w.conf, recs, w.record, "J-1", "broken team/app", w.route, "the release is degraded"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	broken()
+	if !w.locked("team/app") {
+		t.Fatal("control: a broken release turns nothing off")
+	}
+	if err := TurnOn(w.record, w.conf, w.route); err != nil {
+		t.Fatal(err)
+	}
+	broken()
+	if w.locked("team/app") {
+		t.Error("a second look at the same failure undid what the admin decided")
+	}
+	w.mainIs(w.route, "failed")
+	if w.merges(w.ready(safe)) || !strings.Contains(w.held(), "the CI of the main branch failed") {
+		t.Error("merged on a main branch that is known to be broken:", w.held())
+	}
+}
+
+// done puts a merge of the factory at level auto into the log.
+func (w *world) done(id string) {
+	w.t.Helper()
+	r := RouteID(w.conf, w.route)
+	e := event{Route: r, Repo: "Team/App", ID: id, Head: "h", Merged: true}
+	for _, x := range []struct {
+		action string
+		detail any
+	}{{"autonomy.opened", Opened{Key: Key{r, "docs"}, Level: "auto", Repo: "Team/App", ID: id, Head: "h", Green: true}}, {"job.opened", nil}, {"autonomy.merging", e}, {"autonomy.outcome", e}} {
+		if err := w.record(x.action, "D-"+id, x.detail); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
+func TestAMergeAtLevelAutoIsFollowedToo(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[string]string{"pending": "has not finished after the merge of D-90", "failed": "until an admin turns it on again", "passed": ""} {
+		w := atOnce(t)
+		w.done("90")
+		id := w.ready(safe)
+		if w.merges(id) {
+			t.Fatal(state, "merged before anybody asked for the main branch")
+		}
+		w.mainIs(w.route, state)
+		if got := w.merges(id); got != (want == "") || !got && !strings.Contains(w.held(), want) {
+			t.Errorf("%s: merged %v, held %q", state, got, w.held())
+		}
+	}
+}
+
+// Of the merges from before the project merged at once, only the last one says how the main branch is.
+func TestOldMergesAreNotFollowed(t *testing.T) {
+	t.Parallel()
+	old := time.Now().Add(-3 * Watched)
+	merged := func(id, level string, at time.Time) *Unit {
+		return &Unit{Opened: Opened{Key: Key{Route: `[{},"forge"]`}, Level: level, Repo: "team/app", ID: id}, Ours: true, Done: true, Merged: true, At: at}
+	}
+	s := State{Units: []*Unit{merged("1", "auto", old), merged("2", "auto_now", old.Add(time.Minute)), merged("3", "auto", old.Add(time.Hour)), merged("4", "auto", old.Add(time.Hour))}}
+	s.Units[3].Server = "another.example.com"
+	for i, want := range []bool{false, true, true, true} {
+		if got := s.watched(s.Units[i]); got != want {
+			t.Errorf("request %s: %v", s.Units[i].ID, got)
+		}
+	}
+}
+
+// A merge without a known end can belong to a route that has another model by now. Somebody has to ask for it.
+func TestAnUnclearMergeOfAnOldRoute(t *testing.T) {
+	t.Parallel()
+	w := atOnce(t)
+	w.conf.Models = map[string]config.Model{"writer": {Model: "old"}}
+	first := w.ready(safe)
+	if err := w.record("autonomy.merging", "J-1", event{Route: RouteID(w.conf, w.route), Repo: "team/app", ID: first, Head: "h" + first}); err != nil {
+		t.Fatal(err)
+	}
+	w.conf.Models = nil
+	second := w.ready(safe)
+	if w.merges(second) || slices.Contains(w.forge.merged, first) {
+		t.Fatal("merged:", w.forge.merged)
+	}
+	w.forge.state[first].State = "closed"
+	w.sweep()
+	if !w.merges(second) {
+		t.Error("the first one is closed, and it still holds the second:", w.held())
+	}
+}
+
+// One name of a repo on two servers is two repos, also when no address is known.
+func TestOneNameOnTwoServers(t *testing.T) {
+	t.Parallel()
+	for name, all := range map[string]map[string]config.Connection{
+		"by address": {"forge": {Type: "gitea", URL: "https://one.example.com"}, "mirror": {Type: "gitea", URL: "https://two.example.com"}},
+		"by path":    {"forge": {Type: "gitea", URL: "https://example.com/one"}, "mirror": {Type: "gitea", URL: "https://example.com/two"}},
+		"by name":    nil,
+	} {
+		w := atOnce(t)
+		w.conf.Connections = all
+		mirror := w.route
+		mirror.To.Connection = "mirror"
+		if !w.merges(w.ready(safe)) {
+			t.Fatal(name, w.held())
+		}
+		if asked := w.mainIs(mirror, "passed"); asked != nil {
+			t.Error(name, "the other server was asked for", asked)
+		}
+		if w.merges(w.ready(safe)) {
+			t.Error(name, "merged while the CI of its own main branch is not finished")
+		}
+		w.mainIs(w.route, "failed")
+		recs, _ := w.log.Records()
+		if s := Replay(recs, false); s.Locked(w.conf, w.route) == nil || s.Locked(w.conf, mirror) != nil {
+			t.Error(name, "off:", s.Off)
+		}
+		w.route = mirror
+		if !w.merges(w.ready(safe)) {
+			t.Error(name, "control: the other repo waits for this one:", w.held())
+		}
+	}
+}
+
+func TestOnlyTheNamedRepoIsOnAgain(t *testing.T) {
+	t.Parallel()
+	w := atOnce(t)
+	both, one := w.route, w.route
+	both.To.Repos, one.To.Repos = []string{"t/a", "t/b"}, []string{"T/A"}
+	if err := TurnOff(w.conf, nil, w.record, "J-1", "main", both, "the main branch of t/b failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := TurnOn(w.record, w.conf, one); err != nil {
+		t.Fatal(err)
+	}
+	if w.locked("t/a") || !w.locked("t/b") || !w.locked("t/a", "t/b") {
+		t.Errorf("a %v, b %v, both %v", w.locked("t/a"), w.locked("t/b"), w.locked("t/a", "t/b"))
+	}
+	if err := TurnOn(w.record, w.conf, both); err != nil || w.locked("t/a", "t/b") {
+		t.Error("control: both are named, and one stays off", err)
+	}
+}
+
+func TestAReviewAloneIsNoCheck(t *testing.T) {
+	t.Parallel()
+	w := atOnce(t)
+	id := w.open("code", []contract.Evidence{reviewedWell[0], reviewedWell[2]}, safe)
+	w.forge.state[id].Checks = []string{"build"}
+	if w.merges(id) || !strings.Contains(w.held(), "no check ran") {
+		t.Error("merged without any check of the factory:", w.held())
 	}
 }

@@ -194,7 +194,7 @@ func (g github) reviews(ctx context.Context, repo string, r request) ([]string, 
 		case "CHANGES_REQUESTED":
 			against[name] = true
 		case "APPROVED":
-			against[name] = false
+			against[name] = against[name] && name == nobody
 		}
 		if v.User != nil && (v.State == "APPROVED" || v.State == "CHANGES_REQUESTED" || v.State == "DISMISSED") {
 			last[v.User.Login] = v.State == "APPROVED" && v.CommitID == r.Head
