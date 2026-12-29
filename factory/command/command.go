@@ -14,6 +14,9 @@ type Env struct {
 	Data   string // folder with the audit log and one folder per route
 	Actor  string
 	Role   string
+
+	File string                         // the settings file, or "" when Config comes from somewhere else
+	Load func() (*config.Config, error) // reads File again, with the start flags
 }
 
 type Command struct {

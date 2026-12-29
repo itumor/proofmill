@@ -202,5 +202,18 @@ func Match(file string, patterns []string) bool {
 	return false
 }
 
+// Builtin returns the names of the packs that come with the program, without the common one, which
+// every route with a pack gets.
+func Builtin() []string {
+	var out []string
+	files, _ := fs.Glob(builtin, "*/pack.yaml")
+	for _, f := range files {
+		if name := path.Dir(f); name != "common" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // Names returns the image names in order.
 func Names(images map[string]string) []string { return slices.Sorted(maps.Keys(images)) }

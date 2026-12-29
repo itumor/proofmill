@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -77,6 +78,10 @@ func (s *server) oauth(p *policy.File) (*oauth2.Config, error) {
 }
 
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
+	if s.local {
+		s.say(w, http.StatusUnauthorized, "Open the link that the panel printed in the terminal. If it was used already, start the panel again.")
+		return
+	}
 	p, err := s.policy()
 	if err != nil {
 		s.fail(w, err)
@@ -92,7 +97,33 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, c.AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)), http.StatusSeeOther)
 }
 
+// enterOnce is the login of --local. Whoever can read the terminal of the panel could change the
+// files of the factory too, so the word in it is enough. It works once: links stay in a history.
+func (s *server) enterOnce(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	ok := s.local && s.enter != "" && subtle.ConstantTimeCompare([]byte(r.FormValue("word")), []byte(s.enter)) == 1
+	if ok {
+		s.enter = ""
+	}
+	s.mu.Unlock()
+	if !ok {
+		s.say(w, http.StatusForbidden, "This link does not work, or it was used already.")
+		return
+	}
+	id := cmp.Or(s.env.Actor, "local")
+	if _, err := s.log.Append(id, "login", "", map[string]string{"role": "admin", "policy": "local"}); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.remember(w, session{id: id, expires: time.Now().Add(sessionAge)})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
 func (s *server) callback(w http.ResponseWriter, r *http.Request) {
+	if s.local {
+		s.say(w, http.StatusNotFound, "This panel has no login server.")
+		return
+	}
 	l, ok := s.unseal(s.read(r, "login"))
 	http.SetCookie(w, s.cookie("login", "", -time.Second)) // one try
 	refuse := func(why string) {
@@ -137,6 +168,11 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.remember(w, session{id, p.Login.Issuer, p.Login.Claim, time.Now().Add(sessionAge)})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *server) remember(w http.ResponseWriter, one session) {
 	sid := random()
 	s.mu.Lock()
 	for k, old := range s.sessions {
@@ -144,10 +180,9 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[sid] = session{id, p.Login.Issuer, p.Login.Claim, time.Now().Add(sessionAge)}
+	s.sessions[sid] = one
 	s.mu.Unlock()
 	http.SetCookie(w, s.cookie("session", sid, sessionAge))
-	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {

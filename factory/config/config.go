@@ -38,8 +38,10 @@ type Connection struct {
 }
 
 type Route struct {
+	Name string `json:"name,omitempty"` // for people only, nothing depends on it
 	From struct {
 		Connection string   `json:"connection"`
+		Path       string   `json:"path,omitempty"` // instead of the path of the connection
 		Query      string   `json:"query"`
 		Labels     []string `json:"labels"`
 	} `json:"from"`
@@ -161,6 +163,15 @@ func (c *Config) Folder(i int) string {
 	return "route-" + name
 }
 
+// Tracker returns the connection that r reads its tickets from, with the place that r names.
+func (c *Config) Tracker(r Route) Connection {
+	conn := c.Connections[r.From.Connection]
+	if r.From.Path != "" {
+		conn.Path = r.From.Path
+	}
+	return conn
+}
+
 // Feature applies defaults: what is built is on, what is not built is off, and the three
 // features that protect everything else are always on.
 func (c *Config) Feature(port string) Feature {
@@ -272,6 +283,12 @@ func (c *Config) Problems() []string {
 		}
 		if from, ok := c.Connections[r.From.Connection]; ok && !slices.Contains(Trackers, from.Type) {
 			add("Route %d reads from %s, which this version cannot do yet.", n, from.Type)
+		}
+		if r.From.Path != "" && c.Connections[r.From.Connection].Type == "file" {
+			add("Route %d has a path of its own, but %s reads files: a folder stands in the connection.", n, r.From.Connection)
+		}
+		if r.From.Path != "" && slices.ContainsFunc(c.Feature("intake").Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
+			add("Route %d has a path of its own, but the external intake only gets the name of the connection.", n)
 		}
 		if to, ok := c.Connections[r.To.Connection]; ok && !slices.Contains(Forges, to.Type) {
 			add("Route %d writes to %s, which this version cannot do yet.", n, to.Type)

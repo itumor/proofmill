@@ -22,7 +22,8 @@ function busy(main) {
 }
 
 async function look() {
-  if (document.hidden) return;
+  // Nothing comes to a form from outside, and what somebody typed must stay.
+  if (document.hidden || document.getElementById("main").dataset.live === "off") return;
   let answer;
   try {
     answer = await fetch(location.href, { redirect: "manual", headers: tag ? { "If-None-Match": tag } : {} });

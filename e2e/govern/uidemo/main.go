@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/itumor/proofmill/e2e/govern/op"
+	_ "github.com/itumor/proofmill/factory/all" // the forms offer what the program can do
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
@@ -25,7 +26,8 @@ const setup = `version: 1
 connections:
   forge: { type: gitea, url: "http://git.example.test:3000", token: "env:PROOFMILL_DEMO_TOKEN" }
 routes:
-  - from: { connection: forge, labels: [proofmill] }
+  - name: Shop
+    from: { connection: forge, labels: [proofmill] }
     to: { connection: forge, repos: [shop/checkout, shop/catalog] }
     pack: [go]
     autonomy: { default: propose, docs: auto, code: shadow }
@@ -52,11 +54,12 @@ people:
   - { id: otto@example.com, role: operator }
   - { id: paula@example.com, role: approver }
   - { id: rosa@example.com, role: operator, also: [rosa] }
+  - { id: ada@example.com, role: admin }
 `
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8470", "address on this machine")
-	as := flag.String("as", "paula@example.com", "who logs in: vera (viewer), otto (operator) or paula (approver), each @example.com")
+	as := flag.String("as", "paula@example.com", "who logs in: vera (viewer), otto (operator) or paula (approver) or ada (admin, who may change the setup), each @example.com")
 	from := flag.String("log", "", "show a copy of this audit.jsonl instead of sample jobs")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -86,7 +89,9 @@ func run(ctx context.Context, listen, as, from string) error {
 	if err := write("factory.yaml", setup); err != nil {
 		return err
 	}
-	c, err := config.Load(filepath.Join(dir, "factory.yaml"))
+	settings := filepath.Join(dir, "factory.yaml")
+	load := func() (*config.Config, error) { return config.Load(settings) }
+	c, err := load()
 	if err != nil {
 		return err
 	}
@@ -111,5 +116,5 @@ func run(ctx context.Context, listen, as, from string) error {
 		go live(ctx, log)
 	}
 	web.Start = nil // there is no factory behind this panel
-	return command.All["panel"].Run(ctx, command.Env{Config: c, Data: dir}, []string{"--listen", listen, "--every", "1h"})
+	return command.All["panel"].Run(ctx, command.Env{Config: c, Data: dir, File: settings, Load: load}, []string{"--listen", listen, "--every", "1h"})
 }

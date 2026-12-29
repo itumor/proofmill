@@ -149,8 +149,21 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if err != nil {
 			return err
 		}
-		web.Start = func(ctx context.Context, actor, role string) error { return start(ctx, c, actor, role) }
-		return extra.Run(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role}, fs.Args()[1:])
+		again := func() (*config.Config, error) {
+			c, err := config.Load(*file)
+			if err == nil {
+				c.Unsafe = *unsafe
+			}
+			return c, err
+		}
+		web.Start = func(ctx context.Context, actor, role string) error {
+			c, err := again() // somebody may have changed a project since the panel started
+			if err != nil {
+				return err
+			}
+			return start(ctx, c, actor, role)
+		}
+		return extra.Run(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again}, fs.Args()[1:])
 	}
 	fs.Usage()
 	return fmt.Errorf("unknown command")
@@ -545,7 +558,7 @@ func live(ctx context.Context, c *config.Config) []string {
 
 // reachTracker asks the tracker once for its tickets, in the way the orchestrator does.
 func reachTracker(ctx context.Context, env ports.Env) error {
-	conn := env.Config.Connections[env.Route.From.Connection]
+	conn := env.Config.Tracker(env.Route)
 	if !slices.Contains(config.Trackers, conn.Type) {
 		return nil // Problems already names it
 	}

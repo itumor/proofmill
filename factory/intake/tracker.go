@@ -54,7 +54,7 @@ func newTracker(e ports.Env, conn config.Connection) (*tracker, error) {
 	}
 	// Ticket KAN-12 of two servers would share a branch, an approval and an undo.
 	for _, r := range e.Config.Routes {
-		other := e.Config.Connections[r.From.Connection]
+		other := e.Config.Tracker(r)
 		if other.Path == "" && r.From.Connection == r.To.Connection && len(r.To.Repos) > 0 {
 			other.Path = r.To.Repos[0]
 		}
