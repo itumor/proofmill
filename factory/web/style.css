@@ -209,7 +209,7 @@ h3 a { font-weight: 400; margin-left: .75rem; }
   .track { grid-template-columns: 1fr; }
   .track li { border-left: 6px solid var(--rule); border-top: 0; padding: .6rem 1rem; }
   .route, .belt { grid-template-columns: 1fr; }
-  table:not(.line) { display: block; overflow-x: auto; }
+  table:not(.line) { display: block; overflow-x: auto; position: relative; }
 }
 @media (max-width: 48rem) {
   table.diff { display: table; table-layout: fixed; width: 100%; }

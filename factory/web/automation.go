@@ -48,6 +48,7 @@ type state struct {
 	Used      float64 // US dollars of today
 	Limit     float64
 	Unlimited string // a warning
+	Here      bool   // on the page Automation itself
 }
 
 func (s *server) state(v *visit) state {
@@ -167,11 +168,14 @@ func (s *server) automation(v *visit, status int, c *config.Config, rev string, 
 	for i, r := range c.Routes {
 		list = append(list, project{i, routeName(r), r.AutoMode})
 	}
-	was := c.Routes[n].Automation()
+	was, doing := c.Routes[n].Automation(), s.state(v)
+	doing.Here = true
 	conflicts, now := config.Can["resolve_conflicts"], config.Can["auto_now"]
+	single := c.Routes[n]
+	single.AutoMode = false // the choice names the level that counts again without auto mode
 	s.form(v, status, "automation", "Automation of "+routeName(c.Routes[n]), map[string]any{"N": n, "Revision": rev, "A": a, "Tries": tries, "Default": number(c.Limit("repair_rounds")),
-		"MaxTries": config.MaxRecover, "Projects": list, "Wrong": wrong, "MayChange": s.mayChange(v), "State": s.state(v), "Guarded": guardedWords(c),
-		"NoConflicts": !conflicts, "NoNow": !now, "NoAuto": !conflicts || !now, "FileMerge": was.Merge == "", "FileLevel": c.Routes[n].Level("code", c.Protected()),
+		"MaxTries": config.MaxRecover, "Projects": list, "Wrong": wrong, "MayChange": s.mayChange(v), "State": doing, "Guarded": guardedWords(c),
+		"NoConflicts": !conflicts, "NoNow": !now, "NoAuto": !conflicts || !now, "FileMerge": was.Merge == "", "FileLevel": single.Level("code", c.Protected()),
 		"OffConflicts": !conflicts && !was.Conflicts, "OffNow": !now && was.Merge != "auto_now", "OffAuto": (!conflicts || !now) && !was.Auto})
 }
 
