@@ -146,8 +146,8 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		told = false
 		say(func(w *control.Watch) { w.Working, w.Next = true, time.Time{} })
 		err := turn(ctx, now, data, role, engine)
-		if ctx.Err() != nil || control.Stopped(data) != nil {
-			continue
+		if o := (*control.Order)(nil); ctx.Err() != nil || control.Stopped(data) != nil || errors.As(err, &o) {
+			continue // a stop is no failure, also when somebody has taken it back already
 		}
 		problem := ""
 		if failures++; err == nil {

@@ -2,22 +2,33 @@ package afterwards
 
 import (
 	"errors"
+	"fmt"
 	"path"
+	"slices"
 	"testing"
 
+	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
 )
 
-// Directly before a merge, a stop and the newest switches of the project count.
-func TestNothingMergesAfterAStop(t *testing.T) {
+// registered names the providers that the settings of a scene need to be without a mistake.
+func registered(t *testing.T) {
 	trackers, forges := config.Trackers, config.Forges
 	config.Trackers, config.Forges = []string{"github"}, []string{"github"}
 	gates, sandbox := config.Built["gates"], config.Built["sandbox"]
 	config.Built["gates"], config.Built["sandbox"] = []string{"builtin"}, []string{"docker"}
-	defer func() {
+	t.Cleanup(func() {
 		config.Trackers, config.Forges, config.Built["gates"], config.Built["sandbox"] = trackers, forges, gates, sandbox
-	}()
+	})
+}
+
+// Directly before a merge, a stop and the newest switches of the project count.
+func TestNothingMergesAfterAStop(t *testing.T) {
+	registered(t)
 	for name, c := range map[string]struct {
 		change func(x *scene, next *config.Config) error
 		merged bool
@@ -60,6 +71,59 @@ func TestNothingMergesAfterAStop(t *testing.T) {
 		}
 		if _, may := settled(x.env); may && (name == "stopped" || c.change == nil) {
 			t.Error(name, "a look would try to merge, and a refused merge counts against the request")
+		}
+	}
+}
+
+// A stop in the middle of a sweep holds back the rest, and does not count as a refusal by the forge.
+func TestAStopDuringASweep(t *testing.T) {
+	registered(t)
+	for name, stops := range map[string]bool{"control": false, "stop": true} {
+		repos := []string{"acme/app", "acme/lib"}
+		x := newScene(t, repos...)
+		x.env.Config.Routes[0].Autonomy = "auto"
+		add := func(action, job string, detail obj) {
+			detail["route"], detail["class"] = autonomy.RouteID(x.env.Config, x.env.Config.Routes[0]), "code"
+			if _, err := x.log.Append("test", action, job, detail); err != nil {
+				t.Fatal(err)
+			}
+		}
+		opened := func(job, repo, id, head string) {
+			add("autonomy.opened", job, obj{"level": "auto", "repo": repo, "id": id, "head": head, "green": true})
+			add("job.opened", job, obj{})
+		}
+		for i := range autonomy.Needed { // the class has earned trust
+			job, u := fmt.Sprint("old-", i), obj{"repo": "acme/app", "id": fmt.Sprint(100 + i), "head": "h", "would_merge": true, "merged": true}
+			opened(job, "acme/app", fmt.Sprint(100+i), "h")
+			add("autonomy.decision", job, u)
+			add("autonomy.outcome", job, u)
+		}
+		add("autonomy.revert", "old-0", obj{"practised": true})
+		f, err := router.Forge(ports.Env{Config: x.env.Config, Route: x.env.Config.Routes[0]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, u := range x.urls {
+			st, err := f.State(t.Context(), repos[i], path.Base(u))
+			if err != nil {
+				t.Fatal(err)
+			}
+			opened(fmt.Sprint("new-", i), repos[i], path.Base(u), st.Head)
+			x.hub.Checks[st.Head] = []map[string]any{{"name": "test", "status": "completed", "conclusion": "success"}}
+		}
+		x.env.Load = func() (*config.Config, error) {
+			if stops && x.pull(x.urls[0]).Merged {
+				return x.env.Config, control.Stop(x.env.Data, "otto", false)
+			}
+			return x.env.Config, nil
+		}
+		did, err := Merge(t.Context(), x.env)
+		if first, second := x.pull(x.urls[0]).Merged, x.pull(x.urls[1]).Merged; !first || second == stops {
+			t.Errorf("%s: merged %v and %v: %q, %v", name, first, second, did, err)
+		}
+		recs, _ := x.log.Records()
+		if slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Action == "autonomy.merge_failed" }) {
+			t.Error(name, "counts as a refusal by the forge")
 		}
 	}
 }

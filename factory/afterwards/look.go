@@ -91,7 +91,7 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 	l := &look{Session: s, Options: o, asked: AskedOf(e.Data), forges: map[int]*remembering{}}
 	var errs []error
 	if o.Job == "" && e.Config.Feature("gates").On && slices.ContainsFunc(e.Config.Routes, trusting) {
-		_, err := gates.Follow(ctx, e, func(i int) (ports.Forge, error) { return l.forge(i) }, o.Merge)
+		_, err := l.sweep(ctx, o.Merge)
 		errs = append(errs, err)
 	}
 	recs, err := s.log.Records()
@@ -113,6 +113,32 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 		}
 	}
 	return errors.Join(append(errs, ledger.Replace(askedFile(e.Data), known))...)
+}
+
+// Merge does what a look does with the levels, and nothing with the tickets. It says what it did.
+func Merge(ctx context.Context, e command.Env) ([]string, error) {
+	now, ok := settled(e)
+	if err := control.Check(e.Data); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, errors.New("nothing merges while the settings have a mistake")
+	}
+	e.Config = now
+	s, err := Open(e)
+	if err != nil {
+		return nil, err
+	}
+	return (&look{Session: s, forges: map[int]*remembering{}}).sweep(ctx, true)
+}
+
+func (l *look) sweep(ctx context.Context, merge bool) ([]string, error) {
+	return gates.Follow(ctx, l.Env, func(i int) (ports.Forge, error) {
+		f, err := l.forge(i)
+		if err != nil || !merge {
+			return f, err
+		}
+		return merging{f}, nil
+	}, merge)
 }
 
 // settled returns the settings with the newest switches of each project, and whether anything may merge now.
@@ -191,6 +217,18 @@ func (r *remembering) Merge(ctx context.Context, repo, id, head string) error {
 	return r.Forge.Merge(ctx, repo, id, head)
 }
 
+// merging is the forge of a sweep that merges. When nothing may merge any more, it does not say what the CI
+// did. So the sweep passes over the request, and a stop does not count as a refusal by the forge.
+type merging struct{ *remembering }
+
+func (m merging) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
+	st, err := m.remembering.State(ctx, repo, id)
+	if st.State == "open" && m.may() != nil {
+		st.CI = ""
+	}
+	return st, err
+}
+
 type look struct {
 	Session
 	Options
@@ -205,10 +243,11 @@ func (l *look) forge(route int) (*remembering, error) {
 			return nil, err
 		}
 		l.forges[route] = &remembering{f, map[string]remembered{}, func() error {
-			if err := control.Check(l.Data); err != nil {
+			now, ok := settled(l.Env)
+			if err := control.Check(l.Data); err != nil { // the last question before the merge
 				return err
 			}
-			if now, ok := settled(l.Env); !ok || !now.Routes[route].SameSwitches(l.Config.Routes[route]) {
+			if !ok || !now.Routes[route].SameSwitches(l.Config.Routes[route]) {
 				return errors.New("the settings changed a moment ago")
 			}
 			return nil

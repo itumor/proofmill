@@ -100,8 +100,14 @@ const newest = 5 // of each kind on the start page
 
 func summed(recs []audit.Record, all []*row) (out summary) {
 	alone := map[string]bool{}
+	refused := map[string]bool{} // the forge refused the last try, so a person merged it
+	for _, r := range recs {
+		if r.Action == "autonomy.merging" || r.Action == "autonomy.merge_failed" {
+			refused[r.Job] = r.Action == "autonomy.merge_failed"
+		}
+	}
 	for _, u := range autonomy.Replay(recs, false).Units {
-		if u.Ours && u.Merged {
+		if u.Ours && u.Merged && !refused[u.Job] {
 			alone[u.Job] = true
 		}
 	}
@@ -229,14 +235,14 @@ func (s *server) automationChange(v *visit) {
 	rows := differences(diff{"Auto mode", onOff(was.Auto), onOff(a.Auto)}, diff{"Tries after a failure", again(was), again(a)},
 		diff{"Solve merge conflicts", onOff(was.Conflicts), onOff(a.Conflicts)}, diff{"Who merges", merging[was.Merge], merging[a.Merge]},
 		diff{"Close the ticket after the merge", onOff(was.Close), onOff(a.Close)})
-	more := now.MayMerge() > old.MayMerge() || a.Auto && !was.Auto
+	more := now.MergesMore(old) || a.Auto && !was.Auto
 	wrong := ""
 	if step == "save" && len(rows) > 0 {
 		if !more || on("sure") {
 			s.save(v, d, map[string]any{"settings": "automation", "project": routeName(now), "was": was, "is": a})
 			return
 		}
-		wrong = "Tick the box first: changes will reach the main branch without a person."
+		wrong = tickFirst
 	}
 	notes := []string{"A run that is under way works with this from its next job on. A switch that is turned off counts at once for a merge."}
 	if more {
@@ -247,8 +253,7 @@ func (s *server) automationChange(v *visit) {
 	if d.Apart {
 		notes = append(notes, apart)
 	}
-	fields := slices.DeleteFunc(carried(v), func(f diff) bool { return f.What == "sure" })
-	data := map[string]any{"Rows": rows, "Notes": notes, "Action": "/setup/automation", "Fields": fields, "Same": len(rows) == 0, "Wrong": wrong}
+	data := map[string]any{"Rows": rows, "Notes": notes, "Action": "/setup/automation", "Fields": unsure(v), "Same": len(rows) == 0, "Wrong": wrong}
 	if more {
 		data["Sure"] = "I know that changes reach the main branch of " + strings.Join(now.Project().Repos, ", ") + " without a person."
 	}
@@ -257,6 +262,13 @@ func (s *server) automationChange(v *visit) {
 		status = http.StatusUnprocessableEntity
 	}
 	s.form(v, status, "confirm", "Save the automation of "+routeName(now), data)
+}
+
+const tickFirst = "Tick the box first: changes will reach the main branch without a person."
+
+// unsure are the fields that the review carries on. The tick is not one of them: it counts for one review.
+func unsure(v *visit) []diff {
+	return slices.DeleteFunc(carried(v), func(f diff) bool { return f.What == "sure" })
 }
 
 // alone says what happens without a person after the change, and what still waits for one.

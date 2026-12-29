@@ -70,6 +70,39 @@ func TestAutoModeNeedsATick(t *testing.T) {
 	}
 }
 
+// Every way to more merging asks for the tick, also when the number of levels does not grow.
+func TestEachStepToMoreMergingNeedsATick(t *testing.T) {
+	p, file := automated(t)
+	admin, _, _ := p.login("admin@example.com", nil, nil)
+	b, _ := os.ReadFile(file)
+	os.WriteFile(file, []byte(strings.Replace(string(b), "routes:\n  - ", "routes:\n  - autonomy: { default: propose, docs: auto }\n    ", 1)), 0o600)
+	p.s.reload()
+	if p.route().MayMerge() != 1 {
+		t.Fatal("the file is not as this test needs it")
+	}
+	if code, _ := p.post(admin, at, p.flip("save", "merge", "auto")); code != 422 {
+		t.Error("from one kind of change to all:", code)
+	}
+	if code, _ := p.post(admin, at, p.flip("save", "merge", "auto", "sure", "on")); code != 200 {
+		t.Error("with the tick:", code)
+	}
+	// Now the panel keeps its own values, and the way back to the file lets the factory merge again.
+	os.WriteFile(config.ChangesFile(p.dir), []byte("limits: { parallel: 2 }\n"), 0o600)
+	p.s.reload()
+	if code, _ := p.post(admin, at, p.flip("save", "merge", "propose")); code != 200 || p.route().MayMerge() != 0 {
+		t.Fatal("less needs no tick:", code)
+	}
+	back := func(pairs ...string) (int, string) {
+		return p.post(admin, "/setup/reset", with(url.Values{"revision": {p.s.revision}, "step": {"save"}}, pairs...))
+	}
+	if code, text := back(); code != 422 || !strings.Contains(text, `name="sure"`) || p.route().MayMerge() != 0 {
+		t.Error("back to the file without the tick:", code)
+	}
+	if code, _ := back("sure", "on"); code != 200 || p.route().MayMerge() != 1 {
+		t.Error("back to the file with the tick:", code)
+	}
+}
+
 func TestAutomationIsForAdmins(t *testing.T) {
 	p, file := automated(t)
 	before, _ := os.ReadFile(file)
@@ -208,6 +241,12 @@ func TestSummary(t *testing.T) {
 		}
 		u["merged"] = true
 		add(job, "autonomy.outcome", u)
+	}
+	refused := map[string]any{"route": "r", "class": "code", "level": "auto", "repo": "shop/web", "id": "5", "head": "abc", "green": true, "merged": true}
+	add("A-5", "gate.start", map[string]any{"allow": true})
+	add("A-5", "job.opened", map[string]any{"result": map[string]any{"requests": []string{"https://x/A-5"}}})
+	for _, action := range []string{"opened", "merging", "merge_failed", "outcome"} { // the forge refused, and a person merged
+		add("A-5", "autonomy."+action, refused)
 	}
 	add("A-4", "job.failed", map[string]any{"result": map[string]any{"reason": "the tests never pass"}})
 	recs, _ := p.s.log.Records()

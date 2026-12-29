@@ -53,6 +53,18 @@ func (r Route) MayMerge() int {
 	return 0
 }
 
+// MergesMore reports whether r lets a machine merge some kind of change that o leaves to a person, or
+// merge it without the trust that o asks for.
+func (r Route) MergesMore(o Route) bool {
+	kinds := []string{"default"}
+	for _, a := range []any{r.Autonomy, o.Autonomy} {
+		m, _ := a.(map[string]any)
+		kinds = slices.AppendSeq(kinds, maps.Keys(m))
+	}
+	far := map[string]int{"auto": 1, "auto_now": 2}
+	return slices.ContainsFunc(kinds, func(k string) bool { return far[r.Level(k, nil)] > far[o.Level(k, nil)] })
+}
+
 // switches are the settings of a route behind Automation, in the order in which they are written.
 var switches = []string{"recover", "resolve_conflicts", "autonomy", "close_ticket", "auto_mode"}
 

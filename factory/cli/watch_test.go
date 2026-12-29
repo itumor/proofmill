@@ -167,6 +167,30 @@ func TestStopLetsAJobEnd(t *testing.T) {
 	}
 }
 
+// Somebody takes the stop back while the last job still works. That round did not fail.
+func TestStopAndStartInOneRound(t *testing.T) {
+	x := watched(t)
+	one := x.turn("a round")
+	one.gate.enter()
+	if err := control.Halt(x.log(), x.data, "otto", false); err != nil {
+		t.Fatal(err)
+	}
+	waittest.Until(t, func() error {
+		if one.gate.closed() == nil {
+			return errors.New("the round does not know the stop yet")
+		}
+		return nil
+	})
+	if err := control.Release(x.log(), x.data, "otto"); err != nil {
+		t.Fatal(err)
+	}
+	one.gate.leave()
+	x.turn("the next round")
+	if w := control.Watching(x.data); w == nil || w.Failures != 0 || w.Problem != "" {
+		t.Errorf("%+v", w)
+	}
+}
+
 func TestStopNowEndsAJob(t *testing.T) {
 	x := watched(t)
 	one := x.turn("a round")

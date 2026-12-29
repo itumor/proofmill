@@ -196,10 +196,40 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			}
 			return start(ctx, c, actor, role)
 		}
-		return extra.Run(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again}, fs.Args()[1:])
+		e := command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again}
+		if cmd != "autonomy" {
+			return extra.Run(ctx, e, fs.Args()[1:])
+		}
+		return sweep(ctx, e, extra.Run, fs.Args()[1:])
 	}
 	fs.Usage()
 	return fmt.Errorf("unknown command")
+}
+
+// sweep is the command autonomy. A look that knows a stop and the newest switches does the merges, and
+// then the command itself, with no level at which it merges, prints how far each class is.
+func sweep(ctx context.Context, e command.Env, show func(context.Context, command.Env, []string) error, args []string) error {
+	if err := command.None(args); err != nil {
+		return err
+	}
+	p, err := policy.Load(e.Config)
+	if err != nil {
+		return err
+	}
+	if d := p.Authorize(ports.AuthRequest{Actor: e.Actor, Role: e.Role, Action: "start"}); !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	did, err := afterwards.Merge(ctx, e)
+	for _, l := range did {
+		fmt.Println(l)
+	}
+	quiet := *e.Config
+	quiet.Routes = slices.Clone(quiet.Routes)
+	for i := range quiet.Routes {
+		quiet.Routes[i].Autonomy, quiet.Routes[i].AutoMode = "shadow", false
+	}
+	e.Config = &quiet
+	return errors.Join(err, show(ctx, e, nil), control.Check(e.Data))
 }
 
 // actor is the person at this terminal.
