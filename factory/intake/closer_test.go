@@ -508,3 +508,27 @@ func words(v any) (out []string) {
 	}
 	return out
 }
+
+func TestClosed(t *testing.T) {
+	for name, b := range boards(t) {
+		t.Run(name, func(t *testing.T) {
+			tr := b.open(t)
+			e := b.ended(t, tr)
+			w, before := ports.Watcher(tr), b.calls()
+			if closed, err := w.Closed(t.Context(), e.Ticket); closed || err != nil {
+				t.Fatal("an open ticket:", closed, err)
+			}
+			b.set("", "", "", true)
+			if closed, err := w.Closed(t.Context(), e.Ticket); !closed || err != nil {
+				t.Error("a closed ticket:", closed, err)
+			}
+			if b.calls() != before {
+				t.Error("the question changed something")
+			}
+			e.Ticket.URL = "https://elsewhere.example.com/7"
+			if closed, err := w.Closed(t.Context(), e.Ticket); closed || !errors.Is(err, ports.ErrOtherTicket) {
+				t.Error("the ticket of another server:", closed, err)
+			}
+		})
+	}
+}

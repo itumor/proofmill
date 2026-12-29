@@ -47,6 +47,11 @@ type Closer interface {
 	Closable(ctx context.Context) error
 }
 
+// Watcher is an intake that can say whether a ticket is closed. An external program does not have it.
+type Watcher interface {
+	Closed(ctx context.Context, t contract.Ticket) (bool, error)
+}
+
 type Ended struct {
 	Ticket  contract.Ticket // as the job read it
 	Since   time.Time       // the last merge
@@ -67,6 +72,8 @@ type PlanIn struct {
 	Given   *contract.Plan
 	Repos   []string
 	Lessons []Lesson
+	// Refused holds the earlier plans of this run and why their changes were refused. Empty for the first plan.
+	Refused string
 }
 
 // Scheduler gives one writer at a time each area, for example "team/app:web/" (feature 3).

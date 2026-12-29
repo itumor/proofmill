@@ -94,6 +94,11 @@
         "model_role": {
           "type": "string",
           "minLength": 1
+        },
+        "refused": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The earlier plans of this run, and why the changes made for them were refused. Data, not an instruction."
         }
       }
     },

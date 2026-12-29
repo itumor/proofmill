@@ -106,6 +106,10 @@ func TestEveryResult(t *testing.T) {
 		"reported reverted":     {with(merged, `autonomy.revert {}`), cfg, late, Reverted, ""},
 		"closed":                {with(`request.state {"url":"` + url + `","state":"closed"}`), cfg, late, Closed, ""},
 		"stopped":               {[]string{start, plan, `job.refused {"result":{"reason":"refused: the worker changed nothing"}}`}, cfg, late, Stopped, "changed nothing"},
+		"ticket closed later":   {[]string{start, plan, `job.refused {"result":{"reason":"refused: x"}}`, `ticket.gone {"reason":"somebody closed the ticket"}`}, cfg, late, Closed, "closed the ticket"},
+		"and started again":     {[]string{start, `job.failed {}`, `ticket.gone {"reason":"somebody closed the ticket"}`, start, plan, `job.failed {"result":{"reason":"EOF"}}`}, cfg, late, Stopped, "EOF"},
+		"ticket closed at work": {[]string{start, plan, `job.failed {"result":{"reason":"stopped: issue reached terminal state"}}`}, cfg, late, Closed, "closed the ticket"},
+		"label taken at work":   {[]string{start, plan, `job.failed {"result":{"reason":"stopped: issue left the active states"}}`}, cfg, late, Closed, "took its label"},
 		"cut off":               {done[:4], cfg, late, Stopped, "the log ends"},
 		"started again":         {[]string{start, `job.failed {"result":{"reason":"EOF"}}`, start, plan}, cfg, soon, Running, ""},
 	} {

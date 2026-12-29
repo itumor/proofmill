@@ -120,6 +120,7 @@ type Job struct {
 	lost          float64         // booked for the last worker, which did not say what it used
 	kept          map[string]bool // the requests whose conflict the factory leaves to a person
 	tried         string          // the cause of the last new try of this run
+	gone          string          // why nobody wants the ticket any more
 }
 
 type followed struct {
@@ -181,7 +182,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		if !j.ended && j.ran() || j.ended && (j.state == "refused" || j.state == "failed") {
 			j.restarted = j.restarted || !j.ready
 		}
-		j.state, j.reason, j.ended, j.lost, j.tried, j.at = "running", "", false, 0, "", atStart
+		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.at = "running", "", false, 0, "", "", atStart
 		if d.Allow {
 			j.at = atPlan
 		}
@@ -240,6 +241,11 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		} else { // the writer goes on with the log of the failure
 			j.repaired, j.at = true, atBuild
 		}
+	case "replan":
+		j.repaired, j.at = true, atPlan
+	case "ticket.gone":
+		read(&d)
+		j.gone = d.Reason
 	case "conflict.found", "conflict.kept":
 		var n struct{ URL string }
 		read(&n)
@@ -395,6 +401,8 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.Next = j.Cause.Next
 	case live:
 		j.Outcome, j.Step = Running, j.at
+	case (j.state == "refused" || j.state == "failed") && len(j.Requests) == 0 && (j.gone != "" || Withdrawn(j.reason)):
+		j.Outcome, j.Note = Closed, cmp.Or(j.gone, "somebody closed the ticket or took its label while the factory worked on it")
 	case j.state == "refused" || j.state == "failed":
 		j.Outcome, j.Step, j.Reason = Stopped, j.at, j.reason
 		j.Cause = j.why()
@@ -404,6 +412,12 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.waits(c)
 	}
 }
+
+// taken fits the reason of a run that ended because its ticket was closed, moved or lost its label.
+var taken = regexp.MustCompile(`^(stopped: )?issue (left the active states|reached terminal state)\b`)
+
+// Withdrawn reports whether a run ended because nobody wants its ticket any more.
+func Withdrawn(reason string) bool { return taken.MatchString(reason) }
 
 // silence is how long a job may say nothing while it works. The longest step is one worker.
 func silence(c *config.Config) time.Duration {

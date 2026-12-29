@@ -77,14 +77,15 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | Planner, writer or reviewer ends with an error, a sandbox does not start | The step runs again. |
 | The model server, the tracker or the forge does not answer, breaks, or asks to slow down | The step runs again. |
 | A check, or a file outside the plan | The writer gets the output and repairs the change, without a pause. |
+| The change adds something that looks like a secret | The writer gets the file, the line and the kind, never the value, and takes it out. |
+| The same check refuses the change twice in a row | The planner makes a new plan, see [A new plan](#a-new-plan). |
 | The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
-
 | A merge conflict of an open request, when the project allows it | See [Merge conflicts](#merge-conflicts). |
 
 The pause before a try is 10 seconds, and it doubles each time.
 
-**Never tried again:** a refusal by a gate, the policy or a person; a secret in the change; a refused login or
+**Never tried again:** a refusal by a gate, the policy or a person; a credential of the factory in the change; a refused login or
 token; a wrong address, model name or command, and other mistakes in the settings; the spending limit. When
 somebody else changed or closed a request while the factory was away, nobody repairs its CI.
 
@@ -97,6 +98,25 @@ and what failed. When no try is left, the reason of the job says so.
 The number counts for one run of a job. A job that ends as `failed` may start again in a later run, as the
 ledger above says. A repair of the CI and a merge conflict are the exceptions: their tries are stored with the
 finished work.
+
+### A new plan
+
+A plan can be the reason why no change gets through: it forgets a file, has a check that cannot pass, or
+names a wrong risk class. When the same thing refuses the change twice in a row, the planner gets the
+ticket, the old plan and the reasons, and makes a new one. The work for the old plan is thrown away.
+
+- A job throws away two plans at most, and only while tries are left. With `recover` below 2 it never does.
+- The new plan goes through the same approval as the first one. A stricter risk class waits for a person.
+- A plan that a person wrote or approved is never replaced.
+- Each new plan is a record `replan`, and the page of the job shows it.
+
+### A ticket that nobody wants any more
+
+When somebody closes the ticket or takes its label while the job runs, the job ends and needs nobody. When a job
+has stopped without a request, the factory asks GitHub, GitLab, Gitea, Jira or Linear for 30 days whether its
+ticket is still open, as often as it [looks at merges](../learn/README.md#see-the-merge-and-close-the-ticket). Once the
+ticket is closed, the job leaves the list of what needs a person (record `ticket.gone`). A job that stopped before it had a
+plan is not asked for, and neither is an intake of your own.
 
 ## Merge conflicts
 
