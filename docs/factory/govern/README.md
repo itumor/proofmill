@@ -139,8 +139,9 @@ real revert like for a cancel, so that a freeze of new work does not hide a wron
 `after-merge` ask for both: without the right to start they draft nothing, but the class is locked.
 `undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
 
-A prediction counts when `autonomy` ran twice: once after the CI of the request passed, and once after
-a person merged it. A merge by the factory does not count. After a real revert the 20 start again, and
+A prediction counts when the factory looked twice: once after the CI of the request passed, and once
+after a person merged it. `autonomy`, a run, `after-merge` and the panel all look; `autonomy` prints only
+what it did itself. Only `autonomy` and the panel merge. A merge by the factory does not count. After a real revert the 20 start again, and
 the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked":false` in the output of
 `autonomy` says that a person has to merge.
 
