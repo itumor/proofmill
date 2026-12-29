@@ -129,3 +129,13 @@ func TestAClientThatOnlyListensGetsItsAnswer(t *testing.T) {
 		t.Errorf("%s", b)
 	}
 }
+
+// "needs a url" was the answer to an address that was there and lacked http://.
+func TestAWrongAddressIsExplained(t *testing.T) {
+	for _, u := range []string{"localhost:11434/v1", "http://me:pass@localhost/v1"} {
+		_, err := NewModel(Upstream{Provider: "openai-compatible", URL: u, Model: "m"}, nil)
+		if err == nil || !strings.Contains(err.Error(), "such as https://") || strings.Contains(err.Error(), "me:pass") {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+}

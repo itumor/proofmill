@@ -41,7 +41,7 @@ the docs and the program.
 | Kubernetes: a worker with a process in the background lost its work after ten minutes; another policy opened a way out; "did not start in time" without a reason; `<nil>` in `doctor` | `5e151a2d` | `TestSandboxKubernetes`, `TestAnotherPolicyOpensTheWay`, `TestWhyAPodDidNotStart` |
 | `SHA256SUMS` and the chart differed with the language and the git settings of the machine; the quickstart did not start offline although its images were there; a copy that failed on a full disk stayed | `d0478746` | `TestRelease`, `TestQuickstartOffline`, `TestAFailedCopyStopsTheUpgrade` |
 | Two mistakes that this branch had made itself, found by its own last rerun: a stopped job left its plan behind although the plan stood in the ticket; a free model call answered 502 to a client that only closed its sending side | `6b79c9e0` | `TestSecondRouterStopAndRole`, `TestSandboxModelProxy` (both unchanged), `TestAClientThatOnlyListensGetsItsAnswer` |
-| `doctor` was content with a data folder that no run accepts; more tickets than `parallel` waited 30 seconds for a free place; a model address without `http://` was called missing (all three found by the attacker) | `9b70b563` | `TestDoctorLooksAtTheDataFolder`, `TestAFreePlaceIsFilledSoon` |
+| `doctor` was content with a data folder that no run accepts; more tickets than `parallel` waited 30 seconds for a free place; a model address without `http://` was called missing (all three found by the attacker) | `9b70b563` | `TestDoctorLooksAtTheDataFolder`, `TestAFreePlaceIsFilledSoon`, `TestAWrongAddressIsExplained` |
 | A downloaded `proofmill_0.1.0_linux_amd64` started as Sortie; `ca_file` was looked up in the current folder | `6d911ea0` | `TestNameOfTheProgram`, `TestCAFileIsNextToTheConfig` |
 
 Each test failed on the old code first, except `TestTheFolderIsFreeAfterARun` and `TestRefusedCallsAreExplained`,
@@ -73,7 +73,7 @@ go test ./factory/... && go vet ./cmd/sortie ./factory/... ./e2e/...
 ```
 
 ```bash
-scripts/slot.sh docker go test -count=1 -timeout 25m -v -run 'Crash|Sandbox|Scheduler|Harness|Compose' ./e2e/run
+scripts/slot.sh docker go test -count=1 -timeout 25m -v -run 'Crash|Sandbox|Writer|Router|Job|Harness|Compose|Forge' ./e2e/run ./e2e/security
 ```
 
 ```bash
