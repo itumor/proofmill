@@ -47,17 +47,6 @@ func TestDoctorNamesTicketsThatNeverRun(t *testing.T) {
 	}
 }
 
-func TestFlagsAfterTheCommand(t *testing.T) {
-	_, file := load(t, t.TempDir())
-	for _, args := range [][]string{{"doctor", "-offline"}, {"run", "--unsafe"}, {"audit", "checkpoint", "--data", "x"}} {
-		engine := func(context.Context, []string, io.Writer, io.Writer) int { t.Error("a job started"); return 0 }
-		data := filepath.Join(t.TempDir(), "data")
-		if err := run(t.Context(), append([]string{"--config", file, "--data", data}, args...), engine); err == nil || !strings.Contains(err.Error(), "before the command") {
-			t.Errorf("%v: %v", args, err)
-		}
-	}
-}
-
 // The orchestrator would explain each failed ticket with its own limit of one session.
 func TestNoCommentAboutTheOrchestrator(t *testing.T) {
 	dir := t.TempDir()

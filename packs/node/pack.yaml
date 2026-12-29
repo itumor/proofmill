@@ -10,11 +10,12 @@ tests:
     run: node --test --test-reporter=tap
     # Not a line with the name of a file: node prints one for a file that ends before its tests.
     passed: '^ *ok [0-9]+ - .*([^s]|[^jt]s|[^.cm][jt]s|[^.][cm][jt]s)$'
+    files: ["*.[jt]s", "*.[cm][jt]s"]
 checks:
   - name: node syntax
     steps:
       - image: node
-        run: find . -name node_modules -prune -o -name .proofmill-run -prune -o -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) -exec sh -c 'for f; do node --check "$f" || exit 1; done' sh {} +
+        run: sh .proofmill-run/pack/syntax.sh
   - name: browser
     when: ["*.html"]
     steps:

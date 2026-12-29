@@ -1,5 +1,5 @@
 # Images of the packs, pinned by digest (linux/amd64 and linux/arm64). The router never pulls:
-#   proofmill packs images | xargs -n1 docker pull
+#   proofmill packs images | grep -v ^proofmill/ | xargs -n1 docker pull
 # Images named proofmill/... are built here, see images/Dockerfile.
 go: golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
 node: node:24-alpine3.23@sha256:5628fc5dfc8988bba1d56977ef27a39c4d42e3f33f6cf59c207e19e1379c8b35

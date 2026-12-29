@@ -4,13 +4,14 @@ restore: ["*_test.go", testdata/, testutil/, testutils/, testhelper/, testhelper
 tests:
   - name: go test
     image: go
-    run: GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false CGO_ENABLED=0 go test -count=1 -v ./...
+    run: sh .proofmill-run/pack/each.sh test
     passed: '--- PASS: ' # the code can print in front of it
+    files: ["*.go"]
 checks:
   - name: go vet
     steps:
       - image: go
-        run: GOTOOLCHAIN=local GOPROXY=off GOFLAGS=-buildvcs=false CGO_ENABLED=0 go vet ./...
+        run: sh .proofmill-run/pack/each.sh vet
   - name: gosec
     steps:
       - image: gosec

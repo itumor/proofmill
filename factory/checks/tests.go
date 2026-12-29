@@ -5,6 +5,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sortie-ai/sortie/factory/contract"
@@ -87,10 +90,12 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			return append(out, e), contract.Usage{}, nil
 		}
 		if real++; was.exit == 0 {
-			// It passed before, so ask whether it can fail at all: in an empty folder, and with
-			// nonsense in every file, because some test runners are happy without any test.
-			can := false
-			for _, text := range []string{"", nonsense} {
+			// It passed before, so ask whether it can fail at all: with nonsense in every file, and
+			// in an empty folder. A check that only the empty folder stops looks whether a file is
+			// there. That is no reason to refuse the change, but it says nothing about it.
+			can, tried := false, 0
+			for _, text := range []string{nonsense, ""} {
+				tried++
 				none, err := r.before(c.baseID+"\x00"+text+"\x00"+in.Image+"\x00"+k.Command, func() (outcome, error) {
 					tree, err := c.broken(ctx, dir, text)
 					if err != nil {
@@ -105,7 +110,9 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 					break
 				}
 			}
-			if !can {
+			if can && tried > 1 {
+				e.Result, e.Summary = "skipped", "says nothing about the change: it passes before it, and with nonsense in every file"
+			} else if !can {
 				real--
 				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"
 			}
@@ -126,8 +133,10 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			e := contract.Evidence{Name: p.Name + ": " + k.Name, Result: "passed", Summary: fmt.Sprintf("exit code %d", o.exit), Log: o.log}
 			// A repo with a test that already fails can still be changed, but a person has to look.
 			// Without a count only a command of a pack gets that, because it may not fit the repo.
-			old := was.exit != 0 && (k.Passed == "" && p.Name != "repo" || was.passed > 0 && o.passed >= was.passed)
+			old := was.exit != 0 && o.passed >= was.passed && (k.Passed != "" || p.Name != "repo")
 			switch {
+			case o.exit != 0 && old && lost(o, was) != "":
+				e.Result, e.Summary = "failed", fmt.Sprintf("a test that passed before the change does not pass now: %s", lost(o, was))
 			case o.exit != 0 && old:
 				e.Result, e.Summary = "skipped", fmt.Sprintf("exit code %d, before the change %d; %d tests passed, before the change %d", o.exit, was.exit, o.passed, was.passed)
 			case o.exit != 0:
@@ -147,7 +156,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			if len(added) == 0 {
 				continue
 			}
-			first := o.passed
+			first := o
 			if o, err = r.run(ctx, in, withNew, cmd); err != nil {
 				return out, contract.Usage{}, err
 			}
@@ -157,9 +166,15 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			}
 			if o.exit != 0 {
 				e.Result = "failed"
-				if old && (k.Passed == "" || o.passed >= first) {
+				if old && o.passed >= first.passed && lost(o, was, first) == "" {
 					e.Result = "skipped"
 				}
+			} else if o.passed < first.passed {
+				e.Result, e.Summary = "failed", fmt.Sprintf("only %d tests passed, without the new test files %d", o.passed, first.passed)
+			} else if gone := lost(o, was, first); gone != "" {
+				e.Result, e.Summary = "failed", "a new test file keeps a test from passing that passes without it: "+gone
+			} else if k.Passed != "" && o.passed == first.passed && hasTest(added, k.Files) {
+				e.Result, e.Summary = "skipped", "the new test files bring no test that passes"
 			}
 			if out = append(out, e); e.Result == "failed" {
 				return out, contract.Usage{}, nil
@@ -167,6 +182,15 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		}
 	}
 	return out, contract.Usage{}, nil
+}
+
+var testName = regexp.MustCompile(`(?i)(^|[._-])(test|spec)s?[._-][^/]*$`)
+
+// hasTest reports whether a file that a test runner takes has the name of a test, not of a helper.
+func hasTest(files, patterns []string) bool {
+	return slices.ContainsFunc(files, func(f string) bool {
+		return testName.MatchString(path.Base(f)) && packs.Match(f, patterns)
+	})
 }
 
 const nonsense = ")]}> this is no code <{[(\n"

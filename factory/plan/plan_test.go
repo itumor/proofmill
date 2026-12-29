@@ -42,6 +42,7 @@ func TestGivenPlan(t *testing.T) {
 		{"everything", func(p *contract.Plan) { p.Changes[0].Files = []string{"*"} }, "too wide"},
 		{"outside", func(p *contract.Plan) { p.Changes[0].Files = []string{"../x"} }, "too wide"},
 		{"root", func(p *contract.Plan) { p.Changes[0].Files = []string{"./"} }, "too wide"},
+		{"a name that git does not use", func(p *contract.Plan) { p.Changes[0].Files = []string{"./src/a.go"} }, `write "src/a.go"`},
 	} {
 		p := good()
 		c.change(&p)

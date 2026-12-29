@@ -47,9 +47,13 @@ func TestOfPatch(t *testing.T) {
 		{"iam role", "a.tf", "", `resource "aws_iam_role" "x" {`, "identity_access"},
 		{"role binding", "templates/rb.yaml", "", "kind: ClusterRoleBinding", "identity_access"},
 		{"sudo", "tasks/main.yml", "", `    line: "app ALL=(ALL) NOPASSWD: ALL"`, "identity_access"},
+		{"policy for everybody", "pol.tf", "", `Statement = [{ Effect = "Allow", Principal = "*", Action = ["s3:GetObject"] }]`, "identity_access"},
+		{"policy for every account", "pol.json", "", `  "Principal": { "AWS": ["*"] },`, "identity_access"},
+		{"policy document for everybody", "pol.tf", "", `    identifiers = ["*"]`, "identity_access"},
 		{"grant", "x.sql", "", "GRANT ALL ON db.* TO app;", "identity_access"},
 
 		{"open to the world", "sg.tf", "", `  cidr_blocks = ["0.0.0.0/0"]`, "network_exposure"},
+		{"bucket may be public", "s3.tf", "", "  block_public_policy     = false", "network_exposure"},
 		{"load balancer", "values.yaml", "  type: ClusterIP", "  type: LoadBalancer", "network_exposure"},
 		{"ingress", "templates/i.yaml", "", "kind: Ingress", "network_exposure"},
 		{"network policy removed", "np.yaml", "kind: NetworkPolicy", "", "network_exposure"},
@@ -61,7 +65,14 @@ func TestOfPatch(t *testing.T) {
 		{"migration", "db/migrations/0002_add.sql", "", "ALTER TABLE users ADD age int;", "production_database"},
 		{"database server", "rds.tf", "", `resource "aws_db_instance" "main" {`, "production_database"},
 
+		{"requirements in a folder", "requirements/prod.txt", "", "left-pad==1.0", "dependency"},
+		{"input of pip-compile", "requirements.in", "", "left-pad", "dependency"},
+		{"build script with the ending of a text", "lib/CMakeLists.txt", "", "add_library(a a.c)", "code"},
+
 		{"workflow", ".github/workflows/x.yml", "", "on: push", "ci_config"},
+		{"pipeline with a name", "ci/release.Jenkinsfile", "", "sh 'make'", "ci_config"},
+		{"git hook", ".husky/pre-commit", "", "npm test", "ci_config"},
+		{"git hooks of lefthook", "lefthook.yml", "", "pre-commit:", "ci_config"},
 		{"nested pipeline", "sub/.gitlab-ci.yml", "", "a: b", "ci_config"},
 		{"own rules", ".proofmill/checks.yaml", "", "tests: []", "factory_policy"},
 		{"factory config", "ops/factory.yaml", "", "a: b", "factory_policy"},

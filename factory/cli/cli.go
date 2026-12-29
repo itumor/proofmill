@@ -30,6 +30,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/router"
 	"github.com/sortie-ai/sortie/factory/web"
 	"github.com/sortie-ai/sortie/internal/agent/factoryjob"
+	"github.com/sortie-ai/sortie/packs"
 )
 
 const usage = `usage: proofmill [flags] <command>
@@ -68,6 +69,17 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
+	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
+	cmd, what := fs.Arg(0), ""
+	if cmd == "doctor" || cmd == "run" || cmd == "audit" {
+		rest := fs.Args()[1:]
+		if cmd == "audit" && len(rest) > 0 {
+			what, rest = rest[0], rest[1:]
+		}
+		if fs.Parse(rest); fs.NArg() > 0 {
+			return fmt.Errorf("%s does not know %q", cmd, fs.Arg(0))
+		}
+	}
 
 	logFile := audit.File(*data)
 	policy.Unsafe = *unsafe
@@ -89,11 +101,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return jobs(ctx, c, *data, logFile, actor, role, engine)
 	}
 
-	known := map[string]int{"doctor": 1, "run": 1, "audit": 2}[fs.Arg(0)]
-	if known > 0 && fs.NArg() > known {
-		return fmt.Errorf("%s does not know %q; flags stand before the command", fs.Arg(0), fs.Arg(known))
-	}
-	switch fs.Arg(0) {
+	switch cmd {
 	case "doctor":
 		c, err := load()
 		if err != nil {
@@ -110,7 +118,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
 			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
 		}
-		switch fs.Arg(1) {
+		switch what {
 		case "checkpoint":
 			log, err := audit.Open(logFile)
 			if err != nil {
@@ -134,7 +142,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return nil
 		}
 	}
-	if extra, ok := command.All[fs.Arg(0)]; ok {
+	if extra, ok := command.All[cmd]; ok {
 		c, err := load()
 		if err != nil {
 			return err
@@ -362,10 +370,7 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		}
 		fmt.Printf("%-14s %s\n", port, state)
 	}
-	problems := append(c.Problems(), stored(data)...)
-	if !offline {
-		problems = append(problems, live(ctx, c)...)
-	}
+	problems := problems(ctx, c, data, offline)
 	for i, r := range c.Routes {
 		if len(r.To.Repos) > 1 {
 			fmt.Printf("note: route %d has %d repos. The planner reads all of them, and its text stands in the request of each, so everybody who can read one of them must be allowed to read all.\n", i+1, len(r.To.Repos))
@@ -414,13 +419,14 @@ func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandb
 			continue
 		}
 		w, err := m.Worker(role)
+		if err != nil && port == "review_agent" {
+			continue // reviewer names it
+		}
 		if err == nil && w.Image != writer.Image {
 			err = s.Ready(ctx, w.Image)
 		}
 		if err != nil {
 			out = append(out, fmt.Sprintf("The %s cannot work: %v", role, err))
-		} else if port == "review_agent" && w.Model == writer.Model {
-			out = append(out, fmt.Sprintf("The %s uses the same model as the writer, %s, so every review would be refused.", role, w.Model))
 		}
 	}
 	slices.Sort(out)
@@ -428,6 +434,55 @@ func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandb
 }
 
 var errOff = errors.New("the feature is off")
+
+// problems is everything that would stop a job, except what only a run can show.
+func problems(ctx context.Context, c *config.Config, data string, offline bool) []string {
+	out := c.Problems()
+	for i, r := range c.Routes {
+		if _, err := packs.Load(c.Dir, r.Pack); err != nil {
+			out = append(out, fmt.Sprintf("Route %d has a pack that cannot be used: %v.", i+1, err))
+		}
+	}
+	for _, port := range []string{"intake", "plan", "model_choice"} { // Problems names sandbox and gates
+		if !c.Feature(port).On {
+			out = append(out, fmt.Sprintf("feature %s is off, and no job runs without it.", port))
+		}
+	}
+	if len(out) > 0 {
+		return append(out, stored(data)...) // the rest needs a config that is sound
+	}
+	out = stored(data)
+	out = append(out, reviewer(c)...)
+	if !offline {
+		out = append(out, live(ctx, c)...)
+	}
+	return out
+}
+
+// reviewer says why the review of every job would fail. The review itself refuses the same.
+func reviewer(c *config.Config) []string {
+	f := c.Feature("review_agent")
+	if !f.On || !slices.Equal(f.Names(), []string{"builtin"}) || len(c.Routes) == 0 {
+		return nil
+	}
+	role, _ := f.Settings["model"].(string)
+	if role == "" {
+		role = "reviewer"
+	}
+	m, ok, err := ports.One[ports.Models](ports.Env{Config: c, Route: c.Routes[0]}, "model_choice")
+	if err != nil || !ok {
+		return []string{fmt.Sprintf("There is no model choice: %v.", err)}
+	}
+	w, err := m.Worker(role)
+	_, asked := c.Features["review_agent"]
+	if _, set := c.Models[role]; err != nil && (asked || set) {
+		return []string{fmt.Sprintf("The review has no model: %v.", err)}
+	}
+	if writer, werr := m.Worker("writer"); err == nil && werr == nil && writer.Model == w.Model {
+		return []string{fmt.Sprintf("The reviewer %q uses the same model as the writer: %s.", role, w.Model)}
+	}
+	return nil
+}
 
 func live(ctx context.Context, c *config.Config) []string {
 	var out []string

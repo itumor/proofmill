@@ -98,3 +98,14 @@ func TestReview(t *testing.T) {
 		}
 	}
 }
+
+// A reviewer that is configured and cannot be used, for example without a price, must not look
+// like a factory that has no reviewer.
+func TestBrokenReviewerIsNoMissingOne(t *testing.T) {
+	env := reviewEnv(false)
+	env.Config.Models = map[string]config.Model{"reviewer": {Model: "m2"}}
+	s := &stub{}
+	if ev, _, err := (review{env: env}).Check(context.Background(), ports.CheckIn{WriterModel: "m1", Sandbox: s, Models: s}); err == nil {
+		t.Error("the review was only skipped:", ev)
+	}
+}

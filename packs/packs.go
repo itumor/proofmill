@@ -41,6 +41,9 @@ type Test struct {
 	// Passed is a pattern for grep -E that matches one line for each passed test. With it, a
 	// test that passed before the change must still be there.
 	Passed string `yaml:"passed"`
+	// Files are the files that the command takes. A new one with the name of a test must bring a
+	// test that passes, or a person has to look.
+	Files []string `yaml:"files"`
 }
 
 // Check is a deeper check. A step fails with an exit code other than 0. Findings go, one on each

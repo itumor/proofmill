@@ -23,11 +23,13 @@ Some rules are careful on purpose. A StatefulSet or a volume claim that moves to
 
 ## Checks in a plan
 
-A check has to be able to fail. If a check passes before the change, it also runs in an empty folder and with nonsense in every file. If it passes there too, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true`, `sh test.sh || true`, `sh test.sh | sort`, `test -d .`.
+A check has to be able to fail. If a check passes before the change, it also runs in an empty folder and with nonsense in every file. If it passes in both, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true` and `sh test.sh || true` before the work starts, `sh test.sh | sort` and `test -d .` when the checks run. If it passes with nonsense and only the empty folder stops it, such as `test -f times.sh` for a file that was there before, it is `skipped` with "says nothing about the change", and the job goes on. How strict a check is stays the writer's choice: `sh -n times.sh` proves the syntax and no more.
+
+A check runs in the image of the writer (`model_choice.images`, or `sandbox.image` for a writer without a model), so a check with `node` needs an image that has it. In `files`, a folder ends with a slash: `web/`, not `web`.
 
 ## Evidence that says "skipped"
 
-`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at.
+`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, and new test files that bring no test that passes. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
 
 ## Settings
 
@@ -42,7 +44,7 @@ features:
 ```
 
 - `plan` cannot be off. The other three can.
-- Without a model for the review, the review is `skipped`. If `review_agent` is written in `factory.yaml`, the job fails instead.
+- Without a model for the review, the review is `skipped`. If `review_agent` or the reviewer's model is written in `factory.yaml`, the job fails instead, and `proofmill doctor` says so before.
 - `provider: conftest` runs only the repo's rules in `.proofmill/policy`.
 - The factory never pulls images. Get them once, in the folder of your `factory.yaml`:
 
@@ -63,19 +65,26 @@ docker build --target browser -t proofmill/browser:1.66.1 packs/images
 - The packs. They are in the program or in the folder beside `factory.yaml`.
 - `.proofmill/` in the repo. It is always read from the base commit. A change of it is class `factory_policy` and counts from the next job on.
 - Existing test files and the settings of test tools. They are put back before judging. The request names them as `changed tests: skipped`, because a person has to read those edits.
-- The number of tests that pass. A test that passed before the change must still pass.
+- The tests that pass. A test that passed before the change must still pass, also when others failed before. A test that skips itself did not pass. New test files must not keep one of them from running, and in Go a failed test counts also when a `TestMain` ends with 0.
 
 New tests run in a second pass, so they cannot replace the old ones. A test file that only moved is judged at its old place. A test that contradicts an existing one cannot pass: change such a test yourself, or remove it first.
 
 ## Known limits
 
-- The code under test runs in the same sandbox as its test runner. Code written to deceive can print a false result or replace an assert function. The review and the person who merges are there for that.
-- Test helpers are put back only in folders with a usual name, such as `testutil/`. Add others to `restore` in `.proofmill/checks.yaml`. A change below `vendor/` is class `dependency`.
+- The code under test runs in the same sandbox as its test runner. Code written to deceive can print a false result or replace an assert function, and so can a new test file. The review and the person who merges are there for that.
+- The name decides what a test is, as it does for the test runners. `testimonials.py` and `ab-test.js` count as tests, so an edit of them is not judged. Settings of an environment that is called test are no tests: `envs/test/main.tf`, `inventories/test/hosts.yml`, `values.test.yaml`.
+- A finding of a policy cannot be approved, except for something that goes away. A port that is open to everybody has to be opened by a person, outside the factory.
+- A Terraform resource with a new name is `data_deletion`, also with a `moved` block. Name the old address in the scope.
+- Test helpers of Go are put back only in folders with a usual name, such as `testutil/`. Add others to `restore` in `.proofmill/checks.yaml`. A change below `vendor/` is class `dependency`.
 - Findings are compared without line numbers. One finding can take the place of an equal one in the same file.
 - A file that moves and changes at the same time counts as new: its old findings count again, and a moved test that also changed stands beside the original.
 - A comment inside `/* */` is read like code, so a comment that says `DROP TABLE` gives the class `data_deletion`.
 - A Go file that needs another processor, or tags that exclude each other, is `skipped`.
 - A chart is rendered with one release name. A template that behaves differently for another one is not seen.
+- Tests are compared by name, without numbers, random ids and the Go package. A new package that has a passing test of the same name can hide a test that a new file switched off. Above some ten thousand tests only the count is compared.
+- Without pytest, a Python test that imports from its own folder (`from .core import f`) runs only when the folder has an `__init__.py`.
+- node reads no JSX: a changed `.jsx`, `.tsx`, `.vue` or `.svelte` file makes the syntax check `skipped`. TypeScript is checked for its syntax, not for its types. Name the command of your build in `.proofmill/checks.yaml`.
+- The image `python` has no pytest. Tests written for pytest are then `skipped: no test found`, or fail when a new one imports it. Name an image that has it under `images`.
 - A page that loads a file from another host is a finding, because the sandbox has no network and nobody reviewed that file.
 - A page is watched for one second, and at most 100 pages are opened, changed ones first.
 
@@ -91,6 +100,7 @@ tests:
     image: node                    # a name from packs/images.yaml or an image; default: the writer's image
     run: npm test
     passed: '^ok '                 # optional, for grep -E: one line for each passed test
+    files: ["*.test.js"]           # optional: a new one of these has to bring a test that passes
 checks:
   - name: licence header
     when: ["*.js"]
@@ -110,12 +120,12 @@ A pack is a folder: `pack.yaml` (same form, plus `name` and `when`), `prompts/{p
 
 | Pack | Tests | Deeper checks |
 |---|---|---|
-| go | `go test` | `go vet`, gosec |
-| node | `node --test` | syntax, every HTML page in Chromium, `.proofmill/browser/*.py` |
-| python | unittest, or pytest if the image has it | bandit on changed files |
-| terraform | `tofu validate` | `tofu plan` against the plan of the base, policy |
-| helm | `helm lint --strict` | rendered manifests against those of the base, policy |
-| ansible | `ansible-playbook --syntax-check` | ansible-lint, profile basic |
+| go | `go test` in every module of the repo | `go vet` in every module, gosec without its rules for file names and permissions (G301, G302, G304, G306) |
+| node | `node --test` | syntax of JavaScript and TypeScript, every HTML page in Chromium, `.proofmill/browser/*.py` |
+| python | unittest, or pytest if the image has it, for every `test*.py` and `*_test.py` of the repo; `src/` and the folder that holds `tests/` can be imported | bandit on changed files, in tests only severity high |
+| terraform | `tofu validate` | `tofu plan` against the plan of the base, policy; once more with each `*.tfvars` beside the root or in a folder below it |
+| helm | `helm lint --strict` | rendered manifests against those of the base, policy; also with each file in `ci/`, each other YAML file beside `Chart.yaml`, and each file in `values/`, `env/`, `envs/` and `environments/` of the chart, or of the repo when it has one chart. A changed file with `values` in its name, or in a folder of environments, that no chart takes makes it `skipped` |
+| ansible | `ansible-playbook --syntax-check` for every playbook, wherever it is | ansible-lint, profile basic |
 | all of them | | gitleaks on new lines |
 
 Terraform folders are checked with OpenTofu (MPL-2.0), because Terraform itself is under the BUSL. There is no command that applies or destroys. The sandbox has no network, so providers other than the built-in one must be in the image: build one with `tofu providers mirror` and name it under `images`. Without them the check says `skipped`.

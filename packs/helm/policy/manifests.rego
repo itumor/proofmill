@@ -3,11 +3,12 @@ package manifests
 import rego.v1
 
 # With --combine the input is a list of {path, contents}. Every object counts, wherever it is:
-# in one of several documents or in a List. One chart can be rendered with several values files.
-objects(part) := {[chart, id, d] |
+# in one of several documents or in a List. One chart can be rendered with several values files,
+# and what one environment loses is lost, whatever the others keep.
+objects(part) := {[render, id, d] |
 	some f in input
 	contains(f.path, part)
-	chart := key(f.path)
+	render := regex.replace(f.path, `^.*/`, "")
 	walk(f.contents, [_, d])
 	is_string(d.kind)
 	is_object(d.metadata)
@@ -38,23 +39,36 @@ approved contains word if {
 	some word in split(regex.replace(f.contents.scope, "[\\s`,;]+", " "), " ")
 }
 
-kept := {[chart, id] | some [chart, id, _] in all_new}
+renders := {regex.replace(f.path, `^.*/`, "") |
+	some f in input
+	contains(f.path, "/out/")
+}
 
-still(chart, id, _) if [chart, id] in kept
+kept := {[render, id] | some [render, id, _] in all_new}
+
+still(render, id, _) if [render, id] in kept
+
+# A file of values went away, and the chart is still there with the object.
+still(render, id, _) if {
+	not render in renders
+	some [other, id2] in kept
+	id2 == id
+	key(other) == key(render)
+}
 
 # A chart that moved as a whole keeps its objects: the same ones are now in one that the base did not have.
-still(chart, id, d) if {
-	not chart in charts("/out/")
+still(render, id, d) if {
+	not key(render) in charts("/out/")
 	some [other, id2, d2] in all_new
 	id2 == id
 	d2 == d
-	not other in charts("/base/")
+	not key(other) in charts("/base/")
 }
 
 deny contains msg if {
-	some [chart, id, d] in old
+	some [render, id, d] in old
 	d.kind in keeps_data
-	not still(chart, id, d)
+	not still(render, id, d)
 	not id in approved
 	msg := sprintf("%s is gone after the change, so its data would be deleted. If that is wanted, a plan of class data_deletion names it in its scope", [id])
 }
