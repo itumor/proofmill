@@ -304,6 +304,7 @@
 <label><input type="radio" name="level" value="propose"{{if eq .P.Level "propose"}} checked{{end}}> Open a request that a person merges</label>
 <label><input type="radio" name="level" value="observe"{{if eq .P.Level "observe"}} checked{{end}}> Only write a plan</label>
 {{if eq .P.Level ""}}<label><input type="radio" name="level" value="" checked> Keep the level from the file</label>{{end}}</div>
+<p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Recover}}" type="number" min="0" max="{{.MaxRecover}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">How often a job may try again when a step fails, all steps together. From 0 to {{.MaxRecover}}, and 0 turns it off. Empty means the default of the factory, which is {{.Default}}.</small></p>
 </fieldset>
 <fieldset><legend>Code goes to</legend>
 <p><label for="to">Forge</label><select id="to" name="to">{{range .To}}<option value="{{.Name}}"{{if .On}} selected{{end}}>{{t .Text}}</option>{{end}}</select></p>

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -32,11 +33,16 @@ type Project struct {
 	Repos  []string `json:"repos"` // in the order in which their requests are merged
 	Packs  []string `json:"packs"`
 	Level  string   `json:"level"` // observe or propose; "" leaves what the file says
+	// How often a job tries again after a failure. nil leaves it to limits.repair_rounds.
+	Recover *int `json:"recover,omitempty"`
 }
+
+// ErrRecover says which numbers of tries a project can have.
+var ErrRecover = fmt.Errorf("how often a project tries to recover must be a whole number from 0 to %d", MaxRecover)
 
 // Project returns the part of r that people change.
 func (r Route) Project() Project {
-	p := Project{Name: r.Name, From: r.From.Connection, Path: r.From.Path, Labels: r.From.Labels, Query: r.From.Query, To: r.To.Connection, Repos: r.To.Repos, Packs: r.Pack}
+	p := Project{Name: r.Name, From: r.From.Connection, Path: r.From.Path, Labels: r.From.Labels, Query: r.From.Query, To: r.To.Connection, Repos: r.To.Repos, Packs: r.Pack, Recover: r.Recover}
 	if len(r.To.Order) > 0 {
 		p.Repos = r.To.Order
 	}
@@ -58,6 +64,7 @@ func (r Route) Project() Project {
 type Draft struct {
 	Old, New *Config
 	Apart    bool // it changes the changes file, and factory.yaml stays as it is
+	First    bool // there was no factory.yaml
 	file     string
 	raw, now []byte
 }
@@ -124,6 +131,7 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 			put(to, "repos", list(p.Repos))
 		}
 		put(r, "pack", list(p.Packs))
+		put(r, "recover", whole(p.Recover))
 		if p.Level != "" { // a person merges at both levels
 			put(r, "auto_mode", nil)
 		}
@@ -254,6 +262,9 @@ func (p Project) check() error {
 	}
 	if p.Level != "" && p.Level != "observe" && p.Level != "propose" {
 		return errors.New("here a project gets the level observe or propose. More stands on its page Automation")
+	}
+	if p.Recover != nil && (*p.Recover < 0 || *p.Recover > MaxRecover) {
+		return ErrRecover
 	}
 	return nil
 }
@@ -458,12 +469,14 @@ func (d *Draft) beside() (string, error) {
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(d.file); err == nil {
 		mode = info.Mode().Perm()
-	} else if !d.Apart || !errors.Is(err, os.ErrNotExist) {
+	} else if !d.Apart && !d.First || !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	f, err := os.CreateTemp(filepath.Dir(d.file), ".factory-*.yaml")
 	if err != nil && d.Apart {
 		return "", errors.New("the panel can write neither factory.yaml nor the data folder")
+	} else if err != nil && d.First {
+		return "", errors.New("the panel cannot write in the folder of factory.yaml, so start it in one where it can")
 	} else if err != nil {
 		return "", errors.New("the panel cannot write next to factory.yaml, so change the file at the place it comes from")
 	}
@@ -477,6 +490,9 @@ func (d *Draft) beside() (string, error) {
 
 // Write puts the new file in its place and keeps the old one as backup.
 func (d *Draft) Write(backup string) error {
+	if d.First {
+		return d.create()
+	}
 	if b, err := os.ReadFile(d.file); err != nil && !(d.Apart && errors.Is(err, os.ErrNotExist)) || !bytes.Equal(b, d.raw) {
 		return errors.Join(ErrChanged, err)
 	}
@@ -558,6 +574,13 @@ func text(s string) *yaml.Node {
 	n := &yaml.Node{}
 	n.SetString(s)
 	return n
+}
+
+func whole(n *int) *yaml.Node {
+	if n == nil {
+		return nil
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(*n)}
 }
 
 func list(l []string) *yaml.Node {
