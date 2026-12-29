@@ -88,6 +88,10 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return jobs(ctx, c, *data, logFile, actor, role, engine)
 	}
 
+	known := map[string]int{"doctor": 1, "run": 1, "audit": 2}[fs.Arg(0)]
+	if known > 0 && fs.NArg() > known {
+		return fmt.Errorf("%s does not know %q; flags stand before the command", fs.Arg(0), fs.Arg(known))
+	}
 	switch fs.Arg(0) {
 	case "doctor":
 		c, err := load()
@@ -271,7 +275,9 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	}
 	front["db_path"] = filepath.Join(pass, "sortie.db")
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
-	front["notifications"] = []any{map[string]any{"kind": "tracker_comment", "events": []string{"budget.held"}}}
+	// Without this entry each failed ticket gets a comment about max_sessions below, which is not the
+	// reason and which nobody can set in factory.yaml.
+	front["notifications"] = []any{map[string]any{"kind": "tracker_comment", "events": []string{}}}
 	// Repair rounds are inside one run, so the orchestrator starts a job once for each run of the factory.
 	// Without max_sessions it would try for ever to move a ticket that the tracker does not let it move.
 	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 1, "max_retry_backoff_ms": 10_000,
@@ -354,7 +360,8 @@ func live(ctx context.Context, c *config.Config) []string {
 
 // reachTracker asks the tracker once for its tickets, in the way the orchestrator does.
 func reachTracker(ctx context.Context, env ports.Env) error {
-	if !slices.Contains(config.Trackers, env.Config.Connections[env.Route.From.Connection].Type) {
+	conn := env.Config.Connections[env.Route.From.Connection]
+	if !slices.Contains(config.Trackers, conn.Type) {
 		return nil // Problems already names it
 	}
 	dir, err := os.MkdirTemp("", "proofmill-doctor-")
@@ -363,10 +370,28 @@ func reachTracker(ctx context.Context, env ports.Env) error {
 	}
 	defer os.RemoveAll(dir)
 	env.Data = dir
-	env.Record = func(string, string, any) error { return nil }
+	var refused []error // a run leaves these tickets out and goes on
+	env.Record = func(action, file string, detail any) error {
+		if action == "ticket.refused" {
+			refused = append(refused, fmt.Errorf("ticket file %s is refused: %v", file, detail))
+		}
+		return nil
+	}
 	in, ok, err := ports.One[ports.Intake](env, "intake")
 	if err != nil || !ok {
 		return err
+	}
+	if conn.Type == "file" {
+		folder := conn.Path
+		if !filepath.IsAbs(folder) {
+			folder = filepath.Join(env.Config.Dir, folder)
+		}
+		if _, err := os.Stat(folder); err != nil { // a run takes it for a folder without tickets
+			return err
+		}
+	}
+	if len(refused) > 0 {
+		return errors.Join(refused...)
 	}
 	flow, err := in.Workflow(dir)
 	if err != nil {
