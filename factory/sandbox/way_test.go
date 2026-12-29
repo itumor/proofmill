@@ -4,13 +4,16 @@ import (
 	"errors"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/proxy"
 )
 
 func TestSpending(t *testing.T) {
@@ -29,7 +32,7 @@ func TestSpending(t *testing.T) {
 		k := &core{spent: map[string]float64{}}
 		stopped := false
 		booked := 0.0
-		u := k.watch("J", strings.NewReader(c.events), 5, make(chan struct{}), func(error) { stopped = true }, func(u contract.Usage) error { booked += u.USD; return nil }).usage
+		u := k.watch("J", strings.NewReader(c.events), 5, make(chan struct{}), func(error) { stopped = true }, func(u contract.Usage) error { booked += u.USD; return nil }, func() {}).usage
 		if booked != u.USD {
 			t.Errorf("%s: the meter saw %v of %v", name, booked, u.USD)
 		}
@@ -42,7 +45,7 @@ func TestSpending(t *testing.T) {
 func TestTheMeterOfTheRunStopsIt(t *testing.T) {
 	var why error
 	(&core{spent: map[string]float64{}}).watch("J", strings.NewReader(`{"type":"ready"}`+"\n"+`{"type":"usage","usd":1}`+"\n"+`{"type":"end"}`), 5, make(chan struct{}),
-		func(err error) { why = err }, func(contract.Usage) error { return errors.New("the day is over") })
+		func(err error) { why = err }, func(contract.Usage) error { return errors.New("the day is over") }, func() {})
 	if why == nil || why.Error() != "the day is over" {
 		t.Error(why)
 	}
@@ -106,7 +109,7 @@ func TestRefusedCallsAreExplained(t *testing.T) {
 		ready + no:        "the worker ended with exit code 1; its last call to the model failed: status 400: too long",
 		ready + no + used: "",
 	} {
-		s := (&core{spent: map[string]float64{}}).watch("J", strings.NewReader(events+`{"type":"end"}`), 0, make(chan struct{}), func(error) {}, func(contract.Usage) error { return nil })
+		s := (&core{spent: map[string]float64{}}).watch("J", strings.NewReader(events+`{"type":"end"}`), 0, make(chan struct{}), func(error) {}, func(contract.Usage) error { return nil }, func() {})
 		got := ""
 		if err := s.explain(ports.Outcome{ExitCode: 1}, nil); err != nil {
 			got = err.Error()
@@ -143,8 +146,40 @@ func TestABrokenProxyWithoutALimit(t *testing.T) {
 	stopped := false
 	k := &core{spent: map[string]float64{}}
 	k.watch("J", strings.NewReader(`{"type":"ready"}`+"\n"+`{"type":"usage","usd":2,"measured":true}`+"\n"), math.Inf(1), make(chan struct{}),
-		func(error) { stopped = true }, func(u contract.Usage) error { booked = append(booked, u); return nil })
+		func(error) { stopped = true }, func(u contract.Usage) error { booked = append(booked, u); return nil }, func() {})
 	if !stopped || len(booked) != 2 || booked[1] != (contract.Usage{}) || k.spent["J"] != 2 {
 		t.Errorf("%v %+v %v", stopped, booked, k.spent)
+	}
+}
+
+// Removing a worker takes a while, and it goes on calling the model until then. So the proxy asks before
+// each call, and a job that reached a limit gets no answer. The proxy here is a shell script.
+func TestNoCallAfterALimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		run, day float64
+		want     string
+	}{
+		"below (control)": {5, 5, "yes"},
+		"day":             {5, 1, ""},
+		"run":             {1, 5, ""},
+	} {
+		ctx, done := audit.Watch(t.Context(), audit.Discard(), "test", "J", c.run, c.day)
+		cmd := exec.Command("sh", "-c", `read config; echo '{"type":"ready"}'; echo '{"type":"usage","usd":2,"measured":true}'; echo '{"type":"ask"}'; echo '{"type":"limit","text":"asked"}'
+read answer; echo '{"type":"refused","text":"'$answer'"}'; echo '{"type":"end"}'`)
+		way := &proxy.Config{Model: &proxy.Upstream{Model: "m", Price: proxy.Price{Input: 1, Output: 1}, LimitUSD: 5}}
+		asked := make(chan struct{})
+		s, err := (&core{spent: map[string]float64{}}).start(ctx, cmd, way, ports.Run{Role: "writer"}, func(why error) {
+			if why.Error() == "asked" { // the question before it has its answer, if there is one
+				close(asked)
+			}
+		})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		<-asked
+		if got := s.end(func() {}); got.refused != c.want || got.usage.USD != 2 || !way.Ask {
+			t.Errorf("%s: %+v, want the answer %q", name, got, c.want)
+		}
+		done()
 	}
 }

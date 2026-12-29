@@ -90,12 +90,13 @@ var dockerHost = sync.OnceValue(func() string {
 	return strings.TrimSpace(string(out))
 })
 
-// start runs the factory with no variable, login or home folder of this machine.
+// start runs the factory with no variable, login or home folder of this machine. A program in the
+// folder bin of the factory wins over the one of this machine.
 func (x *factory) start(t testing.TB, flags ...string) (*exec.Cmd, *bytes.Buffer) {
 	t.Helper()
 	cmd := exec.Command(must(t, binary), append(flags, "run")...)
 	cmd.Dir = x.dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + x.dir, "TMPDIR=" + filepath.Join(x.dir, "tmp"), "DOCKER_HOST=" + dockerHost(), "PROOFMILL_E2E_GITEA=" + x.f.token, "PROOFMILL_FAKE_MODEL_KEY=" + fakeKey}
+	cmd.Env = []string{"PATH=" + filepath.Join(x.dir, "bin") + ":" + os.Getenv("PATH"), "HOME=" + x.dir, "TMPDIR=" + filepath.Join(x.dir, "tmp"), "DOCKER_HOST=" + dockerHost(), "PROOFMILL_E2E_GITEA=" + x.f.token, "PROOFMILL_FAKE_MODEL_KEY=" + fakeKey}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {

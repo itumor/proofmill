@@ -404,7 +404,9 @@ afterwards), `autonomy.off` and `autonomy.on`.
   Store them on another machine, and check later with `audit verify --seq N --hash H`: without that,
   somebody who can write the file can also cut its end or write all of it again.
 - `usd_per_run` and `usd_per_day` (UTC) stop a running job. The model proxy counts the
-  highest possible price before a call. A provider that names its cost only at the end, such as a
+  highest possible price before a call against the limit of the run, and it starts no call before the
+  router has booked the earlier ones and says that the job may go on. Calls that are open at the same
+  time as the one that reaches the limit still end. A provider that names its cost only at the end, such as a
   planner of your own, can go over the limit with its last call, and with `parallel` jobs each of
   them can. A job over `usd_per_run` is tried three times, and then again only after a change of the
   ticket or the config. A model call without a price also stops it, because the limit cannot be

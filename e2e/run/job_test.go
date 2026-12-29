@@ -2,6 +2,9 @@ package run
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -41,6 +44,9 @@ func TestJobWithHarness(t *testing.T) {
   writer: { harness: %s, provider: openai-compatible, model: test-model, url: "http://%s:8000/v1", key: %s }
 limits: { repair_rounds: 0, usd_per_run: %s, usd_per_day: %s }
 `, c.harness, server, "env:PROOFMILL_FAKE_MODEL_KEY", c.limit, c.day))
+			if name == "daily limit" {
+				x.slowRemove(t)
+			}
 			x.ticket(t, 1, ticket(1, "wrong result"))
 			out, err := x.run(t)
 			log := docker(t, "logs", server)
@@ -57,13 +63,27 @@ limits: { repair_rounds: 0, usd_per_run: %s, usd_per_day: %s }
 				if got := f.file(t, repo, "proofmill/T-1", program(1)); !strings.Contains(got, "$1 * $2") {
 					t.Errorf("branch holds %q", got)
 				}
-			} else if calls > 60 || c.day == "20" && calls > 23 || !strings.Contains(out, c.why) && !strings.Contains(out, "usd_per_run") { // each call costs 1 USD
+			} else if calls > 60 || c.day == "20" && calls > 23 || !strings.Contains(out, c.why) && !strings.Contains(out, "usd_per_run") { // each call costs 1 USD, and one for the title may be open at the end
 				t.Errorf("%d calls with a limit of %s USD: %s", calls, c.limit, out)
 			}
 			if strings.Contains(out, fakeKey) {
 				t.Error("the key is in the output of the router")
 			}
 		})
+	}
+}
+
+// slowRemove gives the factory a Docker that needs a while to remove a worker, as on a busy machine. The
+// worker goes on calling the model until then, many times a second.
+func (x *factory) slowRemove(t testing.TB) {
+	t.Helper()
+	real, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Mkdir(filepath.Join(x.dir, "bin"), 0o700)
+	if err := os.WriteFile(filepath.Join(x.dir, "bin", "docker"), []byte("#!/bin/sh\n[ \"$1\" != rm ] || sleep 3\nexec \""+real+"\" \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
 	}
 }
 

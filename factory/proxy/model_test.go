@@ -329,6 +329,64 @@ func TestServeCountsOpenCalls(t *testing.T) {
 	}
 }
 
+// The router books each call before it lets the next one go. Without its answer no call may start: the
+// day can be used up, while the worker still runs.
+func TestServeAsksBeforeEachCall(t *testing.T) {
+	arrived := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		io.WriteString(w, `{"usage":{"input_tokens":3,"output_tokens":7}}`)
+	}))
+	defer server.Close()
+	defer func() { listen = net.Listen }()
+	at := ""
+	listen = func(network, _ string) (net.Listener, error) {
+		l, err := net.Listen(network, "127.0.0.1:0")
+		if err == nil {
+			at = l.Addr().String()
+		}
+		return l, err
+	}
+	c, _ := json.Marshal(Config{Ask: true, Model: &Upstream{Provider: "anthropic", Key: fakeKey, Model: "m", URL: server.URL, Price: Price{Input: 1, Output: 1}, LimitUSD: 1}})
+	in, router := io.Pipe()
+	events, out := io.Pipe()
+	go func() { Serve(t.Context(), in, out); out.Close() }()
+	router.Write(append(c, '\n'))
+	lines := bufio.NewScanner(events)
+	want := func(kind string) {
+		t.Helper()
+		var e Event
+		if lines.Scan(); json.Unmarshal(lines.Bytes(), &e) != nil || e.Type != kind {
+			t.Fatalf("got %q, want %s", lines.Text(), kind)
+		}
+	}
+	code := make(chan int, 1)
+	call := func() {
+		resp, err := http.Post("http://"+at+"/v1/messages", "", strings.NewReader(`{"max_tokens":9}`))
+		if err != nil {
+			code <- 0
+			return
+		}
+		resp.Body.Close()
+		code <- resp.StatusCode
+	}
+	want("ready")
+	go call()
+	want("ask")
+	io.WriteString(router, "yes\n")
+	want("usage")
+	if got := <-code; got != 200 {
+		t.Error("the first call got", got)
+	}
+	go call()
+	want("ask")
+	router.Close() // the job is over, and nobody answered
+	want("end")
+	if got := <-code; got != 403 || len(arrived) != 1 {
+		t.Errorf("the second call got %d, and the model server saw %d calls", got, len(arrived))
+	}
+}
+
 func TestConfigErrorHidesTheKey(t *testing.T) {
 	err := Serve(t.Context(), strings.NewReader(`{"model":{"key":"`+fakeKey+"\"}\n"), io.Discard)
 	if err == nil || strings.Contains(err.Error(), "FAKE") {

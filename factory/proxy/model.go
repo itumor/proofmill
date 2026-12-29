@@ -31,7 +31,7 @@ type Upstream struct {
 
 // Event is one line from the proxy to the router.
 type Event struct {
-	Type         string  `json:"type"` // ready, usage, limit, refused, end
+	Type         string  `json:"type"` // ready, ask, usage, limit, refused, end
 	InputTokens  int64   `json:"input_tokens,omitempty"`
 	OutputTokens int64   `json:"output_tokens,omitempty"`
 	USD          float64 `json:"usd,omitempty"`
@@ -48,6 +48,7 @@ type Model struct {
 	google *google
 	client *http.Client
 	report func(Event)
+	may    func() bool // asks the router before a call that costs money; nil: nobody to ask
 	now    func() time.Time
 
 	patience time.Duration // how long a free call goes on without its worker
@@ -187,6 +188,10 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	free := strings.HasSuffix(path, "/count_tokens")
 	if free {
 		asked = 0
+	}
+	if asked > 0 && m.may != nil && !m.may() {
+		m.deny(w, http.StatusForbidden, "the job is over")
+		return
 	}
 	if !m.reserve(asked) {
 		m.report(Event{Type: "limit", Text: fmt.Sprintf("the job would pass its limit of %.2f USD", m.up.LimitUSD)})

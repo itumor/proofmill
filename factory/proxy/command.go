@@ -32,6 +32,9 @@ type Config struct {
 	Allow   []string       `json:"allow,omitempty"`
 	Private []netip.Prefix `json:"private,omitempty"`
 	Model   *Upstream      `json:"model,omitempty"`
+	// Ask: the router answers each "ask" event with one line, or not at all when the job has to stop.
+	// Only it knows the other jobs of the day, and it needs a while to remove a worker.
+	Ask bool `json:"ask,omitempty"`
 }
 
 func init() {
@@ -62,7 +65,19 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if err := json.Unmarshal(line, &c); err != nil {
 		return errors.New("proxy: the config is not valid") // the error text could hold a part of the key
 	}
-	go func() { io.Copy(io.Discard, r); cancel() }()
+	yes := make(chan struct{}, 8) // as many as there are slots for calls
+	go func() {
+		defer cancel()
+		for {
+			if _, err := r.ReadBytes('\n'); err != nil {
+				return
+			}
+			select {
+			case yes <- struct{}{}:
+			default: // nobody asked
+			}
+		}
+	}()
 
 	var mu sync.Mutex
 	report := func(e Event) {
@@ -87,6 +102,17 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	if c.Model != nil {
 		if model, err = NewModel(*c.Model, report); err != nil {
 			return err
+		}
+		if c.Ask {
+			model.may = func() bool {
+				report(Event{Type: "ask"}) // behind the usage of all earlier calls, so the router has booked them
+				select {
+				case <-yes:
+					return true
+				case <-ctx.Done():
+					return false
+				}
+			}
 		}
 		servers[ModelPort] = model
 	}
