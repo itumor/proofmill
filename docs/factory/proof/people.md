@@ -8,7 +8,7 @@ panel was used in a browser and with curl. "Lab" means that setup.
 
 | Claim | What was done | What was seen | Control | Result |
 |---|---|---|---|---|
-| A protected plan waits, and exactly this plan is built | Ticket 1, three runs, approval in the panel, one more run | one question, no new planning, request with "Plan 4", which was approved | a class outside `plan_approval` is built at once | proven by hand |
+| A protected plan waits, and exactly this plan is built | Ticket 1, three runs, approval in the panel, one more run | one question, no new planning, request with "Plan 4", which was approved | a class outside `plan_approval` is built at once | proven, now also a test |
 | A rejection is final | rejected, run again | "refused", no request, no new planning | an edited ticket is planned and asked anew | proven |
 | A changed ticket or config needs a new answer | edited both | the old question stayed open and could be approved without effect | | fixed (1) |
 | The requester cannot approve, also not as admin | Rita opens and approves | 403, no answer in the log | Anna can | proven |
@@ -16,8 +16,8 @@ panel was used in a browser and with curl. "Lab" means that setup.
 | A policy that changes | no higher version, removed file, removed approver, approver back | refused for all; the job waits for somebody else | a higher version works at once | fixed (2, 3) |
 | Roles on every button | viewer, operator, approver, admin, requester on each POST | only the table of the README | the allowed role each time | proven |
 | An own gate program can only be stricter | program that forbids the start | every job "refused: the change freeze is on" | program without a version breaks the contract, refused too | proven |
-| Login with Dex | five people, wrong password, somebody without a role, removed person, removed while logged in | 401 at Dex, 403, 403, 403 at the next click | the others go on | proven by hand |
-| Logout | logout, Back, copied cookie | login page, 303, 401 | the copy worked before | proven by hand |
+| Login with Dex | five people, wrong password, somebody without a role, removed person, removed while logged in | 401 at Dex, 403, 403, 403 at the next click | the others go on | proven, now also a test |
+| Logout | logout, Back, copied cookie | login page, 303, 401 | the copy worked before | proven, now also a test |
 | Public client, `claim: sub` | policy with both | only the `sub` in the file gets in | mail address refused | fixed (9) |
 | Session ends after 8 hours | clock of the session moved in a test | 303 and 401 | one minute left still works | proven in a test, not by waiting |
 | `--listen`, `--url` | host, scheme, port, path and capitals in turn | open without TLS refused; capital letters and `:443` locked everybody out | plain host works | fixed (6) |
@@ -40,6 +40,11 @@ panel was used in a browser and with curl. "Lab" means that setup.
 | A real revert locks again | `reverted JOB`, then a green request | "would merge", stayed open | | proven |
 | `undo --practised` | on an open and a merged request | refused; a draft of the revert | | fixed (11) |
 | `--unsafe` | sandbox, gates, audit off, with and without the flag | refused without; warning on all seven pages, in the output and in the request | no warning in a safe run | fixed (10) |
+
+All six tests of `e2e/govern` pass on this branch. `TestNumberedTicketWithRealLogin` is new (Dex and a
+Gitea ticket with a number, from the login to the request and the logout). It failed twice before that,
+both times by its own mistake: a password hash that Dex refuses, and waiting for a record that the
+factory leaves out on purpose.
 
 ## Mistakes, all fixed
 
@@ -79,7 +84,6 @@ Brothers: the flag mistake (12) was also in `mcp`, `audit-mirror` and `audit-otl
 
 | What | Why, and what it needs |
 |---|---|
-| `TestNumberedTicketWithRealLogin` in `e2e/govern` (Dex and a ticket with a number) | `UNPROVEN`: in its first run every login ended with 500, also the control. The panel logged no error; the test gave Dex a password hash of cost 4, which Dex probably refuses. Corrected, not run again yet. The other five tests of the folder passed, and the same path was walked by hand, see above |
 | Expiry after 8 real hours | tested with a moved clock only. Needs a browser that stays open for 8 hours |
 | A login provider other than Dex (Entra, Okta, Google) | `UNPROVEN`: needs an account and a client there |
 | Panel behind a real TLS proxy | `UNPROVEN`: `--url https://...` was checked with the Host and Origin headers that a proxy sends |
