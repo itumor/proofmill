@@ -37,6 +37,9 @@ const (
 	shared = 24 * time.Hour // how long one ticket stands for every merge that failed meanwhile
 )
 
+// waiting is the reason why the failed checks do not run again yet.
+const waiting = "the checks of a newer commit are not done"
+
 // firstLine names the job and the commit, so that a ticket is written once. Urgent knows it too.
 func firstLine(repo, key, commit string) string {
 	return fmt.Sprintf("%s repairs the main branch of %s after the merge of job %s, commit %s.", proofmill.Name, repo, key, commit)
@@ -61,22 +64,6 @@ func (l *look) mend(ctx context.Context, forge ports.Forge, key string, q reques
 		return l.Record("main."+state, key, m)
 	}
 	_, _, secrets := forge.Remote(q.repo)
-	if m.state == "" && l.Merge {
-		err := ports.ErrNoRerun
-		if x, can := forge.(Rerunner); can {
-			err = x.Rerun(ctx, q.repo, commit)
-		}
-		if err != nil && !errors.Is(err, ports.ErrNoRerun) {
-			return err
-		}
-		if err != nil {
-			m.Reason = short(err, secrets)
-		}
-		if err := did("rerun", m); err != nil || m.Reason == "" {
-			return err
-		}
-		m = f.main[q.repo]
-	}
 	if m.state == "rerun" && m.Reason == "" && time.Since(m.at) < settle {
 		return nil // the forge may still show the result of the first try
 	}
@@ -87,17 +74,42 @@ func (l *look) mend(ctx context.Context, forge ports.Forge, key string, q reques
 	if err != nil {
 		return err
 	}
+	failed := commit // whose log the ticket shows
 	if ci, tells := forge.(CommitCI); tells && tip != commit {
-		state, _, err := ci.CommitCI(ctx, q.repo, tip)
+		state, at, err := ci.CommitCI(ctx, q.repo, tip)
 		if err != nil {
 			return err
 		}
 		if state == "passed" {
 			return healed("the checks pass on a newer commit of the target branch, " + tip[:12])
 		}
-		if state != "failed" && m.state == "rerun" && time.Since(m.at) < newer {
+		if state == "failed" {
+			failed, link = tip, at
+		} else if m.state == "" && l.Merge {
+			m.Reason = waiting
+			return did("rerun", m)
+		} else if m.state == "rerun" && time.Since(m.at) < newer {
 			return nil
 		}
+	}
+	// Only the newest commit is checked again: a CI often runs once for each branch, so that a repeat of an old
+	// commit would cancel the checks of the newest one.
+	if l.Merge && (m.state == "" || m.state == "rerun" && m.Reason == waiting) {
+		err := ports.ErrNoRerun
+		if x, can := forge.(Rerunner); can {
+			err = x.Rerun(ctx, q.repo, tip)
+		}
+		if err != nil && !errors.Is(err, ports.ErrNoRerun) {
+			return err
+		}
+		m.Reason = ""
+		if err != nil {
+			m.Reason = short(err, secrets)
+		}
+		if err := did("rerun", m); err != nil || m.Reason == "" {
+			return err
+		}
+		m = f.main[q.repo]
 	}
 	if m.state != "rerun" || !l.Merge {
 		return nil // the ticket is written, or a person has to look
@@ -118,7 +130,7 @@ func (l *look) mend(ctx context.Context, forge ports.Forge, key string, q reques
 			return did("ticket", m)
 		}
 	}
-	if m.URL, err = l.order(ctx, f, "Repair the main branch of "+q.repo, repairText(q, key, commit, link, twice, failures(ctx, forge, q.repo, commit, secrets))); err != nil {
+	if m.URL, err = l.order(ctx, f, "Repair the main branch of "+q.repo, repairText(q, key, commit, link, twice, failures(ctx, forge, q.repo, failed, secrets))); err != nil {
 		if errors.Is(err, ports.ErrNoTicket) {
 			m.Reason = short(err, secrets)
 			return did("kept", m)

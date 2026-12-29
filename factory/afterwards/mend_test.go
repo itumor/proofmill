@@ -81,6 +81,30 @@ func TestAFailedCheckRunsOnceMore(t *testing.T) {
 	}
 }
 
+// A repeat for an old commit would cancel the checks of the newest one where the CI runs once for each branch.
+func TestOnlyTheNewestCommitRunsAgain(t *testing.T) {
+	x, commit := broke(t)
+	tip := x.hub.Commit("acme/app", "main", map[string]string{"c": "3"})
+	x.says(tip, check("test", "in_progress", ""))
+	x.watch()
+	x.watch()
+	if steps, _ := x.mended(jobName); steps != "rerun" || x.calls(again) != 0 {
+		t.Fatalf("while a newer commit is checked: %q, %d repeats", steps, x.calls(again))
+	}
+	delete(x.hub.Runs, commit)
+	x.hub.Runs[tip] = "failure"
+	x.says(tip, check("newest", "completed", "failure"))
+	x.watch()
+	if steps, _ := x.mended(jobName); steps != "rerun rerun" || x.calls(again) != 1 || len(x.repairs()) != 0 {
+		t.Fatalf("the newer commit fails too: %q, %d repeats, %+v", steps, x.calls(again), x.repairs())
+	}
+	x.watch()
+	x.watch()
+	if steps, _ := x.mended(jobName); steps != "rerun rerun ticket" || x.calls(again) != 1 || len(x.repairs()) != 1 || !strings.Contains(x.repairs()[0].Body, "newest: failure") {
+		t.Errorf("%q, %d repeats, %+v", steps, x.calls(again), x.repairs())
+	}
+}
+
 func TestABrokenBranchGetsOneTicket(t *testing.T) {
 	x, commit := broke(t)
 	bad := check("test", "completed", "failure")

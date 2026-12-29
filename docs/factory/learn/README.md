@@ -133,8 +133,9 @@ for the checks of each merged commit, until they pass or 7 days are over.
 `repair_main: true` in a project, or `auto_mode: true`, lets `proofmill run --watch` repair the target branch when
 its checks fail after a merge of the factory:
 
-1. The failed checks of the merged commit run once more. When they pass, the job is good, and its page says that
-   a check failed only once. Gitea has no call for this, so there the next step comes at once.
+1. The failed checks run once more. When they pass, the job is good, and its page says that a check failed only
+   once. Only the newest commit of the branch is checked again: when a newer one is there, the factory first waits
+   for its result, up to an hour. Gitea has no call for a repeat, so there the next step comes at once.
 2. When they fail again, the factory writes **one ticket** with the labels of the project. It names the job, the
    commit and the checks, and holds the end of their log. This ticket goes before all others, also in a round that
    has begun. The repair is a job like any other, with a plan, tests, a review and a request.
