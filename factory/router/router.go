@@ -430,19 +430,11 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		return state, err
 	}
 
-	if j.scheduler != nil {
-		var areas []string
-		for _, c := range j.plan.Changes {
-			for _, f := range c.Files {
-				areas = append(areas, c.Repo+":"+f)
-			}
-		}
-		release, err := j.scheduler.Acquire(ctx, j.ticket.Key, areas)
-		if err != nil {
-			return "failed", err
-		}
-		defer release()
+	release, err := j.lease(ctx)
+	if err != nil {
+		return "failed", err
 	}
+	defer release()
 
 	if state, err := j.prepare(ctx); state != "" {
 		return state, err
@@ -456,6 +448,20 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		return "checked", errors.New("feature request is off, so nothing was pushed")
 	}
 	return j.publish(ctx, level)
+}
+
+// lease takes the files of the plan, so that no other job writes there at the same time.
+func (j *job) lease(ctx context.Context) (release func(), err error) {
+	if j.scheduler == nil {
+		return func() {}, nil
+	}
+	var areas []string
+	for _, c := range j.plan.Changes {
+		for _, f := range c.Files {
+			areas = append(areas, c.Repo+":"+f)
+		}
+	}
+	return j.scheduler.Acquire(ctx, j.ticket.Key, areas)
 }
 
 // approved asks the policy of today about the plan. An empty state means yes.
@@ -1015,6 +1021,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 	dir := j.ledger.Outbox(j.ticket.Key)
 	later := len(j.units) == 0 // a later run delivers what an earlier one finished
+	leased := false
 	opened := make([]ports.Request, len(b.Units))
 	for i, u := range b.Units {
 		if err := j.attempt(ctx, "request", func() (err error) {
@@ -1081,6 +1088,14 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			var err error
 			if mine, state, err = j.revive(ctx, b, i); state != "" {
 				return state, err
+			}
+			if !leased { // the writer may run again
+				release, err := j.lease(ctx)
+				if err != nil {
+					return "failed", err
+				}
+				defer release()
+				leased = true
 			}
 		}
 		if state, err := j.ci(ctx, mine, opened[i].ID, b, i); err != nil {

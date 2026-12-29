@@ -68,6 +68,7 @@ type plant struct {
 	opened    bool
 	lost      bool // the forge opens the request, and only its answer does not arrive
 	closed    bool
+	scheduler ports.Scheduler
 	kill      func() // runs in the middle of run number killAt of the writer
 	killAt    int
 }
@@ -221,7 +222,7 @@ func (p *plant) run(ctx context.Context, t *testing.T) Result {
 		t.Fatal(err)
 	}
 	r := &Router{cfg: p.cfg, log: p.log, actor: "test", Intake: p, planner: p, gates: p.gates, forge: p, ledger: book, models: p,
-		writer: builder{plant: p}, checks: []ports.Check{p}, data: p.dir}
+		writer: builder{plant: p}, checks: []ports.Check{p}, data: p.dir, scheduler: p.scheduler}
 	r.route.To.Repos = []string{"a/app"}
 	r.Do(ctx, domain.Issue{Identifier: "1"})
 	return r.Results()[0]
@@ -314,16 +315,17 @@ func TestWhatIsNeverTriedAgain(t *testing.T) {
 		plant plant
 		want  string // of the reason
 	}{
-		"login of the forge":  {of: func(p *plant) *step { return &p.base }, err: errors.New("GET /repos/a/app: 401 Unauthorized bad token"), want: "401"},
-		"right of the token":  {of: func(p *plant) *step { return &p.open }, err: errors.New("POST /pulls: 403 Forbidden no right"), want: "403"},
-		"login of git":        {of: func(p *plant) *step { return &p.find }, err: errors.New("git: exit status 128: fatal: unable to access 'x': The requested URL returned error: 403"), want: "403"},
-		"key of the model":    {of: func(p *plant) *step { return &p.build }, err: errors.New("the worker ended with exit code 1; its last call to the model failed: the model server answered with status 401"), want: "401"},
-		"login of tracker":    {of: func(p *plant) *step { return &p.intake }, err: errors.New("cannot read who wrote T-1: 401 Unauthorized"), want: "401"},
-		"no such repo":        {of: func(p *plant) *step { return &p.base }, err: ports.ErrNotFound, want: "has no repo a/app"},
-		"mistake in settings": {of: func(p *plant) *step { return &p.plan }, err: ports.Final(errors.New("no model for role planner")), want: "no model"},
-		"no such command":     {of: func(p *plant) *step { return &p.build }, err: errors.New("-"), plant: plant{exit: 127}, want: "127"},
-		"limit of the proxy":  {of: func(p *plant) *step { return &p.build }, err: errors.New("stopped: the job reached its spending limit"), want: "spending limit"},
-		"limit of the run":    {of: func(p *plant) *step { return &p.build }, err: errors.New("broke"), plant: plant{usd: 2, cfg: limit}, want: "usd_per_run"},
+		"login of the forge":   {of: func(p *plant) *step { return &p.base }, err: errors.New("GET /repos/a/app: 401 Unauthorized bad token"), want: "401"},
+		"right of the token":   {of: func(p *plant) *step { return &p.open }, err: errors.New("POST /pulls: 403 Forbidden no right"), want: "403"},
+		"login of git":         {of: func(p *plant) *step { return &p.find }, err: errors.New("git: exit status 128: fatal: unable to access 'x': The requested URL returned error: 403"), want: "403"},
+		"key of the model":     {of: func(p *plant) *step { return &p.build }, err: errors.New("the worker ended with exit code 1; its last call to the model failed: the model server answered with status 401"), want: "401"},
+		"login of tracker":     {of: func(p *plant) *step { return &p.intake }, err: errors.New("cannot read who wrote T-1: 401 Unauthorized"), want: "401"},
+		"no such repo":         {of: func(p *plant) *step { return &p.base }, err: ports.ErrNotFound, want: "has no repo a/app"},
+		"mistake in settings":  {of: func(p *plant) *step { return &p.plan }, err: ports.Final(errors.New("no model for role planner")), want: "no model"},
+		"no such command":      {of: func(p *plant) *step { return &p.build }, err: errors.New("-"), plant: plant{exit: 127}, want: "127"},
+		"somebody else pushed": {of: func(p *plant) *step { return &p.find }, err: errors.New("git: exit status 1: ! [rejected] proofmill/T-1 (fetch first)"), want: "rejected"},
+		"limit of the proxy":   {of: func(p *plant) *step { return &p.build }, err: errors.New("stopped: the job reached its spending limit"), want: "spending limit"},
+		"limit of the run":     {of: func(p *plant) *step { return &p.build }, err: errors.New("broke"), plant: plant{usd: 2, cfg: limit}, want: "usd_per_run"},
 		"secret in the change": {of: func(p *plant) *step { return &step{calls: 1} }, plant: plant{writes: []string{"hush-hush\n"}},
 			want: "credential of the router"},
 		"refused by a person": {of: func(p *plant) *step { return &step{calls: 1} }, plant: plant{gates: &no{}}, want: "a person said no"},
@@ -406,6 +408,14 @@ func TestTheSameChangeIsNotCheckedTwice(t *testing.T) {
 	}
 }
 
+type leases struct{ taken, held int }
+
+func (l *leases) Acquire(context.Context, string, []string) (func(), error) {
+	l.taken++
+	l.held++
+	return func() { l.held-- }, nil
+}
+
 // A kill in the middle of a repair: the next run goes on, with the tries that are left.
 func TestARepairGoesOnAfterARestart(t *testing.T) {
 	stopped := func(p *plant) {
@@ -433,6 +443,15 @@ func TestARepairGoesOnAfterARestart(t *testing.T) {
 	stopped(p)
 	if r := p.run(t.Context(), t); r.State != "refused" || len(p.fed) != 2 || !strings.Contains(r.Reason, "3 of 3") {
 		t.Errorf("never works: %s: %s, %d runs", r.State, r.Reason, len(p.fed))
+	}
+
+	// The writer works again, so the job needs its lease again, and gives it back.
+	l := &leases{}
+	p = &plant{writes: []string{"a\n", "b\n"}, ci: []string{"passed"}}
+	stopped(p)
+	p.scheduler = l
+	if r := p.run(t.Context(), t); r.State != "opened" || l.taken != 1 || l.held != 0 {
+		t.Errorf("%s: %s, %+v", r.State, r.Reason, l)
 	}
 
 	p = &plant{ci: []string{"passed"}}

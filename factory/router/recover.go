@@ -24,12 +24,12 @@ var recoverWait = 10 * time.Second
 
 // Errors of providers arrive as text, also those of external programs and of git. These come back
 // with every try: a refused login or token, a wrong address or name, a command that the image does not
-// have, a missing image, and the limit of the proxy. A server that asks to slow down may answer 403 as well.
+// have, a missing image, a branch to which somebody else pushed, and the limit of the proxy. A server that asks to slow down may answer 403 as well.
 // ponytail: a text that is missing here costs some tries and no more. Mark the error with ports.Final
 // where it arises when that matters.
 var (
 	hopeless = regexp.MustCompile(`(?i)\b40[0134] (bad request|unauthorized|forbidden|not found)|(answered with status|returned error:) 40[0134]\b|` +
-		`authentication failed|could not read (username|password)|ended with exit code 12[67]\b|no such image|repository '[^']*' not found|reached its spending limit`)
+		`authentication failed|could not read (username|password)|ended with exit code 12[67]\b|no such image|repository '[^']*' not found|\[rejected\]|reached its spending limit`)
 	slower = regexp.MustCompile(`(?i)rate limit|slow down|too many requests`)
 )
 
