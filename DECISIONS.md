@@ -212,6 +212,18 @@ Whether the factory works was a question that only the log could answer, by hand
 - **Seven days, then nobody asks.** A forge that is away is asked again. One that refuses, or has no checks, gives "not checked" and never "good".
 - **A broken result without targets takes no trust from the class.** Checks of a branch fail for many reasons. The trust ends when a person drafts the revert, as before.
 
+## D34. The panel has a login with one password
+A person who wants to come back tomorrow had neither the link of `--local` nor a login server. So the panel asks for a user name and a password when the policy file names no login server. There is one user, the admin, with the rights and the path of `--local`. More users, roles and a second factor are what a login server is for.
+
+- **No default password.** The source is public, so a default would be known to everybody. The first start makes one, prints it once, and keeps a bcrypt hash in `panel-login.json`, mode 0600. Beside it stands a random key that signs the cookie of a known browser. It is not made from the password, or a stolen cookie would be a way to try passwords at home.
+- **At least 12 characters, also for a password in the settings.** The panel does not start with a shorter one.
+- **The policy file has the last word.** A login server in it ends the password login at once, also in a running panel. A panel that started with a login server has to start again before it takes a password, so that an edit of the policy file alone opens no second way in.
+- **A session belongs to the password.** It carries a print of name and password, and each request compares it. The hash in the data folder is read each time, a password that the settings name every 30 seconds, because it may come from a command.
+- **Wrong tries wait, and nobody is locked out.** Buckets in memory: 5 for each address and one more every 30 seconds, 20 for the whole panel and one more every 5 seconds. A lock would give every stranger the power to keep the admin out. Behind a proxy all visitors share an address, and `X-Forwarded-For` is what the caller writes, so a browser that logged in before has 10 tries of its own. What stays: during an attack without a pause a new browser may not get a turn, and the guide names three ways around it.
+- **The log gets one record for a series of wrong tries,** when it is over or after ten minutes. It only grows, and anybody could fill it.
+- **`stty` hides the password in the terminal.** Every system on which the factory runs has it, also the image, and no new module is needed.
+- **The chart takes a password only from the Secret.** One that the panel makes would stand in the log of the pod.
+
 ## A merge conflict is solved like a new change on the newest base
 The result of a merge is judged as one patch: everything that the request changes, on top of the newest base. So the rules for files, class, secrets and size, every check and the review need no second form, and a merge cannot bring in anything that a plan would not allow. Only the commit that goes to the forge has two parents.
 

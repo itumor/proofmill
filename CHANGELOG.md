@@ -14,8 +14,11 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A plan step with a risk class. A plan without checks that can fail is refused, and a protected class waits for a person.
 - A scheduler with leases, one writer for each area of a repo, and a store that delivers finished work after a crash.
 - A job recovers by itself: a step that fails is tried again up to `recover` times (0 to 5, 3 by default) in each project, also after a restart. `limits.repair_rounds` is the default for all projects, and it is 3 now instead of 2. The setup page has a field for `recover` of a project.
+- **Check this project** on the setup page runs the checks of `doctor` for one project and shows its problems in the same words. For operators and admins; it ends within a minute, changes nothing in the tracker or the forge, and shows no token. `doctor` takes tokens out of its problems too, and does not wait longer for a silent tracker.
 - The setup page changes models and limits, also during a run: the next job uses them. Jobs at the same time, open requests and both amounts of money can be `none`, which is no limit. The size and the time of a worker and the size of a check are settings of `limits`. The chart can run the panel, which is off by default.
 - `panel --local` starts without a `factory.yaml`: one page asks for a connection, a project and a model, shows the file and writes it. It asks for the names of variables and never for a token, writes over no file, and the project starts at the level where a person merges. With a login server the file must still exist.
+- The setup page changes the projects of a `factory.yaml` that `extends` another one. Projects of the base are shown as "from the base" and cannot change there. The panel follows a changed base without a restart.
+- A save on the setup page changes only the lines of that project, connection, model or limit in `factory.yaml`. Blank lines, quotes and long lines of the rest stay as they are.
 - A choice of how each role reaches its model: through the API with a key, or through a provider of your own that says what it is, what it still needs and whether its dollars are only an estimate. The setup page changes it from the next job on.
 - The page of a job shows what Claude Code does while it works. Its transcript stays for `limits.transcript_days` (14 by default, 0 turns it off), and `open JOB` hands it to Claude Code on your computer.
 - Sandboxes in Docker and Kubernetes. The only way out is a proxy that holds the model key, an allow list and the spending limit.
@@ -35,6 +38,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
 - Roles, OIDC login, a versioned policy file, approvals, and `autonomy` with the levels observe, propose, shadow and auto.
 - A web panel that shows every job on its way from ticket to merge, live, with approvals, autonomy, cost, the log and the setup. `make ui-demo` shows it with sample jobs.
+- A login to the panel with a user name and a password, for one admin, when the policy file names no login server. The first start makes the password and prints it once, `panel password` sets another one, and `panel.login` in the settings can name one. Wrong tries have to wait, and a new password ends every open login. The chart runs the panel with it, without a policy file.
 - An audit log with a hash chain, a checkpoint outside, export, OpenTelemetry, and limits for each run and each day that stop a running job.
 - External providers for all 13 ports, `kit` to check them, an MCP server and private overlays.
 - One binary, one image, a Compose file and a Helm chart.
@@ -42,6 +46,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- Kubernetes: a pod that did not start in time names the reason, such as too little memory, also when the time runs out while `kubectl` works. Before, the job said only `signal: killed`.
 - A worker that died, for example without memory, is no longer reported only as a money limit when the price that is booked for it reaches that limit. The reason names both.
 - Gitea: a cancelled run of Gitea Actions on the target branch does not count as a failure any more, so it drafts no revert.
 - GitHub: the tracker now works with Enterprise Server 3.19 and 3.20, which do not list the API version it asked for, and a deleted issue no longer hides the state of the others.

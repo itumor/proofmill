@@ -97,6 +97,10 @@ func (s *server) projectForm(v *visit) {
 			s.say(v.w, http.StatusNotFound, "There is no such project.")
 			return
 		}
+		if c.FromBase(n) {
+			s.say(v.w, http.StatusConflict, sentence(config.ErrBase))
+			return
+		}
 		p = c.Routes[n].Project()
 	}
 	s.project(v, http.StatusOK, c, rev, n, p, recovery(p), "")
@@ -182,7 +186,7 @@ func (s *server) projectChange(v *visit) {
 		d, err = config.EditProject(s.current().File, rev, n, p, s.changes())
 	}
 	if err != nil {
-		if errors.Is(err, config.ErrChanged) || gone {
+		if errors.Is(err, config.ErrChanged) || errors.Is(err, config.ErrBase) || gone {
 			s.say(v.w, http.StatusConflict, sentence(err))
 			return
 		}

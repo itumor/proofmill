@@ -72,7 +72,8 @@ type Draft struct {
 // ErrChanged says that somebody else changed the file since the page was opened.
 var ErrChanged = errors.New("factory.yaml changed since you opened this page")
 
-// Revision names the content of the file and of the changes that lie over it.
+// Revision names the content of the file, of the changes that lie over it and of the file that it
+// extends. A page counts the projects of both files, so a new one in the base makes the page old.
 func Revision(file string, changes ...string) (string, error) {
 	b, err := os.ReadFile(file)
 	h := sha256.Sum256(b)
@@ -84,10 +85,21 @@ func Revision(file string, changes ...string) (string, error) {
 		err = errors.Join(err, err2)
 		h = sha256.Sum256(append(h[:], over...))
 	}
+	doc, _ := document(b) // Load says what is wrong with a broken file or a missing base
+	top, _ := doc.(map[string]any)
+	if ref, _ := top["extends"].(string); ref != "" {
+		if base, err := os.ReadFile(basePath(file, ref)); err == nil {
+			h = sha256.Sum256(append(h[:], base...))
+		}
+	}
 	return hex.EncodeToString(h[:]), err
 }
 
-// EditProject changes route i. An index of -1 adds a project, and a nil p removes one.
+// FromBase reports whether route i comes from the file that this one extends.
+func (c *Config) FromBase(i int) bool { return i >= 0 && i < c.based }
+
+// EditProject changes route i of all routes. An index of -1 adds a project, and a nil p removes one.
+// In a file that extends another one, only the routes of the file itself can change.
 func EditProject(file, revision string, i int, p *Project, changes ...string) (*Draft, error) {
 	if p != nil {
 		if err := p.check(); err != nil {
@@ -95,30 +107,38 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 		}
 	}
 	d, err := draft(file, revision, changes, func(top *yaml.Node, old *Config) error {
-		if child(top, "extends") != nil {
-			return errExtends
+		if old.FromBase(i) {
+			return ErrBase
 		}
 		routes := child(top, "routes")
-		if routes == nil || routes.Kind != yaml.SequenceNode || i < -1 || i >= len(routes.Content) || p == nil && i < 0 {
+		if child(top, "extends") != nil && i < 0 && (routes == nil || len(routes.Content) == 0 && routes.Kind != yaml.AliasNode) {
+			if routes == nil {
+				routes = &yaml.Node{}
+				top.Content = append(top.Content, text("routes"), routes)
+			}
+			routes.Kind, routes.Tag, routes.Value, routes.Style = yaml.SequenceNode, "!!seq", "", 0 // all projects come from the base so far
+		}
+		at := i - old.based // the place in this file
+		if routes == nil || routes.Kind != yaml.SequenceNode || i < -1 || i >= 0 && at >= len(routes.Content) || p == nil && i < 0 {
 			return errors.New("the file has no such project")
 		}
 		if p == nil {
-			if len(routes.Content) == 1 {
+			if len(old.Routes) == 1 {
 				return errors.New("this is the last project, and the factory needs one")
 			}
-			routes.Content = slices.Delete(routes.Content, i, i+1)
+			routes.Content = slices.Delete(routes.Content, at, at+1)
 			return nil
 		}
 		if i < 0 {
 			routes.Content = append(routes.Content, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"})
-			i = len(routes.Content) - 1
+			at = len(routes.Content) - 1
 		} else if p.Level == "" && !old.Routes[i].Project().named(p.Name).same(*p) {
 			// It may merge alone. The page must not carry that right to another repo or to fewer checks.
 			return errors.New("this project may merge without a person, so only its name can change here. Choose a level first, or change the file")
 		} else if !slices.Equal(old.Routes[i].To.Order, p.Repos) {
-			put(child(routes.Content[i], "to"), "order", nil) // the page shows one list in one order
+			put(child(routes.Content[at], "to"), "order", nil) // the page shows one list in one order
 		}
-		r := routes.Content[i]
+		r := routes.Content[at]
 		put(r, "name", text(p.Name))
 		from := section(r, "from")
 		put(from, "connection", text(p.From))
@@ -232,6 +252,8 @@ func EditConnection(file, revision, name string, to *Connection, changes ...stri
 }
 
 var (
+	// ErrBase says that a project stands in the file that this one extends.
+	ErrBase        = errors.New("this project comes from the base, so it can only change there")
 	errExtends     = errors.New("this file extends another one, so change it by hand")
 	errReadOnly    = errors.New("the panel cannot write factory.yaml here, so change it where it comes from, such as the values of the chart")
 	errByHand      = errors.New("the file is written in a way that the panel cannot change safely, so change it by hand")
@@ -356,9 +378,9 @@ func (c *Config) approves(ref string) string {
 	return ""
 }
 
-// inFeature reports whether the settings of a feature hold this reference.
+// inFeature reports whether the settings of a feature or of the panel hold this reference.
 func (c *Config) inFeature(ref string) bool {
-	found := false
+	found := c.Panel.Login.Password == ref
 	var look func(v any)
 	look = func(v any) {
 		switch v := v.(type) {
@@ -420,7 +442,7 @@ func equal(a, b any) bool {
 // rest reports whether everything besides connections and routes is as before.
 func (d *Draft) rest() bool {
 	other := func(c *Config) any {
-		return []any{c.Features, c.Models, c.Limits, c.ExtraProtected}
+		return []any{c.Features, c.Models, c.Limits, c.ExtraProtected, c.Panel}
 	}
 	return equal(other(d.Old), other(d.New))
 }
@@ -453,13 +475,9 @@ func draft(file, revision string, changes []string, change func(top *yaml.Node, 
 	if err := change(top, d.Old); err != nil {
 		return nil, err
 	}
-	var out bytes.Buffer
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	if d.now, err = write(d.raw, &doc); err != nil {
 		return nil, err
 	}
-	d.now = out.Bytes()
 	name, err := d.beside()
 	if err != nil {
 		return nil, err

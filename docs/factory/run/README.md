@@ -314,6 +314,18 @@ name it in `images`.
   `proofmill`. The factory gets the Docker socket, which is as strong as root on that machine.
   On Linux two things more: the factory runs as user 65532, so this user must be able to read the folder and its
   files, and `.env` needs `PROOFMILL_DOCKER_GID=<group>`, the number that `stat -c %g /var/run/docker.sock` prints.
+  The panel is a container of its own, beside your TLS proxy in the network `proofmill`, where the proxy
+  reaches it as `http://proofmill-panel:8470`:
+
+  ```bash
+  docker compose -f deploy/compose.yaml --project-directory <folder> run -d --name proofmill-panel --entrypoint proofmill factory --config /factory/factory.yaml --data /data panel --listen 0.0.0.0:8470 --url https://factory.example.com
+  ```
+
+  Its [password](../govern/README.md#log-in-with-a-password) comes from `.env` when `panel.login.password` in
+  `factory.yaml` says `env:PROOFMILL_PANEL_PASSWORD`. To change it, change `.env`, remove the container and start
+  it again. Without that setting `docker logs proofmill-panel` shows the password that the first start made,
+  and `docker exec -it proofmill-panel proofmill --config /factory/factory.yaml --data /data panel password` sets
+  another one.
 - **Kubernetes:** `helm install factory deploy/helm/proofmill -f values.yaml`. Put the content of
   `factory.yaml` under `config`, and the variables in a Secret that `secretName` names. The service
   account can only start pods and network policies in its own namespace.
@@ -322,7 +334,21 @@ The chart refuses a token or key that is written into `config`, because a Config
 words such as `no` and numbers such as `0123` in quotes, or Helm changes them.
 
 The chart can also run the [panel](../govern/README.md), with the settings, the volume and the rights of the
-factory. It is off by default and needs a [policy file with a login](../govern/README.md), here in a ConfigMap
+factory. It is off by default and needs a login. For one admin that is
+[a password](../govern/README.md#log-in-with-a-password) of your own, in the Secret that `secretName` names:
+
+```yaml
+secretName: factory # with the key PROOFMILL_PANEL_PASSWORD, at least 12 characters
+panel: { enabled: true, url: "https://factory.example.com" }
+config:
+  panel: { login: { user: admin, password: "env:PROOFMILL_PANEL_PASSWORD" } }
+```
+
+To change it, change the Secret and run `kubectl rollout restart deployment/<release>-panel`. This ends all logins.
+The chart does not start a panel that would make a password itself, because it would stand in the log of the pod.
+That can only happen with a policy file that names no login server.
+
+For a team it is a [policy file with a login server](../govern/README.md), here in a ConfigMap
 `policy` with the key `policy.yaml`:
 
 ```yaml

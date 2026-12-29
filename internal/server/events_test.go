@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -154,26 +153,25 @@ func openStream(t *testing.T, timing streamTiming, lastEventID string) (srv *Ser
 	}
 }
 
-func openCatchUp(t *testing.T, lastEventID string, events int64, runs ...string) (*Server, frameReader) {
+func openCatchUp(t *testing.T, events int64, runs ...string) (*Server, frameReader) {
 	t.Helper()
 	src := &runSource{}
 	for _, run := range runs {
 		src.add(run, bulkEvents(1, events)...)
 	}
 	srv, _ := serveStreams(t, Params{RunEventsAfterFn: src.after}, runStreamTiming)
-	return srv, streamFrames(t, srv, lastEventID, true, runs...)
+	return srv, streamFrames(t, srv, "", true, runs...)
 }
 
-func readThrough(t *testing.T, next frameReader, size int) (events []string) {
+func readThrough(t *testing.T, next frameReader, size int) {
 	t.Helper()
 	for received := 0; received < size; {
 		event, _, data := next()
 		if event == "" {
 			t.Fatalf("stream ended after %d of %d bytes", received, size)
 		}
-		events, received = append(events, event), received+len(data)
+		received += len(data)
 	}
-	return events
 }
 
 func runFrames(next frameReader, count int) []string {
@@ -317,32 +315,33 @@ func TestEvents_NeverReadingClientDoesNotDelayEventLoop(t *testing.T) {
 
 func TestEvents_ChangeSignalDuringCatchUp(t *testing.T) {
 	t.Parallel()
-	srv, next := openCatchUp(t, "current;"+runA+":0", 200, runA)
-	opened := strconv.FormatUint(srv.changes.current(), 10)
-	if slices.Contains(readThrough(t, next, 64<<10), "change") {
-		t.Fatal("change frame at open for a Last-Event-ID carrying the current revision")
+	src := &runSource{}
+	src.add(runA, liveRunEvents(1, 3)...)
+	src.add(runB, liveRunEvents(1, 3)...)
+	var srv *Server
+	var signal sync.Once
+	// The server reads run B after it wrote run A. A change made there falls
+	// into the catch-up however much the connection buffers.
+	after := func(dispatchID string, cursor int64) (orchestrator.RunEventPage, bool) {
+		if dispatchID == runB {
+			signal.Do(srv.OnStateChange)
+		}
+		return src.after(dispatchID, cursor)
 	}
-	srv.OnStateChange()
+	srv, _ = serveStreams(t, Params{RunEventsAfterFn: after}, runStreamTiming)
+	opened := srv.changes.current()
 
-	sawChange := false
-	for {
+	next := streamFrames(t, srv, "current", false, runA, runB)
+
+	var got []string
+	for range 7 {
 		event, id, _ := next()
 		revision, _, _ := strings.Cut(id, ";")
-		if event == "" {
-			t.Fatal("stream ended before the last agent_event")
-		}
-		sawChange = sawChange || event == "change"
-		if event == "agent_event" && revision != opened && !sawChange {
-			t.Fatalf("agent_event id %q carries the new revision before a change frame", id)
-		}
-		if event == "agent_event" && strings.HasSuffix(id, ":200") {
-			break
-		}
+		got = append(got, event+" "+revision)
 	}
-
-	if !sawChange {
-		t.Error("no change frame with the greater revision before the last agent_event")
-	}
+	older, newer := fmt.Sprintf("agent_event %d", opened), fmt.Sprintf("agent_event %d", opened+1)
+	want := []string{older, older, older, older, fmt.Sprintf("change %d", opened+1), newer, newer}
+	assertFrames(t, got, want)
 }
 
 func TestEvents_BurstCoalesces(t *testing.T) {
@@ -362,7 +361,7 @@ func TestEvents_BurstCoalesces(t *testing.T) {
 
 func TestEvents_ShutdownWithConnectedClient(t *testing.T) {
 	t.Parallel()
-	srv, next := openCatchUp(t, "", 1000, runA, runB)
+	srv, next := openCatchUp(t, 1000, runA, runB)
 	readThrough(t, next, 64<<10)
 
 	ctx := waittest.Context(t)

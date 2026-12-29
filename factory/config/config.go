@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -133,6 +134,20 @@ type Model struct {
 	Key      string `json:"key"`
 }
 
+// Panel holds the settings of the web panel.
+type Panel struct {
+	Login Login `json:"login"`
+}
+
+// Login is the one login of a panel without a login server.
+type Login struct {
+	User     string `json:"user"`
+	Password string `json:"password"` // a reference, never the secret itself
+}
+
+// Name is the user name of the login.
+func (l Login) Name() string { return cmp.Or(l.User, "admin") }
+
 type Config struct {
 	Connections    map[string]Connection `json:"connections"`
 	Routes         []Route               `json:"routes"`
@@ -140,12 +155,14 @@ type Config struct {
 	Models         map[string]Model      `json:"models"`
 	Limits         Limits                `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
+	Panel          Panel                 `json:"panel"`
 	// AllowAutoMode says whether a project may merge without earning it first. Without it a file may do
 	// so for its own projects, and a file that extends a company file may not.
 	AllowAutoMode *bool              `json:"allow_auto_mode"`
 	Dir           string             `json:"-"` // folder of the file, base for relative paths
 	changed       []string           // settings that come from the changes file
 	below         map[string]float64 // the limits of the base of an overlay
+	based         int                // how many of Routes come from the base of an overlay; they stand first
 	homes         map[string]string  // the folder of a command that comes from the base of an overlay
 	Unsafe        bool               `json:"-"` // start flag --unsafe: sandbox, gates and audit may be off
 }
@@ -310,6 +327,8 @@ func Load(path string, changes ...string) (*Config, error) {
 			return nil, err
 		}
 	}
+	top, _ := doc.(map[string]any)
+	own, _ := top["routes"].([]any)
 	homes, below := map[string]string{}, map[string]float64{}
 	if doc, err = overlay(path, doc, homes, below); err != nil {
 		return nil, err
@@ -333,6 +352,7 @@ func Load(path string, changes ...string) (*Config, error) {
 		return nil, err
 	}
 	c.Dir, c.homes, c.below, c.changed = filepath.Dir(abs), homes, below, changed
+	c.based = len(c.Routes) - len(own)
 	for name, conn := range c.Connections {
 		if conn.CAFile != "" && !filepath.IsAbs(conn.CAFile) {
 			conn.CAFile = filepath.Join(c.Dir, conn.CAFile)

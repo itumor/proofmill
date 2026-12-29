@@ -1,5 +1,5 @@
 // Package web is the panel: queue, job page, approvals and cost. It is the one place where the
-// factory knows who somebody is, because people log in through OIDC. The pages are plain HTML and
+// factory knows who somebody is, because people log in. The pages are plain HTML and
 // work without a script; the one script only loads a page again when the log grew. Everything they
 // show about jobs comes from the audit log.
 package web
@@ -59,11 +59,13 @@ type server struct {
 	public   *url.URL
 	start    func(ctx context.Context, actor, role string) error
 	look     func(ctx context.Context, e command.Env, o afterwards.Options) error
+	doctor   func(ctx context.Context, e command.Env, n int) []string
 	undo     func(ctx context.Context, e command.Env, job string, practised bool) ([]afterwards.Reverted, error)
 	undoing  sync.Mutex
 	pages    *template.Template
 	life     context.Context // ends with the panel
-	provider *oidc.Provider
+	provider *oidc.Provider  // nil without a login server
+	door     *door           // the login with a password, or nil
 
 	// ponytail: sessions live in memory, so a restart logs everybody out.
 	answering sync.Mutex
@@ -72,9 +74,10 @@ type server struct {
 	key       []byte // signs unfinished logins
 	running   bool
 	lastRun   string
-	revision  string // of the settings file that env.Config comes from
-	broken    bool   // the settings file has a mistake, and env.Config is the last good one
-	first     bool   // there is no settings file yet, and this panel writes it
+	checking  map[string]bool // who waits for the check of a project
+	revision  string          // of the settings file that env.Config comes from
+	broken    bool            // the settings file has a mistake, and env.Config is the last good one
+	first     bool            // there is no settings file yet, and this panel writes it
 
 	saving sync.Mutex // one change of the settings after the other
 	enter  string     // the unused word of the link, only with --local
@@ -85,6 +88,7 @@ type session struct {
 	id      string // value of the login claim
 	issuer  string
 	claim   string
+	print   string // of the password, for a login with one
 	expires time.Time
 }
 
@@ -111,7 +115,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, doctor: Doctor, checking: map[string]bool{}, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
 	s.first = local && e.File != "" && config.Missing(e.File)
 	s.reload()
 	p, err := s.policy()
@@ -121,11 +125,16 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if local {
 		s.enter = random()
 	} else if p.Login.Issuer == "" {
-		return nil, errors.New("the panel needs a policy file with a login (features.gates.policy). To use it alone on this machine, start it with --local")
+		if err := s.openDoor(); err != nil {
+			return nil, err
+		}
 	} else if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
 	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "clock": clock, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "stamp": func(t time.Time) string { return t.UTC().Format(time.RFC3339) }, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).Funcs(resultFuncs).ParseFS(embedded, "page.html", "first.html", "results.html")
+	if err == nil {
+		_, err = s.pages.Parse(loginHTML)
+	}
 	return s, err
 }
 
@@ -141,7 +150,6 @@ func (s *server) current() command.Env {
 func (s *server) config() *config.Config { return s.current().Config }
 
 // reload takes over a changed settings file, so that the pages show what the next run will do.
-// ponytail: it looks at the file itself; a changed base of an overlay needs a restart.
 func (s *server) reload() {
 	e := s.current()
 	if e.Load == nil || e.File == "" {
@@ -196,6 +204,7 @@ func clean(v any) string {
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.login)
+	mux.HandleFunc("POST /login", s.enterPassword)
 	mux.HandleFunc("GET /callback", s.callback)
 	mux.HandleFunc("GET /enter", s.enterOnce)
 	for name, kind := range map[string]string{"style.css": "text/css", "live.js": "text/javascript"} {
@@ -231,6 +240,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
 	mux.HandleFunc("POST /stop", s.as("read", s.stop)) // it asks for the right to cancel itself
 	mux.HandleFunc("POST /check", s.as("start", s.check))
+	mux.HandleFunc("POST /setup/check", s.as("start", s.checkProject))
 	mux.HandleFunc("POST /undo", s.as("start", s.draftRevert))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
@@ -290,7 +300,16 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 			return
 		}
 		ses, ok := s.session(r)
-		if !ok || !s.local && (ses.issuer != p.Login.Issuer || ses.claim != p.Login.Claim) { // the policy file may name another provider or claim since
+		if ok {
+			if ok, err = s.belongs(ses, p); err != nil {
+				s.fail(w, err)
+				return
+			}
+			if !ok {
+				s.forget(r) // it stays ended when the old login comes back
+			}
+		}
+		if !ok {
 			if r.Method == "GET" {
 				s.toLogin(w, r)
 			} else {
@@ -299,7 +318,7 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 			return
 		}
 		who, ok := p.LoginOf(ses.id)
-		if s.local {
+		if s.local || ses.print != "" {
 			who, ok = policy.Person{ID: ses.id, Role: "admin"}, true
 		}
 		if !ok {
@@ -477,10 +496,13 @@ func (s *server) reverted(v *visit) {
 }
 
 func init() {
-	command.All["panel"] = command.Command{Help: "web panel: --local for you alone on this machine, or --listen 127.0.0.1:8470 --url https://factory.example.com", Run: run}
+	command.All["panel"] = command.Command{Help: "web panel: --local for you alone on this machine, or --listen 127.0.0.1:8470 --url https://factory.example.com; panel password sets the password of its login", Run: run}
 }
 
 func run(ctx context.Context, e command.Env, args []string) error {
+	if len(args) > 0 && args[0] == "password" {
+		return setPassword(ctx, e, args[1:], os.Stdin)
+	}
 	fs := flag.NewFlagSet("panel", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:8470", "address to listen on")
 	public := fs.String("url", "", "address in the browser, when a TLS proxy stands in front")
@@ -521,6 +543,9 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	l, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
+	}
+	if s.door != nil {
+		defer s.tell(true)
 	}
 	go s.background(ctx, *every)
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}

@@ -222,6 +222,7 @@ func TestEditConnectionRefuses(t *testing.T) {
 	}
 	top, r := written(t, "extends: base.yaml\n"+two)
 	os.WriteFile(filepath.Join(filepath.Dir(top), "base.yaml"), []byte("version: 1\n"), 0o600)
+	r, _ = Revision(top) // the base is new
 	if _, err := EditConnection(top, r, "hub", &good); err == nil || !strings.Contains(err.Error(), "extends another") {
 		t.Error("changed an overlay:", err)
 	}

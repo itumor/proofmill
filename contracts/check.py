@@ -41,6 +41,7 @@ rejected = {
     "close_ticket as a word": changed(["routes", 0, "close_ticket"], "never"),
     "unknown feature": changed(["features", "teleport"], {"on": True}),
     "missing token": changed(["connections", "gh"], {"type": "github"}),
+    "literal password of the panel": changed(["panel"], {"login": {"password": "hunter2-hunter2"}}),
     "zero parallel": changed(["limits", "parallel"], 0),
 }
 for why, doc in rejected.items():

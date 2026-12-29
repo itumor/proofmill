@@ -415,7 +415,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 			}
 		}
 	}
-	other := func(c *Config) any { return []any{c.Connections, c.Routes, besidesWays(c), c.ExtraProtected} }
+	other := func(c *Config) any { return []any{c.Connections, c.Routes, besidesWays(c), c.ExtraProtected, c.Panel} }
 	if !equal(other(d.Old), other(d.New)) {
 		return nil, errByHand
 	}
