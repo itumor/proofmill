@@ -114,6 +114,7 @@ func run(ctx context.Context, listen, as, from string) error {
 			return err
 		}
 		go live(ctx, log)
+		go working(ctx, dir)
 	}
 	web.Start = nil // there is no factory behind this panel
 	return command.All["panel"].Run(ctx, command.Env{Config: c, Data: dir, File: settings, Load: load}, []string{"--listen", listen, "--every", "1h"})

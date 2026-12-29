@@ -14,6 +14,8 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A plan step with a risk class. A plan without checks that can fail is refused, and a protected class waits for a person.
 - A scheduler with leases, one writer for each area of a repo, and a store that delivers finished work after a crash.
 - A job recovers by itself: a step that fails is tried again up to `recover` times (0 to 5, 3 by default) in each project, also after a restart. `limits.repair_rounds` is the default for all projects, and it is 3 now instead of 2.
+- A choice of how each role reaches its model: through the API with a key, or through a provider of your own that says what it is, what it still needs and whether its dollars are only an estimate. The setup page changes it from the next job on.
+- The page of a job shows what Claude Code does while it works. Its transcript stays for `limits.transcript_days` (14 by default, 0 turns it off), and `open JOB` hands it to Claude Code on your computer.
 - Sandboxes in Docker and Kubernetes. The only way out is a proxy that holds the model key, an allow list and the spending limit.
 - Requests on GitHub, GitLab and Gitea with evidence. The router refuses secrets, files outside the plan and patches that are too large.
 - Tests, a review by a second model, policy, infrastructure, manifest, browser and security checks, as packs for go, node, python, terraform, helm and ansible. `review-score` measures a reviewer.

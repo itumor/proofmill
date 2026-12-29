@@ -79,12 +79,12 @@ See it first with sample jobs, without a factory or a login: `make ui-demo`, the
 | Page | What it shows |
 |---|---|
 | Jobs | every job on the line: Start, Plan, Approval, Build, Checks, Request, Merge. Where it is, where it stopped and why |
-| a job | its plan, each attempt with its evidence, the cost of each model, and all records |
+| a job | what the role that works does now, its plan, each attempt with its evidence, the cost of each model, how to [look at the work in Claude Code](../guides/open.md), and all records |
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
 | Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
-| Setup | projects, connections, features, models and limits, without secrets. An admin changes projects, connections, models and limits here |
+| Setup | projects, connections, how models are reached, features, models and limits, without secrets. An admin changes all of them but the features here |
 
 An open page follows the log every five seconds. The Approvals page never changes by itself: it says
 that there is news, so that no other plan slides under the button. Everything works without
@@ -120,15 +120,20 @@ What the page does not do, on purpose:
 - **Change projects and connections of a file that `extends` another one,** or a private certificate
   (`ca_file`). Use the file.
 
-### Set models and limits
+### Set models, the way to reach them, and limits
 
 **Setup, Change the models** sets for each role the program, the provider, the name of the model, the
 address of the server and the **name** of the variable that holds the key. The page offers only the pairs
-that work together, and never asks for a key. **Setup, Change the limits** sets the five values of `limits`.
+that work together, and never asks for a key. **Setup, Change the limits** sets the values of `limits`.
 An empty field means the default, which the page shows.
 
+**Setup, Change how models are reached** chooses the way for every role, and another one for a single role.
+Each choice says what it is and [what it still needs](../run/README.md#how-models-are-reached). The page offers
+what is built into the program and the programs that `factory.yaml` names in `model_choice.programs`; nobody
+can name a new program here, because that would be the right to run commands.
+
 A change counts from the next job, also in a run that is under way; nothing has to start again. A job that
-has started keeps its models and its limits to the end. Three things to know:
+has started keeps its models, its way and its limits to the end. Three things to know:
 
 - **A mistake does not stop a run.** When `factory.yaml` breaks, or a new model has no key or no known price
   in the running program, the run goes on with the last good values. It says so in its output and in the log
@@ -191,3 +196,5 @@ timer.
   them can. A job over `usd_per_run` is tried three times, and then again only after a change of the
   ticket or the config. A model call without a price also stops it, because the limit cannot be
   checked.
+- Dollars of a way that [says so](../run/README.md#how-models-are-reached) are an estimate. Each record of
+  them has `estimated: true`, the pages say "estimate, not billed", and the limits count them all the same.

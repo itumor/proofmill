@@ -180,12 +180,14 @@ Writes the log of all actions as a hash chain. Off only with the start flag `--u
 
 ### model_choice
 
-Picks harness, model and price for each role.
+How each role reaches its model: harness, model, access and price.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
-| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `provider` | text or list of text | `builtin` | How the roles reach their models. `builtin`: through the API, with a key that the proxy adds. `exec:command`: a program of your own. An extension that is compiled in has a name of its own. |
+| `roles` | entries |  | Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`. |
+| `programs` | list of text |  | Programs of your own that the setup page offers as well, although no role uses them now. |
 | `images` | entries |  | Image for each harness. |
 | `prices` | entries |  | US dollars for one million tokens of a model. They win over the builtin table. |
 | `prices.<name>.input` | number, 0 or more | **required** | Tokens that the model reads. |
@@ -216,6 +218,7 @@ What the factory may use. A run that is under way takes a new value for its next
 | `repair_rounds` | whole number, 0 or more | `3` | How often a job may try again after a failure, for every route without a number of its own in `recover`. |
 | `usd_per_run` | number, 0 or more | `5` | US dollars for one job. A job over it is stopped. |
 | `usd_per_day` | number, 0 or more | `20` | US dollars for all jobs of a day. |
+| `transcript_days` | whole number, 0 or more | `14` | Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there. |
 
 ## extra_protected_classes
 

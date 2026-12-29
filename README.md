@@ -86,6 +86,7 @@ Start with the level `propose`, where a person merges everything. That is the de
 | connect my own tool or model harness | [Provider guide](factory/provider/guide.md) |
 | keep company rules in a private repo | [Example of an overlay](examples/overlay-company/README.md) |
 | upgrade, or go back | [Upgrade and rollback](docs/factory/guides/upgrade.md) |
+| see what the model did in a job | [Look at a job in Claude Code](docs/factory/guides/open.md) |
 | know what is proven and what is not | [Status](STATUS.md) |
 | report a security problem | [Security](SECURITY.md) |
 | change the code | [Contributing](CONTRIBUTING.md) |

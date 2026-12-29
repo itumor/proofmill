@@ -110,7 +110,7 @@
 </li>
 {{end}}</ol>{{end}}
 {{if .Open}}<h2>Look at the work in Claude Code</h2>
-<p>{{if .Local}}Copy a line into a terminal.{{else}}Copy a line into a terminal on a computer that has the data folder of this factory.{{end}} It opens Claude Desktop. With <code>--terminal</code> behind it, the session stays in the terminal.</p>
+<p>{{if .Local}}Copy a line into a terminal.{{else}}Copy a line into a terminal on a computer that has the data folder of this factory.{{end}} It hands the session to Claude Desktop. With <code>--terminal</code> behind it, the session opens in the terminal.</p>
 <dl>{{range .Open}}<dt>{{t .Role}}, kept until {{.Until}}</dt><dd><code class="long">{{t .Command}}</code></dd>{{end}}</dl>
 <p>The session holds text of the ticket and of the repo. Do not trust it: what you start there runs with your own rights.</p>{{end}}
 <h2>Records</h2>
@@ -311,7 +311,7 @@
 <fieldset><legend>Another way for one role</legend>
 {{range .Roles}}<input type="hidden" name="role{{.N}}" value="{{.Role}}"><p><label for="way{{.N}}">{{t .Role}}</label><select id="way{{.N}}" name="way{{.N}}"><option value="">Like every other role</option>{{range .Ways}}<option value="{{.Name}}"{{if .On}} selected{{end}}{{if .Off}} disabled{{end}}>{{t .Title}}{{if .Off}}, not for this role{{end}}</option>{{end}}</select></p>
 {{end}}</fieldset>
-<p>The way <code>builtin</code> takes the harness, the model and the key of each role from <a href="/setup/models">the models</a>.</p>
+<p>The way through the API takes the harness, the model and the key of each role from <a href="/setup/models">the models</a>.</p>
 <div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a></div>
 </form>
 {{template "bottom"}}{{end}}

@@ -160,3 +160,12 @@ A step that fails is tried again, because most failures of a first real job were
 In the chart `factory.yaml` is a read-only ConfigMap. There the panel keeps only the changed models and limits in `changes.yaml` in the data folder, and every command lays them over the file before the company file is merged, so that what a company file fixes stays the last word. Two other ways were left out: the right to write the ConfigMap would let a stolen panel change projects and commands, and `helm upgrade` would undo the change without a word. A second full copy of the settings would hide later changes of the file. The price is a second place, so the setup page and `doctor` name each value that comes from there, and one button goes back.
 
 The chart gets the panel as an option that is off by default, with a login server and without an Ingress. It has the rights of the factory, because it can start a run.
+
+## D31. A way to reach a model is a provider of `model_choice`
+How a role reaches its model was already a provider of the feature `model_choice`. It got a name for people, one sentence, what it still needs, and a place for single roles (`model_choice.roles`), and no new concept beside it. A provider brings its own sandbox when it needs one, so one choice is enough. The setup page offers only what is built in or named in `factory.yaml`.
+
+- **No login with a Claude subscription, and no field for its token.** Anthropic does not permit other products to offer that login or to send requests through it. The built-in way is an API key or a cloud provider. A person who opens a transcript does that with their own Claude Code.
+- **An estimate counts for the limits.** Otherwise a way without a bill would have no limit at all. Every page and message says that it is an estimate.
+- **The transcript is a second archive behind the files of the job.** Its place in the stream says what it is, so no file of a repo can pose as it. With a secret in it, it is thrown away as a whole and not blacked out, because nobody can be sure of what is left. No error of a transcript stops a job.
+- **`open` starts in an empty folder and leaves out the permission mode of the sandbox.** A checkout would bring settings and hooks of the repo into a session with the rights of the person. A session that is there already is never touched.
+- **The panel has no button for it.** `claude --desktop` needs a terminal and a login, and a page that starts programs would be one more way in.
