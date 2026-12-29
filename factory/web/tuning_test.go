@@ -1,13 +1,19 @@
 package web
 
 import (
+	"context"
+	"errors"
 	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/itumor/proofmill/factory/afterwards"
 	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
 )
 
@@ -318,5 +324,39 @@ func TestNoLimitInThePanel(t *testing.T) {
 	// Tighter again, without a warning.
 	if code, review = p.post(admin, "/setup/limits", with(carry(form), "usd_per_run", "4", "usd_per_day", "9", "open_requests", "", "parallel", "2", "step", "check")); code != 200 || strings.Contains(review, "stops the cost") {
 		t.Error(code, review)
+	}
+}
+
+// The panel starts also when changes.yaml does not fit factory.yaml any more. The number of days that
+// somebody chose is unknown then, so the panel removes nothing.
+func TestBrokenChangesRemoveNoTranscript(t *testing.T) {
+	for name, c := range map[string]struct {
+		changes string
+		kept    bool
+	}{
+		"longer":                    {"limits: { transcript_days: 90 }", true},
+		"does not fit any more":     {"limits: { transcript_days: 90, gone: 1 }", true},
+		"nothing changed (control)": {"", false},
+	} {
+		p, _ := withFile(t)
+		if c.changes != "" {
+			os.WriteFile(config.ChangesFile(p.dir), []byte(c.changes), 0o600)
+		}
+		file := filepath.Join(p.dir, "transcripts", "T-1", "writer.jsonl")
+		old := time.Now().AddDate(0, 0, -20)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, []byte("{}"), 0o600), os.Chtimes(file, old, old)); err != nil {
+			t.Fatal(err)
+		}
+		looked := make(chan bool, 1)
+		p.s.look = func(context.Context, command.Env, afterwards.Options) error { looked <- true; return nil }
+		ctx, stop := context.WithCancel(t.Context())
+		over := make(chan struct{})
+		go func() { p.s.background(ctx, time.Hour); close(over) }()
+		<-looked
+		stop()
+		<-over
+		if _, err := os.Stat(file); (err == nil) != c.kept {
+			t.Errorf("%s: kept %v, want %v", name, err == nil, c.kept)
+		}
 	}
 }
