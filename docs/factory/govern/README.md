@@ -206,7 +206,7 @@ with an unusual form, such as a dash alone on its line, comments stay but blank 
 1. **Setup, Add a connection:** a tracker or a forge with its address and the **name** of the variable
    that holds the token, such as `PROOFMILL_GITHUB_TOKEN`. The panel never asks for the token itself.
 2. **Setup, Add a project:** the tracker, the place of the tasks, the labels, the checks, the forge and
-   the repos. **Try again after a failure** says how often a job may try again when a step fails, from 0 to 5: 0 turns
+   the repos. **Try again after a failure** says how often a job may try again when a step or the CI fails, from 0 to 5: 0 turns
    it off, and empty means the default of the factory ([Recovery](../run/README.md#recovery)). Several
    projects can share one connection.
 3. Read the review and save. The next run works with it; nothing has to start again, except when a

@@ -163,6 +163,7 @@ type Config struct {
 	changed       []string           // settings that come from the changes file
 	below         map[string]float64 // the limits of the base of an overlay
 	based         int                // how many of Routes come from the base of an overlay; they stand first
+	extends       bool               // the file extends another one
 	homes         map[string]string  // the folder of a command that comes from the base of an overlay
 	Unsafe        bool               `json:"-"` // start flag --unsafe: sandbox, gates and audit may be off
 }
@@ -352,7 +353,7 @@ func Load(path string, changes ...string) (*Config, error) {
 		return nil, err
 	}
 	c.Dir, c.homes, c.below, c.changed = filepath.Dir(abs), homes, below, changed
-	c.based = len(c.Routes) - len(own)
+	c.based, c.extends = len(c.Routes)-len(own), top["extends"] != nil
 	for name, conn := range c.Connections {
 		if conn.CAFile != "" && !filepath.IsAbs(conn.CAFile) {
 			conn.CAFile = filepath.Join(c.Dir, conn.CAFile)

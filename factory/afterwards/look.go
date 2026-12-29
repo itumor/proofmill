@@ -233,7 +233,11 @@ func (r *remembering) Merge(ctx context.Context, repo, id, head string) error {
 		return err
 	}
 	delete(r.got, repo+" "+id)
-	return r.Forge.Merge(ctx, repo, id, head)
+	if err := r.Forge.Merge(ctx, repo, id, head); err != nil {
+		return err
+	}
+	_, _ = r.State(ctx, repo, id) // it stays in got, so the look after this sweep does not count the answer from before
+	return nil
 }
 
 // merging is the forge of a sweep that merges. When nothing may merge any more, it does not say what the CI

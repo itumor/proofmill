@@ -272,10 +272,10 @@
 {{if $.MayAsk}}<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}" class="quiet">Check this project<span class="hidden">: {{t .Name}}</span></button><small>Asks the tracker and the repos, and changes nothing there. It takes up to a minute.</small></form>{{end}}
 {{else}}<p>There is no project yet, so no ticket is read.</p>{{end}}
 <h2>Connections</h2>
-{{if .MayChange}}<p><a class="button" href="/setup/connection">Add a connection</a></p>{{end}}
-<table><thead><tr><th scope="col">Name</th><th scope="col">Server</th><th scope="col">Token</th>{{if .MayChange}}<th scope="col">Change</th>{{end}}</tr></thead>
+{{if and .MayChange .Extends}}<p>This file extends another one, so connections change only in the file.</p>{{else if .MayChange}}<p><a class="button" href="/setup/connection">Add a connection</a></p>{{end}}
+<table class="names"><thead><tr><th scope="col">Name</th><th scope="col">Server</th><th scope="col">Token</th>{{if and .MayChange (not .Extends)}}<th scope="col">Change</th>{{end}}</tr></thead>
 <tbody>{{range .Connections}}<tr><th scope="row">{{t .Name}}</th><td>{{t .Type}}{{if .Host}} at {{t .Host}}{{end}}</td>
-<td>{{if .Token}}{{t .Token}}{{if .Missing}} <b class="missing">not set</b>{{end}}{{else}}needs none{{end}}</td>{{if $.MayChange}}<td>{{if .File}}only in the file{{else}}<a href="/setup/connection?name={{.Name}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}}</td>{{end}}</tr>
+<td>{{if .Token}}{{t .Token}}{{if .Missing}} <b class="missing">not set</b>{{end}}{{else}}needs none{{end}}</td>{{if and $.MayChange (not $.Extends)}}<td>{{if .File}}only in the file{{else}}<a href="/setup/connection?name={{.Name}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table>
 <h2>How models are reached</h2>
 {{if .MayChange}}<p><a class="button" href="/setup/ways">Change how models are reached</a></p>{{end}}
@@ -315,14 +315,14 @@
 <label><input type="radio" name="level" value="propose"{{if eq .P.Level "propose"}} checked{{end}}> Open a request that a person merges</label>
 <label><input type="radio" name="level" value="observe"{{if eq .P.Level "observe"}} checked{{end}}> Only write a plan</label>
 {{if eq .P.Level ""}}<label><input type="radio" name="level" value="" checked> Keep the level from the file</label>{{end}}</div>
-<p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Recover}}" type="number" min="0" max="{{.MaxRecover}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">How often a job may try again when a step fails, all steps together. From 0 to {{.MaxRecover}}, and 0 turns it off. Empty means the default of the factory, which is {{.Default}}.</small></p>
+<p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Recover}}" type="number" min="0" max="{{.MaxRecover}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">How often a job may try again when a step or the CI fails, all steps together. From 0 to {{.MaxRecover}}, and 0 turns it off. Empty means the default of the factory, which is {{.Default}}.</small></p>
 </fieldset>
 <fieldset><legend>Code goes to</legend>
 <p><label for="to">Forge</label><select id="to" name="to">{{range .To}}<option value="{{.Name}}"{{if .On}} selected{{end}}>{{t .Text}}</option>{{end}}</select></p>
 <p><label for="repos">Repos</label><textarea id="repos" name="repos" rows="4" required aria-describedby="h-repos">{{.Repos}}</textarea><small id="h-repos">One on each line, as owner/name. With several, their requests are merged in this order, and whoever reads one of them can read text from all.</small></p>
 </fieldset>
 </div>
-<p>The server you need is not in the list? <a href="/setup/connection">Add a connection</a> first.</p>
+<p>The server you need is not in the list? {{if .Extends}}Add a connection in the file first, because it extends another one.{{else}}<a href="/setup/connection">Add a connection</a> first.{{end}}</p>
 <div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a>{{if ge .N 0}} <button name="step" value="remove" class="quiet" formnovalidate>Remove this project</button>{{end}}</div>
 </form>
 {{template "bottom"}}{{end}}
