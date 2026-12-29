@@ -20,6 +20,8 @@ This makes `proofmill:latest`, which holds the proxy of the workers, and the ima
 
 ## 3. Write factory.yaml
 
+`proofmill panel --local` can [write the first one for you](../govern/README.md#the-first-start), with one project and one model. By hand, with a second model that reviews:
+
 ```yaml
 version: 1
 connections:
