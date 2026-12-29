@@ -376,11 +376,12 @@ func (s *server) setup(v *visit) {
 		From, To             end
 		Labels, Repos, Packs []string
 		Engine, Level        string
+		Base                 bool // it stands in the file that ours extends
 	}
 	var routes []route
 	for i, r := range c.Routes {
 		to := at(r.To.Connection, c.Connections[r.To.Connection])
-		routes = append(routes, route{i, routeName(r), at(r.From.Connection, c.Tracker(r)), to, r.From.Labels, r.Project().Repos, r.Pack, cmp.Or(r.Engine, "builtin"), r.Level("code", c.Protected())})
+		routes = append(routes, route{i, routeName(r), at(r.From.Connection, c.Tracker(r)), to, r.From.Labels, r.Project().Repos, r.Pack, cmp.Or(r.Engine, "builtin"), r.Level("code", c.Protected()), c.FromBase(i)})
 	}
 	type connection struct {
 		end

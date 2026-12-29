@@ -123,8 +123,13 @@ What the page does not do, on purpose:
 - **Send a secret somewhere else.** It takes only variables that start with `PROOFMILL_`, refuses the key
   of a model or of a feature, and refuses a token that another connection sends to another server.
   An admin can still move a connection with its token to a new address; the review says so and the log keeps it.
-- **Change projects and connections of a file that `extends` another one,** or a private certificate
-  (`ca_file`). Use the file.
+- **Change a project of the base.** In a file that `extends` another one, the page shows the projects of
+  both. Those of the base say "from the base" and can only change there. Those of your own file can change,
+  and you can add and remove them, under [the rules for such a file](../../../examples/overlay-company/README.md):
+  a repo of the base, for example, cannot get a second project. When the base changes while a page is open,
+  that page is old and saves nothing.
+- **Change connections of a file that `extends` another one,** or a private certificate (`ca_file`). Use
+  the file.
 
 ### Set models, the way to reach them, and limits
 

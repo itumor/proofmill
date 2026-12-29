@@ -173,7 +173,7 @@ summary .who { display: inline-block; min-width: 12rem; }
 .route b { font: 700 1.2rem/1.3 var(--din); }
 .route b, .route span { display: block; }
 
-h3 a { font-weight: 400; margin-left: .75rem; }
+h3 a, h3 small { font-weight: 400; margin-left: .75rem; }
 .missing { color: var(--stop); }
 .wrong { background: var(--sheet); border-left: 8px solid var(--stop); padding: .75rem 1rem; }
 /* A project is one job on the same line: where it starts, what the machine does, where it ends. */

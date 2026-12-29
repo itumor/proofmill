@@ -12,6 +12,14 @@ import (
 	"strings"
 )
 
+// basePath is where the reference in extends leads, seen from the file that holds it.
+func basePath(path, ref string) string {
+	if filepath.IsAbs(ref) {
+		return ref
+	}
+	return filepath.Join(filepath.Dir(path), ref)
+}
+
 // guards are the features that hold a change back. An overlay may add to them and change nothing.
 var guards = []string{"sandbox", "gates", "audit", "tests", "review_agent", "deeper_checks"}
 
@@ -34,10 +42,7 @@ func overlay(path string, doc any, homes map[string]string, below map[string]flo
 	if !ok || ref == "" || strings.Contains(ref, "://") {
 		return nil, fmt.Errorf("%s: extends must be the path of a file", path)
 	}
-	if !filepath.IsAbs(ref) {
-		ref = filepath.Join(filepath.Dir(path), ref)
-	}
-	ref, err := filepath.Abs(ref)
+	ref, err := filepath.Abs(basePath(path, ref))
 	if err != nil {
 		return nil, err
 	}

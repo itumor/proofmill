@@ -255,3 +255,62 @@ func TestLocal(t *testing.T) {
 		t.Error("a panel with a login server has a second door:", code)
 	}
 }
+
+// The projects of a company file are there to read. Our own can change.
+func TestProjectsOfAnExtendingFile(t *testing.T) {
+	p, file := withFile(t)
+	base := filepath.Join(p.dir, "company.yaml")
+	company := strings.Replace(settings, "name: Shop", "name: Company shop", 1)
+	os.WriteFile(base, []byte(company), 0o600)
+	os.WriteFile(file, []byte("version: 1\nextends: company.yaml\nroutes:\n  - { name: Ours, from: { connection: gh }, to: { connection: gh, repos: [our/web] } } # keep\n"), 0o600)
+	admin, _, _ := p.login("admin@example.com", nil, nil)
+	_, setup := p.get(admin, "/setup")
+	if !strings.Contains(setup, "Company shop <small>from the base</small></h3>") || strings.Contains(setup, `/setup/project?n=0"`) || !strings.Contains(setup, `/setup/project?n=1"`) || strings.Count(setup, "from the base") != 1 {
+		t.Fatal(setup)
+	}
+	vera, _, _ := p.login("vera@example.com", nil, nil)
+	if _, page := p.get(vera, "/setup"); !strings.Contains(page, "from the base") || strings.Contains(page, "/setup/project") {
+		t.Error("a viewer:", page)
+	}
+	if code, page := p.get(admin, "/setup/project?n=0"); code != 409 || !strings.Contains(page, "comes from the base") {
+		t.Error("the form of a project of the base:", code)
+	}
+	_, form := p.get(admin, "/setup/project?n=1")
+	fields := func(pairs ...string) url.Values {
+		return with(with(carry(form), "name", "Ours now", "from", "gh", "to", "gh", "repos", "our/web", "level", "propose", "step", "check"), pairs...)
+	}
+	before, _ := os.ReadFile(file)
+	for _, step := range []string{"check", "save", "remove", "remove now"} {
+		if code, page := p.post(admin, "/setup/project", fields("n", "0", "step", step)); code != 409 || !strings.Contains(page, "comes from the base") {
+			t.Error("a project of the base,", step, code)
+		}
+	}
+	if code, page := p.post(admin, "/setup/project", fields("repos", "shop/web")); code != 422 || !strings.Contains(page, "the base already has a route") {
+		t.Error("a repo of the base:", code)
+	}
+	if now, _ := os.ReadFile(file); string(now) != string(before) || p.count("config.changed") != 0 {
+		t.Error("a refused change wrote the file or the log")
+	}
+	code, review := p.post(admin, "/setup/project", fields())
+	if code != 200 || !strings.Contains(review, "Ours now") || strings.Contains(review, "Company shop") {
+		t.Fatal(code, review)
+	}
+	if code, _ = p.post(admin, "/setup/project", with(carry(review), "step", "save")); code != 200 {
+		t.Fatal(code)
+	}
+	if c := p.s.config(); len(c.Routes) != 2 || c.Routes[0].Name != "Company shop" || c.Routes[1].Name != "Ours now" {
+		t.Errorf("%+v", c.Routes)
+	}
+	if now, _ := os.ReadFile(base); string(now) != company {
+		t.Error("the base changed")
+	}
+	// The panel follows the base too, and a page from before is old then.
+	_, form = p.get(admin, "/setup/project?n=1")
+	os.WriteFile(base, []byte(strings.Replace(company, "Company shop", "Company store", 1)), 0o600)
+	if code, _ := p.post(admin, "/setup/project", fields("name", "Late")); code != 409 {
+		t.Error("an old page after a change of the base:", code)
+	}
+	if _, setup = p.get(admin, "/setup"); !strings.Contains(setup, "Company store") {
+		t.Error("the panel shows the old base")
+	}
+}
