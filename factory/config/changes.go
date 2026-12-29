@@ -18,7 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ChangesFile holds the models and limits that the panel changed where it cannot write factory.yaml,
+// ChangesFile holds the models, the ways to reach them and the limits that the panel changed where it cannot write factory.yaml,
 // such as in Kubernetes. Every command lays it over factory.yaml.
 func ChangesFile(data string) string { return filepath.Join(data, "changes.yaml") }
 
@@ -36,6 +36,7 @@ var Ranges = []Range{
 	{"repair_rounds", "Repair rounds", true, 0, 100},
 	{"usd_per_run", "US dollars for each run", false, 0, 100_000},
 	{"usd_per_day", "US dollars for each day", false, 0, 1_000_000},
+	{"transcript_days", "Days to keep transcripts", true, 0, 3650},
 }
 
 // Wrong says in one sentence which values the limit takes.
@@ -101,8 +102,17 @@ func lay(file string, doc any) (any, []string, error) {
 	for _, key := range slices.Sorted(maps.Keys(mine)) {
 		values, ok := mine[key].(map[string]any)
 		before, was := top[key].(map[string]any)
-		if key != "models" && key != "limits" || !ok || !was && top[key] != nil {
-			return nil, nil, fmt.Errorf("%s: %s cannot change here, only entries of models and limits", file, key)
+		if key != "models" && key != "limits" && key != "ways" || !ok || !was && top[key] != nil {
+			return nil, nil, fmt.Errorf("%s: %s cannot change here, only entries of models, ways and limits", file, key)
+		}
+		if key == "ways" {
+			if err := layWays(out, values); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", file, err)
+			}
+			for _, role := range slices.Sorted(maps.Keys(values)) {
+				changed = append(changed, key+"."+role)
+			}
+			continue
 		}
 		all := map[string]any{} // a copy, because two places of the file may share one block
 		maps.Copy(all, before)
@@ -138,47 +148,47 @@ func keyOf(model any) string {
 // EditLimits sets the limits of this installation. A limit that is not in want goes back to its
 // default. changes names the changes file.
 func EditLimits(file, revision string, want map[string]float64, changes ...string) (*Draft, error) {
-	return tune(file, revision, changes, func(old *Config) (map[string]any, map[string]any, error) {
-		delta := map[string]any{}
+	return tune(file, revision, changes, func(old *Config) (delta, error) {
+		limits := map[string]any{}
 		for _, r := range Ranges {
 			v, set := want[r.Name]
 			was, had := old.Own(r.Name)
 			switch {
 			case set == had && v == was:
 			case !set:
-				delta[r.Name] = nil
+				limits[r.Name] = nil
 			case !(v >= r.Min && v <= r.Max) || r.Whole && v != float64(int(v)):
-				return nil, nil, r.Wrong()
+				return nil, r.Wrong()
 			default:
-				delta[r.Name] = v
+				limits[r.Name] = v
 			}
 		}
 		for name := range want {
 			if !slices.ContainsFunc(Ranges, func(r Range) bool { return r.Name == name }) {
-				return nil, nil, fmt.Errorf("there is no limit %q", name)
+				return nil, fmt.Errorf("there is no limit %q", name)
 			}
 		}
-		return nil, delta, nil
+		return delta{"limits": limits}, nil
 	})
 }
 
 // EditModels sets the model of every role. A role that is not in want has no model afterwards.
 func EditModels(file, revision string, want map[string]Model, changes ...string) (*Draft, error) {
-	return tune(file, revision, changes, func(old *Config) (map[string]any, map[string]any, error) {
-		delta := map[string]any{}
+	return tune(file, revision, changes, func(old *Config) (delta, error) {
+		models := map[string]any{}
 		for _, role := range slices.Sorted(maps.Keys(want)) {
 			m, was := want[role], old.Models[role]
 			if m == was {
 				continue
 			}
 			if err := old.safeModel(role, was, m, want); err != nil {
-				return nil, nil, fmt.Errorf("%s: %w", role, err)
+				return nil, fmt.Errorf("%s: %w", role, err)
 			}
-			delta[role] = m.block()
+			models[role] = m.block()
 		}
 		for role := range old.Models {
 			if _, ok := want[role]; !ok {
-				delta[role] = nil
+				models[role] = nil
 			}
 		}
 		if f := old.Feature("review_agent"); f.On && slices.Equal(f.Names(), []string{"builtin"}) {
@@ -189,10 +199,10 @@ func EditModels(file, revision string, want map[string]Model, changes ...string)
 				return w.Model != "" && w.Provider == r.Provider && w.Model == r.Model
 			}
 			if same(want) && !same(old.Models) {
-				return nil, nil, fmt.Errorf("the %s needs another model than the writer, or no review can pass", role)
+				return nil, fmt.Errorf("the %s needs another model than the writer, or no review can pass", role)
 			}
 		}
-		return delta, nil, nil
+		return delta{"models": models}, nil
 	})
 }
 
@@ -262,28 +272,32 @@ func (m Model) server() string { return home(Connection{Type: m.Provider, URL: m
 // Home is the server to which the key of m goes, for people.
 func (m Model) Home() string { return Connection{URL: m.address()}.Home() }
 
-// tune changes models and limits, in factory.yaml or, where nobody can write it, in the changes file.
-func tune(file, revision string, changes []string, edit func(old *Config) (models, limits map[string]any, err error)) (*Draft, error) {
-	var models, limits map[string]any
+// delta holds what changes in models, limits and ways, by name. Null takes an entry away.
+type delta map[string]map[string]any
+
+// tune changes models, ways and limits, in factory.yaml or, where nobody can write it, in the changes file.
+func tune(file, revision string, changes []string, edit func(old *Config) (delta, error)) (*Draft, error) {
+	var now delta
 	var d *Draft
 	var err error
 	if len(changes) > 0 && (exists(changes[0]) || !writable(file)) {
-		d, err = change(file, revision, changes[0], func(old *Config) (map[string]any, map[string]any, error) {
-			models, limits, err = edit(old)
-			return models, limits, err
+		d, err = change(file, revision, changes[0], func(old *Config) (delta, error) {
+			now, err = edit(old)
+			return now, err
 		})
 	} else {
 		d, err = draft(file, revision, changes, func(top *yaml.Node, old *Config) error {
-			if models, limits, err = edit(old); err != nil {
+			if now, err = edit(old); err != nil {
 				return err
 			}
-			for key, delta := range map[string]map[string]any{"models": models, "limits": limits} {
-				if len(delta) == 0 {
+			putWays(top, old, now["ways"])
+			for _, key := range []string{"models", "limits"} {
+				if len(now[key]) == 0 {
 					continue
 				}
 				all := section(top, key)
-				for _, name := range slices.Sorted(maps.Keys(delta)) {
-					switch v := delta[name].(type) {
+				for _, name := range slices.Sorted(maps.Keys(now[key])) {
+					switch v := now[key][name].(type) {
 					case nil:
 						put(all, name, nil)
 					case float64:
@@ -306,6 +320,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (model
 	if err != nil {
 		return nil, err
 	}
+	models, limits, ways := now["models"], now["limits"], now["ways"]
 	// Nothing else may change, whatever YAML can do.
 	for _, r := range Ranges {
 		if _, asked := limits[r.Name]; !asked && d.Old.Limit(r.Name) != d.New.Limit(r.Name) {
@@ -333,7 +348,16 @@ func tune(file, revision string, changes []string, edit func(old *Config) (model
 			return nil, errByHand
 		}
 	}
-	other := func(c *Config) any { return []any{c.Connections, c.Routes, c.Features, c.ExtraProtected} }
+	is, was := d.New.Ways(), d.Old.Ways()
+	for _, all := range []map[string]string{is, was} {
+		for role := range all {
+			want, asked := ways[role]
+			if name, _ := want.(string); asked && is[role] != name || !asked && is[role] != was[role] {
+				return nil, errByHand
+			}
+		}
+	}
+	other := func(c *Config) any { return []any{c.Connections, c.Routes, besidesWays(c), c.ExtraProtected} }
 	if !equal(other(d.Old), other(d.New)) {
 		return nil, errByHand
 	}
@@ -351,10 +375,10 @@ func (m Model) block() map[string]any {
 	return out
 }
 
-const heading = "# Models and limits that somebody changed in the panel. They win over factory.yaml.\n# To go back to factory.yaml, use the setup page or remove this file.\n"
+const heading = "# Models, ways to reach them and limits that somebody changed in the panel. They win over factory.yaml.\n# To go back to factory.yaml, use the setup page or remove this file.\n"
 
 // change writes the changes file. It keeps only what differs from factory.yaml.
-func change(file, revision, changes string, edit func(old *Config) (models, limits map[string]any, err error)) (*Draft, error) {
+func change(file, revision, changes string, edit func(old *Config) (delta, error)) (*Draft, error) {
 	d := &Draft{file: changes, Apart: true}
 	if now, err := Revision(file, changes); err != nil {
 		return nil, err
@@ -368,7 +392,7 @@ func change(file, revision, changes string, edit func(old *Config) (models, limi
 	if d.Old, err = Load(file, changes); err != nil {
 		return nil, errors.New("the settings have a mistake already, so correct it first or go back to factory.yaml")
 	}
-	models, limits, err := edit(d.Old)
+	now, err := edit(d.Old)
 	if err != nil {
 		return nil, err
 	}
@@ -385,12 +409,22 @@ func change(file, revision, changes string, edit func(old *Config) (models, limi
 		return nil, err
 	}
 	top, _ := doc.(map[string]any)
-	for key, delta := range map[string]map[string]any{"models": models, "limits": limits} {
+	for key, changed := range now {
 		plain, _ := top[key].(map[string]any)
+		if key == "ways" {
+			features, _ := top["features"].(map[string]any)
+			block, _ := features["model_choice"].(map[string]any)
+			plain, _ = block["roles"].(map[string]any)
+			plain = maps.Clone(plain)
+			if plain == nil {
+				plain = map[string]any{}
+			}
+			plain[EveryRole] = Feature{Settings: block}.Names()[0]
+		}
 		if all[key] == nil {
 			all[key] = map[string]any{}
 		}
-		for name, v := range delta {
+		for name, v := range changed {
 			was, there := plain[name]
 			if v == nil && !there || v != nil && equal(v, was) {
 				delete(all[key], name) // as in factory.yaml

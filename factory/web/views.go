@@ -19,6 +19,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/trace"
 )
 
 func (s *server) show(v *visit, page, title string, data map[string]any) {
@@ -133,7 +134,11 @@ func (s *server) job(v *visit) {
 		}
 	}
 	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done) })
-	s.show(v, "job", "Job "+key, map[string]any{"Job": list[i], "Lines": lines, "Stations": stations,
+	var live *trace.Live
+	if l, ok := trace.Now(s.env.Data, key); ok && list[i].Group() == "running" {
+		live = &l
+	}
+	s.show(v, "job", "Job "+key, map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations,
 		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
 }
 
@@ -168,6 +173,7 @@ type bar struct {
 	USD        float64
 	X, Y, W, H int
 	NoPrice    bool
+	Guess      string
 	Label      bool // the highest one carries its number
 	Name       bool // the day is written below it
 }
@@ -185,7 +191,7 @@ func costChart(byDay map[string]*spend, today time.Time, limit float64) chart {
 	for i := range days {
 		b := bar{Day: today.AddDate(0, 0, i-days+1).Format(time.DateOnly), W: 16, X: 56 + i*23, Name: (days-1-i)%7 == 0}
 		if d := byDay[b.Day]; d != nil {
-			b.USD, b.NoPrice = d.USD, d.NoPrice
+			b.USD, b.NoPrice, b.Guess = d.USD, d.NoPrice, d.Guess()
 		}
 		if b.USD > top {
 			top, highest = b.USD, i
@@ -258,7 +264,11 @@ func (s *server) cost(v *visit) {
 	if len(list) > 0 {
 		since = list[len(list)-1].Name
 	}
-	s.show(v, "cost", fmt.Sprintf("%.2f of %.2f US dollars used today", today.USD, c.Limit("usd_per_day")), map[string]any{
+	title := fmt.Sprintf("%.2f of %.2f US dollars used today", today.USD, c.Limit("usd_per_day"))
+	if g := today.Guess(); g != "" {
+		title += " (" + g + ")"
+	}
+	s.show(v, "cost", title, map[string]any{"Guess": estimates(c) || slices.ContainsFunc(models, func(m *spend) bool { return m.Guesses > 0 }),
 		"Chart": costChart(byDay, now, c.Limit("usd_per_day")), "Days": list, "Models": models, "Jobs": jobs, "More": more,
 		"Since": since, "PerRun": c.Limit("usd_per_run"), "PerDay": c.Limit("usd_per_day")})
 }
@@ -400,7 +410,7 @@ func (s *server) setup(v *visit) {
 	rev, broken := s.revision, s.broken
 	s.mu.Unlock()
 	names, laid := s.laid(c)
-	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "Features": features, "Models": models,
+	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "Features": features, "Models": models, "Ways": ways(c),
 		"Limits": limits, "Laid": laid, "LaidNames": strings.Join(names, ", "), "Misfit": laid && broken, "Revision": rev})
 }
 

@@ -71,6 +71,9 @@
 <p class="lead">{{t .Job.Title}}</p>
 <ol class="track">{{range $i, $m := .Job.Marks}}<li class="at-{{$m.State}}">{{template "sign" $m}}<span class="name">{{index $.Stations $i}}</span><span class="hidden">: </span><span class="what">{{$m.Text}}</span>{{if $m.Note}}<span class="note">{{t $m.Note}}</span>{{end}}</li>
 {{end}}</ol>
+{{with .Live}}<section class="live" aria-labelledby="h-live"><h2 id="h-live">The {{t .Role}} works</h2>
+<p>Since {{clock .Since}}.{{if not .Steps}} No step is known: only the harness Claude Code tells what it does.{{end}}</p>
+{{if .Steps}}<ol>{{range .Steps}}<li><time>{{clock .At}}</time> <span>{{t .Text}}</span></li>{{end}}</ol>{{end}}</section>{{end}}
 <div class="two">
 <section aria-labelledby="h-plan"><h2 id="h-plan">Plan</h2>
 {{with .Job.Plan}}<dl>
@@ -87,10 +90,10 @@
 {{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
 {{if .Job.Requests}}<dt>Requests</dt><dd>{{template "requests" .Job.Requests}}</dd>{{end}}
 <dt>Started</dt><dd><time datetime="{{.Job.Began}}">{{when .Job.Began}}</time></dd>
-<dt>Cost</dt><dd>{{usd .Job.Spend.USD}} US dollars{{if .Job.Spend.NoPrice}}, plus calls without a price{{end}}</dd>
+<dt>Cost</dt><dd>{{usd .Job.Spend.USD}} US dollars{{if .Job.Spend.NoPrice}}, plus calls without a price{{end}}{{with .Job.Spend.Guess}}, {{.}}{{end}}</dd>
 </dl>
 {{if .Job.Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th></tr></thead>
-<tbody>{{range .Job.Models}}<tr><th scope="row">{{t .Name}}</th><td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td></tr>{{end}}</tbody></table>{{end}}
+<tbody>{{range .Job.Models}}<tr><th scope="row">{{t .Name}}{{with .Guess}} <small>{{.}}</small>{{end}}</th><td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td></tr>{{end}}</tbody></table>{{end}}
 {{if .MayRevert}}<form method="post" action="/reverted"><input type="hidden" name="job" value="{{.Job.Job}}">
 <p id="why">Use this when the merged change was taken back. Its change class then needs a person again.</p>
 <button aria-describedby="why">Report as reverted</button></form>{{end}}
@@ -106,6 +109,10 @@
 {{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li class="{{t .Result}}"><b>{{t .Name}}</b>: {{t .Result}}. {{t .Summary}}{{if .Log}}<details><summary>Output</summary><pre tabindex="0">{{t .Log}}</pre></details>{{end}}</li>{{end}}</ul>{{end}}
 </li>
 {{end}}</ol>{{end}}
+{{if .Open}}<h2>Look at the work in Claude Code</h2>
+<p>{{if .Local}}Copy a line into a terminal.{{else}}Copy a line into a terminal on a computer that has the data folder of this factory.{{end}} It opens Claude Desktop. With <code>--terminal</code> behind it, the session stays in the terminal.</p>
+<dl>{{range .Open}}<dt>{{t .Role}}, kept until {{.Until}}</dt><dd><code class="long">{{t .Command}}</code></dd>{{end}}</dl>
+<p>The session holds text of the ticket and of the repo. Do not trust it: what you start there runs with your own rights.</p>{{end}}
 <h2>Records</h2>
 {{template "records" .Lines}}{{template "bottom"}}{{end}}
 
@@ -137,14 +144,14 @@
 {{else}}<p>{{if .Every}}Every plan appears here before anything is built.{{else if .Classes}}Plans of these classes appear here before anything is built: {{t .Classes}}. All others are built without a question.{{else}}The policy file names no class in plan_approval, so no plan waits for a person.{{end}}</p>{{end}}
 {{template "bottom"}}{{end}}
 
-{{define "money"}}<td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td>{{end}}
+{{define "money"}}<td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}{{with .Guess}}{{if $.NoPrice}}, {{end}}{{.}}{{end}}</td>{{end}}
 
 {{define "cost"}}{{template "top" .}}
-<p>A job stops at {{usd .PerRun}} US dollars, and all jobs of a day (UTC) at {{usd .PerDay}}.</p>
+<p>A job stops at {{usd .PerRun}} US dollars, and all jobs of a day (UTC) at {{usd .PerDay}}.{{if .Guess}} An estimate counts too, although nobody sends a bill for it.{{end}}</p>
 {{if .Days}}{{with .Chart}}<div class="scroll" tabindex="0" role="group" aria-label="Chart of the cost by day. The table below has the same numbers.">
 <svg class="chart" viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" aria-hidden="true" focusable="false">
 {{range .Ticks}}<line class="grid" x1="48" x2="750" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="42" y="{{.Y}}" dy="4">{{usd .USD}}</text>{{end}}
-{{range .Bars}}<g><rect class="hit" x="{{.X}}" y="10" width="23" height="180"/>{{if .H}}<path class="col" d="M{{.X}} {{$.Chart.Base}}v-{{.H}}h{{.W}}v{{.H}}z"/>{{end}}<title>{{.Day}}: {{usd .USD}} US dollars{{if .NoPrice}}, some calls have no price{{end}}</title>
+{{range .Bars}}<g><rect class="hit" x="{{.X}}" y="10" width="23" height="180"/>{{if .H}}<path class="col" d="M{{.X}} {{$.Chart.Base}}v-{{.H}}h{{.W}}v{{.H}}z"/>{{end}}<title>{{.Day}}: {{usd .USD}} US dollars{{if .NoPrice}}, some calls have no price{{end}}{{with .Guess}}, {{.}}{{end}}</title>
 {{if .Label}}<text class="top" x="{{.X}}" y="{{.Y}}" dx="8" dy="-6">{{usd .USD}}</text>{{end}}{{if .Name}}<text class="day" x="{{.X}}" y="210" dx="8">{{.Day}}</text>{{end}}</g>
 {{end}}{{if .LimitY}}<line class="limit" x1="48" x2="750" y1="{{.LimitY}}" y2="{{.LimitY}}"/><text class="tick" x="750" y="{{.LimitY}}" dy="-5">limit of the day, {{usd $.PerDay}}</text>{{end}}
 </svg></div>{{end}}
@@ -196,8 +203,8 @@
 {{template "bottom"}}{{end}}
 
 {{define "setup"}}{{template "top" .}}
-<p>All of this stands in factory.yaml. Projects and connections count from the next run. Models and limits count from the next job, also in a run that is under way; a job that has started keeps what it began with.</p>
-{{if .Laid}}<div class="laid"><p>{{if .Misfit}}The panel keeps changes of models and limits that lie over factory.yaml, and the two may not fit together any more.{{else}}Changed in the panel, and not in factory.yaml: {{t .LaidNames}}. The change wins over the file until you go back to it.{{end}}</p>
+<p>All of this stands in factory.yaml. Projects and connections count from the next run. Models, the way to reach them and limits count from the next job, also in a run that is under way; a job that has started keeps what it began with.</p>
+{{if .Laid}}<div class="laid"><p>{{if .Misfit}}The panel keeps changes of models, ways and limits that lie over factory.yaml, and the two may not fit together any more.{{else}}Changed in the panel, and not in factory.yaml: {{t .LaidNames}}. The change wins over the file until you go back to it.{{end}}</p>
 {{if .MayChange}}<form method="post" action="/setup/reset"><input type="hidden" name="revision" value="{{.Revision}}"><button name="step" value="check" class="quiet">Go back to factory.yaml</button></form>{{end}}</div>{{end}}
 <h2>Projects</h2>
 {{if .MayChange}}<p><a class="button" href="/setup/project">Add a project</a></p>{{end}}
@@ -212,6 +219,9 @@
 <tbody>{{range .Connections}}<tr><th scope="row">{{t .Name}}</th><td>{{t .Type}}{{if .Host}} at {{t .Host}}{{end}}</td>
 <td>{{if .Token}}{{t .Token}}{{if .Missing}} <b class="missing">not set</b>{{end}}{{else}}needs none{{end}}</td>{{if $.MayChange}}<td>{{if .File}}only in the file{{else}}<a href="/setup/connection?name={{.Name}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table>
+<h2>How models are reached</h2>
+{{if .MayChange}}<p><a class="button" href="/setup/ways">Change how models are reached</a></p>{{end}}
+<dl class="ways">{{range .Ways}}<dt>{{t .Who}}</dt><dd><b>{{t .Title}}</b>. {{t .About}}{{if .Estimated}} The dollars are an estimate, not billed.{{end}}{{range .Missing}} <span class="missing">{{t .}}</span>{{end}}</dd>{{end}}</dl>
 <div class="two">
 <table><caption>Features</caption><thead><tr><th scope="col">What</th><th scope="col">State</th><th scope="col">Done by</th></tr></thead>
 <tbody>{{range .Features}}<tr><th scope="row">{{t .Name}}</th><td>{{if .On}}on{{else}}off{{end}}</td><td>{{if .On}}{{t .By}}{{end}}</td></tr>{{end}}</tbody></table>
@@ -270,7 +280,7 @@
 {{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
 <p>{{.When}}</p>
 <form method="post" action="/setup/limits" class="fields narrow"><input type="hidden" name="revision" value="{{.Revision}}">
-{{range .Rows}}<p><label for="{{.Name}}">{{.Text}}</label><input id="{{.Name}}" name="{{.Name}}" value="{{.Value}}" type="number" min="{{number .Min}}" max="{{number .Max}}" step="{{if .Whole}}1{{else}}any{{end}}" inputmode="{{if .Whole}}numeric{{else}}decimal{{end}}" placeholder="{{.Default}}" aria-describedby="h-{{.Name}}"><small id="h-{{.Name}}">{{if eq .Name "open_requests"}}Above it a job waits until a person merges one. {{else if eq .Name "repair_rounds"}}How often the writer may try again after a failed check. {{else if eq .Name "usd_per_run"}}A job over it is stopped. {{else if eq .Name "usd_per_day"}}For all jobs of a day together. {{end}}Empty means {{.Default}}.</small></p>
+{{range .Rows}}<p><label for="{{.Name}}">{{.Text}}</label><input id="{{.Name}}" name="{{.Name}}" value="{{.Value}}" type="number" min="{{number .Min}}" max="{{number .Max}}" step="{{if .Whole}}1{{else}}any{{end}}" inputmode="{{if .Whole}}numeric{{else}}decimal{{end}}" placeholder="{{.Default}}" aria-describedby="h-{{.Name}}"><small id="h-{{.Name}}">{{if eq .Name "open_requests"}}Above it a job waits until a person merges one. {{else if eq .Name "repair_rounds"}}How often the writer may try again after a failed check. {{else if eq .Name "usd_per_run"}}A job over it is stopped. {{else if eq .Name "usd_per_day"}}For all jobs of a day together. {{else if eq .Name "transcript_days"}}What Claude Code did for each job, to look at later. 0 keeps none and removes those that are there. {{end}}{{if and $.Guess (or (eq .Name "usd_per_run") (eq .Name "usd_per_day"))}}An estimate counts too, although it is not billed. {{end}}Empty means {{.Default}}.</small></p>
 {{end}}<div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a></div>
 </form>
 {{template "bottom"}}{{end}}
@@ -287,6 +297,21 @@
 <p><label for="url{{.N}}">Address of the server</label><input id="url{{.N}}" name="url{{.N}}" type="url" value="{{.M.URL}}" placeholder="https://" aria-describedby="h-url{{.N}}"><small id="h-url{{.N}}">Empty for Anthropic and OpenAI themselves. The others need one.</small></p>
 </fieldset>
 {{end}}</div>
+<div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a></div>
+</form>
+{{template "bottom"}}{{end}}
+
+{{define "ways"}}{{template "top" .}}
+{{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
+<p>{{.When}}</p>
+<form method="post" action="/setup/ways" class="fields narrow"><input type="hidden" name="revision" value="{{.Revision}}">
+<fieldset><legend>Every role</legend>
+{{range $i, $w := .Main}}<div class="group"><label><input type="radio" name="way" value="{{.Name}}"{{if .On}} checked{{end}} required aria-describedby="h-way{{$i}}"> <b>{{t .Title}}</b></label><small id="h-way{{$i}}">{{t .About}}{{range .Missing}} <span class="missing">{{t .}}</span>{{end}}</small></div>
+{{end}}</fieldset>
+<fieldset><legend>Another way for one role</legend>
+{{range .Roles}}<input type="hidden" name="role{{.N}}" value="{{.Role}}"><p><label for="way{{.N}}">{{t .Role}}</label><select id="way{{.N}}" name="way{{.N}}"><option value="">Like every other role</option>{{range .Ways}}<option value="{{.Name}}"{{if .On}} selected{{end}}{{if .Off}} disabled{{end}}>{{t .Title}}{{if .Off}}, not for this role{{end}}</option>{{end}}</select></p>
+{{end}}</fieldset>
+<p>The way <code>builtin</code> takes the harness, the model and the key of each role from <a href="/setup/models">the models</a>.</p>
 <div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a></div>
 </form>
 {{template "bottom"}}{{end}}

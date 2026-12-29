@@ -251,6 +251,10 @@
             },
             "measured": {
               "type": "boolean"
+            },
+            "estimated": {
+              "type": "boolean",
+              "description": "True when nobody sends a bill for usd."
             }
           }
         },

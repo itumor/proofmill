@@ -204,6 +204,9 @@ func programs(v any, key string, found func(command string)) {
 	switch v := v.(type) {
 	case map[string]any:
 		for k, x := range v {
+			if key == "roles" || k == "programs" {
+				k = "provider" // of one role, or one that people can choose
+			}
 			programs(x, k, found)
 		}
 	case []any:
@@ -300,6 +303,13 @@ func features(base, ours map[string]any, used, trackers []string, refuse func(st
 						if strings.HasPrefix(name, "exec:") && !slices.Contains(was.Names(), name) {
 							refuse("features.%s.env of the base would reach %s", port, name)
 						}
+					}
+				}
+			case port == "model_choice" && key == "roles" && was.On && !set:
+				own, _ := mine[key].(map[string]any)
+				for _, role := range slices.Sorted(maps.Keys(own)) {
+					if name, _ := own[role].(string); !slices.Contains(was.Names(), name) {
+						refuse("features.model_choice.roles.%s must keep the provider %s", role, strings.Join(was.Names(), ", "))
 					}
 				}
 			case set && !reflect.DeepEqual(before, mine[key]):

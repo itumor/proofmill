@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +28,7 @@ import (
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/internal/domain"
 	"github.com/itumor/proofmill/packs"
 )
@@ -70,7 +72,9 @@ type Router struct {
 	blocked error     // why a job could not start
 	// Seen is shared by the routes of one run and says which route had a ticket first.
 	Seen *sync.Map
-	data string // the folder of the route
+	// Trace is the data folder of the factory, for the steps and the transcripts of its jobs. Empty: none.
+	Trace string
+	data  string // the folder of the route
 	// Newest returns the settings of the next job. The same pointer means that nothing changed.
 	Newest func() *config.Config
 	turn   sync.Mutex
@@ -187,7 +191,7 @@ func (r *Router) newest() *Router {
 	if c == now.cfg {
 		return now
 	}
-	n := &Router{cfg: c, route: r.route, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen,
+	n := &Router{cfg: c, route: r.route, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
 		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, ledger: r.ledger}
 	if err := n.provide(ports.Env{Config: c, Route: r.route, Data: r.data, Record: r.record}); err != nil {
 		fmt.Fprintln(os.Stderr, "the new settings cannot be used, so the ones before stay:", err)
@@ -265,6 +269,8 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 	}
 	ctx, done := audit.Watch(ctx, r.log, r.actor, j.res.Ticket, j.cfg.Limit("usd_per_run"), j.cfg.Limit("usd_per_day"))
 	defer done()
+	ctx, quiet := trace.Watch(ctx, j.Trace, j.res.Ticket, int(j.cfg.Limit("transcript_days")), j.known(), r.record)
+	defer quiet()
 	state := "failed"
 	if limit := audit.Limit(ctx); limit != nil { // the limit of the day may be used up already
 		err = limit
@@ -311,6 +317,29 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 		return used, errors.New(j.res.Reason)
 	}
 	return used, nil
+}
+
+// known are the secrets of this factory, so that no step and no transcript shows one. The sandbox
+// gets none of them, so this only finds what went wrong.
+func (r *Router) known() (out []string) {
+	for _, repo := range r.route.To.Repos {
+		_, _, secrets := r.forge.Remote(repo)
+		out = append(out, secrets...)
+	}
+	refs := []string{r.cfg.Tracker(r.route).Token}
+	for _, m := range r.cfg.Models {
+		refs = append(refs, m.Key)
+	}
+	slices.Sort(refs)
+	for _, ref := range slices.Compact(refs) {
+		if ref == "" {
+			continue
+		}
+		if s, err := config.Secret(ref); err == nil { // a job that needs it says what is wrong
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (r *Router) busy(n int) {
@@ -387,7 +416,9 @@ func (j *job) allowed(d ports.Decision, action string) (bool, error) {
 func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	text := j.ticket
 	text.Labels = nil // people sort tickets with labels, and an approval does not name them
-	j.print = ledger.Print(text, given, j.route, j.cfg.Features, j.cfg.Models, j.cfg.Limits, j.cfg.ExtraProtected)
+	limits := maps.Clone(j.cfg.Limits)
+	delete(limits, "transcript_days") // it changes no result
+	j.print = ledger.Print(text, given, j.route, j.cfg.Features, j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
 	if j.Seen != nil {

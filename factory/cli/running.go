@@ -18,7 +18,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 )
 
-// running holds the settings of a run that is under way. Models and limits follow the settings file.
+// running holds the settings of a run that is under way. Models, the ways to reach them and limits follow the settings file.
 // Everything else stays as it was at the start.
 type running struct {
 	load func() (*config.Config, error)
@@ -37,12 +37,12 @@ func (l *running) newest() *config.Config {
 	c, err := l.load()
 	reason := "the settings file has a mistake" // the error may quote what somebody typed at the wrong place, even a key
 	if err == nil {
-		if maps.Equal(c.Models, l.c.Models) && maps.Equal(c.Limits, l.c.Limits) {
+		if maps.Equal(c.Models, l.c.Models) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
 			l.said = ""
 			return l.c
 		}
 		next := *l.c
-		next.Models, next.Limits = c.Models, c.Limits
+		next.Models, next.Limits, next.Features = c.Models, c.Limits, l.c.WithWays(c)
 		if err = usable(&next, l.c); err == nil {
 			// A change that is not in the log must not count.
 			if _, err = l.log.Append(l.who, "config.used", "", shown(&next)); err == nil {
@@ -73,15 +73,16 @@ func shown(c *config.Config) map[string]any {
 	for role, m := range c.Models {
 		models[role] = m.Harness + " " + m.Provider + "/" + m.Model
 	}
-	return map[string]any{"limits": limits, "models": models}
+	return map[string]any{"limits": limits, "models": models, "ways": c.Ways()}
 }
 
-// usable says why no job could work with the models of c, when they differ from those of old.
+// usable says why no job could work with the models of c and the ways to reach them, when they differ
+// from those of old.
 func usable(c, old *config.Config) error {
 	if p := c.Problems(); len(p) > 0 {
 		return errors.New(strings.TrimSuffix(p[0], "."))
 	}
-	if maps.Equal(c.Models, old.Models) || len(c.Routes) == 0 {
+	if maps.Equal(c.Models, old.Models) && maps.Equal(c.Ways(), old.Ways()) || len(c.Routes) == 0 {
 		return nil
 	}
 	m, ok, err := ports.One[ports.Models](ports.Env{Config: c, Route: c.Routes[0]}, "model_choice")

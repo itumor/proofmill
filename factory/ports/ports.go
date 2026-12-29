@@ -212,6 +212,23 @@ type Models interface {
 	Worker(role string) (Worker, error)
 }
 
+// Way describes a provider of model_choice to people: one way in which roles reach their models.
+type Way struct {
+	Title string // such as "Through the API, with a key"
+	About string // one sentence
+	// Estimated says that its dollars are an estimate and that nobody sends a bill for them. The sandbox
+	// that Get returns marks the use then, also what the provider books with audit.Report.
+	Estimated bool
+	// Roles are the only ones that it can work for. Empty: every role.
+	Roles []string
+	// Sandbox is the sandbox provider that its workers need. Empty: the one of the settings. So one
+	// choice is enough, and the checks of a job stay where they were.
+	Sandbox string
+	// Needs says what is missing before a job can work, one sentence each. Nil: nothing. It must not
+	// call a model.
+	Needs func(Env) []string
+}
+
 type Worker struct {
 	Image   string
 	Command []string
@@ -243,19 +260,27 @@ func Get[T any](env Env, port string) ([]T, error) {
 	}
 	var out []T
 	for _, name := range f.Names() {
-		key, _, _ := strings.Cut(name, ":")
-		make, ok := providers[entry{port, key}].(func(Env) (T, error))
-		if !ok {
-			return nil, fmt.Errorf("feature %s has no provider %q", port, name)
-		}
-		env.Name, env.Settings = name, f.Settings
-		p, err := make(env)
+		p, err := made[T](env, port, name)
 		if err != nil {
-			return nil, fmt.Errorf("feature %s: %w", port, err)
+			return nil, err
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// made makes one provider with the settings of its feature.
+func made[T any](env Env, port, name string) (p T, err error) {
+	key, _, _ := strings.Cut(name, ":")
+	make, ok := providers[entry{port, key}].(func(Env) (T, error))
+	if !ok {
+		return p, fmt.Errorf("feature %s has no provider %q", port, name)
+	}
+	env.Name, env.Settings = name, env.Config.Feature(port).Settings
+	if p, err = make(env); err != nil {
+		return p, fmt.Errorf("feature %s: %w", port, err)
+	}
+	return p, nil
 }
 
 // One is Get for a port with exactly one provider. ok is false when the port is off.
@@ -267,5 +292,5 @@ func One[T any](env Env, port string) (p T, ok bool, err error) {
 	if len(all) > 1 {
 		return p, false, fmt.Errorf("feature %s takes one provider", port)
 	}
-	return all[0], true, nil
+	return byRole(env, all[0]), true, nil
 }

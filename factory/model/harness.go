@@ -88,5 +88,9 @@ func claude(m config.Model) string {
 `
 	}
 	return env + `export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 ANTHROPIC_DEFAULT_HAIKU_MODEL=` + quote(m.Model) + `
-exec claude -p "$task" --output-format stream-json --verbose --dangerously-skip-permissions --disallowedTools WebFetch WebSearch --model ` + quote(m.Model)
+id=$(cat /proc/sys/kernel/random/uuid)
+claude -p "$task" --session-id "$id" --output-format stream-json --verbose --dangerously-skip-permissions --disallowedTools WebFetch WebSearch --model ` + quote(m.Model) + `
+rc=$?
+[ -z "$TRANSCRIPT" ] || cp "$HOME"/.claude/projects/*/"$id.jsonl" /work/proofmill-transcript.jsonl
+exit $rc`
 }

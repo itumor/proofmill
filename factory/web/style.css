@@ -186,6 +186,15 @@ h3 a { font-weight: 400; margin-left: .75rem; }
 .narrow { max-width: 40rem; }
 .cards { display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); margin: 1.5rem 0; }
 .cards legend::first-letter { text-transform: uppercase; }
+.live { background: var(--sheet); border-left: 8px solid var(--act); margin-bottom: 1rem; padding: .75rem 1rem; }
+.live h2 { margin: 0; }
+.live p { margin: .25rem 0; }
+.live ol { list-style: none; margin: 0; padding: 0; }
+.live li { display: flex; gap: 1rem; overflow-wrap: anywhere; }
+.live li span { min-width: 0; }
+.live time { color: var(--soft); flex: none; font-variant-numeric: tabular-nums; }
+.ways { max-width: 75ch; }
+.fields .group > small { margin-left: 1.75rem; }
 .laid { align-items: center; background: var(--sheet); border-left: 8px solid var(--rail); display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; justify-content: space-between; margin-bottom: 1rem; padding: .75rem 1rem; }
 .laid p { margin: 0; max-width: 44rem; }
 .narrow fieldset { margin-bottom: 1.5rem; }

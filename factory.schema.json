@@ -874,8 +874,27 @@
                   "minItems": 1
                 }
               ],
-              "description": "`builtin` or `exec:command` for a program of your own.",
+              "description": "How the roles reach their models. `builtin`: through the API, with a key that the proxy adds. `exec:command`: a program of your own. An extension that is compiled in has a name of its own.",
               "default": "builtin"
+            },
+            "roles": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
+              },
+              "description": "Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`."
+            },
+            "programs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^exec:.+$"
+              },
+              "description": "Programs of your own that the setup page offers as well, although no role uses them now."
             },
             "images": {
               "type": "object",
@@ -928,7 +947,7 @@
               "description": "US dollars for one million tokens of a model. They win over the builtin table."
             }
           },
-          "description": "Picks harness, model and price for each role."
+          "description": "How each role reaches its model: harness, model, access and price."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."
@@ -1018,6 +1037,12 @@
           "minimum": 0,
           "default": 20,
           "description": "US dollars for all jobs of a day."
+        },
+        "transcript_days": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 14,
+          "description": "Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there."
         }
       },
       "description": "What the factory may use. A run that is under way takes a new value for its next job. A job that has started keeps the values that it began with."

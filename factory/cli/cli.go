@@ -27,6 +27,7 @@ import (
 	"github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/factory/web"
 	"github.com/itumor/proofmill/internal/agent/factoryjob"
 	"github.com/itumor/proofmill/packs"
@@ -150,6 +151,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	if extra, ok := command.All[cmd]; ok {
 		c, err := load()
+		if cmd == "open" {
+			c, err = &config.Config{}, nil // it only needs the data folder
+		}
 		if cmd == "kit" && slices.Equal(fs.Args()[1:], []string{"guide"}) {
 			c, err = &config.Config{}, nil // it says how to write the first config
 		}
@@ -207,6 +211,9 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return err
 	}
 	clean(c, data)
+	if err := trace.Sweep(data, int(c.Limit("transcript_days"))); err != nil {
+		fmt.Fprintln(os.Stderr, "old transcripts could not be removed:", err)
+	}
 	gone, err := scratch(data)
 	if err != nil {
 		return err
@@ -241,7 +248,7 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		if err != nil {
 			return err
 		}
-		r.Seen = seen
+		r.Seen, r.Trace = seen, data
 		factoryjob.Active = r
 		turn, end := context.WithCancel(ctx)
 		defer end()
@@ -402,6 +409,18 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		fmt.Printf("%-14s %s\n", port, state)
 	}
 	problems := problems(ctx, c, data, offline)
+	if len(c.Problems()) == 0 && c.Feature("model_choice").On {
+		for _, x := range ports.Reach(ports.Env{Config: c}) {
+			who := "the " + x.Role + " reaches its model"
+			if x.Role == config.EveryRole {
+				who = "models are reached"
+			}
+			fmt.Printf("note: %s this way: %s (%s). %s\n", who, x.Way.Title, x.Name, x.Way.About)
+			if x.Way.Estimated {
+				fmt.Println("note: the dollars of this way are an estimate, not billed. They count for the limits all the same.")
+			}
+		}
+	}
 	for i, r := range c.Routes {
 		if len(r.To.Repos) > 1 {
 			fmt.Printf("note: route %d has %d repos. The planner reads all of them, and its text stands in the request of each, so everybody who can read one of them must be allowed to read all.\n", i+1, len(r.To.Repos))
@@ -456,15 +475,15 @@ func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandb
 		if name, ok := f.Settings["model"].(string); ok {
 			role = name
 		}
-		if _, set := c.Models[role]; !set || !f.On {
+		if _, set := c.Models[role]; !set && c.Way(role) == "builtin" || !f.On {
 			continue
 		}
 		w, err := m.Worker(role)
 		if err != nil && port == "review_agent" {
 			continue // reviewer names it
 		}
-		if err == nil && w.Image != writer.Image {
-			err = s.Ready(ctx, w.Image)
+		if err == nil && (w.Image != writer.Image || c.Way(role) != c.Way("writer")) {
+			err = ports.ReadyFor(ctx, s, role, w.Image)
 		}
 		if err != nil {
 			out = append(out, fmt.Sprintf("The %s cannot work: %v", role, err))
@@ -491,6 +510,9 @@ func problems(ctx context.Context, c *config.Config, data string, offline bool) 
 		return append(out, stored(c, data)...) // the rest needs a config that is sound
 	}
 	out = stored(c, data)
+	for _, x := range ports.Reach(ports.Env{Config: c}) {
+		out = append(append(out, x.Unfit...), x.Missing...)
+	}
 	out = append(out, reviewer(c)...)
 	if !offline {
 		out = append(out, live(ctx, c)...)
@@ -547,7 +569,7 @@ func live(ctx context.Context, c *config.Config) []string {
 			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, err))
 		} else if !ok {
 			out = append(out, fmt.Sprintf("Route %d: feature sandbox is off, and no job runs without it.", i+1))
-		} else if err := s.Ready(ctx, w.Image); err != nil {
+		} else if err := ports.ReadyFor(ctx, s, "writer", w.Image); err != nil {
 			out = append(out, err.Error())
 		} else {
 			out = append(out, others(ctx, c, m, s, w)...)

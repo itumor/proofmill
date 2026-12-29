@@ -277,11 +277,20 @@
             },
             "measured": {
               "type": "boolean"
+            },
+            "estimated": {
+              "type": "boolean",
+              "description": "True when nobody sends a bill for usd."
             }
           }
         },
         "error": {
           "type": "string"
+        },
+        "transcript": {
+          "type": "string",
+          "maxLength": 16777216,
+          "description": "The JSON lines that Claude Code wrote for the session. The router keeps them only when it finds no secret in them."
         }
       }
     },
