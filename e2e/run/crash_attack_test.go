@@ -101,7 +101,7 @@ func TestCrashAttackOneBadAnswerHidesFailedCI(t *testing.T) {
 				return false
 			})
 			t.Cleanup(func() { close(over) })
-			x := newFactory(t, f, front, repo, repair, "", "")
+			x := newFactory(t, f, front, repo, repair, "", "limits: { repair_rounds: 0 }\n") // nothing repairs the CI here
 			x.ticket(t, 1, ticket(1, "wrong result"))
 			x.killAt(t, reached)
 			fail.Store(broken)
@@ -136,7 +136,7 @@ func TestCrashAttackOneBadAnswerInTheRunItself(t *testing.T) {
 		}
 		return false
 	})
-	x := newFactory(t, f, front, repo, repair, "", "")
+	x := newFactory(t, f, front, repo, repair, "", "limits: { repair_rounds: 0 }\n") // nothing repairs the CI here
 	x.ticket(t, 1, ticket(1, "wrong result"))
 	if out, err := x.run(t); err == nil || !strings.Contains(out, "cannot be read") {
 		t.Errorf("ATTACK: the CI was not read, and the run ends with %v %s", err, out)
@@ -503,7 +503,7 @@ func TestCrashAttackRepairIsStoredAndNeverPushed(t *testing.T) {
 				}
 				return true
 			})
-			x := newFactory(t, f, front, repo, marking, "", "")
+			x := newFactory(t, f, front, repo, marking, "", "limits: { repair_rounds: 1 }\n") // the repair takes the only try
 			x.ticket(t, 1, ticket(1, "wrong result"))
 			out, err := x.run(t)
 			if broken {

@@ -41,6 +41,7 @@ Which tickets go to which repos.
 | `pack` | list of text |  | Packs with checks, prompts and policy for the kind of repo: a name from `packs/`, or a folder next to this file. |
 | `engine` | text | `builtin` | What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply. |
 | `autonomy` | `observe`, `propose`, `shadow`, `auto` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that. Some classes always stay at `propose`. |
+| `recover` | whole number, 0 to 5 |  | How often a job of this project may try again after a failure, all steps together. `0` turns it off. Without it, `limits.repair_rounds` counts, which is 3 when nothing is set. |
 
 ## features
 
@@ -212,7 +213,7 @@ What the factory may use.
 |---|---|---|---|
 | `parallel` | whole number, 1 or more | `4` | Jobs at the same time. |
 | `open_requests` | whole number, 1 or more | `10` | Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. |
-| `repair_rounds` | whole number, 0 or more | `2` | How often a worker may try again after a failed check. |
+| `repair_rounds` | whole number, 0 or more | `3` | How often a job may try again after a failure, for every route without a number of its own in `recover`. |
 | `usd_per_run` | number, 0 or more | `5` | US dollars for one job. A job over it is stopped. |
 | `usd_per_day` | number, 0 or more | `20` | US dollars for all jobs of a day. |
 

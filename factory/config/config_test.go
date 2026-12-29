@@ -218,3 +218,37 @@ func TestMistakesThatDoctorHasToFind(t *testing.T) {
 		}
 	}
 }
+
+func TestRecover(t *testing.T) {
+	set := func(recover, limits string) string {
+		text := good + limits
+		if recover != "" {
+			text = strings.Replace(text, "routes:\n  - ", "routes:\n  - recover: "+recover+"\n    ", 1)
+			if !strings.Contains(text, "recover") {
+				t.Fatal("the text of the test has another form now")
+			}
+		}
+		return text
+	}
+	for name, c := range map[string]struct {
+		recover, limits string
+		want            int
+	}{
+		"nothing set":         {"", "", 3},
+		"only the old limit":  {"", "limits: { repair_rounds: 1 }\n", 1},
+		"the project decides": {"5", "limits: { repair_rounds: 1 }\n", 5},
+		"off":                 {"0", "", 0},
+	} {
+		got, err := load(t, set(c.recover, c.limits))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if n := got.Tries(got.Routes[0]); n != c.want {
+			t.Errorf("%s: %d tries, want %d", name, n, c.want)
+		}
+	}
+	for _, bad := range []string{"6", "-1", "1.5", "'2'", "yes", "null", ".inf", ".nan"} {
+		if _, err := load(t, set(bad, "")); err == nil || !strings.Contains(err.Error(), "recover of route 1 must be a whole number from 0 to 5") {
+			t.Errorf("recover: %s gives %v", bad, err)
+		}
+	}
+}

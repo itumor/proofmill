@@ -69,10 +69,10 @@ func (r review) Check(ctx context.Context, in ports.CheckIn) ([]contract.Evidenc
 		if _, set := r.env.Config.Models[r.role()]; !asked && !set {
 			return []contract.Evidence{{Name: "review", Result: "skipped", Summary: "no model has the role " + r.role()}}, contract.Usage{}, nil
 		}
-		return nil, contract.Usage{}, fmt.Errorf("the review has no model: %w", err)
+		return nil, contract.Usage{}, ports.Final(fmt.Errorf("the review has no model: %w", err))
 	}
 	if w.Model == in.WriterModel {
-		return nil, contract.Usage{}, fmt.Errorf("the reviewer uses the same model as the writer: %s", w.Model)
+		return nil, contract.Usage{}, ports.Final(fmt.Errorf("the reviewer uses the same model as the writer: %s", w.Model))
 	}
 	v, used, err := r.ask(ctx, in, w)
 	if err != nil {
