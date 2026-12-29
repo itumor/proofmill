@@ -38,17 +38,19 @@ func TestApply(t *testing.T) {
 		change func(string)
 		want   string
 	}{
-		"good (control)":  {write("a.txt", "two\n"), ""},
-		"new file":        {write("src/n.txt", "+++ b/x\n"), ""},
-		"nothing":         {func(string) {}, "changed nothing"},
-		"outside":         {write("b.txt", "x"), "outside the plan"},
-		"delete outside":  {func(d string) { os.Rename(filepath.Join(d, "a.txt"), filepath.Join(d, "b.txt")) }, "outside the plan"},
-		"fake AWS key":    {write("a.txt", "id "+"AKIA"+"FAKEFAKEFAKEFAKE\n"), "AWS key"},
-		"after plus":      {write("a.txt", "++ gh"+"p_"+strings.Repeat("Fake", 9)+"\n"), "GitHub token"},
-		"in binary":       {write("a.txt", "\x00\x01 gl"+"pat-"+strings.Repeat("fake", 5)), "GitLab token"},
-		"router's secret": {write("a.txt", own), "credential of the router"},
-		"symlink":         {func(d string) { os.Remove(d + "/a.txt"); os.Symlink("/etc/passwd", d+"/a.txt") }, "symbolic link"},
-		"too big":         {write("a.txt", strings.Repeat("0123456789\n", 200_000)), "limit"},
+		"good (control)":   {write("a.txt", "two\n"), ""},
+		"new file":         {write("src/n.txt", "+++ b/x\n"), ""},
+		"nothing":          {func(string) {}, "changed nothing"},
+		"outside":          {write("b.txt", "x"), "outside the plan"},
+		"delete outside":   {func(d string) { os.Rename(filepath.Join(d, "a.txt"), filepath.Join(d, "b.txt")) }, "outside the plan"},
+		"fake AWS key":     {write("a.txt", "id "+"AKIA"+"FAKEFAKEFAKEFAKE\n"), "AWS key"},
+		"after plus":       {write("a.txt", "++ gh"+"p_"+strings.Repeat("Fake", 9)+"\n"), "GitHub token"},
+		"names a variable": {write("a.txt", "Token: \"env:"+"SHOP_API_TOKEN\",\n"), ""},
+		"written out":      {write("a.txt", "Token: \"env:"+"Zq7Lm2Xv"+"9Tc4Rb8Nw3Kd\",\n"), "the patch adds a password or token"},
+		"in binary":        {write("a.txt", "\x00\x01 gl"+"pat-"+strings.Repeat("fake", 5)), "GitLab token"},
+		"router's secret":  {write("a.txt", own), "credential of the router"},
+		"symlink":          {func(d string) { os.Remove(d + "/a.txt"); os.Symlink("/etc/passwd", d+"/a.txt") }, "symbolic link"},
+		"too big":          {write("a.txt", strings.Repeat("0123456789\n", 200_000)), "limit"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clone, tree := repo(t)
