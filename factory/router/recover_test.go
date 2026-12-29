@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/internal/domain"
@@ -460,5 +463,17 @@ func TestACauseHoldsNoSecret(t *testing.T) {
 	p.run(t.Context(), t)
 	if got := p.tries(t); len(got) != 1 || len(got[0].Cause) > 600 || strings.Contains(got[0].Cause, "\n") {
 		t.Errorf("%+v", got)
+	}
+}
+
+// The text of git is the only thing that says why it failed, so ask the git of this machine.
+func TestWhatGitSays(t *testing.T) {
+	for code, want := range map[int]bool{401: false, 403: false, 404: false, 500: true, 503: true} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+		_, err := patch.Git(t.Context(), t.TempDir(), nil, nil, "ls-remote", s.URL+"/a/app.git")
+		s.Close()
+		if err == nil || mayPass(t.Context(), err) != want {
+			t.Errorf("%d: another try %v, want %v: %v", code, !want, want, err)
+		}
 	}
 }

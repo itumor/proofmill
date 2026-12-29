@@ -13,7 +13,7 @@ a crash the same ticket takes its lease back at once, and other tickets wait at 
 
 The ledger (`tickets/` in the data folder of a route) remembers two things:
 
-- **Answers.** A ticket that was refused, or whose worker failed three times, is not tried again before
+- **Answers.** A ticket that was refused, or whose worker failed in three runs, is not tried again before
   the text of the ticket or the config changes. A label does not count. A forge or tracker that does not answer does not count as a try.
 - **Finished work that has no request yet.** After a crash the next run delivers it, without a new run of
   the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
@@ -33,7 +33,7 @@ that was finished before a crash.
 Finished work whose request is not open yet is asked again after a restart: a policy that became stricter
 counts, and a repo that is not in the route any more gets no request. The job then says what to do.
 
-A run that cannot read the CI of its request fails, and the next run looks again. So the token needs the right
+A run that still cannot read the CI of its request after its tries fails, and the next run looks again. So the token needs the right
 to read the CI of each repo that has one.
 
 You can change the labels, the connections or the repos of a route at any time. Its data folder is named
@@ -46,6 +46,43 @@ One run at a time works with a data folder. A second one ends at once with an er
 leases work on one machine, so do not share the data folder between machines.
 
 `features.scheduler.on: false` lets jobs run without leases.
+
+## Recovery
+
+When a step of a job fails, the job tries it again, up to three times. Set another number from 0 to 5 for a
+project with `recover` in its route:
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    recover: 2
+```
+
+`0` turns it off. A route without `recover` takes `limits.repair_rounds`. In a file that extends another one, a
+route cannot have more tries than `limits.repair_rounds` of the base allows, which is 3 when the base is silent.
+
+All steps of a job share the one number, and every try counts towards `usd_per_run` and `usd_per_day`.
+
+| What fails | What happens |
+|---|---|
+| Planner, writer or reviewer ends with an error, a sandbox does not start | The step runs again. |
+| The model server, the tracker or the forge does not answer, breaks, or asks to slow down | The step runs again. |
+| A check, or a file outside the plan | The writer gets the output and repairs the change, without a pause. |
+| The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
+| The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
+
+The pause before a try is 10 seconds, and it doubles each time.
+
+**Never tried again:** a refusal by a gate, the policy or a person; a secret in the change; a refused login or
+token; a wrong address, model name or command, and other mistakes in the settings; the spending limit. When
+somebody else changed or closed a request while the factory was away, nobody repairs its CI.
+
+Each try is a record `recover` in the audit log, with step, number, limit and cause. The panel shows "try 2 of 3"
+and what failed. When no try is left, the reason of the job says so.
+
+The number counts for one run of a job. A job that ends as `failed` may start again in a later run, as the
+ledger above says. A repair of the CI is the exception: its tries are stored with the finished work.
 
 ## Sandbox
 

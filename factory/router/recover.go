@@ -29,7 +29,7 @@ var recoverWait = 10 * time.Second
 // where it arises when that matters.
 var (
 	hopeless = regexp.MustCompile(`(?i)\b40[0134] (bad request|unauthorized|forbidden|not found)|(answered with status|returned error:) 40[0134]\b|` +
-		`authentication failed|could not read (username|password)|ended with exit code 12[67]\b|no such image|reached its spending limit`)
+		`authentication failed|could not read (username|password)|ended with exit code 12[67]\b|no such image|repository '[^']*' not found|reached its spending limit`)
 	slower = regexp.MustCompile(`(?i)rate limit|slow down|too many requests`)
 )
 

@@ -175,6 +175,7 @@ const fix = `sed -i 's/+/*/' times.sh`
 type job struct {
 	bin, dir string
 	s        *server
+	path     string // where the program finds docker and git
 }
 
 func newJob(t *testing.T, bin string, s *server, repo, ticketText, workerScript, extra string) *job {
@@ -196,7 +197,7 @@ routes:
 features:
   sandbox: { on: true, provider: docker, image: %q, command: %s }
 %s`, s.url, repo, worker, cmd, extra)), 0o600)
-	return &job{bin, dir, s}
+	return &job{bin, dir, s, os.Getenv("PATH")}
 }
 
 func (j *job) run(args ...string) (string, error) {
@@ -205,7 +206,7 @@ func (j *job) run(args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, j.bin, args...)
 	cmd.Dir = j.dir
 	// No variable, login or home folder of this machine reaches the program under test.
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + j.dir, "DOCKER_HOST=" + dockerHost, "PROOFMILL_E2E_GITEA=" + j.s.token}
+	cmd.Env = []string{"PATH=" + j.path, "HOME=" + j.dir, "DOCKER_HOST=" + dockerHost, "PROOFMILL_E2E_GITEA=" + j.s.token}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
