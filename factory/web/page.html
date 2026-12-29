@@ -26,6 +26,7 @@
 <a href="/approvals"{{if eq .Page "approvals"}} aria-current="page"{{end}}>Approvals{{if .Waiting}} <b class="lamp">{{.Waiting}}<span class="hidden"> waiting</span></b>{{end}}</a>
 <a href="/autonomy"{{if eq .Page "autonomy"}} aria-current="page"{{end}}>Autonomy</a>
 <a href="/cost"{{if eq .Page "cost"}} aria-current="page"{{end}}>Cost</a>
+<a href="/results"{{if eq .Page "results"}} aria-current="page"{{end}}>Results</a>
 <a href="/log"{{if eq .Page "log"}} aria-current="page"{{end}}>Log</a>
 <a href="/setup"{{if eq .Page "setup"}} aria-current="page"{{end}}>Setup</a>
 </nav>
@@ -55,6 +56,7 @@
 {{if .MayStart}}<form method="post" action="/start"><button{{if .Running}} disabled{{end}}>Start waiting tickets</button></form>{{end}}
 </div>
 {{if .Running}}<p>A run is active.</p>{{else if .Last}}<p>{{t .Last}}</p>{{end}}
+{{template "need" .}}
 {{if .Jobs}}<table class="line">
 <thead><tr><th scope="col">Job</th>{{range .Heads}}<th scope="col" class="station{{if .Waits}} waits{{end}}"><span class="name">{{.Name}}</span><span class="load">{{if .Here}}<span class="here">{{.Here}} here</span>{{end}}{{if .Stopped}}<span class="off">{{.Stopped}} stopped</span>{{end}}</span></th>{{end}}<th scope="col">State</th></tr></thead>
 <tbody>{{range .Jobs}}{{$j := .}}<tr class="{{.Group}}"><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a><span class="scope">{{t .Title}}</span></th>
@@ -91,6 +93,7 @@
 {{if .Merges}}<dt>Requests</dt><dd><ul class="asked">{{range .Merges}}<li>{{template "sign" .Mark}}<div>{{if .Reverts}}Takes the change back: {{end}}<a class="long" href="{{.URL}}" rel="noreferrer">{{t (short .URL)}}</a>
 <b>{{t .Text}}.</b>{{if .Age}} <span class="age">Asked {{.Age}}.</span>{{end}}{{with .Problem}}<span class="why">No new answer: {{t .}}</span>{{end}}</div></li>
 {{end}}</ul>{{if .MayCheck}}<form method="post" action="/check"><input type="hidden" name="job" value="{{.Job.Job}}"><button>Check now</button></form>{{end}}</dd>{{end}}
+{{template "after" .}}
 {{with .Job.Ticket}}{{if .State}}<dt>Ticket</dt><dd>{{.Text}}{{with .Reason}}: {{t .}}{{end}}, <time datetime="{{.At}}">{{when .At}}</time></dd>{{end}}{{end}}
 {{with .TicketProblem}}<dt>Tracker</dt><dd>No new answer: {{t .}}</dd>{{end}}
 <dt>Started</dt><dd><time datetime="{{.Job.Began}}">{{when .Job.Began}}</time></dd>

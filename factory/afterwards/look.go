@@ -103,8 +103,10 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 			}
 		}
 		for _, name := range append(all[key].addresses(), key) {
-			if a, ok := l.asked[name]; ok {
-				known[name] = a
+			for _, name := range []string{name, checksOf(name)} {
+				if a, ok := l.asked[name]; ok {
+					known[name] = a
+				}
 			}
 		}
 	}
@@ -142,7 +144,8 @@ func alone(ctx context.Context, data string) (func(), error) {
 // remembering asks its forge once about each request.
 type remembering struct {
 	ports.Forge
-	got map[string]remembered
+	got  map[string]remembered
+	down bool // it gave no answer about the checks of a commit
 }
 
 type remembered struct {
@@ -180,7 +183,7 @@ func (l *look) forge(route int) (*remembering, error) {
 		if err != nil {
 			return nil, err
 		}
-		l.forges[route] = &remembering{f, map[string]remembered{}}
+		l.forges[route] = &remembering{Forge: f, got: map[string]remembered{}}
 	}
 	return l.forges[route], nil
 }
@@ -190,7 +193,8 @@ type facts struct {
 	requests []string
 	reverts  []request
 	state    map[string]Followed
-	ended    time.Time // the last run of the job
+	after    map[string]Seen // the last look at the target branch, by repo
+	ended    time.Time       // the last run of the job
 	ticket   contract.Ticket
 	repos    []string // that the plan changes
 	closed   bool
@@ -208,12 +212,22 @@ func (f *facts) addresses() []string {
 	return out
 }
 
+// merged returns the requests that the log knows as merged.
+func (f *facts) merged() (out []request) {
+	for _, u := range f.requests {
+		if s := f.state[u]; s.State == "merged" {
+			out = append(out, request{repo: s.Repo, id: path.Base(u), url: u})
+		}
+	}
+	return out
+}
+
 func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 	all = map[string]*facts{}
 	for _, r := range recs {
 		f := all[r.Job]
 		if f == nil {
-			f = &facts{state: map[string]Followed{}}
+			f = &facts{state: map[string]Followed{}, after: map[string]Seen{}}
 			all[r.Job] = f
 		}
 		var d struct {
@@ -229,6 +243,8 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 			if json.Unmarshal(r.Detail, &s) == nil {
 				f.state[s.URL] = s
 			}
+		case strings.HasPrefix(r.Action, "after."):
+			f.saw(r.Detail, strings.TrimPrefix(r.Action, "after."))
 		case json.Unmarshal(r.Detail, &d) != nil:
 		case strings.HasPrefix(r.Action, "job."):
 			f.ended, _ = time.Parse(time.RFC3339Nano, r.At)
@@ -298,7 +314,7 @@ func (l *look) job(ctx context.Context, recs []audit.Record, key string, f *fact
 		return s != "merged" && (s != "closed" || l.Job != "")
 	}
 	pending := slices.DeleteFunc(f.addresses(), func(u string) bool { return !ask(u) })
-	if len(pending) == 0 && f.due() == "" {
+	if len(pending) == 0 && f.due() == "" && len(l.landed(f, f.merged())) == 0 {
 		return nil
 	}
 	trouble := func(err error) {
@@ -325,7 +341,7 @@ func (l *look) job(ctx context.Context, recs []audit.Record, key string, f *fact
 	if what := f.due(); what != "" && !l.fresh(key) {
 		errs = append(errs, l.ticket(ctx, key, what, f))
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, l.afterChecks(ctx, j.route, forge, key, j.requests, f))...)
 }
 
 func (l *look) fresh(name string) bool { return time.Since(l.asked[name].At) < l.Age }
