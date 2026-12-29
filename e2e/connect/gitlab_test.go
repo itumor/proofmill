@@ -317,9 +317,17 @@ func TestGitLab(t *testing.T) {
 		s.must(t, "POST", id+"/statuses/"+r.Head, m{"state": "failed", "name": "ci", "ref": "b"}, nil)
 		eventually(t, "a failed pipeline", func() bool { return state().CI == "failed" })
 
-		if ci, link, err := f.CommitCI(t.Context(), path, r.Head); err != nil || ci != "failed" || !strings.Contains(link, "/pipelines/") {
-			t.Error(ci, link, err)
+		// The CI of a commit is asked for after a merge, so only a pipeline of main counts.
+		if ci, link, err := f.CommitCI(t.Context(), path, r.Head); err != nil || ci != "none" {
+			t.Error("the pipeline of the branch counts for main:", ci, link, err)
 		}
+		var tip struct{ Commit struct{ ID string } }
+		s.must(t, "GET", id+"/repository/branches/main", nil, &tip)
+		s.must(t, "POST", id+"/statuses/"+tip.Commit.ID, m{"state": "failed", "name": "ci", "ref": "main"}, nil)
+		eventually(t, "a failed pipeline of main", func() bool {
+			ci, link, err := f.CommitCI(t.Context(), path, tip.Commit.ID)
+			return err == nil && ci == "failed" && strings.Contains(link, "/pipelines/")
+		})
 
 		// GitLab itself must refuse a draft too. The control is the merge below.
 		commit("d", "draft")

@@ -115,7 +115,11 @@ func TestGitLabReverts(t *testing.T) {
 			}
 			s.must(t, "GET", fmt.Sprintf("%s/merge_requests/%d", id, made[0].IID), nil, &full)
 			commit(full.Branch, "create", map[string]string{"note.txt": "a person added this\n"})
-			eventually(t, "the second commit in the request", func() bool { return mrs()[0].SHA != made[0].SHA })
+			eventually(t, "the second commit in the request", func() bool { // the list can show the first one for minutes
+				var now mr
+				s.must(t, "GET", fmt.Sprintf("%s/merge_requests/%d", id, made[0].IID), nil, &now)
+				return now.SHA != made[0].SHA
+			})
 			commit("main", "create", map[string]string{"other.txt": "somebody else\n"}) // main moves on
 
 			sha := land(mrs()[0], c.squash)

@@ -87,13 +87,21 @@ func (g gitlab) Base(ctx context.Context, repo string) (string, error) {
 func (g gitlab) find(ctx context.Context, repo, _, branch string) ([]request, error) {
 	all, err := pages[mergeRequest](ctx, g.client, project(repo)+"/merge_requests?state=all&order_by=created_at&sort=desc&source_branch="+
 		url.QueryEscape(branch))
+	if err != nil {
+		return nil, err
+	}
 	var out []request
 	for _, m := range all {
 		if m.Source == m.Target {
-			out = append(out, m.request())
+			// The list can show an old commit for minutes, so read the request itself.
+			r, err := g.get(ctx, repo, strconv.Itoa(m.IID))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, r)
 		}
 	}
-	return out, err
+	return out, nil
 }
 
 func (g gitlab) open(ctx context.Context, in ports.OpenIn) (request, error) {

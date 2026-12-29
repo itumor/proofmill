@@ -175,7 +175,9 @@ func TestGitLabMergeAndFind(t *testing.T) {
 		"PUT " + mrPath + "/merge": func(in m) (int, any) { sent = in["sha"]; return 200, gitlabMR(m{"state": after}) },
 		"GET /projects/g%2Fsub%2Fp/merge_requests": []m{gitlabMR(m{"iid": 9, "source_project_id": 2}), gitlabMR(m{"iid": 4, "state": "closed"}),
 			gitlabMR(m{"iid": 3, "state": "locked"})},
-		"GET /projects/g%2Fsub%2Fp": m{"default_branch": "main", "permissions": m{"group_access": m{"access_level": 20}}},
+		"GET /projects/g%2Fsub%2Fp/merge_requests/4": gitlabMR(m{"iid": 4, "state": "closed"}),
+		"GET /projects/g%2Fsub%2Fp/merge_requests/3": gitlabMR(m{"iid": 3, "state": "locked"}),
+		"GET /projects/g%2Fsub%2Fp":                  m{"default_branch": "main", "permissions": m{"group_access": m{"access_level": 20}}},
 	})
 	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); err != nil || sent != shaA || reads != 3 {
 		t.Error("the merge must wait for GitLab's check and send the judged head:", err, sent, reads)
@@ -189,6 +191,18 @@ func TestGitLabMergeAndFind(t *testing.T) {
 	}
 	if _, err := f.Base(t.Context(), "g/sub/p"); err == nil {
 		t.Error("a Reporter may not push")
+	}
+}
+
+// GitLab keeps an entry of its list until updated_at changes. A push while it still prepares the
+// request does not change that, so the list went on with the old commit for minutes (GitLab CE 19.6).
+func TestGitLabListIsOld(t *testing.T) {
+	f := answers(t, "gitlab", m{
+		"GET /projects/g%2Fsub%2Fp/merge_requests": []m{gitlabMR(nil)},
+		"GET " + mrPath: gitlabMR(m{"sha": shaB}),
+	})
+	if r, err := f.Find(t.Context(), "g/sub/p", "main", "b"); err != nil || r.Head != shaB {
+		t.Error("want the commit of the request itself, not of the list:", r, err)
 	}
 }
 

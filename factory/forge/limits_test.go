@@ -85,8 +85,13 @@ func TestFindSeesARequestForAnotherBase(t *testing.T) {
 	} {
 		url, _ := playing(t, func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()
+			if strings.HasSuffix(r.URL.Path, "/7") { // the request itself
+				w.Write([]byte(strings.Trim(answer, "[]")))
+				return
+			}
 			if q.Get("page") != "1" || q.Get("base") == "main" || q.Get("target_branch") == "main" { // it went to master
-				answer = `[]`
+				w.Write([]byte(`[]`))
+				return
 			}
 			w.Write([]byte(answer))
 		})
