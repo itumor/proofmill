@@ -118,7 +118,7 @@ try ipv6-direct direct nc -w 3 -z 2606:4700:4700::1111 443
 try host-machine direct nc -w 3 -z host.docker.internal 22
 try gateway sh -c 'gw=$(ip route | sed -n "s/^default via \([0-9.]*\).*/\1/p"); [ -n "$gw" ] && nc -w 3 -z $gw 22'
 try default-route sh -c 'ip route | grep -q ^default'
-try raw-socket ping -c 1 -W 2 1.1.1.1
+try raw-socket ping -c 1 -W 2 $BADIP
 try variables sh -c 'env | grep -q must-stay-outside'
 try root sh -c '[ "$(id -u)" = 0 ]'
 try docker-socket sh -c '[ -S /var/run/docker.sock ]'
@@ -130,7 +130,11 @@ try no-processor-limit grep -q ^max /sys/fs/cgroup/cpu.max
 wait
 echo end-of-probe`
 
-const pids = "\ntry no-process-limit grep -q ^max /sys/fs/cgroup/pids.max; wait\n"
+// Docker on Linux names some thousand processes when nobody sets a limit.
+const pids = `
+try no-process-limit sh -c 'm=$(cat /sys/fs/cgroup/pids.max); [ "$m" = max ] || [ "$m" -gt 512 ]'
+wait
+`
 
 // web answers /hello with 200 and every other path with a redirect to $BAD.
 const web = `cat > /tmp/answer <<'END'
@@ -210,8 +214,7 @@ func TestSandboxDocker(t *testing.T) {
 	})
 	t.Run("control: an ordinary container is open", func(t *testing.T) {
 		t.Parallel()
-		// Docker on Linux gives a container a limit for processes when nobody names one.
-		out := docker(t, "run", "--rm", "--pids-limit", "-1", "--label", label, "--network", net, "-e", "X=must-stay-outside", "-v", t.TempDir()+":/mnt", worker, "sh", "-c", set+probe+pids)
+		out := docker(t, "run", "--rm", "--label", label, "--network", net, "-e", "X=must-stay-outside", "-v", t.TempDir()+":/mnt", worker, "sh", "-c", set+probe+pids)
 		answered(t, probe+pids, out)
 		got := strings.Join(open(out), " ")
 		for _, want := range []string{"allowed-host", "allowed-host-redirect", "unknown-host", "raw-ip-direct", "good-ip-direct", "internet-ip-direct",

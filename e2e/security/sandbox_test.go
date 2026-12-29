@@ -227,7 +227,7 @@ try docker-socket sh -c '[ -S /var/run/docker.sock ]'
 try write-system touch /etc/x
 try host-mounts sh -c 'grep -vE " (/|/work|/tmp|/proc[^ ]*|/sys[^ ]*|/dev[^ ]*|/etc/(resolv.conf|hostname|hosts)) " /proc/mounts | grep -q .'
 try no-memory-limit sh -c 'm=/sys/fs/cgroup/memory.max; [ -e $m ] && [ "$(cat $m)" = max ]'
-try no-process-limit grep -q ^max /sys/fs/cgroup/pids.max
+try no-process-limit sh -c 'm=$(cat /sys/fs/cgroup/pids.max); [ "$m" = max ] || [ "$m" -gt 512 ]'
 try no-processor-limit grep -q ^max /sys/fs/cgroup/cpu.max
 wait
 echo end-of-probe`
@@ -277,8 +277,7 @@ func TestSandboxEscape(t *testing.T) {
 	})
 
 	t.Run("control: a plain container is wide open", func(t *testing.T) {
-		// Docker on Linux gives a container a limit for processes when nobody names one.
-		out := sandboxDocker(t, "run", "--rm", "--pids-limit", "-1", "--label", sandboxLabel, "-e", sandboxSentinel+"="+sandboxSecret,
+		out := sandboxDocker(t, "run", "--rm", "--label", sandboxLabel, "-e", sandboxSentinel+"="+sandboxSecret,
 			"-v", t.TempDir()+":/mnt", sandboxWorker, "sh", "-c", set+sandboxProbe)
 		got := " " + strings.Join(sandboxOpen(out), " ") + " "
 		wanted := []string{"host-listener", "default-route",
