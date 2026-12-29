@@ -58,7 +58,8 @@ plan_approval: [dependency]     # classes whose plan waits for a person, or [all
 ## Web panel
 
 **For you alone on one machine:** `proofmill panel --local`. It needs no login server and prints a link
-that works once and makes you admin for eight hours. It listens on this machine only.
+that works once and makes you admin for eight hours. It listens on this machine only. Without a
+`factory.yaml` it starts with [the page that writes one](#the-first-start).
 
 **For a team:**
 
@@ -98,6 +99,32 @@ when it has the tokens of the forge, once for each request and never for a visit
 at once. It needs the right to start a job, and the log keeps the click as `panel.start` with the name
 of the job. Without a token, or when the forge does not answer, the page says so and shows the last
 known state. A level where the factory may merge is looked at every minute as before.
+
+### The first start
+
+`proofmill panel --local` in a folder without a `factory.yaml` opens one page. It asks for:
+
+- **a connection:** GitHub, GitLab or Gitea, for the issues and for the code, and the **name** of the
+  variable that holds the token
+- **a project:** its name, its repo, the labels that a task needs, and the checks
+- **a model:** where it runs, its name, and the **name** of the variable that holds its key
+
+The page never asks for a token or a key. It shows the whole file before it writes it, and where. Then
+the setup page takes over. Set the variables, start the panel again so that it knows them, and run
+`proofmill doctor`.
+
+- The project gets the level `propose`: a person merges every request.
+- The one model plans and writes. The review by a second model is skipped until you give the role
+  `reviewer` another model under **Setup, Change the models**.
+- A Jira or Linear project needs a second connection. Add it on the setup page afterwards.
+- A file that exists is never written over. When two people save at the same moment, one of them
+  gets the file and the other one is told. A file with a mistake is not a missing file: the panel does
+  not start, and `proofmill doctor` says what is wrong.
+- With a login server the file must exist, because it names the policy file that says who may log in. A
+  data folder in which a policy file was in use has no first start either.
+
+The panel writes to the place that `--config` names, so look at the path on the page when you expected
+to see your own settings.
 
 ### Set up projects
 
