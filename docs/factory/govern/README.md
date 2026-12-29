@@ -200,7 +200,8 @@ to see your own settings.
 
 A project says where tasks come from, which checks run, and which repos the code goes to. It is one
 entry of `routes` in `factory.yaml`, and the panel writes that file. So you can use the page, an editor,
-or both. Comments stay; blank lines and line breaks may move.
+or both. Only the lines of what you change are new, and the rest of the file stays as you wrote it. In a file
+with an unusual form, such as a dash alone on its line, comments stay but blank lines and line breaks may move.
 
 1. **Setup, Add a connection:** a tracker or a forge with its address and the **name** of the variable
    that holds the token, such as `PROOFMILL_GITHUB_TOKEN`. The panel never asks for the token itself.
