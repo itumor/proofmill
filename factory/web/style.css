@@ -204,6 +204,8 @@ h3 a { font-weight: 400; margin-left: .75rem; }
   table:not(.line) { display: block; overflow-x: auto; }
 }
 @media (max-width: 48rem) {
+  table.diff { display: table; table-layout: fixed; width: 100%; }
+  .diff th, .diff td { overflow-wrap: break-word; padding-right: .75rem; }
   .scroll { direction: rtl; } /* the chart starts at today */
   .scroll > * { direction: ltr; }
   header, main { padding-inline: 1rem; }

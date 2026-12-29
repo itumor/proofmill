@@ -292,7 +292,7 @@
 
 {{define "confirm"}}{{template "top" .}}
 {{if .Same}}<p>Nothing is different from what the file says now.</p>{{else}}
-<table><thead><tr><th scope="col">What</th><th scope="col">Now</th><th scope="col">{{if .Gone}}Afterwards{{else}}New{{end}}</th></tr></thead>
+<table class="diff"><thead><tr><th scope="col">What</th><th scope="col">Now</th><th scope="col">{{if .Gone}}Afterwards{{else}}New{{end}}</th></tr></thead>
 <tbody>{{range .Rows}}<tr><th scope="row">{{.What}}</th><td>{{if .Old}}{{t .Old}}{{else}}<i>empty</i>{{end}}</td><td>{{if .New}}{{t .New}}{{else}}<i>empty</i>{{end}}</td></tr>
 {{end}}</tbody></table>{{end}}
 {{if .Notes}}<ul>{{range .Notes}}<li>{{t .}}</li>{{end}}</ul>{{end}}
