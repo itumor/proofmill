@@ -50,11 +50,11 @@ func (p planner) Plan(ctx context.Context, in ports.PlanIn) (contract.Plan, cont
 		return given, contract.Usage{}, nil // the router refuses it and names the field
 	}
 	if err := verify(given); err != nil {
-		return given, contract.Usage{}, fmt.Errorf("refused: %w", err)
+		return given, contract.Usage{}, ports.Final(fmt.Errorf("refused: %w", err))
 	}
 	// A person said something that is not true, so a person has to correct it.
 	if class, why := classOf(given); risk.Rank(class) > risk.Rank(given.RiskClass) {
-		return given, contract.Usage{}, fmt.Errorf("refused: the plan says class %s, but %s belongs to class %s", given.RiskClass, why, class)
+		return given, contract.Usage{}, ports.Final(fmt.Errorf("refused: the plan says class %s, but %s belongs to class %s", given.RiskClass, why, class))
 	}
 	return given, contract.Usage{}, nil
 }
@@ -112,15 +112,15 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	}
 	models, ok, err := ports.One[ports.Models](p.env, "model_choice")
 	if err != nil || !ok {
-		return out, used, errors.Join(errors.New("the ticket has no plan, and model choice is off"), err)
+		return out, used, ports.Final(errors.Join(errors.New("the ticket has no plan, and model choice is off"), err))
 	}
 	w, err := models.Worker(role)
 	if err != nil {
-		return out, used, fmt.Errorf("the ticket has no plan: %w", err)
+		return out, used, ports.Final(fmt.Errorf("the ticket has no plan: %w", err))
 	}
 	box, ok, err := ports.One[ports.Sandbox](p.env, "sandbox")
 	if err != nil || !ok {
-		return out, used, errors.Join(errors.New("the planner needs a sandbox"), err)
+		return out, used, ports.Final(errors.Join(errors.New("the planner needs a sandbox"), err))
 	}
 	dir, err := os.MkdirTemp("", "proofmill-plan-")
 	if err != nil {

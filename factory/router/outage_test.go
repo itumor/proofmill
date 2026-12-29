@@ -73,7 +73,7 @@ func TestAnOutageIsNoTry(t *testing.T) {
 			}
 		}
 		b := &failing{err: c.err}
-		r := &Router{cfg: &config.Config{}, log: log, actor: "test", Intake: &tickets{title: "one"}, planner: &free{}, gates: &person{yes: true},
+		r := &Router{cfg: &config.Config{Limits: map[string]float64{"repair_rounds": 0}}, log: log, actor: "test", Intake: &tickets{title: "one"}, planner: &free{}, gates: &person{yes: true},
 			forge: localForge{url: "file://" + repo}, ledger: book, models: oneModel{}, writer: b}
 		r.route.To.Repos = []string{"a/app"}
 		for range 6 {

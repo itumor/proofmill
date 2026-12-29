@@ -89,7 +89,7 @@ Checks see the patched files as a copy in a sandbox. What the router commits is 
 
 ## D15. What joining Run, Judge and Govern changed
 - **A waiting ticket keeps its plan.** A person approves one exact plan, so the ledger stores it, and the factory does not ask a model for a new one in the next run.
-- **A request that was open when the router stopped is followed to its end.** The next run reads the forge's CI for it. When the CI fails then, no repair round is left, and a person takes over.
+- **A request that was open when the router stopped is followed to its end.** The next run reads the forge's CI for it. When the CI fails then, no repair round is left, and a person takes over. (D29 changed the last sentence.)
 - **`limits.open_requests` counts the open requests in the repos of a route**, whichever route opened them. A job for several repos may go over it by the number of its repos minus one.
 - **`undo` takes trust away.** A revert puts the change class back to `shadow`. Only `undo --practised` counts as the practised revert that `auto` needs.
 - **Only the forge layer marks a draft**, because each forge does it in its own way. An external forge gets the field `draft`.
@@ -146,7 +146,15 @@ A project can be set up in the panel, and `factory.yaml` stays the one place tha
 
 A project may name its own place of the tickets (`from.path`), so that one connection serves many projects. `--local` lets one person in without a login server, by a link that works once: whoever reads that terminal can change the files anyway.
 
-## D29. Models and limits change while the factory runs
+## D29. A job recovers by itself, with one number
+A step that fails is tried again, because most failures of a first real job were chance: a busy server, a CI that broke once. Each project has one number, `recover`, and all steps of a job share it. A number for each step would allow many times as many paid runs, and nobody could say how many. `limits.repair_rounds` stays as the default for all routes, and is 3 now instead of 2.
+
+- **Everything that is not known to be hopeless is tried again.** The other way round, each error text that nobody thought of would end a job. A wrong guess costs a few tries, and the spending limit still holds. A provider that knows better marks its error with `ports.Final`. A refused login is found in the text, because git and external programs give nothing else.
+- **A secret in the change ends the job.** Before, the writer got a second try. A writer that had a secret once should be looked at by a person. A file outside the plan still goes back to the writer.
+- **The same patch is not checked twice.** After a CI that failed by chance, the evidence for exactly these bytes on the same base counts again.
+- **A restart goes on with a repair of the CI.** The finished work holds all that is needed. The policy and the route are asked again first, and the tries that were used before still count. If somebody else changed or closed the request, a person goes on.
+
+## D30. Models and limits change while the factory runs
 `factory.yaml` stays the place for models and limits, and the setup page writes them there with the rules of D28. A run reads the file again before each job, so the change counts from the next job. A job keeps the settings that it began with, because a limit that grows below a running job is no limit. A file that breaks during a run does not stop it: the run goes on with the last good values and says so. Projects and connections still count from the next run, because a run holds its orchestrator for each route.
 
 In the chart `factory.yaml` is a read-only ConfigMap. There the panel keeps only the changed models and limits in `changes.yaml` in the data folder, and every command lays them over the file before the company file is merged, so that what a company file fixes stays the last word. Two other ways were left out: the right to write the ConfigMap would let a stolen panel change projects and commands, and `helm upgrade` would undo the change without a word. A second full copy of the settings would hide later changes of the file. The price is a second place, so the setup page and `doctor` name each value that comes from there, and one button goes back.

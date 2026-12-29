@@ -116,6 +116,7 @@ func overlay(path string, doc any, homes map[string]string, below map[string]flo
 			theirs, _ := base[key].([]any)
 			out[key] = append(slices.Clone(theirs), ours...)
 			engineEnv(base, ours, refuse)
+			moreTries(section(base, "limits"), ours, refuse)
 		case "extra_protected_classes":
 			ours, ok := top[key].([]any)
 			if !ok {
@@ -341,13 +342,31 @@ func features(base, ours map[string]any, used, trackers []string, refuse func(st
 	return out
 }
 
-func limits(base, ours map[string]any, refuse func(string, ...any)) map[string]any {
+// moreTries refuses a route that tries more often than the base lets a job try. Without this rule,
+// recover would be a way around limits.repair_rounds, which can only go down.
+func moreTries(base map[string]any, ours []any, refuse func(string, ...any)) {
+	most := numbers(base).Limit("repair_rounds")
+	for _, route := range ours {
+		r, _ := route.(map[string]any)
+		if n, ok := number(r["recover"]); ok && n > most {
+			refuse("recover is %v in a route, and limits.repair_rounds of the base allows %v", n, most)
+		}
+	}
+}
+
+// numbers makes a config that knows the limits of a file, and the default of the others.
+func numbers(limits map[string]any) *Config {
 	c := &Config{Limits: map[string]float64{}}
-	for name, v := range base {
+	for name, v := range limits {
 		if n, ok := amount(v); ok {
 			c.Limits[name] = n
 		}
 	}
+	return c
+}
+
+func limits(base, ours map[string]any, refuse func(string, ...any)) map[string]any {
+	c := numbers(base)
 	out := maps.Clone(base)
 	if out == nil {
 		out = map[string]any{}

@@ -9,7 +9,7 @@ What happens to a change before anybody sees it, and how to add your own rules.
 3. **Deeper checks.** Risk class of the patch, policy, infrastructure plan, manifests, browser, security scan.
 4. **Review.** Another model reads the ticket and the diff, and nothing else.
 
-The first check that fails stops the round. Its output goes back to the worker until `limits.repair_rounds` is used up.
+The first check that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret gets no second try.
 
 ## Risk classes
 

@@ -13,6 +13,8 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - Intake from Jira Cloud and Data Center, GitHub, GitLab, Gitea, Linear, files, a schedule and a signed webhook. The same event three times is one job.
 - A plan step with a risk class. A plan without checks that can fail is refused, and a protected class waits for a person.
 - A scheduler with leases, one writer for each area of a repo, and a store that delivers finished work after a crash.
+- A job recovers by itself: a step that fails is tried again up to `recover` times (0 to 5, 3 by default) in each project, also after a restart. `limits.repair_rounds` is the default for all projects, and it is 3 now instead of 2.
+- The setup page changes models and limits, also during a run: the next job uses them. Jobs at the same time, open requests and both amounts of money can be `none`, which is no limit. The size and the time of a worker and the size of a check are settings of `limits`. The chart can run the panel, which is off by default.
 - Sandboxes in Docker and Kubernetes. The only way out is a proxy that holds the model key, an allow list and the spending limit.
 - Requests on GitHub, GitLab and Gitea with evidence. The router refuses secrets, files outside the plan and patches that are too large.
 - Tests, a review by a second model, policy, infrastructure, manifest, browser and security checks, as packs for go, node, python, terraform, helm and ansible. `review-score` measures a reviewer.

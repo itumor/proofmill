@@ -46,6 +46,8 @@ type round struct {
 	Evidence []contract.Evidence `json:"evidence"`
 	Refused  string              `json:"refused"`
 	CI       string              `json:"ci"`
+	Same     bool                `json:"same"` // the patch of the round before, so its checks were not repeated
+	Try      string              `json:"-"`    // "try 2 of 3", for a step that did not end
 	At       string              `json:"-"`
 }
 
@@ -75,6 +77,8 @@ type row struct {
 	Spend              spend
 	Models             []*spend // by role and model
 
+	try    string              // the last one, such as "try 2 of 3"
+	told   bool                // a round or the CI said already what the next try is for
 	before [len(stations)]mark // of the run before this one
 	at     int                 // the station where the job is or stopped
 }
@@ -135,8 +139,12 @@ func (j *row) repair() {
 		return
 	}
 	why := j.Marks[j.at].Note
-	j.Marks[atBuild], j.at = mark{"now", "the writer repairs the change"}, atBuild
-	j.Reason = "The writer repairs the change, because this failed: " + why
+	what := "the writer repairs the change"
+	if j.try != "" {
+		what += ", " + j.try
+	}
+	j.Marks[atBuild], j.at = mark{"now", what}, atBuild
+	j.Reason = strings.ToUpper(what[:1]) + what[1:] + ", because this failed: " + why
 }
 
 func verdict(ok bool) string {
@@ -180,7 +188,7 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 	case "gate.start":
 		read(&d)
 		j.before, j.Marks = j.Marks, [len(stations)]mark{}
-		j.State, j.Reason, j.Began, j.Rounds = "running", "", r.At, nil
+		j.State, j.Reason, j.Began, j.Rounds, j.try = "running", "", r.At, nil, ""
 		j.set(atStart, verdict(d.Allow), d.Reason)
 	case "publish.resume": // the work of an earlier run goes on at the request
 		j.State, j.Reason = "running", ""
@@ -220,7 +228,7 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		n := round{At: r.At}
 		read(&n)
 		j.State, j.Reason = "running", ""
-		j.Rounds = append(j.Rounds, n)
+		j.Rounds, j.told = append(j.Rounds, n), n.Refused != ""
 		switch {
 		case n.Refused != "" && len(n.Evidence) == 0:
 			j.set(atBuild, "failed", n.Refused)
@@ -231,9 +239,25 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 			j.set(atBuild, "passed", files(n.Files))
 			j.set(atChecks, "passed", "")
 		}
+	case "recover":
+		var t struct {
+			Step, Repo, Cause string
+			Try, Limit        int
+		}
+		read(&t)
+		j.try = fmt.Sprintf("try %d of %d", t.Try, t.Limit)
+		at := slices.IndexFunc(stations[:], func(s string) bool { return strings.EqualFold(s, t.Step) })
+		if told := j.told; at < 0 || told { // repair shows it
+			j.told = false
+			break
+		}
+		j.set(at, "now", j.try)
+		j.State, j.Reason = "running", strings.ToUpper(j.try[:1])+j.try[1:]+", because this failed: "+t.Cause
+		j.Rounds = append(j.Rounds, round{Repo: t.Repo, Try: j.try + " at " + stations[at], Refused: t.Cause, At: r.At})
 	case "ci":
 		n := round{At: r.At}
 		read(&n)
+		j.Reason, j.told = "", n.CI == "failed"
 		if n.CI == "failed" {
 			j.set(atChecks, "failed", "the CI of the request fails")
 		} else if n.CI == "passed" {

@@ -8,6 +8,7 @@ routes:
     to:   { connection: gl, repos: [team/app, team/app-deploy], order: [team/app, team/app-deploy] }
     pack: [node, helm]
     autonomy: propose
+    recover: 3 # how often a job tries again after a failure, 0 to 5
   - from: { connection: gh, labels: [factory] }
     to:   { connection: gh, repos: [acme/website] }
     pack: [node]
