@@ -102,9 +102,11 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 		}
 		routes := child(top, "routes")
 		if child(top, "extends") != nil && i < 0 && (routes == nil || len(routes.Content) == 0 && routes.Kind != yaml.AliasNode) {
-			put(top, "routes", nil)
-			routes = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"} // all projects come from the base so far
-			put(top, "routes", routes)
+			if routes == nil {
+				routes = &yaml.Node{}
+				top.Content = append(top.Content, text("routes"), routes)
+			}
+			routes.Kind, routes.Tag, routes.Value, routes.Style = yaml.SequenceNode, "!!seq", "", 0 // all projects come from the base so far
 		}
 		at := i - old.based // the place in this file
 		if routes == nil || routes.Kind != yaml.SequenceNode || i < -1 || i >= 0 && at >= len(routes.Content) || p == nil && i < 0 {
@@ -430,13 +432,9 @@ func draft(file, revision string, changes []string, change func(top *yaml.Node, 
 	if err := change(top, d.Old); err != nil {
 		return nil, err
 	}
-	var out bytes.Buffer
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-	if err := enc.Encode(&doc); err != nil {
+	if d.now, err = write(d.raw, &doc); err != nil {
 		return nil, err
 	}
-	d.now = out.Bytes()
 	name, err := d.beside()
 	if err != nil {
 		return nil, err
