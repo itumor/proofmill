@@ -79,6 +79,7 @@ Keeps two jobs out of the same files, also after a crash. Off means that jobs ru
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
+| `shared` | list of text |  | Files that several jobs may change at the same time, as paths or patterns such as `api/*.go`. Use it for files that nearly every change extends, together with `resolve_conflicts`. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 
 ### sandbox
