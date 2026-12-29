@@ -131,15 +131,15 @@ func TestEditProjectRefuses(t *testing.T) {
 		t.Fatal("control:", err)
 	}
 	for want, change := range map[string]func(*Project){
-		"needs a name":       func(p *Project) { p.Name = " " },
-		"at least one repo":  func(p *Project) { p.Repos = nil },
-		"plain name":         func(p *Project) { p.Repos = []string{"../x"} },
-		"twice":              func(p *Project) { p.Repos = []string{"a/b", "A/b"} },
-		"level propose":      func(p *Project) { p.Level = "auto" },
-		"not defined":        func(p *Project) { p.From = "nowhere" },
-		"nobody can see":     func(p *Project) { p.Path = "a/b\nengine: x" },
-		"a folder stands in": func(p *Project) { p.From, p.Path = "tickets", "x" },
-		"cannot do yet":      func(p *Project) { p.To = "tickets" },
+		"needs a name":             func(p *Project) { p.Name = " " },
+		"at least one repo":        func(p *Project) { p.Repos = nil },
+		"plain name":               func(p *Project) { p.Repos = []string{"../x"} },
+		"twice":                    func(p *Project) { p.Repos = []string{"a/b", "A/b"} },
+		"level observe or propose": func(p *Project) { p.Level = "auto" },
+		"not defined":              func(p *Project) { p.From = "nowhere" },
+		"nobody can see":           func(p *Project) { p.Path = "a/b\nengine: x" },
+		"a folder stands in":       func(p *Project) { p.From, p.Path = "tickets", "x" },
+		"cannot do yet":            func(p *Project) { p.To = "tickets" },
 	} {
 		p := ok
 		change(&p)

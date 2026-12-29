@@ -203,12 +203,16 @@ features:
 func (j *job) run(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	out, err := j.command(ctx, args...).CombinedOutput()
+	return string(out), err
+}
+
+func (j *job) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, j.bin, args...)
 	cmd.Dir = j.dir
 	// No variable, login or home folder of this machine reaches the program under test.
 	cmd.Env = []string{"PATH=" + j.path, "HOME=" + j.dir, "DOCKER_HOST=" + dockerHost, "PROOFMILL_E2E_GITEA=" + j.s.token}
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return cmd
 }
 
 func build(t *testing.T) string {

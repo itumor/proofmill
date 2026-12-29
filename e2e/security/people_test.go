@@ -597,7 +597,7 @@ func peopleBrowser(t *testing.T) {
 	peopleSeed(t, dir, w)
 	p := peopleStart(t, dir, peopleQuiet(""))
 	yes := peopleYes(w.Hash())
-	paul := p.login("paul")
+	paul, otto, undo := p.login("paul"), p.login("otto"), url.Values{"job": {"T-1"}}
 	for name, header := range map[string][]string{
 		"form of another site":      {"Origin", "https://evil.example.com", "Sec-Fetch-Site", "cross-site"},
 		"another port here":         {"Origin", "http://127.0.0.1:1", "Sec-Fetch-Site", "same-site"},
@@ -610,6 +610,22 @@ func peopleBrowser(t *testing.T) {
 		if code, _ := p.do(paul, "POST", "/approvals", yes, header...); code != 403 {
 			t.Errorf("%s: %d", name, code)
 		}
+		if code, _ := p.do(otto, "POST", "/undo", undo, header...); code != 403 {
+			t.Errorf("a revert, %s: %d", name, code)
+		}
+	}
+	// A revert needs the right to start a job, and a job that broke something. The results need a login.
+	if code, _ := p.do(paul, "POST", "/undo", undo); code != 403 {
+		t.Error("an approver drafts a revert:", code)
+	}
+	if code, _ := p.do(otto, "POST", "/undo", undo); code != 409 {
+		t.Error("a job that broke nothing is reverted:", code)
+	}
+	if code, page := p.do(http.DefaultClient, "GET", "/results", nil); strings.Contains(page, "What became of them") {
+		t.Error("the results without a login:", code)
+	}
+	if code, page := p.do(otto, "GET", "/results", nil); code != 200 || !strings.Contains(page, "What became of them") {
+		t.Error("control: the results:", code)
 	}
 	for _, method := range []string{"GET", "HEAD", "PUT", "OPTIONS"} {
 		p.do(paul, method, "/approvals?"+yes.Encode(), nil, "X-HTTP-Method-Override", "POST")

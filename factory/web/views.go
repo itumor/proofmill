@@ -76,9 +76,6 @@ func count(n int, one, many string) string {
 }
 
 func (s *server) queue(v *visit) {
-	s.mu.Lock()
-	running, last := s.running, s.lastRun
-	s.mu.Unlock()
 	all := rows(v.recs)
 	type tab struct {
 		Name, Group string
@@ -104,8 +101,12 @@ func (s *server) queue(v *visit) {
 	if tabs[1].N > 0 {
 		title += ", " + count(tabs[1].N, "waits", "wait")
 	}
-	s.show(v, "queue", title, map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
-		"Any": len(all) > 0, "Running": running, "Last": last, "MayStart": s.start != nil && v.may(ports.AuthRequest{Action: "start"}).Allow})
+	data := map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
+		"Any": len(all) > 0, "State": s.state(v), "Sum": summed(v.recs, all), "Front": group == "" && q == "" && v.r.FormValue("page") == ""}
+	if group == "" && q == "" {
+		s.need(v, data)
+	}
+	s.show(v, "queue", title, data)
 }
 
 type line struct {
@@ -142,9 +143,11 @@ func (s *server) job(v *visit) {
 	if l, ok := trace.Now(s.env.Data, key); ok && list[i].Group() == "running" {
 		live = &l
 	}
-	s.show(v, "job", "Job "+key, map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations, "Merges": merges, "TicketProblem": asked[key].Problem,
+	data := map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations, "Merges": merges, "TicketProblem": asked[key].Problem,
 		"MayCheck":  unsettled && len(merges) > 0 && v.may(ports.AuthRequest{Action: "start"}).Allow,
-		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
+		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow}
+	s.fate(v, key, data)
+	s.show(v, "job", "Job "+key, data)
 }
 
 func (s *server) approvals(v *visit) {
@@ -376,12 +379,13 @@ func (s *server) setup(v *visit) {
 		From, To             end
 		Labels, Repos, Packs []string
 		Engine, Level        string
+		Auto                 bool
 		Base                 bool // it stands in the file that ours extends
 	}
 	var routes []route
 	for i, r := range c.Routes {
 		to := at(r.To.Connection, c.Connections[r.To.Connection])
-		routes = append(routes, route{i, routeName(r), at(r.From.Connection, c.Tracker(r)), to, r.From.Labels, r.Project().Repos, r.Pack, cmp.Or(r.Engine, "builtin"), r.Level("code", c.Protected()), c.FromBase(i)})
+		routes = append(routes, route{i, routeName(r), at(r.From.Connection, c.Tracker(r)), to, r.From.Labels, r.Project().Repos, r.Pack, cmp.Or(r.Engine, "builtin"), r.Level("code", c.Protected()), r.AutoMode, c.FromBase(i)})
 	}
 	type connection struct {
 		end

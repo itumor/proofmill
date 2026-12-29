@@ -112,7 +112,7 @@ func (g gitea) get(ctx context.Context, repo, id string) (request, error) {
 
 func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, error) {
 	// Gitea's own summary covers one page only, so every status is judged here.
-	log, pending, passed := "", false, false
+	log, pending, canceled, passed := "", false, false, false
 	for page := 1; ; page++ {
 		if page > 100 {
 			return "", "", fmt.Errorf("commit %s has more than 100 pages of statuses", r.Head)
@@ -133,6 +133,10 @@ func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, 
 			case "pending", "running":
 				pending = true
 			default:
+				if x.Description == "Has been cancelled" { // Gitea Actions has no status of its own for it
+					canceled = true
+					continue
+				}
 				log += x.Context + ": " + x.Status + " " + x.Description + "\n"
 			}
 		}
@@ -140,7 +144,7 @@ func (g gitea) ci(ctx context.Context, repo string, r request) (string, string, 
 			break
 		}
 	}
-	return verdict(log, pending, false, passed), tail(g.clean(log), 16<<10), nil
+	return verdict(log, pending, canceled, passed), tail(g.clean(log), 16<<10), nil
 }
 
 // verdict sums up jobs. Skipped ones prove nothing.

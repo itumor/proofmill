@@ -40,8 +40,10 @@ Which tickets go to which repos.
 | `to.order` | list of text |  | The same repos in the order in which their requests must be merged. Without it the order of `repos` counts. |
 | `pack` | list of text |  | Packs with checks, prompts and policy for the kind of repo: a name from `packs/`, or a folder next to this file. |
 | `engine` | text | `builtin` | What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply. |
-| `autonomy` | `observe`, `propose`, `shadow`, `auto` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that. Some classes always stay at `propose`. |
+| `autonomy` | `observe`, `propose`, `shadow`, `auto`, `auto_now` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that, `auto_now` merges as soon as every check passes. Some classes always stay at `propose`. |
 | `close_ticket` | `true` or `false` | `true` | Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`. |
+| `resolve_conflicts` | `true` or `false` | `false` | Solve the merge conflicts of open requests that the factory made. Every check runs again afterwards. |
+| `auto_mode` | `true` or `false` | `false` | Do everything that the factory can do without a person: solve conflicts, and merge as soon as every check passes. Protected classes still wait for a person. |
 | `recover` | whole number, 0 to 5 |  | How often a job of this project may try again after a failure, all steps together. `0` turns it off. Without it, `limits.repair_rounds` counts, which is 3 when nothing is set. |
 
 ## features
@@ -139,7 +141,7 @@ Runs the policy, plan, manifest, browser and security checks of the packs.
 
 ### after_merge
 
-Watches the release after a merge and drafts a revert when it breaks.
+Looks at the target branch after a merge. With `targets` it also watches the release and drafts a revert when it breaks.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
@@ -147,7 +149,7 @@ Watches the release after a merge and drafts a revert when it breaks.
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `settle_minutes` | number, 0 or more | `10` | Minutes after a merge before a good answer counts. |
 | `argocd_token` | text |  | Token for targets of the kind `argocd`. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
-| `targets` | entries |  | What to watch for each repo. |
+| `targets` | entries |  | What to watch for each repo. Without an entry the checks of the merged commit are followed, and a broken result is only shown. |
 
 ### memory
 
@@ -226,9 +228,13 @@ What the factory may use. A run that is under way takes a new value for its next
 | `check_memory_mb` | whole number, 256 or more | `2048` | Memory of one check in MB. |
 | `transcript_days` | whole number, 0 or more | `14` | Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there. |
 
+## allow_auto_mode
+
+Whether projects may merge without earning it first, with `auto_mode` or the level `auto_now`. In a company file, `true` allows it to the files that extend it; without it they cannot. In a file on its own, `false` forbids it to every project.
+
 ## extra_protected_classes
 
-Adds to the built-in protected classes. Nothing here can remove one.
+Adds to the built-in protected classes. Nothing here can remove one. A class that you add counts at once for merges, also during a run. A class that you take out counts from the next round.
 
 ## External programs
 

@@ -265,7 +265,7 @@ func TestProjectsOfAnExtendingFile(t *testing.T) {
 	os.WriteFile(file, []byte("version: 1\nextends: company.yaml\nroutes:\n  - { name: Ours, from: { connection: gh }, to: { connection: gh, repos: [our/web] } } # keep\n"), 0o600)
 	admin, _, _ := p.login("admin@example.com", nil, nil)
 	_, setup := p.get(admin, "/setup")
-	if !strings.Contains(setup, "Company shop <small>from the base</small></h3>") || strings.Contains(setup, `/setup/project?n=0"`) || !strings.Contains(setup, `/setup/project?n=1"`) || strings.Count(setup, "from the base") != 1 {
+	if !strings.Contains(setup, "Company shop <small>from the base</small>") || strings.Contains(setup, `/setup/project?n=0"`) || !strings.Contains(setup, `/setup/project?n=1"`) || strings.Count(setup, "from the base") != 1 {
 		t.Fatal(setup)
 	}
 	vera, _, _ := p.login("vera@example.com", nil, nil)

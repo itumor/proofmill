@@ -19,7 +19,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ChangesFile holds the models, the ways to reach them and the limits that the panel changed where it cannot write factory.yaml,
+// ChangesFile holds what the panel changed where it cannot write factory.yaml: models, the ways to
+// reach them, limits and the automation of a project,
 // such as in Kubernetes. Every command lays it over factory.yaml.
 func ChangesFile(data string) string { return filepath.Join(data, "changes.yaml") }
 
@@ -112,9 +113,17 @@ func lay(file string, doc any) (any, []string, error) {
 	out, changed := maps.Clone(top), []string{}
 	for _, key := range slices.Sorted(maps.Keys(mine)) {
 		values, ok := mine[key].(map[string]any)
+		if key == "automation" && ok {
+			routes, names, err := automate(file, top["routes"], values)
+			if err != nil {
+				return nil, nil, err
+			}
+			out["routes"], changed = routes, append(changed, names...)
+			continue
+		}
 		before, was := top[key].(map[string]any)
 		if key != "models" && key != "limits" && key != "ways" || !ok || !was && top[key] != nil {
-			return nil, nil, fmt.Errorf("%s: %s cannot change here, only entries of models, ways and limits", file, key)
+			return nil, nil, fmt.Errorf("%s: %s cannot change here, only entries of models, ways, limits and automation", file, key)
 		}
 		if key == "ways" {
 			if err := layWays(out, values); err != nil {
@@ -144,6 +153,37 @@ func lay(file string, doc any) (any, []string, error) {
 		if out[key] = all; len(all) == 0 {
 			delete(out, key)
 		}
+	}
+	return out, changed, nil
+}
+
+// automate sets the switches of the projects that values names by their folder.
+func automate(file string, routes any, values map[string]any) (out []any, changed []string, err error) {
+	list, _ := routes.([]any)
+	out = slices.Clone(list)
+	names, err := folders(list)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		i := slices.Index(names, name)
+		set, ok := values[name].(map[string]any)
+		if i < 0 {
+			return nil, nil, fmt.Errorf("%s: automation names a project that factory.yaml does not have any more", file)
+		} else if !ok {
+			return nil, nil, fmt.Errorf("%s: automation.%s must be a block of settings", file, name)
+		}
+		route, _ := list[i].(map[string]any)
+		route = maps.Clone(route)
+		for key, v := range set {
+			if !slices.Contains(switches, key) {
+				return nil, nil, fmt.Errorf("%s: %s of a project cannot change here", file, key)
+			}
+			if route[key] = v; v == nil {
+				delete(route, key)
+			}
+		}
+		out[i], changed = route, append(changed, "automation."+name)
 	}
 	return out, changed, nil
 }
@@ -294,7 +334,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 	var d *Draft
 	var err error
 	if len(changes) > 0 && (exists(changes[0]) || !writable(file)) {
-		d, err = change(file, revision, changes[0], func(old *Config) (delta, error) {
+		d, err = change(file, revision, changes[0], func(old *Config, _ map[string]any) (delta, error) {
 			now, err = edit(old)
 			return now, err
 		})
@@ -390,10 +430,10 @@ func (m Model) block() map[string]any {
 	return out
 }
 
-const heading = "# Models, ways to reach them and limits that somebody changed in the panel. They win over factory.yaml.\n# To go back to factory.yaml, use the setup page or remove this file.\n"
+const heading = "# Settings that somebody changed in the panel. They win over factory.yaml.\n# To go back to factory.yaml, use the setup page or remove this file.\n"
 
 // change writes the changes file. It keeps only what differs from factory.yaml.
-func change(file, revision, changes string, edit func(old *Config) (delta, error)) (*Draft, error) {
+func change(file, revision, changes string, edit func(old *Config, top map[string]any) (delta, error)) (*Draft, error) {
 	d := &Draft{file: changes, Apart: true}
 	if now, err := Revision(file, changes); err != nil {
 		return nil, err
@@ -406,10 +446,6 @@ func change(file, revision, changes string, edit func(old *Config) (delta, error
 	}
 	if d.Old, err = Load(file, changes); err != nil {
 		return nil, errors.New("the settings have a mistake already, so correct it first or go back to factory.yaml")
-	}
-	now, err := edit(d.Old)
-	if err != nil {
-		return nil, err
 	}
 	all := map[string]map[string]any{}
 	if err := yaml.Unmarshal(d.raw, &all); err != nil {
@@ -424,6 +460,10 @@ func change(file, revision, changes string, edit func(old *Config) (delta, error
 		return nil, err
 	}
 	top, _ := doc.(map[string]any)
+	now, err := edit(d.Old, top)
+	if err != nil {
+		return nil, err
+	}
 	for key, changed := range now {
 		plain, _ := top[key].(map[string]any)
 		if key == "ways" {

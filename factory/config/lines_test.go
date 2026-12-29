@@ -52,6 +52,15 @@ routes:
 
     # recover: 2
 
+  - from: { connection:   gh, labels: [ docs ] }
+
+    recover:   1   # it is flaky
+
+    autonomy:  'auto'
+    # nobody reads them
+    close_ticket:  false
+    to: { connection: gh,   repos: [ docs/old ] }
+
   # - name: not yet
   #   from: { connection: gh }
 
@@ -69,6 +78,8 @@ limits:
   usd_per_run: 5
 # the end
 `
+
+const lastProject = "    to: { connection: gh,   repos: [ docs/old ] }\n"
 
 const oldShop = `    to: { connection: gh, repos: [ shop/web,shop/api ] }
 `
@@ -95,6 +106,10 @@ func project(i int, p *Project) func(string, string) (*Draft, error) {
 	return func(file, rev string) (*Draft, error) { return EditProject(file, rev, i, p) }
 }
 
+func automation(i int, a Automation) func(string, string) (*Draft, error) {
+	return func(file, rev string) (*Draft, error) { return EditAutomation(file, rev, i, a) }
+}
+
 func connection(name string, c *Connection) func(string, string) (*Draft, error) {
 	return func(file, rev string) (*Draft, error) { return EditConnection(file, rev, name, c) }
 }
@@ -107,11 +122,19 @@ func rewritings() map[string]rewriting {
 	old := Connection{Type: "gitea", URL: "https://old.example.com", Token: "env:" + "PROOFMILL_OLD", Path: "a/b"}
 	hub := Connection{Type: "github", Token: "env:" + "PROOFMILL_HUB"}
 	writer := Model{Harness: "opencode", Provider: "anthropic", Model: "better", Key: "env:" + "PROOFMILL_MODEL_KEY"}
+	twice := 2
 	const behind = "\n    # recover: 2\n"
 	return map[string]rewriting{
+		"set the automation": {automation(0, Automation{Recover: &twice, Merge: "auto"}), "      # - node\n", "      # - node\n    recover: 2\n    autonomy: auto\n    close_ticket: false\n"},
+		"change the automation": {automation(2, Automation{Recover: &twice, Merge: "propose", Close: true}), `    recover:   1   # it is flaky
+
+    autonomy:  'auto'
+    # nobody reads them
+    close_ticket:  false
+`, "    recover: 2 # it is flaky\n\n"},
 		"change a project":        {project(0, &shop), oldShop, "    to: {connection: gh, repos: [shop/web]}\n"},
 		"change the last project": {project(1, &machines), oldMachines, strings.NewReplacer("ops/tickets", "ops/work", behind, "    name: Machines\n"+behind).Replace(oldMachines)},
-		"add a project": {project(-1, &docs), behind, behind + `  - name: Docs
+		"add a project": {project(-1, &docs), lastProject, lastProject + `  - name: Docs
     from:
       connection: gh
     to:

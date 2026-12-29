@@ -222,7 +222,8 @@
                   "observe",
                   "propose",
                   "shadow",
-                  "auto"
+                  "auto",
+                  "auto_now"
                 ]
               },
               {
@@ -236,7 +237,8 @@
                       "observe",
                       "propose",
                       "shadow",
-                      "auto"
+                      "auto",
+                      "auto_now"
                     ]
                   }
                 },
@@ -245,18 +247,29 @@
                     "observe",
                     "propose",
                     "shadow",
-                    "auto"
+                    "auto",
+                    "auto_now"
                   ]
                 }
               }
             ],
             "default": "propose",
-            "description": "What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that. Some classes always stay at `propose`."
+            "description": "What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that, `auto_now` merges as soon as every check passes. Some classes always stay at `propose`."
           },
           "close_ticket": {
             "type": "boolean",
             "default": true,
             "description": "Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`."
+          },
+          "resolve_conflicts": {
+            "type": "boolean",
+            "default": false,
+            "description": "Solve the merge conflicts of open requests that the factory made. Every check runs again afterwards."
+          },
+          "auto_mode": {
+            "type": "boolean",
+            "default": false,
+            "description": "Do everything that the factory can do without a person: solve conflicts, and merge as soon as every check passes. Protected classes still wait for a person."
           },
           "recover": {
             "type": "integer",
@@ -737,10 +750,10 @@
                   }
                 }
               },
-              "description": "What to watch for each repo."
+              "description": "What to watch for each repo. Without an entry the checks of the merged commit are followed, and a broken result is only shown."
             }
           },
-          "description": "Watches the release after a merge and drafts a revert when it breaks."
+          "description": "Looks at the target branch after a merge. With `targets` it also watches the release and drafts a revert when it breaks."
         },
         "memory": {
           "type": "object",
@@ -1111,13 +1124,17 @@
       },
       "description": "What the factory may use. A run that is under way takes a new value for its next job. A job that has started keeps the values that it began with."
     },
+    "allow_auto_mode": {
+      "description": "Whether projects may merge without earning it first, with `auto_mode` or the level `auto_now`. In a company file, `true` allows it to the files that extend it; without it they cannot. In a file on its own, `false` forbids it to every project.",
+      "type": "boolean"
+    },
     "extra_protected_classes": {
       "type": "array",
       "items": {
         "type": "string",
         "minLength": 1
       },
-      "description": "Adds to the built-in protected classes. Nothing here can remove one."
+      "description": "Adds to the built-in protected classes. Nothing here can remove one. A class that you add counts at once for merges, also during a run. A class that you take out counts from the next round."
     }
   }
 }

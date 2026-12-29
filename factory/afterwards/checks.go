@@ -1,0 +1,202 @@
+package afterwards
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/ports"
+)
+
+// This file looks at the target branch after a merge when no targets are set. It follows the checks of
+// the merged commit and only records what it saw. A revert stays the decision of a person.
+
+// CommitLog is an optional method of a forge: the end of the log of the checks that failed.
+type CommitLog interface {
+	CommitLog(ctx context.Context, repo, commit string) (string, error)
+}
+
+// Watched is how long the factory follows the checks of a merged commit.
+const Watched = 7 * 24 * time.Hour
+
+// noTargets returns the provider when it is the one that is built in, and nil when nobody wants this look.
+func (l *look) noTargets(route int) (*builtin, error) {
+	if !l.Config.Feature("after_merge").On {
+		return nil, nil
+	}
+	w, ok, err := ports.One[Watcher](l.RouteEnv(route), "after_merge")
+	if err != nil || !ok {
+		return nil, err
+	}
+	b, _ := w.(*builtin) // a program of the owner is asked about targets only
+	return b, nil
+}
+
+// landed lists the merged requests of a job whose checks have no final answer yet.
+func (l *look) landed(f *facts, all []request) (out []request) {
+	targets, err := targetsOf(l.Config.Feature("after_merge"))
+	if err != nil || !l.Config.Feature("after_merge").On || len(f.back()) > 0 {
+		return nil // proofmill after-merge tells the mistake in the targets
+	}
+	for _, q := range all {
+		old, seen := f.after[q.repo]
+		final := old.State == "healthy" || old.State == "unchecked" || seen && old.Commit == "" // the last is a look with targets
+		if f.state[q.url].State == "merged" && len(targets[q.repo]) == 0 && !final && !(seen && f.late(q)) && !l.fresh(checksOf(q.url)) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// checksOf is the name under which the question about the checks is remembered.
+func checksOf(url string) string { return "after " + url }
+
+// late says that nobody waits for the checks of this request any more.
+func (f *facts) late(q request) bool {
+	at := f.state[q.url].MergedAt
+	if at.IsZero() { // the forge does not say it
+		at = f.ended
+	}
+	return time.Since(at) > Watched
+}
+
+// checks asks once for the checks of a merged commit and records news.
+func (l *look) checks(ctx context.Context, b *builtin, asks *remembering, key string, q request, f *facts) error {
+	forge := asks.Forge
+	x := Seen{Job: key, Repo: q.repo}
+	old := f.after[q.repo]
+	_, _, secrets := forge.Remote(q.repo)
+	record := func(state, reason string) error {
+		x.State, x.Reason = state, reason
+		if old.State == state {
+			return nil
+		}
+		f.after[q.repo] = x
+		return l.Record("after."+state, key, x)
+	}
+	name := checksOf(q.url)
+	lands, can := forge.(Landed)
+	ci, tells := forge.(CommitCI)
+	if !can || !tells {
+		return record("unchecked", "this forge cannot tell the checks of a merged commit")
+	}
+	land, err := lands.Landed(ctx, q.repo, q.id)
+	state := ""
+	if err == nil && !sha.MatchString(land.Commit) {
+		return record("unchecked", "the forge does not say which commit the merge made")
+	}
+	if err == nil {
+		x.Commit = land.Commit
+		state, x.Link, err = ci.CommitCI(ctx, q.repo, x.Commit)
+	}
+	if err != nil {
+		l.asked[name] = Asked{l.asked[name].At, short(err, secrets)}
+		if f.late(q) && denied(err) {
+			return record("unchecked", "the checks of the merged commit could not be read: "+short(err, secrets))
+		}
+		asks.down = !denied(err) // the others of this forge wait for the next look
+		return err
+	}
+	l.asked[name] = Asked{At: time.Now().UTC()}
+	switch {
+	case state == "passed" && !b.now().Before(land.At.Add(b.settle)): // a slow check may still begin before that
+		return record("healthy", "")
+	case state == "failed" && old.State == "": // the log and the commit before are asked for once
+		x.Log = failures(ctx, forge, q.repo, x.Commit, secrets)
+		if x.Before = l.stateBefore(ctx, forge, ci, key, q); x.Before == "failed" {
+			return record("unclear", "the checks of the target branch failed before this merge too, so they do not say whether this change broke something")
+		}
+		return record("broken", "the checks of the merged commit failed on the target branch")
+	case old.State == "" && f.late(q) && state == "none":
+		return record("unchecked", "no check finished for the merged commit on the target branch")
+	case old.State == "" && f.late(q):
+		return record("unchecked", "the checks of the merged commit did not finish within 7 days")
+	}
+	return nil // a rerun that is under way, or was cancelled, takes nothing back
+}
+
+var refusal = regexp.MustCompile(`\b(403|404|410) `)
+
+// denied tells an answer that will stay the same from a forge that is away or busy now.
+func denied(err error) bool {
+	return errors.Is(err, ports.ErrNotFound) || refusal.MatchString(err.Error()) && !slower.MatchString(err.Error())
+}
+
+var slower = regexp.MustCompile(`(?i)rate limit|slow down|too many requests`)
+
+// failures returns the end of the log of the failed checks, fit for the audit log.
+func failures(ctx context.Context, forge ports.Forge, repo, commit string, secrets []string) string {
+	x, ok := forge.(CommitLog)
+	if !ok {
+		return ""
+	}
+	log, err := x.CommitLog(ctx, repo, commit)
+	if err != nil {
+		return "[the log cannot be read: " + short(err, secrets) + "]"
+	}
+	if kind := patch.FindSecret([]byte(log), secrets); kind != "" {
+		return "[text withheld: it contains a " + kind + "]"
+	}
+	if len(log) > 4000 {
+		log = "[cut] " + strings.ToValidUTF8(log[len(log)-4000:], "")
+	}
+	return strings.TrimSpace(log)
+}
+
+// stateBefore returns the checks of the commit that the target branch had before the merge, or
+// "unknown". It needs a clone, because a rebase can bring several commits.
+func (l *look) stateBefore(ctx context.Context, forge ports.Forge, ci CommitCI, key string, q request) string {
+	tmp, err := os.MkdirTemp("", "proofmill-after-")
+	if err != nil {
+		return "unknown"
+	}
+	defer os.RemoveAll(tmp)
+	m, err := locate(ctx, forge, key, q, tmp)
+	if err != nil {
+		return "unknown"
+	}
+	before, err := git(ctx, m.dir, nil, nil, "rev-parse", "--verify", m.commits[len(m.commits)-1]+"^1")
+	if err != nil {
+		return "unknown"
+	}
+	state, _, err := ci.CommitCI(ctx, q.repo, before)
+	if err != nil {
+		return "unknown"
+	}
+	return state
+}
+
+// afterChecks looks at every merged request of a job that still needs it.
+func (l *look) afterChecks(ctx context.Context, route int, forge *remembering, key string, all []request, f *facts) error {
+	var errs []error
+	var b *builtin
+	for _, q := range l.landed(f, all) {
+		if forge.down {
+			break
+		}
+		if _, now := forge.got[q.repo+" "+q.id]; now {
+			continue // the merge is news. Its checks have hardly begun, and the next look asks for them
+		}
+		if b == nil {
+			var err error
+			if b, err = l.noTargets(route); err != nil || b == nil {
+				return err
+			}
+		}
+		errs = append(errs, l.checks(ctx, b, forge, key, q, f))
+	}
+	return errors.Join(errs...)
+}
+
+func (f *facts) saw(detail json.RawMessage, state string) {
+	var x Seen
+	if json.Unmarshal(detail, &x) == nil {
+		x.State = state
+		f.after[x.Repo] = x
+	}
+}

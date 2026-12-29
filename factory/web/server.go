@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,6 +33,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
@@ -42,7 +44,7 @@ import (
 // from here. Without it the panel shows no start button.
 var Start func(ctx context.Context, actor, role string) error
 
-//go:embed page.html style.css live.js
+//go:embed page.html results.html style.css live.js
 var embedded embed.FS
 
 const (
@@ -57,6 +59,8 @@ type server struct {
 	public   *url.URL
 	start    func(ctx context.Context, actor, role string) error
 	look     func(ctx context.Context, e command.Env, o afterwards.Options) error
+	undo     func(ctx context.Context, e command.Env, job string, practised bool) ([]afterwards.Reverted, error)
+	undoing  sync.Mutex
 	pages    *template.Template
 	life     context.Context // ends with the panel
 	provider *oidc.Provider
@@ -106,7 +110,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
 	s.reload()
 	p, err := s.policy()
 	if err != nil {
@@ -119,7 +123,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	} else if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "clock": clock, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).ParseFS(embedded, "page.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "clock": clock, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "stamp": func(t time.Time) string { return t.UTC().Format(time.RFC3339) }, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).Funcs(resultFuncs).ParseFS(embedded, "page.html", "results.html")
 	return s, err
 }
 
@@ -196,6 +200,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /job", s.as("read", s.job))
 	mux.HandleFunc("GET /approvals", s.as("read", s.approvals))
 	mux.HandleFunc("GET /cost", s.as("read", s.cost))
+	mux.HandleFunc("GET /results", s.as("read", s.results))
 	mux.HandleFunc("GET /autonomy", s.as("read", s.autonomy))
 	mux.HandleFunc("GET /log", s.as("read", s.records))
 	mux.HandleFunc("GET /setup", s.as("read", s.setup))
@@ -210,8 +215,12 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /setup/models", s.as("read", s.modelsChange))
 	mux.HandleFunc("POST /setup/limits", s.as("read", s.limitsChange))
 	mux.HandleFunc("POST /setup/reset", s.as("read", s.reset))
+	mux.HandleFunc("GET /setup/automation", s.as("read", s.automationForm))
+	mux.HandleFunc("POST /setup/automation", s.as("read", s.automationChange))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
+	mux.HandleFunc("POST /stop", s.as("read", s.stop)) // it asks for the right to cancel itself
 	mux.HandleFunc("POST /check", s.as("start", s.check))
+	mux.HandleFunc("POST /undo", s.as("start", s.draftRevert))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
 	mux.HandleFunc("POST /logout", s.logout)
@@ -321,9 +330,10 @@ func (s *server) tag(v *visit) string {
 		day, asked = "2006-01-02 15:04", fmt.Sprint(afterwards.AskedOf(s.env.Data))
 		steps = trace.Stamp(s.env.Data, v.r.FormValue("key"))
 	}
+	doing, _ := json.Marshal([]any{control.Stopped(s.env.Data), control.Watching(s.env.Data)})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{size, steps, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, asked, time.Now().UTC().Format(day)}))
+	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{doing, size, steps, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, asked, time.Now().UTC().Format(day)}))
 	return `"` + hex.EncodeToString(h[:16]) + `"`
 }
 
@@ -360,6 +370,14 @@ func (s *server) decided(v *visit, q ports.AuthRequest, d ports.Decision) bool {
 func (s *server) startRun(v *visit) {
 	if s.start == nil {
 		s.say(v.w, http.StatusNotImplemented, "This panel cannot start jobs. Use the run command.")
+		return
+	}
+	if err := control.Release(s.log, s.env.Data, v.who.ID); err != nil {
+		s.fail(v.w, err)
+		return
+	}
+	if control.Watching(s.env.Data) != nil { // it goes on by itself
+		http.Redirect(v.w, v.r, "/", http.StatusSeeOther)
 		return
 	}
 	s.mu.Lock()
@@ -507,8 +525,13 @@ func (s *server) background(ctx context.Context, every time.Duration) {
 	for {
 		s.reload()
 		e := s.current()
-		if err := trace.Sweep(s.env.Data, int(e.Config.Limit("transcript_days"))); err != nil {
-			fmt.Fprintln(os.Stderr, "panel: old transcripts:", err)
+		s.mu.Lock()
+		broken := s.broken // then nobody knows for how many days they should stay
+		s.mu.Unlock()
+		if !broken {
+			if err := trace.Sweep(s.env.Data, int(e.Config.Limit("transcript_days"))); err != nil {
+				fmt.Fprintln(os.Stderr, "panel: old transcripts:", err)
+			}
 		}
 		endpoint, _ := e.Config.Feature("audit").Settings["otlp"].(string)
 		// A public forge limits how often it answers, so requests without a level of autonomy wait longer.
