@@ -491,6 +491,38 @@ func TestOpenedTwiceIsOneRequest(t *testing.T) {
 	}
 }
 
+// The factory solved a merge conflict in its own request, so there is a new commit. What the forge
+// refused before counts for the old one. A commit of somebody else still leaves the merge to a person.
+func TestANewCommitOfTheFactoryCounts(t *testing.T) {
+	w := newWorld(t, "auto")
+	w.agree(Needed)
+	w.practise()
+	w.forge.refuse = true
+	id := w.open("code", good, safe)
+	for range tries + 1 {
+		s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot}
+		s.Sweep(t.Context()) // it tells of the refusal
+	}
+	w.forge.refuse = false
+	w.sweep()
+	if len(w.forge.merged) != 0 {
+		t.Fatal("control: the forge refused it for good, and it was merged")
+	}
+	w.forge.state[id].Head = "new"
+	w.sweep()
+	if len(w.forge.merged) != 0 {
+		t.Fatal("nobody judged the new commit, and it was merged")
+	}
+	o := ports.Opened{Job: "J-" + id, Repo: "team/app", Request: ports.Request{ID: id, Head: "new"}, Evidence: good}
+	if _, err := Open(w.record, RouteID(w.conf, w.route), "code", "auto", w.prot, o, []byte(safe)); err != nil {
+		t.Fatal(err)
+	}
+	w.sweep()
+	if !w.merges(id) {
+		t.Error("the new commit passed everything, and it is not merged")
+	}
+}
+
 func TestPractisedRevertNamesWhatIsMissing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "auto")

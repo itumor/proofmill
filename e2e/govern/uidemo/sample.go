@@ -20,6 +20,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/factory/trace"
 )
 
@@ -163,7 +164,16 @@ func sample(file string, c *config.Config) error {
 	h.add(time.Second, "gate.plan", job, yes)
 	h.round(job, 0, "plan: unit tests failed", []string{"total.go"}, evidence("failed", "exit code 1", ""), .52)
 	h.round(job, 1, "", []string{"total.go", "total_test.go"}, evidence("passed", "exit code 0, before the change 1", "no finding"), .37)
-	h.add(time.Second, "request.state", job, afterwards.Followed{Repo: "shop/checkout", URL: h.opened(job, 47), State: "open", CI: "failed", Conflict: true})
+	clash := router.Conflict{Repo: "shop/checkout", URL: h.opened(job, 47), Head: "h1", Base: "b2", Files: []string{"total.go"}}
+	h.add(time.Second, "request.state", job, afterwards.Followed{Repo: clash.Repo, URL: clash.URL, State: "open", CI: "passed", Conflict: true})
+	h.add(time.Minute, "gate.start", job, yes)
+	h.add(time.Second, "publish.resume", job, nil)
+	h.add(time.Second, "conflict.found", job, clash)
+	h.add(time.Second, "recover", job, m{"step": "conflict", "repo": clash.Repo, "try": 2, "limit": 3, "cause": "the request has a merge conflict"})
+	h.add(time.Minute, "recover", job, m{"step": "conflict", "repo": clash.Repo, "try": 3, "limit": 3, "cause": "the writer left a conflict mark in total.go"})
+	clash.Reason = "the writer left a conflict mark in total.go (no try is left, 3 of 3 are used)"
+	h.add(time.Minute, "conflict.kept", job, clash)
+	h.add(time.Second, "job.opened", job, m{"result": m{"ticket": job, "state": "opened", "requests": []string{clash.URL}, "reason": "a person has to solve the merge conflict of " + clash.URL + ": " + clash.Reason}})
 
 	h.planned("shop-catalog-14", plan("Cache the price list for a minute", "code", "prices.go"), .09)
 	h.usage("shop-catalog-14", "writer", "claude-sonnet-5-5", 2.93)

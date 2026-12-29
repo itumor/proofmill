@@ -151,6 +151,14 @@
 <button aria-describedby="why">Report as reverted</button></form>{{end}}
 </section>
 </div>
+{{if .Job.Conflicts}}<h2>Merge conflicts</h2>
+<ol class="rounds">{{range .Job.Conflicts}}<li>
+<h3>{{t .Title}}</h3>
+<p>{{with .Repo}}{{t .}}, {{end}}<time datetime="{{.At}}">{{when .At}}</time></p>
+{{if .Reason}}<p class="why">{{t .Reason}}</p>{{end}}
+{{if .Files}}<p>In conflict: {{range .Files}}<code>{{t .}}</code> {{end}}</p>{{end}}
+</li>
+{{end}}</ol>{{end}}
 {{if .Job.Rounds}}<h2>Attempts</h2>
 <ol class="rounds">{{range .Job.Rounds}}<li>
 <h3>{{if .CI}}CI of the request: {{t .CI}}{{else if .Try}}{{t .Try}}, because this failed{{else if .Refused}}Refused{{else}}Accepted{{end}}</h3>

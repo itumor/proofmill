@@ -13,6 +13,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
 )
 
 // The stations that every job passes, in order.
@@ -93,12 +94,42 @@ type row struct {
 	Spend              spend
 	Models             []*spend // by role and model
 	Ticket             ticket
+	Conflicts          []fight // of every run, because a conflict often comes long after the job
 
 	seen   []afterwards.Followed // what the forge said last about each request, also about reverts
 	try    string                // the last one, such as "try 2 of 3"
 	told   bool                  // a round or the CI said already what the next try is for
 	before [len(stations)]mark   // of the run before this one
 	at     int                   // the station where the job is or stopped
+}
+
+// fight is one step in solving a merge conflict: the conflict, a try or the end.
+type fight struct {
+	router.Conflict
+	Title, At string
+}
+
+func (j *row) conflict(r audit.Record, c router.Conflict) {
+	f := fight{Conflict: c, At: r.At}
+	switch r.Action {
+	case "conflict.found":
+		f.Title = "The newest base branch does not fit the request"
+		if len(c.Files) == 0 {
+			f.Title += ", and git can solve it alone"
+		}
+		j.State, j.Reason = "running", "The factory solves a merge conflict"
+		j.set(atRequest, "now", "merge conflict")
+	case "conflict.solved":
+		f.Title = "Solved by git alone"
+		if c.By == "writer" {
+			f.Title = "Solved by the writer"
+		}
+		j.set(atRequest, "passed", "")
+	case "conflict.kept":
+		f.Title = "A person has to solve it"
+		j.set(atRequest, "passed", "")
+	}
+	j.Conflicts = append(j.Conflicts, f)
 }
 
 // ticket is what the factory did with the ticket after the merge: closed, opened, kept or failed.
@@ -421,6 +452,10 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		}
 		read(&t)
 		j.try = fmt.Sprintf("try %d of %d", t.Try, t.Limit)
+		if t.Step == "conflict" {
+			j.Conflicts = append(j.Conflicts, fight{router.Conflict{Repo: t.Repo, Reason: t.Cause}, "T" + j.try[1:] + ", because of this", r.At})
+			break
+		}
 		at := slices.IndexFunc(stations[:], func(s string) bool { return strings.EqualFold(s, t.Step) })
 		if told := j.told; at < 0 || told { // repair shows it
 			j.told = false
@@ -429,6 +464,10 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		j.set(at, "now", j.try)
 		j.State, j.Reason = "running", strings.ToUpper(j.try[:1])+j.try[1:]+", because this failed: "+t.Cause
 		j.Rounds = append(j.Rounds, round{Repo: t.Repo, Try: j.try + " at " + stations[at], Refused: t.Cause, At: r.At})
+	case "conflict.found", "conflict.solved", "conflict.kept":
+		var c router.Conflict
+		read(&c)
+		j.conflict(r, c)
 	case "ci":
 		n := round{At: r.At}
 		read(&n)
