@@ -425,7 +425,7 @@ func (s *server) setup(v *visit) {
 	rev, broken := s.revision, s.broken
 	s.mu.Unlock()
 	names, laid := s.laid(c)
-	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "Features": features, "Models": models, "Ways": ways(c),
+	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "MayAsk": s.mayAsk(v), "Features": features, "Models": models, "Ways": ways(c),
 		"Limits": limits, "Laid": laid, "LaidNames": strings.Join(names, ", "), "Misfit": laid && broken, "Revision": rev})
 }
 

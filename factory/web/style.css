@@ -176,6 +176,7 @@ summary .who { display: inline-block; min-width: 12rem; }
 h3 a { font-weight: 400; margin-left: .75rem; }
 .missing { color: var(--stop); }
 .wrong { background: var(--sheet); border-left: 8px solid var(--stop); padding: .75rem 1rem; }
+.wrong + form { margin-top: 1rem; }
 /* A project is one job on the same line: where it starts, what the machine does, where it ends. */
 .belt { display: grid; gap: 0; grid-template-columns: 1fr 1fr 1fr; margin: 1.5rem 0; }
 .fields fieldset { background: var(--sheet); border: 0; border-top: 8px solid var(--rail); margin: 0; min-width: 0; padding: 0 1.25rem 1rem; }

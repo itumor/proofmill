@@ -57,6 +57,7 @@ type server struct {
 	public   *url.URL
 	start    func(ctx context.Context, actor, role string) error
 	look     func(ctx context.Context, e command.Env, o afterwards.Options) error
+	doctor   func(ctx context.Context, e command.Env, n int) []string
 	pages    *template.Template
 	life     context.Context // ends with the panel
 	provider *oidc.Provider
@@ -68,8 +69,9 @@ type server struct {
 	key       []byte // signs unfinished logins
 	running   bool
 	lastRun   string
-	revision  string // of the settings file that env.Config comes from
-	broken    bool   // the settings file has a mistake, and env.Config is the last good one
+	checking  map[string]bool // who waits for the check of a project
+	revision  string          // of the settings file that env.Config comes from
+	broken    bool            // the settings file has a mistake, and env.Config is the last good one
 
 	saving sync.Mutex // one change of the settings after the other
 	enter  string     // the unused word of the link, only with --local
@@ -106,7 +108,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, doctor: Doctor, checking: map[string]bool{}, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
 	s.reload()
 	p, err := s.policy()
 	if err != nil {
@@ -213,6 +215,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /setup/reset", s.as("read", s.reset))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
 	mux.HandleFunc("POST /check", s.as("start", s.check))
+	mux.HandleFunc("POST /setup/check", s.as("start", s.checkProject))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
 	mux.HandleFunc("POST /logout", s.logout)
