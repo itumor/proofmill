@@ -143,7 +143,7 @@ func TestAfterMergeSwitches(t *testing.T) {
 	j.refused(t, "after_merge is off", "after-merge")
 	config := readFile(t, j.dir+"/factory.yaml")
 	write(t, j.dir+"/factory.yaml", strings.Replace(config, "after_merge: { on: false", "after_merge: { on: true", 1))
-	j.refused(t, "role viewer may not start", "--role", "viewer", "after-merge")
+	j.refused(t, "role viewer may not cancel", "--role", "viewer", "after-merge")
 	if n := len(s.pulls(t, repo)); n != 1 {
 		t.Fatalf("%d requests although it is off or forbidden", n)
 	}

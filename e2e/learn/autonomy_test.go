@@ -172,12 +172,13 @@ func TestARevertLocksAutonomyAgain(t *testing.T) {
 	// the revert now, but the class has lost its trust.
 	s.ciSays(t, repo, alone.MergeID, "failure")
 	write(t, j.dir+"/freeze.sh", `grep -q '"action":"start"' && a=false || a=true; echo '{"output":{"allow":'$a',"policy_version":"1","reason":"freeze"}}'`)
-	write(t, j.dir+"/factory.yaml", strings.Replace(auto, "features:\n", "features:\n  gates: { on: true, provider: 'exec:sh ./freeze.sh' }\n", 1))
+	now := readFile(t, j.dir+"/factory.yaml")
+	write(t, j.dir+"/factory.yaml", strings.Replace(now, "features:\n", "features:\n  gates: { on: true, provider: 'exec:sh ./freeze.sh' }\n", 1))
 	j.refused(t, "refused: freeze", "after-merge", key)
 	if out, state = j.sweep(t); len(state) != 1 || state[0].Unlocked {
 		t.Errorf("a freeze keeps the class unlocked:\n%s", out)
 	}
-	write(t, j.dir+"/factory.yaml", auto)
+	write(t, j.dir+"/factory.yaml", now)
 
 	// Without the freeze the factory drafts the revert.
 	out = j.must(t, "after-merge", key)
