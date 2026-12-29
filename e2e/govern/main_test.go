@@ -74,14 +74,19 @@ func random() string {
 	return hex.EncodeToString(fmt.Appendf(nil, "%08x", rand.Uint32())[:4]) + fmt.Sprintf("%08x", rand.Uint32())
 }
 
+// freePort stays below the ports that the system gives away by itself. One of those could be taken
+// again before the container starts.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		port := 20000 + rand.IntN(10000)
+		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			l.Close()
+			return port
+		}
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port")
+	return 0
 }
 
 // wait polls until ok. It is a guard against hanging, not a measurement.
