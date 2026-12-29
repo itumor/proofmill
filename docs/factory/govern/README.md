@@ -142,6 +142,7 @@ See the panel first with sample jobs, without a factory or a login: `make ui-dem
 | a job | what the role that works does now, its plan, each attempt with its evidence, its requests and ticket after the merge, the cost of each model, how to [look at the work in Claude Code](../guides/open.md), and all records |
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
+| Results | [what became of the tickets](../learn/README.md#see-whether-the-factory-works): how many were merged and are still good, time, cost, and where the others stopped |
 | Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
 | Setup | projects, connections, how models are reached, features, models and limits, without secrets. An admin changes all of them but the features here |
@@ -158,6 +159,12 @@ when it has the tokens of the forge, once for each request and never for a visit
 at once. It needs the right to start a job, and the log keeps the click as `panel.start` with the name
 of the job. Without a token, or when the forge does not answer, the page says so and shows the last
 known state. A level where the factory may merge is looked at every minute as before.
+
+The first page begins with what needs a person now: at most five jobs that broke the target branch, wait
+or stopped in the last 30 days, each with one next step. After a merge the page of a job says
+[whether the target branch is still good](../learn/README.md#look-at-the-target-branch-after-a-merge).
+When it is broken, **Draft a revert** opens a draft request that takes the change back. It needs the right
+to start a job, and the log keeps the click as `panel.start`.
 
 ### Set up projects
 

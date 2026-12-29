@@ -177,7 +177,19 @@ How a role reaches its model was already a provider of the feature `model_choice
 - **`open` starts in an empty folder and leaves out the permission mode of the sandbox.** A checkout would bring settings and hooks of the repo into a session with the rights of the person. A session that is there already is never touched.
 - **The panel has no button for it.** `claude --desktop` needs a terminal and a login, and a page that starts programs would be one more way in.
 
-## D33. The panel has a login with one password
+## D33. The results are a view of the log, and the look after a merge only tells
+Whether the factory works was a question that only the log could answer, by hand. `factory/results` computes the answer from the audit log, the settings and the time. It has no store of its own, because a second one would have to be kept equal with the log, and because old logs work this way at once.
+
+- **One ticket, one result.** Attempts would count a job that was started five times as five failures. A ticket belongs to the days in which its first job began, so a later run does not move it. What the forge says about the requests counts more than the last run.
+- **No guess.** The cause of a stop comes from the words of the log. A reason that no rule knows is "not known". When a worker ended without telling what it used and the highest price was booked, the page says that, and not "money" or "memory". The step that knew the exit code now keeps it beside the limit.
+- **A count, and a percentage only from 20 tickets.** "50 %" of two tickets is no measurement.
+- **A job that says nothing for six hours, or twice the time of a worker, was cut off.** Otherwise a killed factory would leave jobs that run for ever.
+- **Without targets the checks of the merged commit are followed by the look that `run` and the panel do anyway.** So nobody needs a timer, and its lock keeps two processes from asking twice. The look that finds the merge does not ask for the checks; the next one does. A draft by itself, as with targets, would surprise people who never asked for a watch, so here a person presses the button.
+- **Broken before is not broken by.** Before a job is called broken, the commit before the merge is asked too. That needs a clone, once and only after a failure. When its state cannot be read, the job is still called broken, and the page says that the state before is unknown.
+- **Seven days, then nobody asks.** A forge that is away is asked again. One that refuses, or has no checks, gives "not checked" and never "good".
+- **A broken result without targets takes no trust from the class.** Checks of a branch fail for many reasons. The trust ends when a person drafts the revert, as before.
+
+## D34. The panel has a login with one password
 A person who wants to come back tomorrow had neither the link of `--local` nor a login server. So the panel asks for a user name and a password when the policy file names no login server. There is one user, the admin, with the rights and the path of `--local`. More users, roles and a second factor are what a login server is for.
 
 - **No default password.** The source is public, so a default would be known to everybody. The first start makes one, prints it once, and keeps a bcrypt hash in `panel-login.json`, mode 0600. Beside it stands a random key that signs the cookie of a known browser. It is not made from the password, or a stolen cookie would be a way to try passwords at home.
