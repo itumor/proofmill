@@ -257,8 +257,12 @@ next:
 
 // ready waits for the main container and returns the address of the pod.
 func (k Kubernetes) ready(ctx context.Context, name string) (string, error) {
+	why := ": the cluster did not answer"
 	for {
 		text, err := k.kubectl(ctx, nil, "get", "pod", name, "-o", "json")
+		if err != nil && ctx.Err() != nil { // also when the time runs out during kubectl: the last answer holds the reason
+			return "", fmt.Errorf("pod %s did not start in time%s", name, why)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -290,15 +294,14 @@ func (k Kubernetes) ready(ctx context.Context, name string) (string, error) {
 		if s.Phase == "Failed" || s.Phase == "Succeeded" {
 			return "", fmt.Errorf("pod %s ended: %s", name, s.Message)
 		}
+		why = ""
+		for _, c := range s.Conditions {
+			if c.Type == "PodScheduled" && c.Status == "False" {
+				why = ": " + c.Message
+			}
+		}
 		select {
 		case <-ctx.Done():
-			why := ""
-			for _, c := range s.Conditions {
-				if c.Type == "PodScheduled" && c.Status == "False" {
-					why = ": " + c.Message
-				}
-			}
-			return "", fmt.Errorf("pod %s did not start in time%s", name, why)
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
