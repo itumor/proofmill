@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
@@ -66,11 +67,12 @@ func (g *gates) Approved(_ context.Context, t contract.Ticket, p contract.Plan) 
 		return d, err
 	}
 	want := policy.Want(t, p)
-	asked, answer := policy.Answer(recs, want.Hash())
+	_, answer := policy.Answer(recs, want.Hash())
 	switch {
 	case answer == nil:
 		d.Wait, d.Reason = true, "waiting for a person to approve the plan"
-		if !asked {
+		// It may have been asked before another edit of the ticket, which was taken back.
+		if !slices.ContainsFunc(policy.Open(recs), func(w policy.Wanted) bool { return w.Hash() == want.Hash() }) {
 			err = g.env.Record("approval.wanted", t.Key, want.Detail())
 		}
 	case !answer.Approve:

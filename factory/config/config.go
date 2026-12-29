@@ -210,6 +210,12 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	c.Dir = filepath.Dir(abs)
+	for name, conn := range c.Connections {
+		if conn.CAFile != "" && !filepath.IsAbs(conn.CAFile) {
+			conn.CAFile = filepath.Join(c.Dir, conn.CAFile)
+			c.Connections[name] = conn
+		}
+	}
 	return c, c.misspelled()
 }
 

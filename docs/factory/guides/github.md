@@ -4,16 +4,11 @@ You need a repo on GitHub.com or on your own Enterprise Server, a model key, and
 
 ## 1. Make a token
 
-Use an account of its own for the factory, so that people can see what it did and approve its requests. Make a fine-grained token for that account, only for the repos of the factory:
+Use an account of its own for the factory, so that people can see what it did and approve its requests. Give that account write access to the repos of the factory and to nothing else, and make a **classic** token for it with the scope `repo`.
 
-| Permission | Right |
-|---|---|
-| Contents | read and write |
-| Pull requests | read and write |
-| Issues | read and write |
-| Checks, commit statuses | read |
+A fine-grained token does not work: GitHub does not let it read check runs, so the factory could never see your CI. `proofmill doctor` says so. GitHub describes the token of a GitHub App as able to do all of it: contents, pull requests and issues (read and write), checks and commit statuses (read). Nobody has tried one with the factory yet, and it ends after an hour.
 
-Do not give it the right `workflows`. Then a change of a workflow cannot even be pushed.
+Do not give it the scope `workflow`. Then a change of a workflow cannot even be pushed.
 
 ## 2. Build the images
 
@@ -66,7 +61,7 @@ export PROOFMILL_GITHUB_TOKEN=... PROOFMILL_ANTHROPIC_KEY=... PROOFMILL_OPENAI_K
 proofmill doctor
 ```
 
-It asks GitHub and each model server, and names every problem in one sentence.
+It asks GitHub, looks for the image of the writer and checks the settings, and names every problem in one sentence. It does not call a model.
 
 ## 5. Give it a ticket
 

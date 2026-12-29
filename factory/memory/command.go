@@ -125,11 +125,7 @@ func propose(ctx context.Context, e command.Env, job, repo, text string) (any, e
 			return nil, err
 		}
 	}
-	in, ok, err := ports.One[ports.Intake](d.env, "intake")
-	if err != nil || !ok {
-		return nil, errors.Join(errors.New("the ticket cannot be read"), err)
-	}
-	if r.Ticket, _, err = in.Ticket(ctx, domain.Issue{Identifier: job}); err != nil {
+	if r.Ticket, err = d.ticket(ctx, repo, job); err != nil {
 		return nil, err
 	}
 	name, content, err := d.keep.Propose(ctx, repo, job, text)
@@ -155,6 +151,32 @@ func propose(ctx context.Context, e command.Env, job, repo, text string) (any, e
 		return nil, err
 	}
 	return proposed{name, url}, d.Record("lesson.proposed", job, proposed{name, url})
+}
+
+// ticket reads the ticket of a job again. More than one route may lead to the repo, from different
+// trackers, and the job does not say which one it came from.
+func (d desk) ticket(ctx context.Context, repo, job string) (t contract.Ticket, err error) {
+	why := errors.New("the ticket cannot be read")
+	for i, r := range d.Config.Routes {
+		if !slices.Contains(r.To.Repos, repo) {
+			continue
+		}
+		in, ok, err := ports.One[ports.Intake](d.RouteEnv(i), "intake")
+		if err == nil && ok {
+			if by, can := in.(interface {
+				ByKey(context.Context, string) (contract.Ticket, error)
+			}); can {
+				t, err = by.ByKey(ctx, job)
+			} else {
+				t, _, err = in.Ticket(ctx, domain.Issue{Identifier: job})
+			}
+			if err == nil {
+				return t, nil
+			}
+		}
+		why = errors.Join(why, err)
+	}
+	return t, why
 }
 
 func tip(ctx context.Context, f ports.Forge, repo string) (string, error) {

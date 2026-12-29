@@ -17,8 +17,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -664,7 +666,8 @@ func (a *GitHubAdapter) readState(ctx context.Context, snapshot issuekit.LabelSt
 
 	body, responseETag, notModified, err := a.client.GetConditional(ctx, path, etag, nil)
 	if err != nil {
-		if domain.IsNotFound(err) {
+		// GitHub answers 410 for an issue that somebody deleted.
+		if te, ok := errors.AsType[*domain.TrackerError](err); domain.IsNotFound(err) || ok && te.Status == http.StatusGone {
 			return domain.IssueStateAndLabels{}, false, nil
 		}
 		return domain.IssueStateAndLabels{}, false, err

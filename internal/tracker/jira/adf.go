@@ -25,6 +25,7 @@ var blockLevelTypes = map[string]bool{
 	"decisionItem": true,
 	"taskList":     true,
 	"taskItem":     true,
+	"blockCard":    true,
 }
 
 // flattenADF recursively extracts plain text from an Atlassian
@@ -51,6 +52,18 @@ func flattenADFNode(b *strings.Builder, node any) {
 		text, _ := m["text"].(string)
 		b.WriteString(text)
 		return
+	}
+
+	attrs, _ := m["attrs"].(map[string]any)
+	switch nodeType {
+	case "hardBreak":
+		b.WriteByte('\n')
+	case "mention", "emoji", "status":
+		text, _ := attrs["text"].(string)
+		b.WriteString(text)
+	case "inlineCard", "blockCard":
+		address, _ := attrs["url"].(string)
+		b.WriteString(address)
 	}
 
 	if content, ok := m["content"].([]any); ok {

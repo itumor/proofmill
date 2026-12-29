@@ -420,3 +420,24 @@ func TestClientGetConditional_Error(t *testing.T) {
 	_, _, _, err := client.GetConditional(context.Background(), "/repos/o/r/issues/6", "", nil)
 	assertClientError(t, err, domain.ErrTrackerTransport)
 }
+
+// An Enterprise Server refuses a version of the API that it does not know, and the older releases
+// know only the first one.
+func TestEnterpriseServerGetsTheFirstVersion(t *testing.T) {
+	t.Parallel()
+
+	for path, want := range map[string]string{"/api/v3": "2022-11-28", "/api/v3/": "2022-11-28", "": "2026-03-10"} {
+		var got string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("X-GitHub-Api-Version")
+			w.Write([]byte("{}")) //nolint:errcheck // test helper
+		}))
+		if _, _, err := newGitHubClient(srv.URL+path, "t", "ua").Get(context.Background(), "/x", nil); err != nil {
+			t.Errorf("Get: %v", err)
+		}
+		srv.Close()
+		if got != want {
+			t.Errorf("base path %q: version = %q, want %q", path, got, want)
+		}
+	}
+}

@@ -353,3 +353,19 @@ func TestBuildADFComment_RoundTrip(t *testing.T) {
 		t.Errorf("flattenADF(buildADFComment(%q)) = %q, want round-trip identity", input, flattened)
 	}
 }
+
+// Shift+Enter, a mention and a pasted address are nodes of their own.
+func TestFlattenADF_InlineNodes(t *testing.T) {
+	t.Parallel()
+
+	node := func(kind string, attrs map[string]any) any { return map[string]any{"type": kind, "attrs": attrs} }
+	text := func(s string) any { return map[string]any{"type": "text", "text": s} }
+	got := flattenADF(map[string]any{"type": "doc", "content": []any{map[string]any{"type": "paragraph", "content": []any{
+		text("plan:"), node("hardBreak", nil), text("  scope: x "), node("mention", map[string]any{"id": "1", "text": "@Ann"}), text(" "),
+		node("inlineCard", map[string]any{"url": "https://example.com/a"}), text(" "), node("emoji", map[string]any{"shortName": ":smile:", "text": "😄"}),
+		text(" "), node("status", map[string]any{"text": "DONE"}),
+	}}}})
+	if want := "plan:\n  scope: x @Ann https://example.com/a 😄 DONE"; got != want {
+		t.Errorf("flattenADF() = %q, want %q", got, want)
+	}
+}

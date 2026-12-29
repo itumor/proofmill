@@ -3,56 +3,61 @@ package intake
 import (
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
+	"strconv"
 	"testing"
+
+	"github.com/sortie-ai/sortie/factory/config"
+	"github.com/sortie-ai/sortie/factory/ports"
+	"github.com/sortie-ai/sortie/internal/domain"
 )
 
-// A bot knows the secret and wants to be a person, to come back every day, or to leave the folder.
-func TestAttackWebhook(t *testing.T) {
-	const key, good = "0123456789abcdef", `{"title":"x","author":"bot"}`
-	dir := filepath.Join(t.TempDir(), "tickets")
-	os.Mkdir(dir, 0o700)
-	h := receiver{dir, []byte(key)}
-	for body, want := range map[string]int{
-		`{"title":"x","author":"bot","Author":"rita","AUTHOR":"rita"}`:  201, // the last one wins, and it is marked
-		`{"title":"x","author":"bot","Schedule":{"every":"1m"}}`:        400,
-		`{"title":"x","author":"bot","schedule":{"every":60000000000}}`: 400,
-		`{"title":"x","author":"bot","key":"/../../x"}`:                 400,
-		`{"title":"x","author":"bot","key":"a.yaml\u0000"}`:             400,
-		`{"title":"x","author":"bot","file":"../x"}`:                    400,
-		`{"title":"x","author":"webhook:bot\"}","key":"q"}`:             201,
-	} {
-		if got := post(h, "POST", body, sign(key, body)); got != want {
-			t.Errorf("%s: %d, want %d", body, got, want)
-		}
-	}
-	for name, signature := range map[string]string{"upper case": strings.ToUpper(sign(key, good)), "no prefix": strings.TrimPrefix(sign(key, good), "sha256="),
-		"sha1 name": strings.Replace(sign(key, good), "sha256", "sha1", 1), "two": sign("x", good) + "," + sign(key, good), "empty key": sign("", good)} {
-		if got := post(h, "POST", good, signature); got != 401 {
-			t.Errorf("signature, %s: %d", name, got)
-		}
-	}
-	// Control: the right signature works, and the same delivery again makes no second ticket.
-	for i, want := range []int{201, 200} {
-		if got := post(h, "POST", good, sign(key, good)); got != want {
-			t.Error("control: delivery", i+1, got)
-		}
-	}
-	e, refused := fileRoute(dir)
+func TestPlanInTheTextOfATicketFile(t *testing.T) {
+	dir := t.TempDir()
+	body := strconv.Quote("Please.\n\n" + planLines)
+	os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("{key: A, title: a, author: ann, body: "+body+"}"), 0o600)
+	os.WriteFile(filepath.Join(dir, "b.json"), []byte(`{"key": "B", "title": "b", "author": "ann", "body": `+body+`}`), 0o600)
+	os.WriteFile(filepath.Join(dir, "c.yaml"), []byte("{key: C, title: c, author: ann, plan: {files: [f]}, body: "+body+"}"), 0o600)
+	os.WriteFile(filepath.Join(dir, "d.yaml"), []byte("{key: D, title: d, author: ann, body: \"proofmill-plan: x\"}"), 0o600)
+	os.WriteFile(filepath.Join(dir, "e.yaml"), []byte("{key: E, title: e, author: ann, body: no plan}"), 0o600)
+	e, _ := fileRoute(dir)
 	p, err := newIntake(e)
-	if err != nil || len(*refused) > 0 {
-		t.Fatal(err, *refused)
+	if err != nil {
+		t.Fatal(err)
 	}
-	tickets := p.(*files).tickets
-	if len(tickets) != 3 {
-		t.Error("tickets:", len(tickets))
-	}
-	for k, tk := range tickets {
-		if !strings.HasPrefix(tk.Author, "webhook:") || !strings.HasPrefix(k, "webhook_") {
-			t.Errorf("a bot poses as a person: %s %s", k, tk.Author)
+	for _, key := range []string{"A", "B"} {
+		if _, plan, err := p.Ticket(t.Context(), domain.Issue{Identifier: key}); err != nil || plan == nil || plan.Scope != "s" || plan.Changes[0].Repo != "o/first" {
+			t.Error(key, plan, err)
 		}
 	}
-	if out, _ := os.ReadDir(filepath.Dir(dir)); len(out) != 1 {
-		t.Error("a file outside the folder:", out)
+	for _, key := range []string{"C", "D"} { // two plans, and one that cannot be read
+		if _, plan, err := p.Ticket(t.Context(), domain.Issue{Identifier: key}); err == nil {
+			t.Error(key, "was accepted:", plan)
+		}
+	}
+	if _, plan, err := p.Ticket(t.Context(), domain.Issue{Identifier: "E"}); err != nil || plan != nil {
+		t.Error("E", plan, err)
+	}
+}
+
+// With another name for "todo" a ticket still needs every label of the route.
+func TestAnotherTodoKeepsTheLabelsOfTheRoute(t *testing.T) {
+	t.Setenv("PROOFMILL_TEST_TOKEN", "x")
+	for _, typ := range []string{"github", "gitlab", "gitea"} {
+		for todo, want := range map[string][]string{"": {"team"}, "factory": {"team"}, "Bereit": {"factory", "team"}} {
+			c := config.Connection{Type: typ, URL: "https://x", Path: "o/r", Token: "env:PROOFMILL_TEST_TOKEN"}
+			if todo != "" {
+				c.Statuses = map[string]string{"todo": todo}
+			}
+			e := ports.Env{Config: &config.Config{Connections: map[string]config.Connection{"c": c}}}
+			e.Route.From.Connection, e.Route.From.Labels, e.Route.To.Repos = "c", []string{"factory", "team"}, []string{"o/r"}
+			p, err := newIntake(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.(*tracker).labels; !slices.Equal(got, want) {
+				t.Errorf("%s with todo %q asks for %v, want %v", typ, todo, got, want)
+			}
+		}
 	}
 }

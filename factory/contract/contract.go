@@ -113,6 +113,8 @@ func validate(port, pointer string, v any) error {
 
 var badValue = regexp.MustCompile(`(?s): '.*' does not match pattern`)
 
+var badPlace = regexp.MustCompile(`^at '.*': invalid propertyName`)
+
 // ValidateJSON checks v against one part of a schema. name identifies the schema in the cache.
 func ValidateJSON(name string, schema []byte, pointer string, v any) error {
 	s, err := compile(name, schema, pointer)
@@ -135,6 +137,8 @@ func ValidateJSON(name string, schema []byte, pointer string, v any) error {
 		for i := range lines {
 			// The value may be a secret that somebody wrote in place of a reference.
 			lines[i] = badValue.ReplaceAllString(strings.TrimPrefix(strings.TrimSpace(lines[i]), "- "), ": the value does not match pattern")
+			// The library overwrites the place of a wrong name while it checks the rest.
+			lines[i] = badPlace.ReplaceAllString(lines[i], "invalid propertyName")
 		}
 		return fmt.Errorf("%s: %s", name, strings.Join(lines, "; "))
 	}

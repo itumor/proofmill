@@ -6,7 +6,7 @@ This works with GitLab.com and with your own server, also with the free edition.
 
 Make a user of its own for the factory, with the role Developer in the group or project, and a personal access token with the scope `api`. It needs the role Maintainer only if the factory should merge into a protected branch later.
 
-A project access token works too, and is better when one project is enough.
+A project access token works too, and is better when one project is enough. GitLab.com offers it in the paid plans only.
 
 ## 2. Write factory.yaml
 

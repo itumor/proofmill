@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/contract"
@@ -89,7 +90,8 @@ func Answer(recs []audit.Record, hash string) (asked bool, answer *Answered) {
 	return asked, answer
 }
 
-// Open returns the plans without an answer, oldest first.
+// Open returns the plans without an answer, oldest first. A plan for the same ticket and repo that
+// was asked about later takes the place of an earlier one, whose approval would do nothing.
 func Open(recs []audit.Record) []Wanted {
 	var out []Wanted
 	for _, r := range recs {
@@ -98,7 +100,15 @@ func Open(recs []audit.Record) []Wanted {
 			continue
 		}
 		// The hash is computed again, so the page shows what the approval is for.
-		if _, a := Answer(recs, w.Hash); a == nil && w.Wanted.Hash() == w.Hash {
+		if w.Wanted.Hash() != w.Hash {
+			continue
+		}
+		out = slices.DeleteFunc(out, func(old Wanted) bool {
+			return old.Job == w.Job && old.URL == w.URL && slices.ContainsFunc(old.Plan.Changes, func(c contract.Change) bool {
+				return slices.ContainsFunc(w.Plan.Changes, func(d contract.Change) bool { return c.Repo == d.Repo })
+			})
+		})
+		if _, a := Answer(recs, w.Hash); a == nil {
 			out = append(out, w.Wanted)
 		}
 	}

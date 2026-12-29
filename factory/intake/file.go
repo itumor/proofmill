@@ -2,6 +2,7 @@ package intake
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -150,7 +151,14 @@ func (f *files) Ticket(_ context.Context, issue domain.Issue) (contract.Ticket, 
 		return contract.Ticket{}, nil, fmt.Errorf("no ticket %s", issue.Identifier)
 	}
 	out := contract.Ticket{Key: t.Key, Title: t.Title, Body: t.Body, Author: t.Author, URL: "file:" + t.file, Labels: t.Labels}
-	p, err := t.Plan.plan(f.repos)
+	written, err := planInText(t.Body)
+	if err != nil {
+		return out, nil, err
+	}
+	if t.Plan != nil && written != nil {
+		return out, nil, errors.New("the ticket has more than one plan")
+	}
+	p, err := cmp.Or(t.Plan, written).plan(f.repos)
 	return out, p, err
 }
 

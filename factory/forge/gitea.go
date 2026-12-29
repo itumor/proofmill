@@ -21,8 +21,13 @@ type giteaPull struct {
 	Draft  bool   `json:"draft"`
 	Merged bool   `json:"merged"`
 	Head   struct {
-		SHA string `json:"sha"`
+		SHA  string `json:"sha"`
+		Ref  string `json:"ref"`
+		Repo int64  `json:"repo_id"`
 	} `json:"head"`
+	Base struct {
+		Repo int64 `json:"repo_id"`
+	} `json:"base"`
 }
 
 func (p giteaPull) request() request {
@@ -57,14 +62,21 @@ func (g gitea) Base(ctx context.Context, repo string) (string, error) {
 }
 
 // find asks for the branch by name. Without "user:" in front Gitea looks in the repo itself, so
-// requests from forks do not appear. It returns merged and closed ones too.
+// requests from forks do not appear. It returns merged and closed ones too. An open request can have
+// another base, the default branch of an earlier day, so the open ones are searched by their branch.
 func (g gitea) find(ctx context.Context, repo, base, branch string) ([]request, error) {
 	var p giteaPull
 	err := g.do(ctx, "GET", "/repos/"+repo+"/pulls/"+url.PathEscape(base)+"/"+url.PathEscape(branch), nil, &p)
-	if errors.Is(err, ports.ErrNotFound) {
-		return nil, nil
+	if !errors.Is(err, ports.ErrNotFound) {
+		return []request{p.request()}, err
 	}
-	return []request{p.request()}, err
+	open, err := pages[giteaPull](ctx, g.client, "/repos/"+repo+"/pulls?state=open")
+	for _, p := range open {
+		if p.Head.Ref == branch && p.Head.Repo == p.Base.Repo {
+			return []request{p.request()}, err
+		}
+	}
+	return nil, err
 }
 
 func (g gitea) open(ctx context.Context, in ports.OpenIn) (request, error) {

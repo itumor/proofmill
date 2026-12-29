@@ -431,12 +431,7 @@ func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, 
 		if resp.StatusCode/100 == 2 {
 			return b, nil
 		}
-		busy := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 502 && resp.StatusCode <= 504
-		if busy && method == http.MethodGet && try < 3 {
-			delay := time.Duration(1<<try) * time.Second
-			if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
-				delay = min(time.Duration(s)*time.Second, time.Minute)
-			}
+		if busy, delay := ports.Busy(resp, b, try); busy && method == http.MethodGet && try < 3 {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -464,9 +459,12 @@ func (c *client) clean(s string) string {
 }
 
 func message(b []byte) string {
-	var m struct{ Message, Error any }
-	if json.Unmarshal(b, &m) != nil {
-		return ""
+	var m struct {
+		Message, Error any
+		Errors         []struct{ Message, Field, Code string } // GitHub: the reasons of a 422
+	}
+	if json.Unmarshal(b, &m) != nil { // another forge may use one of the names for something else
+		m.Errors = nil
 	}
 	if m.Message == nil {
 		m.Message = m.Error
@@ -474,7 +472,11 @@ func message(b []byte) string {
 	if m.Message == nil {
 		return ""
 	}
-	return strings.Join(strings.Fields(tail(fmt.Sprint(m.Message), 300)), " ")
+	text := fmt.Sprint(m.Message)
+	for _, e := range m.Errors {
+		text += "; " + cmp.Or(e.Message, e.Field+" "+e.Code)
+	}
+	return strings.Join(strings.Fields(tail(text, 300)), " ")
 }
 
 func tail(s string, n int) string {

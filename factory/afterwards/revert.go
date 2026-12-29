@@ -83,7 +83,7 @@ func findJob(c *config.Config, recs []audit.Record, key string) (job, error) {
 	for _, u := range urls {
 		q := request{url: u, id: path.Base(u)} // every supported forge ends the address in the number
 		for _, ch := range plan.Changes {
-			if strings.Contains(u, "/"+ch.Repo+"/") {
+			if strings.Contains(strings.ToLower(u), "/"+strings.ToLower(ch.Repo)+"/") {
 				q.repo = ch.Repo
 			}
 		}
@@ -98,7 +98,7 @@ func findJob(c *config.Config, recs []audit.Record, key string) (job, error) {
 func under(address, base string) bool {
 	a, err1 := url.Parse(address)
 	b, err2 := url.Parse(base)
-	return err1 == nil && err2 == nil && a.Host == b.Host
+	return err1 == nil && err2 == nil && strings.EqualFold(a.Host, b.Host)
 }
 
 // merged is a request that is on the base branch, in a full clone of its repo.

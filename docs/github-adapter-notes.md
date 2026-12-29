@@ -14,7 +14,7 @@ Two HTTP clients live side by side: one for REST, one for GraphQL. The GraphQL b
 
 ## The pinned REST API version is a payload contract
 
-The adapter sets a REST API version header on every request, in one place in the client constructor, and no configuration key overrides it. That pin is deliberate: it makes the payload shapes the normalizers depend on stable, and it makes a payload change an explicit decision rather than something that arrives one morning.
+The adapter sets a REST API version header on every request, in one place in the client constructor, and no configuration key overrides it. An endpoint that ends in `/api/v3` is an Enterprise Server and gets `2022-11-28`, the only version that releases 3.19 and 3.20 list; everything else gets `2026-03-10`. That pin is deliberate: it makes the payload shapes the normalizers depend on stable, and it makes a payload change an explicit decision rather than something that arrives one morning.
 
 The corollary is that **bumping the pin is a payload-shape change, not a version bump**. A new version can remove a field the adapter reads, and a removal announced for one payload is not always confined to it.
 
