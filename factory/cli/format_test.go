@@ -116,3 +116,36 @@ func TestDoctorLooksAtTheDataFolder(t *testing.T) {
 		}
 	}
 }
+
+// A run that was killed cannot remove its copies of the repos, so the next one does.
+func TestTheNextRunRemovesTheCopies(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	data, outside := t.TempDir(), os.TempDir()
+	if _, err := scratch(data); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.MkdirTemp("", "proofmill-job-"); err != nil { // and now the kill
+		t.Fatal(err)
+	}
+	os.Setenv("TMPDIR", outside)
+	gone, err := scratch(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := os.ReadDir(outside); len(list) != 1 || filepath.Join(outside, list[0].Name()) != os.TempDir() {
+		t.Error("left behind:", list)
+	}
+	gone()
+	if list, _ := os.ReadDir(outside); len(list) != 0 || os.TempDir() != outside {
+		t.Error("a run that ended left", list)
+	}
+	other := t.TempDir()
+	os.WriteFile(filepath.Join(data, "scratch"), []byte(other), 0o600)
+	if gone, err = scratch(data); err != nil {
+		t.Fatal(err)
+	}
+	gone()
+	if _, err := os.Stat(other); err != nil {
+		t.Error("it removed a folder that no run made")
+	}
+}

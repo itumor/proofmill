@@ -150,6 +150,9 @@ limits: { parallel: 1, open_requests: 2 }
 			if n := x.rounds(t); n != c.rounds {
 				t.Errorf("the workers finished %d rounds, want %d", n, c.rounds)
 			}
+			if left, _ := os.ReadDir(filepath.Join(x.dir, "tmp")); len(left) != 0 {
+				t.Error("a killed run left copies of the repos behind:", left)
+			}
 			stale := 0
 			for _, i := range []struct {
 				project string

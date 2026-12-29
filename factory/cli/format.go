@@ -75,7 +75,7 @@ func backup(data, name string) error {
 	for _, e := range list {
 		from := filepath.Join(data, e.Name())
 		switch {
-		case strings.HasPrefix(e.Name(), "backup-") || e.Name() == "run.lock":
+		case strings.HasPrefix(e.Name(), "backup-") || e.Name() == "run.lock" || e.Name() == "scratch":
 		case e.IsDir():
 			err = os.CopyFS(filepath.Join(part, e.Name()), os.DirFS(from))
 		case e.Type().IsRegular():

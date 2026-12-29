@@ -173,6 +173,11 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 		return err
 	}
 	clean(c, data)
+	gone, err := scratch(data)
+	if err != nil {
+		return err
+	}
+	defer gone()
 	defer func() {
 		for _, f := range ports.AfterRun {
 			f()
@@ -273,6 +278,28 @@ func clean(c *config.Config, data string) {
 			return // the next one would fail for the same reason
 		}
 	}
+}
+
+// scratch gives this run a temporary folder of its own, and removes the one of a run that was killed: it
+// holds copies of the repos. The caller holds the lock.
+func scratch(data string) (gone func(), err error) {
+	file := filepath.Join(data, "scratch")
+	if old, err := os.ReadFile(file); err == nil && strings.HasPrefix(filepath.Base(string(old)), "proofmill-run-") {
+		os.RemoveAll(string(old))
+	}
+	dir, err := os.MkdirTemp("", "proofmill-run-")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(file, []byte(dir), 0o600); err != nil {
+		return nil, errors.Join(err, os.RemoveAll(dir))
+	}
+	before := os.Getenv("TMPDIR") // empty means the same as not set
+	os.Setenv("TMPDIR", dir)
+	return func() {
+		os.Setenv("TMPDIR", before)
+		os.RemoveAll(dir)
+	}, nil
 }
 
 // workflow writes the orchestrator's own config for one route and returns its path.
