@@ -37,6 +37,9 @@ func First(file, name string, conn Connection, p Project, m Model, changes ...st
 	if conn.Token == "" {
 		return nil, errors.New("the token must be the name of a variable that starts with PROOFMILL_, such as PROOFMILL_GITHUB_TOKEN")
 	}
+	if conn.Home() == "" {
+		return nil, errors.New("the address of the server is missing")
+	}
 	d := &Draft{First: true, Old: &Config{}, file: file}
 	if err := d.Old.safe(name, Connection{}, conn); err != nil {
 		return nil, err

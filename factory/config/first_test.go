@@ -66,6 +66,7 @@ func TestFirstRefuses(t *testing.T) {
 		"a command as token":           func(c *Connection, _ *Project, _ *Model) { c.Token = "exec:id" },
 		"a folder":                     func(c *Connection, _ *Project, _ *Model) { c.Type = "file" },
 		"a forge that nobody built":    func(c *Connection, _ *Project, _ *Model) { c.Type = "gitlab" },
+		"no address":                   func(c *Connection, _ *Project, _ *Model) { c.Type = "gitea" },
 		"an open address":              func(c *Connection, _ *Project, _ *Model) { c.URL = "http://git.example.com" },
 		"no name":                      func(_ *Connection, p *Project, _ *Model) { p.Name = " " },
 		"no repo":                      func(_ *Connection, p *Project, _ *Model) { p.Repos = nil },
