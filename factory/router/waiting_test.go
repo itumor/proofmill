@@ -54,7 +54,7 @@ type noForge struct{ ports.Forge }
 func (noForge) Remote(repo string) (string, []string, []string) { return repo, nil, nil }
 
 func (noForge) Base(context.Context, string) (string, error) {
-	return "", errors.New("reached the forge")
+	return "", ports.Final(errors.New("reached the forge")) // no try is taken
 }
 
 // An approval counts for exactly one plan, so a waiting ticket must keep its plan.
