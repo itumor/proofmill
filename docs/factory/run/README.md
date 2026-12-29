@@ -133,6 +133,23 @@ name it in `images`.
 The chart refuses a token or key that is written into `config`, because a ConfigMap is no place for it. Put
 words such as `no` and numbers such as `0123` in quotes, or Helm changes them.
 
+The chart can also run the [panel](../govern/README.md), with the settings, the volume and the rights of the
+factory. It is off by default and needs a [policy file with a login](../govern/README.md), here in a ConfigMap
+`policy` with the key `policy.yaml`:
+
+```yaml
+panel: { enabled: true, url: "https://factory.example.com" }
+volumes: [{ name: policy, configMap: { name: policy } }]
+volumeMounts: [{ name: policy, mountPath: /policy, readOnly: true }]
+config:
+  features: { gates: { "on": true, policy: /policy/policy.yaml } }
+```
+
+This makes a Deployment and the Service `<release>-panel`, which only the cluster reaches. The Ingress with
+TLS for `url` is yours to add. The panel and the runs share one volume, so they need one node unless the
+storage class can do more. The panel cannot write the ConfigMap: changed models and limits
+[go to the volume](../govern/README.md#set-models-and-limits), and projects are changed in the values.
+
 The factory calls only the trackers, forges, models and hosts in `factory.yaml`.
 
 **Undo:** `docker compose down` or `helm uninstall` stops the factory. The volume with the audit log and

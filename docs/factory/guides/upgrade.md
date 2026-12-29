@@ -87,4 +87,6 @@ kubectl create job factory-doctor --from=cronjob/factory --dry-run=client -o jso
 kubectl logs -f job/factory-doctor
 ```
 
-The panel has no service in the Compose file or the chart. Do not use `plan_approval` there, because the panel is where a person approves.
+The panel has no service in the Compose file, and in the chart it is [off by default](../run/README.md#self-host). Do not use `plan_approval` without a panel, because that is where a person approves.
+
+A release before the panel could set models and limits does not know `changes.yaml` in the data folder and works with `factory.yaml` alone. Before you go back to one, look at the setup page or at `doctor` and write the values that you want to keep into `factory.yaml`.

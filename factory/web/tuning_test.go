@@ -192,6 +192,10 @@ func TestReadOnlySettings(t *testing.T) {
 	if _, page := p.get(admin, "/setup"); strings.Contains(page, "Go back to factory.yaml") {
 		t.Error("control: there is nothing to go back from")
 	}
+	_, project := p.get(admin, "/setup/project")
+	if code, page := p.post(admin, "/setup/project", with(carry(project), "name", "Docs", "from", "gh", "path", "docs/tickets", "to", "gh", "repos", "docs/site", "pack", "go", "level", "propose", "step", "check")); code != 422 || !strings.Contains(page, "cannot write factory.yaml here") {
+		t.Error("a project that nobody can save:", code, page)
+	}
 	_, form := p.get(admin, "/setup/limits")
 	_, review := p.post(admin, "/setup/limits", with(carry(form), "usd_per_run", "2", "step", "check"))
 	if !strings.Contains(review, "keeps this in the data folder") {

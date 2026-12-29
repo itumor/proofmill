@@ -976,7 +976,7 @@
           }
         }
       },
-      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`."
+      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job."
     },
     "limits": {
       "type": "object",
@@ -1014,7 +1014,7 @@
           "description": "US dollars for all jobs of a day."
         }
       },
-      "description": "What the factory may use."
+      "description": "What the factory may use. A run that is under way takes a new value for its next job. A job that has started keeps the values that it began with."
     },
     "extra_protected_classes": {
       "type": "array",

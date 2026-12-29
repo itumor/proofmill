@@ -194,7 +194,7 @@ Picks harness, model and price for each role.
 
 ## models
 
-The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`.
+The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
@@ -206,7 +206,7 @@ The roles that a model has, and which one. The usual roles are `planner`, `write
 
 ## limits
 
-What the factory may use.
+What the factory may use. A run that is under way takes a new value for its next job. A job that has started keeps the values that it began with.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|

@@ -128,6 +128,8 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 	})
 	if err != nil {
 		return nil, err
+	} else if !writable(file) {
+		return nil, errReadOnly
 	}
 	// Whatever YAML can do, such as an anchor that two places share, nothing else may change.
 	was, is := slices.Clone(d.Old.Routes), slices.Clone(d.New.Routes)
@@ -196,6 +198,8 @@ func EditConnection(file, revision, name string, to *Connection, changes ...stri
 	})
 	if err != nil {
 		return nil, err
+	} else if !writable(file) {
+		return nil, errReadOnly
 	}
 	was, is := maps.Clone(d.Old.Connections), maps.Clone(d.New.Connections)
 	delete(was, name)
@@ -215,6 +219,7 @@ func EditConnection(file, revision, name string, to *Connection, changes ...stri
 
 var (
 	errExtends     = errors.New("this file extends another one, so change it by hand")
+	errReadOnly    = errors.New("the panel cannot write factory.yaml here, so change it where it comes from, such as the values of the chart")
 	errByHand      = errors.New("the file is written in a way that the panel cannot change safely, so change it by hand")
 	connectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`)
 	repoPath       = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$`)
