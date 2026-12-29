@@ -14,7 +14,7 @@ def values(s):
     if s.get("type") == "array": return "list of " + ("text" if s["items"].get("type") == "string" else "entries")
     if s.get("type") == "object": return "entries"
     if s.get("type") in ("integer", "number"):
-        return ("whole number" if s["type"] == "integer" else "number") + (f", {s['minimum']} or more" if "minimum" in s else "")
+        return ("whole number" if s["type"] == "integer" else "number") + (f", {s['minimum']} to {s['maximum']}" if "maximum" in s else f", {s['minimum']} or more" if "minimum" in s else "")
     return {"string": "text", "boolean": "`true` or `false`"}[s["type"]]
 
 def rows(node, path=""):
