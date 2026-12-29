@@ -207,7 +207,13 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return sweep(ctx, e, extra.Run, fs.Args()[1:])
 	}
 	fs.Usage()
-	return fmt.Errorf("unknown command")
+	if cmd == "" {
+		return fmt.Errorf("unknown command")
+	}
+	if what != "" {
+		return fmt.Errorf("unknown command %q", cmd+" "+what)
+	}
+	return fmt.Errorf("unknown command %q", cmd)
 }
 
 // sweep is the command autonomy. A look that knows a stop and the newest switches does the merges, and
