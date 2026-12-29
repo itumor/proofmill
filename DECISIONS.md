@@ -177,6 +177,16 @@ How a role reaches its model was already a provider of the feature `model_choice
 - **`open` starts in an empty folder and leaves out the permission mode of the sandbox.** A checkout would bring settings and hooks of the repo into a session with the rights of the person. A session that is there already is never touched.
 - **The panel has no button for it.** `claude --desktop` needs a terminal and a login, and a page that starts programs would be one more way in.
 
+## Auto mode is one switch over the others, and a stop is a file
+`auto_mode` does not write the single switches. It lies over them, so turning it off gives back exactly what was there. It cannot raise a protected class, because the level of such a class is decided after it.
+
+- **The page may let a factory merge now.** Before, it could not raise a level above `propose`. The reason was the right to run commands and to read secrets, and a merge level gives neither. So only `auto` and `auto_now` are allowed there, with a tick of their own in the review. Engines and programs stay in the file. While a project merges alone, the form of the project cannot point it at another repo, and a new project always starts with a person who merges.
+- **A company file has to allow it.** Without `allow_auto_mode: true` in the base, a file that extends it cannot merge at once. Silence means no, because a company file from before this version could not know the question.
+- **`run --watch` is one round after the other.** The orchestrator can poll without end, but it holds one project for each process and would start a failed ticket again at each poll. A round is the same code as `run`, with the same store that knows what is done. The price: a ticket that comes during a round waits until the round ends.
+- **The stop is a file in the data folder,** read directly before each start and each merge. So it holds for every process that shares the folder and stays after a restart. A file that cannot be read counts as a stop. `stop` works with a broken `factory.yaml` and with a broken log, because that is when somebody needs it.
+- **Turning off counts at once, turning on from the next job.** A merge asks the newest settings. When they cannot be read, nothing merges.
+- **No service is installed.** The guide has examples for launchd and systemd. What starts with a machine is the choice of its owner.
+
 ## D33. The results are a view of the log, and the look after a merge only tells
 Whether the factory works was a question that only the log could answer, by hand. `factory/results` computes the answer from the audit log, the settings and the time. It has no store of its own, because a second one would have to be kept equal with the log, and because old logs work this way at once.
 

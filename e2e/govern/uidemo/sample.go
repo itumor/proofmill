@@ -119,6 +119,9 @@ func sample(file string, c *config.Config) error {
 		h.add(time.Second, "autonomy.opened", job, m{"route": route, "class": class, "level": "shadow", "repo": "shop/checkout", "id": id, "head": "h", "green": true})
 		h.opened(job, 20+i)
 		h.add(time.Second, "autonomy.decision", job, m{"route": route, "repo": "shop/checkout", "id": id, "would_merge": true})
+		if class == "docs" && i > 14 { // the factory merges what has earned it
+			h.add(time.Second, "autonomy.merging", job, m{"route": route, "repo": "shop/checkout", "id": id, "head": "h"})
+		}
 		h.add(time.Hour, "autonomy.outcome", job, m{"route": route, "repo": "shop/checkout", "id": id, "merged": i != 9, "head": "h"})
 		url, issue := fmt.Sprintf("http://git.example.test:3000/shop/checkout/pulls/%d", 20+i), fmt.Sprintf("http://git.example.test:3000/shop/checkout/issues/%d", 101+i)
 		now := afterwards.Followed{Repo: "shop/checkout", URL: url, State: "closed"}

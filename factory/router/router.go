@@ -1034,7 +1034,8 @@ func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
 	if err != nil {
 		return err
 	}
-	if there, _, _ := strings.Cut(string(out), "\t"); slices.Contains(b.Old[u.Repo], there) {
+	// Work that was done again in the same second is the same commit, and a commit does not follow itself.
+	if there, _, _ := strings.Cut(string(out), "\t"); there != u.Commit && slices.Contains(b.Old[u.Repo], there) {
 		if _, err := patch.Git(ctx, git, env, nil, "fetch", "--quiet", "--depth", "1", url, ref); err != nil {
 			return err
 		}

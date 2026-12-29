@@ -117,6 +117,11 @@ func overlay(path string, doc any, homes map[string]string, below map[string]flo
 			out[key] = append(slices.Clone(theirs), ours...)
 			engineEnv(base, ours, refuse)
 			moreTries(section(base, "limits"), ours, refuse)
+			if base["allow_auto_mode"] != true {
+				mergesAtOnce(ours, refuse)
+			}
+		case "allow_auto_mode":
+			refuse("allow_auto_mode is a decision of the base")
 		case "extra_protected_classes":
 			ours, ok := top[key].([]any)
 			if !ok {
@@ -365,6 +370,17 @@ func moreTries(base map[string]any, ours []any, refuse func(string, ...any)) {
 		r, _ := route.(map[string]any)
 		if n, ok := number(r["recover"]); ok && n > most {
 			refuse("recover is %v in a route, and limits.repair_rounds of the base allows %v", n, most)
+		}
+	}
+}
+
+// mergesAtOnce refuses a route that merges without earning it first. The company file has to allow it,
+// so that one which was written before this could be done does not allow it by its silence.
+func mergesAtOnce(ours []any, refuse func(string, ...any)) {
+	for _, route := range ours {
+		r, _ := route.(map[string]any)
+		if on, _ := r["auto_mode"].(bool); (Route{AutoMode: on, Autonomy: r["autonomy"]}).atOnce() {
+			refuse("a route merges as soon as everything passes, and the base does not set allow_auto_mode")
 		}
 	}
 }

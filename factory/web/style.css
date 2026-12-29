@@ -243,7 +243,7 @@ tfoot th, tfoot td { border-top: 2px solid var(--edge); font-weight: 600; }
   .track { grid-template-columns: 1fr; }
   .track li { border-left: 6px solid var(--rule); border-top: 0; padding: .6rem 1rem; }
   .route, .belt { grid-template-columns: 1fr; }
-  table:not(.line, .shares) { display: block; overflow-x: auto; }
+  table:not(.line, .shares) { display: block; overflow-x: auto; position: relative; }
 }
 @media (max-width: 48rem) {
   table.diff { display: table; table-layout: fixed; width: 100%; }
@@ -258,3 +258,18 @@ tfoot th, tfoot td { border-top: 2px solid var(--edge); font-weight: 600; }
   h1 { font-size: 1.8rem; }
 }
 @media (forced-colors: active) { .sign, .col, .tally .on { forced-color-adjust: none; } }
+
+.state-now p { margin: .15rem 0; }
+.state-now .bar { margin: 0; }
+.stopped { border-color: var(--stop); }
+button.halt { background: var(--stop); border-color: var(--stop); color: var(--on-stop); }
+.sum { display: grid; gap: 0 2rem; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); margin-bottom: 1.5rem; }
+.sum h2 { font-size: 1.15rem; margin: .5rem 0; }
+.sum h2 span { color: var(--soft); }
+.sum ul { list-style: none; margin: 0; padding: 0; }
+.sum li { border-top: 1px solid var(--rule); padding: .4rem 0; }
+.sum time { color: var(--soft); font-size: .88rem; }
+.sum .why { color: var(--soft); display: block; font-size: .88rem; }
+.group small a { white-space: nowrap; }
+.sure { align-items: center; display: flex; flex-basis: 100%; font-weight: 600; gap: .6rem; min-height: 2.5rem; }
+.sure input { flex: none; height: 1.15rem; min-height: 0; width: 1.15rem; }

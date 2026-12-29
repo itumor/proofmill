@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 )
 
 const (
@@ -603,5 +605,103 @@ func TestLoginNote(t *testing.T) {
 	}
 	if _, err := os.Stat(keptFile(dir)); err == nil {
 		t.Error("doctor made a password")
+	}
+}
+
+// Every page and form that this program has or gets later needs a login, besides the few that make one.
+func TestEveryPageNeedsTheLogin(t *testing.T) {
+	p := withPassword(t, t.TempDir(), fromSettings(t), "")
+	p.Start()
+	source, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	seen := map[string]bool{}
+	for _, m := range regexp.MustCompile(`mux\.HandleFunc\("(GET|POST) (/[^"]*)"`).FindAllStringSubmatch(string(source), -1) {
+		seen[m[1]+m[2]] = true
+		switch path := strings.TrimSuffix(m[2], "{$}"); {
+		case slices.Contains([]string{"/login", "/callback", "/enter", "/logout"}, path):
+		case m[1] == "GET":
+			resp, err := stranger.Get(p.URL + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 303 || resp.Header.Get("Location") != "/login" {
+				t.Error("GET", path, "without a login:", resp.StatusCode)
+			}
+		default:
+			if code, _ := p.post(stranger, path, nil); code != 401 {
+				t.Error("POST", path, "without a login:", code)
+			}
+		}
+	}
+	for _, one := range []string{"GET/setup/automation", "POST/setup/automation", "POST/start", "POST/stop", "GET/{$}"} {
+		if !seen[one] {
+			t.Error("this test does not find", one)
+		}
+	}
+	if control.Stopped(p.dir) != nil || len(p.started) != 0 {
+		t.Error("a stranger stopped or started the factory")
+	}
+}
+
+// Auto mode asks a login with a password for the same as any other admin.
+func TestPasswordAndAutoMode(t *testing.T) {
+	login := fromSettings(t)
+	automated(t) // what this version can do
+	dir := t.TempDir()
+	file := filepath.Join(dir, "factory.yaml")
+	write := func(more string) *config.Config {
+		if err := os.WriteFile(file, []byte(settings+"panel: { login: { password: '"+login.Password+"' } }\n"+more), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := config.Load(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	p := withPassword(t, dir, login, "version: 1\n")
+	p.s.env.File, p.s.env.Config = file, write("allow_auto_mode: false\n")
+	p.s.env.Load = func() (*config.Config, error) { return config.Load(file, config.ChangesFile(dir)) }
+	p.Start()
+	c := browser()
+	if code, _ := p.post(c, "/login", typing("admin", fakePassword)); code != 200 {
+		t.Fatal(code)
+	}
+	if code, _ := p.get(c, at); code != 200 {
+		t.Error("the page:", code)
+	}
+	if code, page := p.post(c, at, p.flip("save", "auto_mode", "on", "sure", "on")); code != 422 || p.route().AutoMode {
+		t.Error("the password goes over allow_auto_mode:", code, page)
+	}
+	write("")
+	p.get(c, at) // reads the file again
+	if code, _ := p.post(c, at, p.flip("save", "auto_mode", "on")); code != 422 || p.route().AutoMode {
+		t.Error("without the tick:", code)
+	}
+	if code, _ := p.post(c, at, p.flip("save", "auto_mode", "on", "sure", "on")); code != 200 || !p.route().AutoMode {
+		t.Error("with the tick:", code)
+	}
+	if code, _ := p.post(c, "/stop", nil); code != 200 || control.Stopped(dir) == nil {
+		t.Error("stop:", code)
+	}
+
+	// A new password ends the rights with the session.
+	stolen := p.cookies(c)
+	t.Setenv(fakeVariable, "another-long-password")
+	p.s.door.looked = time.Time{}
+	for path, form := range map[string]url.Values{at: p.flip("save"), "/start": nil, "/stop": nil} {
+		if code, _ := p.post(p.thief(stolen), path, form); code != 401 {
+			t.Error(path, "with the old password:", code)
+		}
+	}
+	if control.Stopped(dir) == nil || !p.route().AutoMode || len(p.started) != 0 {
+		t.Error("the old session changed something")
+	}
+	if log := p.logged(); strings.Count(log, `"config.changed"`) != 1 || strings.Contains(log, fakePassword) {
+		t.Error("the log:", log)
 	}
 }

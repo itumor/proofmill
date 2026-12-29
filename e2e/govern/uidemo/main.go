@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -121,6 +122,8 @@ func run(ctx context.Context, listen, as, from string, password bool) error {
 		go live(ctx, log)
 		go working(ctx, dir)
 	}
-	web.Start = nil // there is no factory behind this panel
+	web.Start = func(context.Context, string, string) error {
+		return errors.New("there is no factory behind this sample")
+	}
 	return command.All["panel"].Run(ctx, command.Env{Config: c, Data: dir, File: settings, Load: load}, []string{"--listen", listen, "--every", "1h"})
 }
