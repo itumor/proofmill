@@ -81,6 +81,8 @@ New tests run in a second pass, so they cannot replace the old ones. A test file
 - A comment inside `/* */` is read like code, so a comment that says `DROP TABLE` gives the class `data_deletion`.
 - A Go file that needs another processor, or tags that exclude each other, is `skipped`.
 - A chart is rendered with one release name. A template that behaves differently for another one is not seen.
+- Tests are compared by name, without numbers, random ids and the Go package. A new package that has a passing test of the same name can hide a test that a new file switched off. Above some ten thousand tests only the count is compared.
+- Without pytest, a Python test that imports from its own folder (`from .core import f`) runs only when the folder has an `__init__.py`.
 - node reads no JSX: a changed `.jsx`, `.tsx`, `.vue` or `.svelte` file makes the syntax check `skipped`. TypeScript is checked for its syntax, not for its types. Name the command of your build in `.proofmill/checks.yaml`.
 - The image `python` has no pytest. Tests written for pytest are then `skipped: no test found`, or fail when a new one imports it. Name an image that has it under `images`.
 - A page that loads a file from another host is a finding, because the sandbox has no network and nobody reviewed that file.
@@ -98,6 +100,7 @@ tests:
     image: node                    # a name from packs/images.yaml or an image; default: the writer's image
     run: npm test
     passed: '^ok '                 # optional, for grep -E: one line for each passed test
+    files: ["*.test.js"]           # optional: a new one of these has to bring a test that passes
 checks:
   - name: licence header
     when: ["*.js"]
@@ -121,7 +124,7 @@ A pack is a folder: `pack.yaml` (same form, plus `name` and `when`), `prompts/{p
 | node | `node --test` | syntax of JavaScript and TypeScript, every HTML page in Chromium, `.proofmill/browser/*.py` |
 | python | unittest, or pytest if the image has it, for every `test*.py` and `*_test.py` of the repo; `src/` and the folder that holds `tests/` can be imported | bandit on changed files, in tests only severity high |
 | terraform | `tofu validate` | `tofu plan` against the plan of the base, policy; once more with each `*.tfvars` beside the root or in a folder below it |
-| helm | `helm lint --strict` | rendered manifests against those of the base, policy; also with each file in `ci/`, each other YAML file beside `Chart.yaml`, and each file in `values/`, `env/`, `envs/` and `environments/` of the chart, or of the repo when it has one chart. A changed file of values that no chart takes makes it `skipped` |
+| helm | `helm lint --strict` | rendered manifests against those of the base, policy; also with each file in `ci/`, each other YAML file beside `Chart.yaml`, and each file in `values/`, `env/`, `envs/` and `environments/` of the chart, or of the repo when it has one chart. A changed file with `values` in its name, or in a folder of environments, that no chart takes makes it `skipped` |
 | ansible | `ansible-playbook --syntax-check` for every playbook, wherever it is | ansible-lint, profile basic |
 | all of them | | gitleaks on new lines |
 

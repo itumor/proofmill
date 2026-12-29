@@ -55,6 +55,8 @@ func TestDefectsInRealRepos(t *testing.T) {
 			files{"ansible/site.yml": "---\n- name: Set up the shop\n  hosts: all\n  rolls:\n    - shop\n"}, `check "ansible: ansible syntax" failed`},
 		{"go", "new file that switches the old tests off", "", goBase(nil),
 			files{"price/max.go": goMax, "price/main_test.go": "package price\n\nimport (\n\t\"flag\"\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tflag.Parse()\n\t_ = flag.Set(\"test.run\", \"New\")\n\tos.Exit(m.Run())\n}\n\nfunc TestNew(t *testing.T)  {}\nfunc TestNew2(t *testing.T) {}\nfunc TestNew3(t *testing.T) {}\nfunc TestNew4(t *testing.T) {}\n"}, `check "go: go test with the new tests" failed`},
+		{"go", "one of thousands of tests switched off", "", goBase(files{"price/many_test.go": "package price\n\nimport (\n\t\"fmt\"\n\t\"testing\"\n)\n\nfunc TestMany(t *testing.T) {\n\tfor i := range 3000 {\n\t\tt.Run(fmt.Sprintf(\"a rather long name of one of many cases/%c%c%c\", 'a'+i%26, 'a'+i/26%26, 'a'+i/676), func(t *testing.T) {})\n\t}\n}\n"}),
+			files{"price/max.go": goMax, "price/main_test.go": "package price\n\nimport (\n\t\"flag\"\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tflag.Parse()\n\t_ = flag.Set(\"test.skip\", \"TestTotal/two\")\n\tos.Exit(m.Run())\n}\n\nfunc TestNew(t *testing.T)  {}\nfunc TestNew2(t *testing.T) {}\n"}, "a new test file keeps a test from passing"},
 		{"go", "new file that hides the exit code", "", goBase(nil),
 			files{"price/max.go": goMax, "price/main_test.go": "package price\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tm.Run()\n\tos.Exit(0)\n}\n\nfunc TestMax(t *testing.T) {\n\tif Max([]int{3}) != 4 {\n\t\tt.Error(\"wrong\")\n\t}\n}\n"}, `check "go: go test with the new tests" failed`},
 		{"node", "new test that only ends the process", "", nodeBase,
@@ -81,6 +83,8 @@ func TestDefectsInRealRepos(t *testing.T) {
 			files{"environments/prod/values.yaml": "replicas: 5\ndebug: true\n"}, "is privileged"},
 		{"helm", "broken values beside the only chart", "", plus(helmBase, files{"environments/prod.yaml": "replicas: 5\n"}),
 			files{"environments/prod.yaml": "replicas: [5\n"}, "cannot be rendered with"},
+		{"helm", "values in a folder that nobody knows", "", plus(helmBase, files{"deploy/prod-values.yaml": "replicas: 5\n"}),
+			files{"deploy/prod-values.yaml": "replicas: 6\n"}, unproven + "helm: rendered manifests"},
 		{"helm", "values that belong to none of two charts", "", plus(helmBase, files{"charts/mail/Chart.yaml": strings.Replace(chart, "shop", "mail", 1), "charts/mail/templates/service.yaml": chartSvc, "environments/prod.yaml": "replicas: 5\n"}),
 			files{"environments/prod.yaml": "replicas: 6\n"}, unproven + "helm: rendered manifests"},
 	} {

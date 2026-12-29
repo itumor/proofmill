@@ -8,6 +8,7 @@ tests:
     run: python3 -P .proofmill-run/pack/discover.py
     # Output of the code can stand between the name of a test and its "ok".
     passed: '(^|[^[:alnum:]_])ok$|::.* PASSED'
+    files: ["*.py"]
 checks:
   - name: bandit
     steps:

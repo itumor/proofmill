@@ -6,6 +6,7 @@ tests:
     image: go
     run: sh .proofmill-run/pack/each.sh test
     passed: '--- PASS: ' # the code can print in front of it
+    files: ["*.go"]
 checks:
   - name: go vet
     steps:

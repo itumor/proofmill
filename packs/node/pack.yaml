@@ -10,6 +10,7 @@ tests:
     run: node --test --test-reporter=tap
     # Not a line with the name of a file: node prints one for a file that ends before its tests.
     passed: '^ *ok [0-9]+ - .*([^s]|[^jt]s|[^.cm][jt]s|[^.][cm][jt]s)$'
+    files: ["*.[jt]s", "*.[cm][jt]s"]
 checks:
   - name: node syntax
     steps:

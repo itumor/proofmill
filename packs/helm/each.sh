@@ -65,7 +65,7 @@ while IFS= read -r d; do
 done < /tmp/tops
 [ "$verb" = template ] || exit 0
 
-tr '\0' '\n' < .proofmill-run/files0 | grep -E '(^|/)(values[^/]*|(env|envs|environments|values)/.*)\.ya?ml$' | while IFS= read -r v; do
+tr '\0' '\n' < .proofmill-run/files0 | grep -v '/templates/' | grep -E '(^|/)([^/]*values[^/]*|(env|envs|environments|values)/.*)\.ya?ml$' | while IFS= read -r v; do
 	[ "${v##*/}" = values.yaml ] && [ -f "${v%/*}/Chart.yaml" ] || grep -qxF -- "$v" /tmp/taken || echo "$v: no chart is rendered with it" >> "$out/skipped"
 done
 exit 0

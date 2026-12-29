@@ -3,6 +3,7 @@
 The runner is loaded before the folders of the repo can be imported, and python runs with -P, so
 that no file of the repo takes its place."""
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -17,13 +18,23 @@ OTHER = {"node_modules", "venv", "site-packages", "__pycache__", "testdata", "fi
 NO_TESTS = 5  # the exit code of both runners; the count shows it
 
 
-def is_test(name):
-    return name.endswith(".py") and (name.startswith("test") or name.endswith("_test.py"))
+def is_test(path):
+    """Whether the file has the name and the content of a test. A script such as smoke_test.py must
+    not start, and what imports from its own folder needs a package around it."""
+    name = os.path.basename(path)
+    if not name.endswith(".py") or not (name.startswith("test") or name.endswith("_test.py")):
+        return False
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    if re.search(r"^from \.", text, re.M) and not os.path.exists(os.path.join(os.path.dirname(path), "__init__.py")):
+        print(path, "imports from its folder, which has no __init__.py: not run", flush=True)
+        return False
+    return re.search(r"TestCase|def (load_)?test", text) is not None
 
 
 class Loader(unittest.TestLoader):
     def _match_path(self, path, full_path, pattern):
-        return is_test(path)
+        return is_test(full_path)
 
 
 def beside(start):
@@ -45,7 +56,7 @@ def places():
     out = {}
     for folder, below, names in os.walk("."):
         below[:] = sorted(d for d in below if d not in OTHER and not d.startswith("."))
-        if any(map(is_test, names)):
+        if any(is_test(os.path.join(folder, n)) for n in names if os.path.isfile(os.path.join(folder, n))):
             while folder != "." and os.path.exists(os.path.join(folder, "__init__.py")):
                 folder = os.path.dirname(folder)
             out[folder] = project(beside(folder))
@@ -83,8 +94,9 @@ def main():
     sys.exit(bad)
 
 
-if len(sys.argv) > 1:
-    end = sys.argv.index("--")
-    run(sys.argv[1], sys.argv[2:end], sys.argv[end + 1:])
-else:
-    main()
+if __name__ == "__main__":  # a test that starts processes loads this file again
+    if len(sys.argv) > 1:
+        end = sys.argv.index("--")
+        run(sys.argv[1], sys.argv[2:end], sys.argv[end + 1:])
+    else:
+        main()

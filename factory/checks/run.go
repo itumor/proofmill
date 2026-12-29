@@ -1,8 +1,10 @@
 package checks
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -29,15 +31,16 @@ const stopAfter = 600
 const (
 	maxLog = 8 << 10
 	maxOut = 32 << 20
-	// The sandbox keeps the last 64 kB of the output. ponytail: a red suite with more names than
-	// this is compared by its count alone.
+	// The sandbox keeps the last 64 kB of the output. ponytail: a suite whose packed names need
+	// more than this, some ten thousand tests, is compared by its count alone.
 	maxNames = 40 << 10
 )
 
 // wrap runs $1 and keeps the end of its output. With the pattern $2 it also counts matching lines
 // and prints the count behind $3, a word that the code under test does not know. A test that TAP
-// calls skipped did not run, so it does not count. The matching lines follow without numbers and
-// times, so that the same test looks the same in two runs.
+// calls skipped did not run, so it does not count. The matching lines follow, packed, without what
+// differs between two runs of the same test: its number, time, port or random id, and the folder
+// that python counts from.
 const wrap = `log=/tmp/proofmill.log
 t=
 command -v timeout >/dev/null 2>&1 && t="timeout -s KILL $4"
@@ -47,7 +50,8 @@ tail -c 20000 "$log"
 if [ -n "$2" ]; then
 	grep -E -- "$2" "$log" | grep -viE ' # (skip|todo)' >/tmp/proofmill.passed
 	printf '\n%s %s\n' "$3" "$(grep -c '' /tmp/proofmill.passed)"
-	sed -E 's/^.*(--- PASS: )/\1/; s/ *\([0-9.]+m?s\)//; s/^( *)ok [0-9]+/\1ok/; s/ # time=.*//; s/ *\[ *[0-9]+%\]//' /tmp/proofmill.passed | head -c $5
+	z=$(sed -E 's/^.*(--- PASS: )/\1/; s/ *\([0-9.]+m?s\)//; s/^( *)ok [0-9]+/\1ok/; s/ # time=.*//; s/ *\[ *[0-9]+%\]//; s/^([A-Za-z0-9_]+) \(([^()]*\.)?([^.()]+\.[^.()]+)\)/\1 (\3)/; s/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|[0-9a-f]{12,}|[0-9]{4,}/#/g' /tmp/proofmill.passed | gzip -9 2>/dev/null | base64 2>/dev/null | tr -d '\n')
+	[ ${#z} -gt $5 ] || printf '%s\n' "$z"
 fi
 [ $rc = 125 ] && rc=1
 exit $rc`
@@ -166,7 +170,7 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 	if i := strings.LastIndex(res.log, "\n"+word+" "); i >= 0 {
 		count, names, _ := strings.Cut(res.log[i+len(word)+2:], "\n")
 		res.passed, _ = strconv.Atoi(strings.TrimSpace(count))
-		res.names = names
+		res.names = unpack(names)
 		res.log = res.log[:i]
 	}
 	res.log = clean(skew.ReplaceAllString(res.log, ""))
@@ -300,15 +304,33 @@ func short(names []string) string {
 	return b.String()
 }
 
-var mark = regexp.MustCompile(`^(ok - |--- PASS: )|( \.\.\. ok| PASSED)$`)
-
-// lost names a test that passed in the first run and not in the second. It is for runs whose exit
-// code does not say it, and the count alone would take one more test for the one that is missing.
-func lost(was, now outcome) string {
-	if len(was.names) >= maxNames || len(now.names) >= maxNames {
+// unpack reads the names that wrap packed. They come from untrusted code, so they have a limit.
+func unpack(s string) string {
+	z, err := gzip.NewReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(strings.TrimSpace(s))))
+	if err != nil {
 		return ""
 	}
-	if gone := newLines([]byte(now.names), []byte(was.names)); len(gone) > 0 {
+	b, err := io.ReadAll(io.LimitReader(z, maxOut))
+	if err != nil || len(b) == maxOut {
+		return ""
+	}
+	return string(b)
+}
+
+var mark = regexp.MustCompile(`^(ok - |--- PASS: )|( \.\.\. ok| PASSED)$`)
+
+// lost names a test that passed in every one of the earlier runs and not in this one. It is for
+// runs whose exit code does not say it, and the count alone would take one more test for the one
+// that is missing.
+func lost(now outcome, earlier ...outcome) string {
+	if now.passed > 0 && now.names == "" { // too many to compare
+		return ""
+	}
+	gone := newLines([]byte(now.names), []byte(earlier[0].names))
+	for _, o := range earlier[1:] {
+		gone = slices.DeleteFunc(gone, func(l string) bool { return !slices.Contains(strings.Split(o.names, "\n"), l) })
+	}
+	if len(gone) > 0 {
 		return strconv.Quote(mark.ReplaceAllString(strings.TrimSpace(gone[0]), ""))
 	}
 	return ""

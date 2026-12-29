@@ -135,8 +135,8 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			// Without a count only a command of a pack gets that, because it may not fit the repo.
 			old := was.exit != 0 && o.passed >= was.passed && (k.Passed != "" || p.Name != "repo")
 			switch {
-			case o.exit != 0 && old && lost(was, o) != "":
-				e.Result, e.Summary = "failed", fmt.Sprintf("a test that passed before the change does not pass now: %s", lost(was, o))
+			case o.exit != 0 && old && lost(o, was) != "":
+				e.Result, e.Summary = "failed", fmt.Sprintf("a test that passed before the change does not pass now: %s", lost(o, was))
 			case o.exit != 0 && old:
 				e.Result, e.Summary = "skipped", fmt.Sprintf("exit code %d, before the change %d; %d tests passed, before the change %d", o.exit, was.exit, o.passed, was.passed)
 			case o.exit != 0:
@@ -166,14 +166,14 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			}
 			if o.exit != 0 {
 				e.Result = "failed"
-				if old && o.passed >= first.passed && lost(first, o) == "" {
+				if old && o.passed >= first.passed && lost(o, was, first) == "" {
 					e.Result = "skipped"
 				}
 			} else if o.passed < first.passed {
 				e.Result, e.Summary = "failed", fmt.Sprintf("only %d tests passed, without the new test files %d", o.passed, first.passed)
-			} else if gone := lost(first, o); gone != "" {
+			} else if gone := lost(o, was, first); gone != "" {
 				e.Result, e.Summary = "failed", "a new test file keeps a test from passing that passes without it: "+gone
-			} else if k.Passed != "" && o.passed == first.passed && hasTest(added, p.Restore) {
+			} else if k.Passed != "" && o.passed == first.passed && hasTest(added, k.Files) {
 				e.Result, e.Summary = "skipped", "the new test files bring no test that passes"
 			}
 			if out = append(out, e); e.Result == "failed" {
@@ -186,7 +186,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 
 var testName = regexp.MustCompile(`(?i)(^|[._-])(test|spec)s?[._-][^/]*$`)
 
-// hasTest reports whether a file that belongs to a pack has the name of a test, not of a helper.
+// hasTest reports whether a file that a test runner takes has the name of a test, not of a helper.
 func hasTest(files, patterns []string) bool {
 	return slices.ContainsFunc(files, func(f string) bool {
 		return testName.MatchString(path.Base(f)) && packs.Match(f, patterns)
