@@ -256,7 +256,7 @@ func (c *Config) Limit(name string) float64 {
 	if v, ok := c.Limits[name]; ok {
 		return v
 	}
-	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20,
+	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20, "transcript_days": 14,
 		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "check_cpus": 2, "check_memory_mb": 2048}[name]
 }
 
@@ -351,7 +351,11 @@ func (c *Config) misspelled() error {
 		return err
 	}
 	for port, f := range c.Features {
-		if slices.ContainsFunc(f.Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
+		names := f.Names()
+		if port == "model_choice" {
+			names = c.Choices()
+		}
+		if slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
 			continue
 		}
 		for k := range f.Settings {
@@ -431,6 +435,7 @@ func (c *Config) Problems() []string {
 			}
 		}
 	}
+	c.wayProblems(add)
 	targets, _ := c.Feature("after_merge").Settings["targets"].(map[string]any)
 	for _, repo := range slices.Sorted(maps.Keys(targets)) {
 		if !slices.ContainsFunc(c.Routes, func(r Route) bool { return slices.Contains(r.To.Repos, repo) }) {

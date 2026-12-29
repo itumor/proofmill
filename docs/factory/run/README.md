@@ -135,6 +135,91 @@ list short.
 
 ## Models
 
+### How models are reached
+
+A role reaches its model in one of the ways that `features.model_choice.provider` can name. The setup page
+and `doctor` show the way in use and what it still needs.
+
+```yaml
+features:
+  model_choice:
+    on: true
+    provider: builtin                      # for every role; this is the default
+    roles: { reviewer: "exec:./our-gateway" }   # another one for one role
+    programs: ["exec:./our-gateway"]       # programs that the setup page offers as well
+```
+
+| Way | What it is |
+|---|---|
+| `builtin` | Through the API, with a key: Proofmill holds the key in the model proxy, outside the sandbox, and the provider of the model bills the use. The rest of this chapter describes it |
+| `exec:<command>` | a program of yours, see [How to add a provider](../../../factory/provider/guide.md). It says itself what it is called and what it needs |
+| another name | a provider that somebody built into this program, see below |
+
+The built-in way takes an API key, or the login of a cloud provider such as Bedrock or Vertex. It takes no
+Claude subscription, because Anthropic does not permit other products to offer that login or to send their
+requests through it ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)).
+
+A change counts from the next job, also in a run that is under way. A role that cannot work with a way is
+refused with the reason: on the setup page before the change is saved, in `doctor`, and in the job.
+
+**Dollars that nobody bills.** A way can say that its dollars are an estimate. Then the cost page, the
+pages of the jobs and the messages of the limits say "estimate, not billed". The estimate counts for
+`usd_per_run` and `usd_per_day` like a bill, so the limits still stop a job.
+
+**A way of your own in Go.** Build the program with one more package that registers a provider of the port
+`model_choice` and describes it. The name `claude` is not used here, so an extension can have it.
+
+```go
+func init() {
+	ports.Register("model_choice", "ours", newModels) // image, command and name of the model for each role
+	ports.Register("sandbox", "ours", newSandbox)     // only if the workers need one of their own
+	ports.Describe("ours", ports.Way{
+		Title:     "Through our gateway",
+		About:     "One sentence for the setup page.",
+		Estimated: true,               // its dollars are not billed
+		Roles:     []string{"writer"}, // empty: every role
+		Sandbox:   "ours",             // empty: the one of features.sandbox
+		Needs:     func(e ports.Env) []string { return nil }, // what still has to happen, one sentence each
+	})
+}
+```
+
+Leave `features.sandbox.provider` at `docker` or `kubernetes`: the roles of this way get its sandbox by
+themselves, and the checks and all other roles keep the usual one. Such a sandbox can show
+[what a role does](#what-a-role-does) with the package `factory/trace`:
+
+```go
+func (s sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
+	seen := trace.Begin(ctx, r.Role)
+	defer seen.End()
+	seen.Hide(secret)              // a step or a transcript that holds it is thrown away
+	cmd.Stderr = seen              // stream-json of Claude Code becomes steps; or call seen.Step("reads a.go")
+	// ...
+	seen.Keep(transcript)          // the JSON lines of one session; or seen.Drop("the reason")
+}
+```
+
+### What a role does
+
+While a role works, the page of its job shows since when. With the harness `claude-code` it also shows the
+last eight steps: which file the role reads or changes, which program it runs, and the start of what it
+says. The arguments of a command and the content of a file are never shown. These words come from a model,
+so they are cut short, searched for secrets and shown as plain text.
+
+Afterwards the transcript of each role lies in `transcripts/<job>/<role>.jsonl` in the data folder, for
+`limits.transcript_days` days (14). `0` keeps none and removes those that are there. What to do with it is
+in [Look at a job in Claude Code](../guides/open.md).
+
+- It comes out of the sandbox behind the files of the job, as one plain file of at most 16 MB, and only the
+  user of the factory can read it.
+- One that holds a secret is thrown away: by the patterns that also search a patch, and by the known tokens
+  and keys of the factory. The log says `transcript.kept` with its hash, or `transcript.dropped` with the reason.
+- A job that is stopped or runs out of time leaves none. A later round of the same role takes the place of
+  the one before.
+- Nothing in it changes the job, and the factory never runs it.
+
+### Through the API, with a key
+
 `models.<role>` names harness, provider, model, address and key. The worker gets the address of the
 model proxy and a word without meaning as key. The proxy adds the real key or signs the request,
 allows only the configured model, counts tokens and cost, and refuses a call that could pass
@@ -156,6 +241,7 @@ open at the same time.
 
 | Setting in `features.model_choice` | Meaning |
 |---|---|
+| `provider`, `roles`, `programs` | [How models are reached](#how-models-are-reached) |
 | `images` | Image for each harness, for example `claude-code: registry.example.com/claude:1` |
 | `prices` | USD per million tokens for each model: `input`, `output`, `cache_read`, `cache_write` |
 
@@ -195,8 +281,8 @@ config:
 
 This makes a Deployment and the Service `<release>-panel`, which only the cluster reaches. The Ingress with
 TLS for `url` is yours to add. The panel and the runs share one volume, so they need one node unless the
-storage class can do more. The panel cannot write the ConfigMap: changed models and limits
-[go to the volume](../govern/README.md#set-models-and-limits), and projects are changed in the values.
+storage class can do more. The panel cannot write the ConfigMap: changed models, ways and limits
+[go to the volume](../govern/README.md#set-models-the-way-to-reach-them-and-limits), and projects are changed in the values.
 
 The factory calls only the trackers, forges, models and hosts in `factory.yaml`.
 

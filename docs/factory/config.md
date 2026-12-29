@@ -183,12 +183,14 @@ Writes the log of all actions as a hash chain. Off only with the start flag `--u
 
 ### model_choice
 
-Picks harness, model and price for each role.
+How each role reaches its model: harness, model, access and price.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
-| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `provider` | text or list of text | `builtin` | How the roles reach their models. `builtin`: through the API, with a key that the proxy adds. `exec:command`: a program of your own. An extension that is compiled in has a name of its own. |
+| `roles` | entries |  | Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`. |
+| `programs` | list of text |  | Programs of your own that the setup page offers as well, although no role uses them now. |
 | `images` | entries |  | Image for each harness. |
 | `prices` | entries |  | US dollars for one million tokens of a model. They win over the builtin table. |
 | `prices.<name>.input` | number, 0 or more | **required** | Tokens that the model reads. |
@@ -224,6 +226,7 @@ What the factory may use. A run that is under way takes a new value for its next
 | `worker_minutes` | whole number, 1 to 480 | `10` | Minutes after which such a worker is stopped, up to 480. |
 | `check_cpus` | number, 0.1 or more | `2` | CPUs of one check. A job runs up to two checks side by side. |
 | `check_memory_mb` | whole number, 256 or more | `2048` | Memory of one check in MB. |
+| `transcript_days` | whole number, 0 or more | `14` | Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there. |
 
 ## allow_auto_mode
 

@@ -23,6 +23,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/internal/domain"
 	"github.com/itumor/proofmill/packs"
 )
@@ -43,6 +44,7 @@ func init() {
 	// The audit log itself stays built in. An external program gets a copy from
 	// `proofmill audit-mirror`.
 	config.Built["audit"] = append(config.Built["audit"], "exec")
+	ports.AskWay = askWay
 }
 
 func register[T any](port string, make func(*Program, ports.Env) (T, error)) {
@@ -207,14 +209,21 @@ func (x Sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 		in["feedback"] = r.Feedback
 	}
 	var out struct {
-		Patch    string
-		Evidence []contract.Evidence
-		Usage    contract.Usage
-		Error    string
+		Patch      string
+		Evidence   []contract.Evidence
+		Usage      contract.Usage
+		Error      string
+		Transcript string
 	}
+	seen := trace.Begin(ctx, r.Role)
+	defer seen.End()
+	seen.Hide(x.P.secrets...)
 	state, err := x.P.Job(ctx, "sandbox", time.Duration(r.Limits.TimeoutS)*time.Second, in, &out)
 	if err != nil {
 		return ports.Outcome{Usage: out.Usage}, err
+	}
+	if out.Transcript != "" {
+		seen.Keep(strings.NewReader(out.Transcript))
 	}
 	o := ports.Outcome{Usage: out.Usage, Log: out.Error}
 	for _, e := range out.Evidence {
@@ -644,6 +653,30 @@ func (x models) Worker(role string) (ports.Worker, error) {
 	}
 	if w.Image == "" || len(w.Command) == 0 {
 		return ports.Worker{}, fmt.Errorf("model_choice.harness has no image and command for %q", out.Harness)
+	}
+	return w, nil
+}
+
+// askWay lets the program say what it is, in fields that resolve may carry besides its answer.
+func askWay(e ports.Env) (w ports.Way, err error) {
+	p, err := New(e)
+	if err != nil {
+		return w, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // a page waits for it
+	defer cancel()
+	var out struct {
+		Title, About string
+		Estimated    bool
+		Needs        []string
+	}
+	in := map[string]string{"role": "writer", "job": "any"}
+	if err := p.Call(ctx, "model_choice", "resolve", Key("resolve", in, time.Now().UnixNano()), in, &out); err != nil {
+		return w, err
+	}
+	w = ports.Way{Title: out.Title, About: out.About, Estimated: out.Estimated}
+	if len(out.Needs) > 0 {
+		w.Needs = func(ports.Env) []string { return out.Needs }
 	}
 	return w, nil
 }

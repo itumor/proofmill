@@ -87,6 +87,8 @@ type Usage struct {
 	OutputTokens int64   `json:"output_tokens"`
 	USD          float64 `json:"usd"`
 	Measured     bool    `json:"measured"`
+	// Estimated says that nobody sends a bill for USD: it is what the use would have cost.
+	Estimated bool `json:"estimated,omitempty"`
 }
 
 // Add sums two figures. The sum is measured only if both are, or if one is empty.
@@ -97,7 +99,7 @@ func (u Usage) Add(v Usage) Usage {
 	if v == (Usage{}) {
 		return u
 	}
-	return Usage{u.InputTokens + v.InputTokens, u.OutputTokens + v.OutputTokens, u.USD + v.USD, u.Measured && v.Measured}
+	return Usage{u.InputTokens + v.InputTokens, u.OutputTokens + v.OutputTokens, u.USD + v.USD, u.Measured && v.Measured, u.Estimated || v.Estimated}
 }
 
 var (

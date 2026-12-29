@@ -299,7 +299,7 @@ func TestASwitchCountsFromTheNextJob(t *testing.T) {
 func TestTheMoneyOfTheDayIsUsedUp(t *testing.T) {
 	x := watched(t)
 	x.end()
-	if _, err := x.log().Append("test", "usage", "T-1", map[string]any{"usage": map[string]any{"usd": 20, "measured": true}}); err != nil {
+	if _, err := x.log().Append("test", "usage", "T-1", map[string]any{"usage": map[string]any{"usd": 20, "measured": true, "estimated": true}}); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := x.load()
@@ -310,7 +310,7 @@ func TestTheMoneyOfTheDayIsUsedUp(t *testing.T) {
 	defer free()
 	started := 0
 	engine := func(context.Context, []string, io.Writer, io.Writer) int { started++; return 0 }
-	if err := turn(t.Context(), now, x.data, "operator", engine); !errors.Is(err, errSpent) || started != 0 {
+	if err := turn(t.Context(), now, x.data, "operator", engine); !errors.Is(err, errSpent) || !strings.Contains(err.Error(), "an estimate") || started != 0 {
 		t.Error(started, "routes started:", err)
 	}
 	os.WriteFile(x.file, []byte(sound+"limits: { usd_per_day: 21 }\n"), 0o600)

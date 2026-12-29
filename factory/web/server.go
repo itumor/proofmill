@@ -37,6 +37,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/trace"
 )
 
 // Start handles every waiting ticket once, as the run command does. That package cannot be imported
@@ -120,7 +121,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	} else if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "stamp": func(t time.Time) string { return t.UTC().Format(time.RFC3339) }, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).ParseFS(embedded, "page.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "clock": clock, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "stamp": func(t time.Time) string { return t.UTC().Format(time.RFC3339) }, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).ParseFS(embedded, "page.html")
 	return s, err
 }
 
@@ -207,6 +208,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /setup/connection", s.as("read", s.connectionChange))
 	mux.HandleFunc("GET /setup/models", s.as("read", s.modelsForm))
 	mux.HandleFunc("GET /setup/limits", s.as("read", s.limitsForm))
+	mux.HandleFunc("GET /setup/ways", s.as("read", s.waysForm))
+	mux.HandleFunc("POST /setup/ways", s.as("read", s.waysChange))
 	mux.HandleFunc("POST /setup/models", s.as("read", s.modelsChange))
 	mux.HandleFunc("POST /setup/limits", s.as("read", s.limitsChange))
 	mux.HandleFunc("POST /setup/reset", s.as("read", s.reset))
@@ -313,20 +316,21 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 	}
 }
 
-// tag changes whenever a page may look different: with the log, the run, the policy and the person.
+// tag changes whenever a page may look different: with the log, the steps of a job, the run, the policy and the person.
 func (s *server) tag(v *visit) string {
 	var size int64
 	if info, err := os.Stat(audit.File(s.env.Data)); err == nil {
 		size = info.Size()
 	}
-	day, asked := time.DateOnly, ""
+	day, asked, steps := time.DateOnly, "", ""
 	if v.r.URL.Path == "/job" { // it tells how old the answer of the forge is
 		day, asked = "2006-01-02 15:04", fmt.Sprint(afterwards.AskedOf(s.env.Data))
+		steps = trace.Stamp(s.env.Data, v.r.FormValue("key"))
 	}
 	doing, _ := json.Marshal([]any{control.Stopped(s.env.Data), control.Watching(s.env.Data)})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{doing, size, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, asked, time.Now().UTC().Format(day)}))
+	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{doing, size, steps, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, asked, time.Now().UTC().Format(day)}))
 	return `"` + hex.EncodeToString(h[:16]) + `"`
 }
 
@@ -512,12 +516,15 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	return ctx.Err()
 }
 
-// background follows open requests and sends finished runs to OpenTelemetry.
+// background removes old transcripts, follows open requests and sends finished runs to OpenTelemetry.
 func (s *server) background(ctx context.Context, every time.Duration) {
 	told := ""
 	for {
 		s.reload()
 		e := s.current()
+		if err := trace.Sweep(s.env.Data, int(e.Config.Limit("transcript_days"))); err != nil {
+			fmt.Fprintln(os.Stderr, "panel: old transcripts:", err)
+		}
 		endpoint, _ := e.Config.Feature("audit").Settings["otlp"].(string)
 		// A public forge limits how often it answers, so requests without a level of autonomy wait longer.
 		text := ""

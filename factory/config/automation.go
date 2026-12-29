@@ -167,7 +167,7 @@ func EditAutomation(file, revision string, i int, a Automation, changes ...strin
 	var d *Draft
 	var err error
 	if len(changes) > 0 && (exists(changes[0]) || !writable(file)) {
-		d, err = change(file, revision, changes[0], func(old *Config, top map[string]any) (map[string]map[string]any, error) {
+		d, err = change(file, revision, changes[0], func(old *Config, top map[string]any) (delta, error) {
 			routes, _ := top["routes"].([]any)
 			n, err := ours(old, len(routes))
 			if err != nil {
@@ -178,16 +178,16 @@ func EditAutomation(file, revision string, i int, a Automation, changes ...strin
 				return nil, err
 			}
 			plain, _ := routes[n].(map[string]any)
-			delta := map[string]any{}
+			block := map[string]any{}
 			for name, v := range a.block() {
 				if was, there := plain[name]; there != (v != nil) || there && !equal(was, v) {
-					delta[name] = v
+					block[name] = v
 				}
 			}
-			if len(delta) == 0 {
+			if len(block) == 0 {
 				return map[string]map[string]any{"automation": {names[n]: nil}}, nil
 			}
-			return map[string]map[string]any{"automation": {names[n]: delta}}, nil
+			return delta{"automation": {names[n]: block}}, nil
 		})
 	} else {
 		d, err = draft(file, revision, changes, func(top *yaml.Node, old *Config) error {

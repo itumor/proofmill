@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/itumor/proofmill/factory/afterwards"
@@ -18,6 +20,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/trace"
 )
 
 type m = map[string]any
@@ -170,6 +173,7 @@ func sample(file string, c *config.Config) error {
 
 	h.planned("shop-checkout-130", plan("Send the receipt after the payment, not before", "code", "receipt.go"), .11)
 	h.add(time.Second, "gate.plan", "shop-checkout-130", yes)
+	h.add(time.Second, "usage", "shop-checkout-130", audit.Spend{Role: "writer", Model: "claude-sonnet-5-5", Usage: contract.Usage{USD: .34, Measured: true, Estimated: true}})
 	if h.err != nil {
 		return h.err
 	}
@@ -184,6 +188,37 @@ func sample(file string, c *config.Config) error {
 	// The forge of the sample does not exist, so the panel shows this as the last answer.
 	asked, _ := json.Marshal(map[string]afterwards.Asked{"http://git.example.test:3000/shop/checkout/pulls/47": {At: time.Now().Add(-12 * time.Minute)}})
 	return os.WriteFile(filepath.Join(filepath.Dir(file), "asked.json"), asked, 0o600)
+}
+
+func init() {
+	ports.Register("model_choice", "gateway", func(ports.Env) (ports.Models, error) { return nil, errors.New("this is only a sample") })
+	ports.Describe("gateway", ports.Way{Title: "Through the gateway of the company", About: "A sample of a provider that somebody built in: the team pays the gateway once a month.",
+		Estimated: true, Roles: []string{"planner", "writer"}, Needs: func(ports.Env) []string { return []string{"Ask the platform team for access to the gateway."} }})
+}
+
+// working shows the steps of a writer in one job, and leaves the transcripts of another one.
+func working(ctx context.Context, data string) {
+	silent := func(string, string, any) error { return nil }
+	done, quiet := trace.Watch(ctx, data, "shop-checkout-129", 14, nil, silent)
+	for i, role := range []string{"planner", "writer"} {
+		trace.Begin(done, role).Keep(strings.NewReader(fmt.Sprintf(`{"type":"user","sessionId":"%d1111111-2222-4333-8444-555555555555","message":{"role":"user","content":"Round the total once"}}`, i)))
+	}
+	quiet()
+	ctx, quiet = trace.Watch(ctx, data, "shop-checkout-130", 14, nil, silent)
+	defer quiet()
+	w := trace.Begin(ctx, "writer")
+	steps := []string{"reads receipt.go", "searches the files", "reads payment/client.go", "says: The receipt is sent before the bank answers. I move the call behind the check of the payment.", "changes receipt.go",
+		"runs go", "says: One test fails, because it expects the old order. <b>I look at it.</b>", "reads receipt_test.go", "changes receipt_test.go", "runs go"}
+	for i := 0; ctx.Err() == nil; i++ {
+		w.Step(steps[i%len(steps)])
+		if i < 5 {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(6 * time.Second):
+		}
+	}
 }
 
 // live lets one more job pass the line, so that an open page moves.

@@ -219,6 +219,14 @@ func TestWarningWithoutALimit(t *testing.T) {
 			t.Errorf("%q: warned %v", c.more, !c.warn)
 		}
 	}
+	for _, estimated := range []bool{false, true} {
+		if _, err := p.s.log.Append("x", "usage", "A-1", map[string]any{"usage": map[string]any{"usd": 4, "measured": true, "estimated": estimated}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, text := p.get(admin, "/"); !strings.Contains(text, "US dollars used today") || strings.Contains(text, "(partly an estimate, not billed)") != estimated {
+			t.Error("the money of today, with an estimate:", estimated)
+		}
+	}
 }
 
 func TestSummary(t *testing.T) {

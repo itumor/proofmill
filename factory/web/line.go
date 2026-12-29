@@ -58,12 +58,27 @@ type spend struct {
 	In, Out int64
 	USD     float64
 	NoPrice bool // a model call without a price is in it
+	Guesses int  // calls whose dollars are an estimate
 }
 
 func (s *spend) add(u contract.Usage) {
 	s.Calls++
 	s.In, s.Out, s.USD = s.In+u.InputTokens, s.Out+u.OutputTokens, s.USD+u.USD
 	s.NoPrice = s.NoPrice || !u.Measured
+	if u.Estimated {
+		s.Guesses++
+	}
+}
+
+// Guess says when dollars are no bill.
+func (s *spend) Guess() string {
+	switch s.Guesses {
+	case 0:
+		return ""
+	case s.Calls:
+		return guess
+	}
+	return "partly an " + guess
 }
 
 // row is one job as the log tells it.

@@ -177,13 +177,16 @@ func turn(ctx context.Context, now *running, data, role string, engine Engine) (
 	}()
 	c := now.round()
 	if day := c.Limit("usd_per_day"); !math.IsInf(day, 1) {
-		used, err := now.log.Today()
+		used, guess, err := now.log.Today()
 		if err != nil {
 			return err
 		}
 		if used >= day && day > 0 { // each ticket would fail, and the log would say so in every round
 			e := command.Env{Config: c, Data: data, Actor: now.who, Role: role, Load: now.load}
 			followMerges(ctx, e, true, func() bool { return false })()
+			if guess {
+				return fmt.Errorf("%w; some of it is an estimate that is not billed", errSpent)
+			}
 			return errSpent
 		}
 	}

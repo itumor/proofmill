@@ -115,6 +115,7 @@ func run(ctx context.Context, listen, as, from string) error {
 			return err
 		}
 		go live(ctx, log)
+		go working(ctx, dir)
 	}
 	web.Start = func(context.Context, string, string) error {
 		return errors.New("there is no factory behind this sample")

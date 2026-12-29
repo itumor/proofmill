@@ -46,6 +46,7 @@ type state struct {
 	MayStart  bool
 	MayStop   bool
 	Used      float64 // US dollars of today
+	Guess     string  // says when they are no bill
 	Limit     float64
 	Unlimited string // a warning
 	Here      bool   // on the page Automation itself
@@ -58,19 +59,20 @@ func (s *server) state(v *visit) state {
 	c := s.config()
 	x := state{Stopped: control.Stopped(s.env.Data), Watch: control.Watching(s.env.Data), Running: running, Last: last,
 		MayStart: s.start != nil && v.may(ports.AuthRequest{Action: "start"}).Allow, MayStop: v.may(ports.AuthRequest{Action: "cancel"}).Allow, Limit: c.Limit("usd_per_day")}
-	today := time.Now().UTC().Format(time.DateOnly)
+	today, used := time.Now().UTC().Format(time.DateOnly), &spend{}
 	for _, r := range slices.Backward(v.recs) {
 		if !strings.HasPrefix(r.At, today) {
 			break
 		}
 		var d audit.Spend
 		if r.Action == "usage" && json.Unmarshal(r.Detail, &d) == nil {
-			x.Used += float64(d.Usage.USD)
+			used.add(d.Usage)
 		}
 	}
 	if slices.ContainsFunc(c.Routes, func(r config.Route) bool { return r.AutoMode }) {
 		x.Unlimited = unlimited(c)
 	}
+	x.Used, x.Guess = used.USD, used.Guess()
 	return x
 }
 

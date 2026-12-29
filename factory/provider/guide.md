@@ -167,6 +167,8 @@ What the contract alone does not say:
   `image` and `command` are the worker of the config. A program with a worker of its own may ignore them.
   `limits` come from the `limits` of the config. `limits.usd` is a number, or the word `none` when the config
   sets no limit. Stop with an error when you do not know the word.
+  The last answer of `status` may hold `transcript`: the JSON lines that Claude Code wrote for this session,
+  16 MB at most. The factory searches it for secrets and keeps it for people to look at.
 - **request**: the branch is pushed before `open` is called, and `head` is the commit id that the forge
   shows for it. The address that `open` returns has to be on the host of the connection's `url`, and
   its last part has to be the number of the request. `undo` and `after-merge` read it from there.
@@ -179,6 +181,10 @@ What the contract alone does not say:
 - **model_choice**: `resolve` gets the role and the job, not the plan or its class. `harness` in the config says what a name stands for, for example
   `harness: { small: { image: my-worker, command: [work] } }`. The names of provider and model go into the
   records. The calls themselves still go to the model in `models` of the config.
+  The answer may also say what your way is, for the setup page and `doctor`: `title`, `about` (one
+  sentence), `needs` (what still has to happen, one sentence each) and `estimated` (nobody bills its
+  dollars). The setup page asks each time that it is opened and waits five seconds at most.
+- **usage**: `plan`, `review_agent` and `sandbox` may set `estimated: true` in it when nobody bills the dollars.
 
 `kit check` does not call `renew` and `release` of `scheduler`, and it does not cancel work that still
 runs: try these yourself. It asks for some verbs that the factory does not call today: `report` of

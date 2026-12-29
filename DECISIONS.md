@@ -168,6 +168,15 @@ Closing words in a request would leave the closing to the forge: it works on Git
 
 The comment comes first and the status second. Then the comment is the mark of a call that was cut off, and a closed ticket without it was closed by a person. When it is not sure who touched a ticket, it stays open: one click closes it, and a ticket closed by mistake is seen by nobody. A merged revert opens it in "review" and not in "to do", or the factory would build the same change again.
 
+## D32. A way to reach a model is a provider of `model_choice`
+How a role reaches its model was already a provider of the feature `model_choice`. It got a name for people, one sentence, what it still needs, and a place for single roles (`model_choice.roles`), and no new concept beside it. A provider brings its own sandbox when it needs one, so one choice is enough. The setup page offers only what is built in or named in `factory.yaml`.
+
+- **No login with a Claude subscription, and no field for its token.** Anthropic does not permit other products to offer that login or to send requests through it. The built-in way is an API key or a cloud provider. A person who opens a transcript does that with their own Claude Code.
+- **An estimate counts for the limits.** Otherwise a way without a bill would have no limit at all. Every page and message says that it is an estimate.
+- **The transcript is a second archive behind the files of the job.** Its place in the stream says what it is, so no file of a repo can pose as it. With a secret in it, it is thrown away as a whole and not blacked out, because nobody can be sure of what is left. No error of a transcript stops a job.
+- **`open` starts in an empty folder and leaves out the permission mode of the sandbox.** A checkout would bring settings and hooks of the repo into a session with the rights of the person. A session that is there already is never touched.
+- **The panel has no button for it.** `claude --desktop` needs a terminal and a login, and a page that starts programs would be one more way in.
+
 ## Auto mode is one switch over the others, and a stop is a file
 `auto_mode` does not write the single switches. It lies over them, so turning it off gives back exactly what was there. It cannot raise a protected class, because the level of such a class is decided after it.
 

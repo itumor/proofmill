@@ -102,7 +102,7 @@ func (k Kubernetes) Run(ctx context.Context, r ports.Run) (out ports.Outcome, er
 			return out, err
 		}
 	}
-	if err := k.create(ctx, k.worker(name, way, host, r)); err != nil {
+	if err := k.create(ctx, k.worker(name, way, host, r, wanted(ctx, r))); err != nil {
 		return out, err
 	}
 	if _, err := k.ready(ctx, name); err != nil {
@@ -150,12 +150,12 @@ func (k Kubernetes) pod(name, role string, timeout int, main object, first []any
 	return object{"apiVersion": "v1", "kind": "Pod", "metadata": object{"name": name, "labels": k.labels(run, role)}, "spec": spec}
 }
 
-func (k Kubernetes) worker(name string, way *proxy.Config, host string, r ports.Run) object {
+func (k Kubernetes) worker(name string, way *proxy.Config, host string, r ports.Run, transcript string) object {
 	ret := ""
 	if r.Result != "" {
 		ret = "1"
 	}
-	env := []any{object{"name": "RETURN", "value": ret}}
+	env := []any{object{"name": "RETURN", "value": ret}, object{"name": "TRANSCRIPT", "value": transcript}}
 	for key, v := range variables(way, host) {
 		env = append(env, object{"name": key, "value": v})
 	}

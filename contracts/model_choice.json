@@ -59,6 +59,32 @@
             "bedrock",
             "vertex"
           ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "What people read on the setup page, such as: Our model gateway."
+        },
+        "about": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "One sentence about this way to reach models."
+        },
+        "estimated": {
+          "type": "boolean",
+          "description": "True when the dollars of this way are an estimate and nobody sends a bill for them."
+        },
+        "needs": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "description": "What is still missing before a job can work, one sentence each."
         }
       }
     },

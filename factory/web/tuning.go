@@ -16,7 +16,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 )
 
-// changes is the file with the models and limits that the panel keeps where factory.yaml is read-only.
+// changes is the file with the models, ways and limits that the panel keeps where factory.yaml is read-only.
 func (s *server) changes() string { return config.ChangesFile(s.env.Data) }
 
 const (
@@ -52,6 +52,7 @@ func hints(c *config.Config) map[string]string {
 		"worker_minutes":   "After them the worker is stopped.",
 		"check_cpus":       "For one check. Two of them can run side by side.",
 		"check_memory_mb":  "For one check.",
+		"transcript_days":  "What Claude Code did for each job, to look at later. 0 keeps none and removes those that are there.",
 	}
 }
 
@@ -60,6 +61,11 @@ func settingName(key string) string {
 	kind, name, _ := strings.Cut(key, ".")
 	if kind == "models" {
 		return "model of the " + name
+	}
+	if kind == "ways" && name == config.EveryRole {
+		return "how models are reached"
+	} else if kind == "ways" {
+		return "how the " + name + " reaches its model"
 	}
 	for _, r := range config.Ranges {
 		if r.Name == name {
@@ -96,7 +102,7 @@ func (s *server) limits(v *visit, status int, c *config.Config, rev string, type
 	for _, r := range config.Ranges {
 		rows = append(rows, row{r, typed[r.Name], number(c.Default(r.Name)), hint[r.Name], typed["none_"+r.Name] != ""})
 	}
-	s.form(v, status, "limits", "Change the limits", map[string]any{"Revision": rev, "Rows": rows, "Wrong": wrong, "When": fromWhen})
+	s.form(v, status, "limits", "Change the limits", map[string]any{"Revision": rev, "Rows": rows, "Wrong": wrong, "When": fromWhen, "Guess": estimates(c)})
 }
 
 func (s *server) limitsChange(v *visit) {
@@ -168,7 +174,8 @@ func roles(c *config.Config) []string {
 		}
 	}
 	out = append(out, slices.Sorted(maps.Keys(c.Models))...)
-	seen := map[string]bool{}
+	out = append(out, slices.Sorted(maps.Keys(c.Ways()))...)
+	seen := map[string]bool{config.EveryRole: true}
 	return slices.DeleteFunc(out, func(r string) bool { was := seen[r]; seen[r] = true; return was })
 }
 
@@ -317,7 +324,7 @@ func (s *server) reset(v *visit) {
 	s.review(v, d, "Go back to factory.yaml", "/setup/reset", notes)
 }
 
-// review shows what a change of models and limits does, and saves it in the second step.
+// review shows what a change of models, ways or limits does, and saves it in the second step.
 func (s *server) review(v *visit, d *config.Draft, title, action string, notes []string) {
 	old := d.Old
 	if old == nil {
@@ -333,6 +340,7 @@ func (s *server) review(v *visit, d *config.Draft, title, action string, notes [
 	for _, r := range config.Ranges {
 		rows = append(rows, diff{r.Text, limit(old, r.Name), limit(d.New, r.Name)})
 	}
+	rows = append(rows, diff{"How models are reached", wayTitle(old, config.EveryRole), wayTitle(d.New, config.EveryRole)})
 	names := roles(old)
 	for _, role := range roles(d.New) {
 		if !slices.Contains(names, role) {
@@ -342,7 +350,7 @@ func (s *server) review(v *visit, d *config.Draft, title, action string, notes [
 	for _, role := range names {
 		was, is := old.Models[role], d.New.Models[role]
 		title := strings.ToUpper(role[:1]) + role[1:]
-		rows = append(rows, diff{title + ", model", was.Model, is.Model}, diff{title + ", runs in", described(was), described(is)},
+		rows = append(rows, diff{title + ", reached", wayTitle(old, role), wayTitle(d.New, role)}, diff{title + ", model", was.Model, is.Model}, diff{title + ", runs in", described(was), described(is)},
 			diff{title + ", server", was.Home(), is.Home()}, diff{title + ", variable with the key", variable(was.Key), variable(is.Key)})
 		if was.Home() == is.Home() && was.URL != is.URL {
 			rows = append(rows, diff{title + ", address", "another path on this server", cmp.Or(is.URL, "the usual one")})
@@ -403,7 +411,7 @@ func tuned(c *config.Config) map[string]any {
 	for _, r := range c.Routes {
 		automation[routeName(r)] = r.Automation()
 	}
-	return map[string]any{"limits": limits, "models": models, "automation": automation}
+	return map[string]any{"limits": limits, "models": models, "ways": c.Ways(), "automation": automation}
 }
 
 // laid says which settings come from the panel and not from factory.yaml.
