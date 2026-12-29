@@ -8,6 +8,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -40,7 +41,7 @@ else:
 func dex(t *testing.T, callback string, names ...string) (issuer, password string) {
 	t.Helper()
 	password = random()
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost) // Dex refuses a lower cost than 10
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,13 @@ staticPasswords:
 	name := "proofmill-govern-dex-" + random()
 	docker(t, "run", "-d", "--pull", "missing", "--name", name, "--label", "proofmill.ws=govern", "-p", fmt.Sprintf("127.0.0.1:%d:5556", port),
 		"-v", dir+":/etc/dex/cfg:ro", dexImage, "dex", "serve", "/etc/dex/cfg/config.yaml")
-	t.Cleanup(func() { docker(t, "rm", "-f", "-v", name) })
+	t.Cleanup(func() {
+		if t.Failed() {
+			log, _ := exec.Command("docker", "logs", "--tail", "20", name).CombinedOutput()
+			t.Logf("Dex: %s", log)
+		}
+		docker(t, "rm", "-f", "-v", name)
+	})
 	wait(t, "Dex answers", func() bool {
 		resp, err := http.Get(issuer + "/.well-known/openid-configuration")
 		if err != nil {

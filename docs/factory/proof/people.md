@@ -79,7 +79,7 @@ Brothers: the flag mistake (12) was also in `mcp`, `audit-mirror` and `audit-otl
 
 | What | Why, and what it needs |
 |---|---|
-| The tests of `e2e/govern` on this branch, with the new `TestNumberedTicketWithRealLogin` (Dex and a ticket with a number) | `UNPROVEN`: written and compiled, waited for a Docker slot and did not run yet. The same path was walked by hand, see above |
+| `TestNumberedTicketWithRealLogin` in `e2e/govern` (Dex and a ticket with a number) | `UNPROVEN`: in its first run every login ended with 500, also the control. The panel logged no error; the test gave Dex a password hash of cost 4, which Dex probably refuses. Corrected, not run again yet. The other five tests of the folder passed, and the same path was walked by hand, see above |
 | Expiry after 8 real hours | tested with a moved clock only. Needs a browser that stays open for 8 hours |
 | A login provider other than Dex (Entra, Okta, Google) | `UNPROVEN`: needs an account and a client there |
 | Panel behind a real TLS proxy | `UNPROVEN`: `--url https://...` was checked with the Host and Origin headers that a proxy sends |
