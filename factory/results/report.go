@@ -69,10 +69,12 @@ type Money struct {
 	USD       float64 `json:"usd"`
 	Estimated bool    `json:"estimated,omitempty"`
 	Highest   bool    `json:"highest,omitempty"`
+
+	guess float64 // the part of USD that is an estimate
 }
 
 func (m *Money) add(j *Job) {
-	m.N, m.USD = m.N+1, m.USD+j.USD
+	m.N, m.USD, m.guess = m.N+1, m.USD+j.USD, m.guess+j.guess
 	m.Estimated, m.Highest = m.Estimated || j.Estimated, m.Highest || j.Highest
 }
 
@@ -86,11 +88,15 @@ func (m Money) Each() float64 {
 
 // Mark says when the amount is no bill.
 func (m Money) Mark() string {
+	estimate := "estimate, not billed"
+	if m.guess < m.USD-.005 {
+		estimate = fmt.Sprintf("%.2f of it is an ", m.guess) + estimate
+	}
 	switch {
 	case m.Estimated && m.Highest:
-		return "estimate, not billed, and in part the highest possible price"
+		return estimate + ", and in part the highest possible price"
 	case m.Estimated:
-		return "estimate, not billed"
+		return estimate
 	case m.Highest:
 		return "in part the highest possible price, because a worker did not say what it used"
 	}

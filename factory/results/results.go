@@ -115,6 +115,7 @@ type Job struct {
 	recovered     bool
 	restarted     bool
 	red           bool
+	guess         float64 // the part of USD that is an estimate
 	lost          float64 // booked for the last worker, which did not say what it used
 	tried         string  // the cause of the last new try of this run
 }
@@ -253,7 +254,9 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		u := s.Usage
 		if u.USD > 0 {
 			j.USD += u.USD
-			j.Estimated = j.Estimated || u.Estimated
+			if u.Estimated {
+				j.Estimated, j.guess = true, j.guess+u.USD
+			}
 			j.Highest = j.Highest || !u.Measured && !u.Estimated
 		}
 		if j.lost = 0; !u.Measured && !u.Estimated && u.InputTokens == 0 && u.OutputTokens == 0 {

@@ -315,6 +315,10 @@ func TestDaysAndMoney(t *testing.T) {
 			t.Errorf("%q is missing in:\n%s", want, b.String())
 		}
 	}
+	both := slices.Concat(tape("a-app-1", start, `usage {"usage":{"usd":2,"estimated":true}}`), tape("a-app-2", start, `usage {"usage":{"usd":3,"measured":true}}`))
+	if m := Sum(Of(both, cfg, begin), begin, 7, "").Cost.Mark(); m != "2.00 of it is an estimate, not billed" {
+		t.Error(m)
+	}
 	if strings.Contains(b.String(), "%") {
 		t.Errorf("a percentage of one ticket:\n%s", b.String())
 	}
