@@ -60,12 +60,19 @@ type Route struct {
 	// How often a job tries again after a failure. Without it, limits.repair_rounds counts. It is left
 	// out when it is not set, so that finished work of an older version keeps its print.
 	Recover *int `json:"recover,omitempty"`
+	// ResolveConflicts lets the factory solve the merge conflicts of its own open requests.
+	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
+	// AutoMode turns on everything that the factory can do without a person; see Conflicts and Level.
+	AutoMode bool `json:"auto_mode,omitempty"`
 }
+
+// Conflicts says whether the factory solves the merge conflicts of its own open requests.
+func (r Route) Conflicts() bool { return r.AutoMode || r.ResolveConflicts }
 
 // Closes says whether the ticket of a job is closed when all its requests are merged.
 func (r Route) Closes() bool { return r.CloseTicket == nil || *r.CloseTicket }
 
-// Level returns the autonomy for one change class. Protected classes never rise above propose.
+// Level returns the autonomy for one change class. auto_now merges without earning it first. Protected classes never rise above propose.
 func (r Route) Level(class string, protected []string) string {
 	level := "propose"
 	switch a := r.Autonomy.(type) {
@@ -76,6 +83,9 @@ func (r Route) Level(class string, protected []string) string {
 		if s, ok := a[class].(string); ok {
 			level = s
 		}
+	}
+	if r.AutoMode {
+		level = "auto_now"
 	}
 	if level != "observe" && slices.Contains(protected, class) {
 		return "propose"
