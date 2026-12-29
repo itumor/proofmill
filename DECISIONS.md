@@ -223,3 +223,17 @@ A person who wants to come back tomorrow had neither the link of `--local` nor a
 - **The log gets one record for a series of wrong tries,** when it is over or after ten minutes. It only grows, and anybody could fill it.
 - **`stty` hides the password in the terminal.** Every system on which the factory runs has it, also the image, and no new module is needed.
 - **The chart takes a password only from the Secret.** One that the panel makes would stand in the log of the pod.
+
+## A merge conflict is solved like a new change on the newest base
+The result of a merge is judged as one patch: everything that the request changes, on top of the newest base. So the rules for files, class, secrets and size, every check and the review need no second form, and a merge cannot bring in anything that a plan would not allow. Only the commit that goes to the forge has two parents.
+
+- **Whose commits are on the branch is decided by one hash.** The last commit of the branch is the one that the factory pushed, or somebody else was there. Names and addresses in commits are not asked, because everybody can write them. The hash comes from git and not from the API, which can lag behind.
+- **The writer gets the files in conflict and nothing else.** A writer with the whole repo would solve more than was asked. When a check fails on the result, the usual repair follows, with the files of the plan.
+- **Longer conflict marks.** They have 23 characters or more: the first length that no line of the two commits has. So a line below a heading is no mark, and one that stays behind is always found.
+- **What git calls no text goes to a person.** With `binary` or `-merge` in `.gitattributes` git keeps our side and leaves no mark. The writer would return that file, and the change of the base would be lost without a word. The factory does not override the attribute, because the repo says with it that lines of this file cannot be mixed, as in a lock file.
+- **The target is read from the forge, twice.** Before the work and before the push. A person who moves a request to a release branch must not get the main branch with it.
+- **Tries are stored before the step that they are for.** A writer that breaks, a check that refuses and a kill all use one up, or a new round would give them back.
+- **A solution by git alone is a try too.** All checks and the CI run for it, which costs money and time. Otherwise a base that moves every hour would keep a job busy for ever.
+- **A conflict that a person gets does not make the job fail.** The request is open and its change was proven, so the job stays `opened` with a reason. The factory leaves this conflict alone for good, or it would ask the writer again in each round.
+- **What is kept is small.** A delivered job leaves one file with its plan, patch and commits, not the clone. The commits come from the forge when they are needed. The price: requests of an older version have no such file, and their conflicts stay with a person.
+- **A new commit of the factory starts the merge decision anew.** What the level `shadow`, `auto` or `auto_now` decided, the checks it saw and what the forge refused counted for the old commit. A record about another commit than the newest one never counts, also when it reaches the log later. The same goes for another writer model: the request stays one request, and its decision starts anew.

@@ -73,6 +73,11 @@ func (j *job) again(ctx context.Context, step, repo, cause string) (bool, error)
 		return false, nil
 	}
 	j.tries++
+	if j.box != nil { // before the step, or a job that breaks or is killed each time would never end
+		if err := j.store(j.box); err != nil {
+			return false, err
+		}
+	}
 	detail := map[string]any{"step": step, "try": j.tries, "limit": limit, "cause": j.withheld(cause)}
 	if repo != "" {
 		detail["repo"] = repo
@@ -100,14 +105,7 @@ func (j *job) used() string {
 
 // withheld makes a cause fit for the log: one short line without a secret.
 func (j *job) withheld(cause string) string {
-	var known []string
-	if j.forge != nil {
-		for _, repo := range j.route.To.Repos {
-			_, _, secrets := j.forge.Remote(repo)
-			known = append(known, secrets...)
-		}
-	}
-	if kind := patch.FindSecret([]byte(cause), known); kind != "" {
+	if kind := patch.FindSecret([]byte(cause), j.known()); kind != "" {
 		return "[text withheld: it contains a " + kind + "]"
 	}
 	cause = oneLine(Visible(cause))
@@ -118,13 +116,13 @@ func (j *job) withheld(cause string) string {
 }
 
 // revive makes the unit of a repair from finished work, when an earlier run opened the request and
-// its clone is gone. An empty state means that the writer may go on. The policy and the route may
+// its clone is gone. why says what has to be repaired. An empty state means that the writer may go on. The policy and the route may
 // have changed since, so they are asked again.
-func (j *job) revive(ctx context.Context, b *box, i int) (*unit, string, error) {
+func (j *job) revive(ctx context.Context, b *box, i int, why string) (*unit, string, error) {
 	old := b.Units[i]
 	at := slices.IndexFunc(b.Plan.Changes, func(c contract.Change) bool { return c.Repo == old.Repo })
 	if at < 0 || !slices.Contains(j.route.To.Repos, old.Repo) {
-		return nil, "refused", fmt.Errorf("the CI of %s fails, and %s is not in the route any more, so nobody repairs it", j.res.Requests, old.Repo)
+		return nil, "refused", fmt.Errorf("%s, and %s is not in the route any more, so nobody repairs it", why, old.Repo)
 	}
 	j.ticket = b.Ticket // the plan was made for this text
 	if len(j.plan.Changes) == 0 {
@@ -140,19 +138,18 @@ func (j *job) revive(ctx context.Context, b *box, i int) (*unit, string, error) 
 		}
 	}
 	u := &unit{repo: old.Repo, base: old.Base, clone: filepath.Join(j.tmp, fmt.Sprintf("clone-%d", i)), scope: b.Plan.Changes[at].Files,
-		patch: old.Patch, round: j.tries, pushed: old.Commit, red: true}
+		patch: old.Patch, round: j.tries, pushed: old.Commit, red: old.Red}
 	u.url, u.env, u.secrets = j.forge.Remote(u.repo)
 	u.tree = u.clone
-	for _, e := range old.Evidence {
-		if e.Name != forgeCI {
-			u.evidence = append(u.evidence, e)
-		}
-	}
+	u.evidence = own(old.Evidence)
 	u.good, u.proof = patch.Sum(u.patch), slices.Clone(u.evidence)
 	if err := os.CopyFS(filepath.Join(u.clone, ".git"), os.DirFS(filepath.Join(j.ledger.Outbox(j.ticket.Key), old.Git))); err != nil {
 		return nil, "failed", err
 	}
-	if _, err := patch.Git(ctx, u.clone, nil, nil, "reset", "--quiet", "--hard", "HEAD"); err != nil {
+	if old.From == "" {
+		old.From = "HEAD"
+	}
+	if err := j.clear(ctx, u, old.From); err != nil {
 		return nil, "failed", err
 	}
 	if u.files, err = patch.Apply(ctx, u.clone, u.patch, u.scope, u.secrets); err != nil {

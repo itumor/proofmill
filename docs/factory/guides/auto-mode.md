@@ -4,10 +4,6 @@ With auto mode a project does everything itself that the factory can do: it trie
 solves merge conflicts, merges when every check passes, and closes the ticket. It is off by default. Turn it on
 only for a project whose checks you would trust without looking.
 
-> **In this version** the factory cannot yet solve merge conflicts. The page shows that switch as "Not in this
-> version yet", and auto mode, which needs it, cannot be turned on. The other switches work, also the one that
-> merges as soon as everything passes.
-
 > **The risk:** nobody looks at a change before it is on the main branch. A mistake that neither your checks nor the second
 > model find goes there too, with everything that your CI releases from it.
 
@@ -36,7 +32,7 @@ The page has one switch for everything, and the single ones:
 |---|---|---|
 | Auto mode | `auto_mode: true` | the single switches count |
 | Try again after a failure | `recover: 3`, and 0 is off | `limits.repair_rounds` counts |
-| Solve merge conflicts | `resolve_conflicts: true` | a person solves them |
+| [Solve merge conflicts](../run/README.md#merge-conflicts) | `resolve_conflicts: true` | a person solves them |
 | Who merges | `autonomy: propose`, `auto` or `auto_now` | a person merges |
 | Close the ticket after the merge | `close_ticket: false` turns it off | it is on |
 

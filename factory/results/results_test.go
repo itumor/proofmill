@@ -62,6 +62,9 @@ func TestEveryResult(t *testing.T) {
 	soon, late := begin.Add(2*time.Hour), begin.Add(20*24*time.Hour)
 	off := *cfg
 	off.Features = map[string]config.Feature{"after_merge": {On: false}}
+	solves := *cfg
+	solves.Routes = []config.Route{route("Shop", "a/app")}
+	solves.Routes[0].ResolveConflicts = true
 	done := []string{start, plan, allowed, written, passed, opened}
 	with := func(more ...string) []string { return append(slices.Clone(done), more...) }
 	for name, c := range map[string]struct {
@@ -71,31 +74,34 @@ func TestEveryResult(t *testing.T) {
 		want  Outcome
 		says  string // in the note, the reason, the cause or the next step
 	}{
-		"at work":            {done[:4], cfg, soon, Running, ""},
-		"plan to approve":    {[]string{start, plan, `approval.wanted {}`, `job.waiting {"result":{"reason":"approve it"}}`}, cfg, late, Waiting, "approve or reject"},
-		"plan approved":      {[]string{start, plan, `approval.wanted {}`, `approval.answer {"approve":true,"by":"ann"}`}, cfg, late, Waiting, "Start a run"},
-		"only a plan":        {[]string{start, plan, `job.planned {}`}, cfg, late, Waiting, "observe"},
-		"no request wanted":  {[]string{start, plan, `job.checked {}`}, cfg, late, Waiting, "switched off"},
-		"no room":            {[]string{start, `job.waiting {"result":{"reason":"limit open_requests is 1"}}`}, cfg, late, Waiting, "close some open requests"},
-		"request open":       {done, cfg, late, Waiting, "merge or close it"},
-		"request conflict":   {with(`request.state {"url":"` + url + `","state":"open","conflict":true}`), cfg, late, Waiting, "conflict"},
-		"request red":        {with(`request.state {"url":"` + url + `","state":"open","ci":"failed"}`), cfg, late, Waiting, "checks of the request fail"},
-		"good":               {with(merged, `after.healthy {"repo":"a/app"}`), cfg, late, Good, ""},
-		"checks to come":     {with(merged), cfg, soon, Unchecked, "still waits"},
-		"nobody looked":      {with(merged), cfg, late, Unchecked, "nobody looked"},
-		"check switched off": {with(merged), &off, soon, Unchecked, "switched off"},
-		"no checks":          {with(merged, `after.unchecked {"repo":"a/app","reason":"there are no checks"}`), cfg, late, Unchecked, "there are no checks"},
-		"broken before":      {with(merged, `after.unclear {"repo":"a/app","reason":"it was broken before","before":"failed"}`), cfg, late, Unchecked, "broken before"},
-		"broke":              {with(merged, `after.broken {"repo":"a/app","reason":"test failed","link":"https://ci/1"}`), cfg, late, Broke, "draft a revert"},
-		"broke with targets": {with(merged, `after.broken {"repo":"a/app","signals":[{"kind":"pipeline","ok":false,"detail":"test failed"}]}`), cfg, late, Broke, "pipeline: test failed"},
-		"healed":             {with(merged, `after.broken {"repo":"a/app","reason":"x"}`, `after.healthy {"repo":"a/app"}`), cfg, late, Good, ""},
-		"draft of a revert":  {with(merged, `after.broken {"repo":"a/app"}`, `revert {"reverts":[{"url":"https://forge.example/2"}]}`), cfg, late, Broke, "Read the draft"},
-		"reverted":           {with(merged, `after.broken {"repo":"a/app"}`, `revert {"reverts":[{"url":"https://forge.example/2"}]}`, `request.state {"url":"https://forge.example/2","state":"merged","reverts":true}`), cfg, late, Reverted, ""},
-		"reported reverted":  {with(merged, `autonomy.revert {}`), cfg, late, Reverted, ""},
-		"closed":             {with(`request.state {"url":"` + url + `","state":"closed"}`), cfg, late, Closed, ""},
-		"stopped":            {[]string{start, plan, `job.refused {"result":{"reason":"refused: the worker changed nothing"}}`}, cfg, late, Stopped, "changed nothing"},
-		"cut off":            {done[:4], cfg, late, Stopped, "the log ends"},
-		"started again":      {[]string{start, `job.failed {"result":{"reason":"EOF"}}`, start, plan}, cfg, soon, Running, ""},
+		"at work":               {done[:4], cfg, soon, Running, ""},
+		"plan to approve":       {[]string{start, plan, `approval.wanted {}`, `job.waiting {"result":{"reason":"approve it"}}`}, cfg, late, Waiting, "approve or reject"},
+		"plan approved":         {[]string{start, plan, `approval.wanted {}`, `approval.answer {"approve":true,"by":"ann"}`}, cfg, late, Waiting, "Start a run"},
+		"only a plan":           {[]string{start, plan, `job.planned {}`}, cfg, late, Waiting, "observe"},
+		"no request wanted":     {[]string{start, plan, `job.checked {}`}, cfg, late, Waiting, "switched off"},
+		"no room":               {[]string{start, `job.waiting {"result":{"reason":"limit open_requests is 1"}}`}, cfg, late, Waiting, "close some open requests"},
+		"request open":          {done, cfg, late, Waiting, "merge or close it"},
+		"request conflict":      {with(`request.state {"url":"` + url + `","state":"open","conflict":true}`), cfg, late, Waiting, "Solve it, or close"},
+		"the factory solves it": {with(`request.state {"url":"` + url + `","state":"open","conflict":true}`), &solves, late, Waiting, "in its next round"},
+		"it gave up":            {with(`conflict.found {"url":"`+url+`"}`, `conflict.kept {"url":"`+url+`"}`, `request.state {"url":"`+url+`","state":"open","conflict":true}`), &solves, late, Waiting, "Solve it, or close"},
+		"it begins again":       {with(`conflict.kept {"url":"`+url+`"}`, `conflict.found {"url":"`+url+`"}`, `request.state {"url":"`+url+`","state":"open","conflict":true}`), &solves, late, Waiting, "in its next round"},
+		"request red":           {with(`request.state {"url":"` + url + `","state":"open","ci":"failed"}`), cfg, late, Waiting, "checks of the request fail"},
+		"good":                  {with(merged, `after.healthy {"repo":"a/app"}`), cfg, late, Good, ""},
+		"checks to come":        {with(merged), cfg, soon, Unchecked, "still waits"},
+		"nobody looked":         {with(merged), cfg, late, Unchecked, "nobody looked"},
+		"check switched off":    {with(merged), &off, soon, Unchecked, "switched off"},
+		"no checks":             {with(merged, `after.unchecked {"repo":"a/app","reason":"there are no checks"}`), cfg, late, Unchecked, "there are no checks"},
+		"broken before":         {with(merged, `after.unclear {"repo":"a/app","reason":"it was broken before","before":"failed"}`), cfg, late, Unchecked, "broken before"},
+		"broke":                 {with(merged, `after.broken {"repo":"a/app","reason":"test failed","link":"https://ci/1"}`), cfg, late, Broke, "draft a revert"},
+		"broke with targets":    {with(merged, `after.broken {"repo":"a/app","signals":[{"kind":"pipeline","ok":false,"detail":"test failed"}]}`), cfg, late, Broke, "pipeline: test failed"},
+		"healed":                {with(merged, `after.broken {"repo":"a/app","reason":"x"}`, `after.healthy {"repo":"a/app"}`), cfg, late, Good, ""},
+		"draft of a revert":     {with(merged, `after.broken {"repo":"a/app"}`, `revert {"reverts":[{"url":"https://forge.example/2"}]}`), cfg, late, Broke, "Read the draft"},
+		"reverted":              {with(merged, `after.broken {"repo":"a/app"}`, `revert {"reverts":[{"url":"https://forge.example/2"}]}`, `request.state {"url":"https://forge.example/2","state":"merged","reverts":true}`), cfg, late, Reverted, ""},
+		"reported reverted":     {with(merged, `autonomy.revert {}`), cfg, late, Reverted, ""},
+		"closed":                {with(`request.state {"url":"` + url + `","state":"closed"}`), cfg, late, Closed, ""},
+		"stopped":               {[]string{start, plan, `job.refused {"result":{"reason":"refused: the worker changed nothing"}}`}, cfg, late, Stopped, "changed nothing"},
+		"cut off":               {done[:4], cfg, late, Stopped, "the log ends"},
+		"started again":         {[]string{start, `job.failed {"result":{"reason":"EOF"}}`, start, plan}, cfg, soon, Running, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			j := one(t, c.cfg, c.now, c.lines...)

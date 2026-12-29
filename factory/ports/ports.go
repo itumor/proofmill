@@ -165,8 +165,9 @@ type RequestState struct {
 	MergedAt time.Time // zero when the forge does not say it
 	MergedBy string    // the login, never an e-mail address; empty when the forge does not say it
 
+	Base string // the branch that it merges into; empty when the forge does not say it
+
 	// Only a Guarded forge fills these.
-	Base    string   // the branch that it merges into
 	Checks  []string // the name of every check that the forge shows for this commit, also of a skipped one
 	Against []string // who asked for changes and did not take it back, on whatever commit
 	Barred  string   // why the rules of the forge do not allow the merge now

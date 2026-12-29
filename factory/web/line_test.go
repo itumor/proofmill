@@ -17,6 +17,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
 )
 
 // Each case is what the router and the gates write for one job, and where the job then stands.
@@ -155,6 +156,54 @@ func TestTriesAreShown(t *testing.T) {
 	}
 }
 
+// The conflict, its files, each try and the end, also after a later run of the job.
+func TestConflictsAreShown(t *testing.T) {
+	p := newPanel(t)
+	c, _, _ := p.login("vera@example.com", nil, nil)
+	page := func(path string) string {
+		resp, err := c.Get(p.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	add := func(action string, detail any) { p.s.log.Append("x", action, "J-1", detail) }
+	opened := func(reason string) {
+		add("job.opened", map[string]any{"result": map[string]any{"requests": []string{"http://forge/a/b/pulls/1"}, "reason": reason}})
+	}
+	found := router.Conflict{Repo: "a/b", URL: "http://forge/a/b/pulls/1", Files: []string{"web/<b>.go"}}
+	add("gate.start", ports.Decision{Allow: true})
+	opened("")
+	if got := page("/job?key=J-1"); strings.Contains(got, "Merge conflicts") {
+		t.Error("control: there was no conflict:\n", got)
+	}
+	add("gate.start", ports.Decision{Allow: true})
+	add("publish.resume", nil)
+	add("conflict.found", found)
+	add("recover", map[string]any{"step": "conflict", "repo": "a/b", "try": 1, "limit": 3, "cause": "the request has a merge conflict"})
+	add("recover", map[string]any{"step": "conflict", "repo": "a/b", "try": 2, "limit": 3, "cause": "the writer left a conflict mark"})
+	if got := page("/"); !strings.Contains(got, "The factory solves a merge conflict") {
+		t.Error("the queue does not say what happens:\n", got)
+	}
+	found.By = "writer"
+	add("conflict.solved", found)
+	opened("")
+	add("gate.start", ports.Decision{Allow: true})
+	add("publish.resume", nil)
+	found.Reason = "no try is left"
+	add("conflict.kept", found)
+	opened("a person has to solve the merge conflict: no try is left")
+	got := page("/job?key=J-1")
+	for _, want := range []string{"does not fit the request", "<code>web/&lt;b&gt;.go</code>", "Try 1 of 3", "Try 2 of 3", "the writer left a conflict mark",
+		"Solved by the writer", "A person has to solve it", "<dt>Reason</dt><dd>a person has to solve the merge conflict: no try is left", "<dd>opened,"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the page lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 // An open page asks every few seconds. That costs nothing until there is news, and leaves no record.
 func TestLive(t *testing.T) {
 	p := newPanel(t)
@@ -269,7 +318,7 @@ func TestAutonomyPage(t *testing.T) {
 		job, id := fmt.Sprintf("J-%d", i), fmt.Sprint(i)
 		p.s.log.Append("x", "autonomy.opened", job, autonomy.Opened{Key: key, Level: "shadow", Repo: "team/app", ID: id, Head: "h", Green: true})
 		p.s.log.Append("x", "job.opened", job, nil)
-		p.s.log.Append("x", "autonomy.decision", job, map[string]any{"route": key.Route, "repo": "team/app", "id": id, "would_merge": would})
+		p.s.log.Append("x", "autonomy.decision", job, map[string]any{"route": key.Route, "repo": "team/app", "id": id, "head": "h", "would_merge": would})
 	}
 	vera, _, _ := p.login("vera@example.com", nil, nil)
 	_, page := p.get(vera, "/autonomy")

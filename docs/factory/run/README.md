@@ -80,6 +80,8 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
 
+| A merge conflict of an open request, when the project allows it | See [Merge conflicts](#merge-conflicts). |
+
 The pause before a try is 10 seconds, and it doubles each time.
 
 **Never tried again:** a refusal by a gate, the policy or a person; a secret in the change; a refused login or
@@ -93,7 +95,55 @@ Each try is a record `recover` in the audit log, with step, number, limit and ca
 and what failed. When no try is left, the reason of the job says so.
 
 The number counts for one run of a job. A job that ends as `failed` may start again in a later run, as the
-ledger above says. A repair of the CI is the exception: its tries are stored with the finished work.
+ledger above says. A repair of the CI and a merge conflict are the exceptions: their tries are stored with the
+finished work.
+
+## Merge conflicts
+
+When the base branch moves on, an open request can get a conflict. The factory solves it when the project says so.
+It is off by default. The switch is also on the page Automation of the panel.
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    resolve_conflicts: true
+```
+
+The factory looks while the job waits for the CI of its request, and at the open requests before and after the
+jobs of each run. So a conflict that comes from another merge is found by the next run, and by `run --watch`
+within a few minutes.
+
+1. The newest base comes into the branch of the request with a merge commit. The factory never rebases and never
+   pushes with force.
+2. Git tries alone. When it cannot, the writer gets the files in conflict and nothing else of the repo. An answer
+   with a conflict mark, or without a file that both sides have, is refused. The marks have a length that no line of
+   the repo has, so a line below a heading is never taken for one.
+3. Every check and the review run on the result as on a new change: the whole change of the request on the
+   newest base. It has to stay inside the files and the risk class of the plan.
+4. Only then the merge commit is pushed, and the CI of the request has to pass again.
+
+Each attempt is one try of the job, also when git solves it alone, and what the writer costs counts for
+`usd_per_day` and for `usd_per_run` of that run. With `recover: 0` no conflict is solved. A try stays used when the
+writer breaks, a check refuses the result or the factory is killed.
+
+Turning the switch off counts at once, also for a job that waits for its CI. An attempt that has begun goes on to
+its end. After `stop` no open request is taken up any more, and `stop --now` ends an attempt under way.
+
+**A person goes on** when somebody else pushed to the branch or gave the request another target branch, no try is left,
+the policy does not allow the plan any more, a file in conflict is no text, or the base moved files of the change to
+another place. A file is also no text when `.gitattributes` says so with `binary`, `-merge` or `merge=binary`: git then
+keeps one side without a mark, and the other one would be lost. The request stays as it
+was, the job ends as `opened` with the reason, and the factory does not touch this conflict again.
+
+The records are `conflict.found` with the files, `conflict.solved` with the merge commit and who solved it, and
+`conflict.kept` with the reason. The page of the job shows them with each try.
+
+While the factory can still solve a conflict, the page Results says to wait for the next round. When the forge tells of
+a conflict but the base has nothing new, no job starts.
+
+It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
+person.
 
 ## Sandbox
 

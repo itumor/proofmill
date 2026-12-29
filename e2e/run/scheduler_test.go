@@ -318,6 +318,7 @@ func held(t *testing.T, f *forge, step string, after bool) (front string, reache
 	return s.URL, reached
 }
 
+// killAt runs the factory and kills it at one moment. The next run starts in a later second.
 func (x *factory) killAt(t *testing.T, reached chan struct{}) {
 	t.Helper()
 	cmd, out := x.start(t)
@@ -330,6 +331,10 @@ func (x *factory) killAt(t *testing.T, reached chan struct{}) {
 	}
 	cmd.Process.Kill()
 	cmd.Wait()
+	// In the same second, a run that does the work again makes the same commit, and then every push fits,
+	// also one of a router that forgot the work of the dead run.
+	dead := time.Now().Unix()
+	until(t, func() bool { return time.Now().Unix() > dead })
 }
 
 // The forge stops answering at one step, and the router is killed there.

@@ -228,6 +228,29 @@ func (l *Ledger) Open(mine func(Request) bool, ended func(Request) (bool, error)
 // Outbox returns the folder that keeps the finished commits of a job until its requests are open.
 func (l *Ledger) Outbox(key string) string { return l.file(key) + ".outbox" }
 
+const opened = ".open"
+
+// Deliver takes the finished work out of the outbox. keep leaves a small file with what is known about
+// the open requests, without the commits, which are on the forge.
+func (l *Ledger) Deliver(key string, keep bool) error {
+	file := l.file(key) + opened
+	if keep {
+		if err := os.Rename(filepath.Join(l.Outbox(key), "job.json"), file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Delivered returns the files that Deliver left.
+func (l *Ledger) Delivered() ([]string, error) {
+	return filepath.Glob(filepath.Join(l.dir, "*"+opened))
+}
+
 const draft = ".new-"
 
 // Sweep removes what a killed process was writing in dir.

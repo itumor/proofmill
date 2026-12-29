@@ -404,7 +404,14 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			defer close(followed)
 			follow(turn, now, c, flow)
 		}()
+		mend := func() { // open requests first, because they are nearly done
+			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter() }); err != nil && turn.Err() == nil {
+				fmt.Fprintln(os.Stderr, "merge conflicts:", err)
+			}
+		}
+		mend()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
+		mend() // another request may have been merged in the meantime
 		end()
 		<-over
 		<-followed

@@ -78,3 +78,16 @@ func TestClass(t *testing.T) {
 		}
 	}
 }
+
+func TestHide(t *testing.T) {
+	for in, want := range map[string]string{
+		"remote: tok-1 is wrong":        "remote: [secret] is wrong",
+		"remote: tok-1-long is wrong":   "remote: [secret] is wrong", // the longer one first, or its end would stay
+		"nothing to hide":               "nothing to hide",
+		"key AKIA" + "ABCDEFGHIJKLMNOP": "[text withheld: it contains a " + FindSecret([]byte("AKIA"+"ABCDEFGHIJKLMNOP"), nil) + "]",
+	} {
+		if got := Hide(in, []string{"", "tok-1", "tok-1-long"}); got != want {
+			t.Errorf("%q: %q and not %q", in, got, want)
+		}
+	}
+}

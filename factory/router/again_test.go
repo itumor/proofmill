@@ -46,19 +46,21 @@ func TestTheSameCommitOnceMore(t *testing.T) {
 	git(clone, "", "push", "--quiet", remote, work+":"+ref)
 
 	b := &box{Title: "T-1: work", Old: map[string][]string{"a/b": {work}}, Units: []boxUnit{{Repo: "a/b", Git: "0.git", Commit: work}}}
-	for _, state := range []string{"a whole box", "a box in which an older version cut off the parent"} {
-		if err := j.push(t.Context(), dir, b, 0); err != nil {
-			t.Error(state, err)
-		}
-		git(clone, "", "fetch", "--quiet", "--depth", "1", "file://"+remote, ref)
+	if err := j.push(t.Context(), dir, b, 0); err != nil {
+		t.Error("the same commit:", err)
 	}
-	if _, err := patch.Git(t.Context(), dir, []string{"GIT_DIR=" + clone}, nil, "rev-parse", "--verify", "--quiet", work+"^1"); err == nil {
-		t.Error("the parent is still there, so the second case shows nothing")
+	// An earlier version left the finished work like this: the commit is there, its parent is hidden.
+	git(clone, "", "fetch", "--quiet", "--depth", "1", "file://"+remote, ref)
+	if err := j.push(t.Context(), dir, b, 0); err != nil {
+		t.Error("the same commit without its parent:", err)
 	}
 	if on := git(remote, "", "rev-parse", ref); on != work || b.Units[0].Commit != work {
 		t.Error("the branch or the finished work moved to another commit")
 	}
 	// Control: another commit still follows the old one.
+	if err := os.Remove(filepath.Join(clone, "shallow")); err != nil {
+		t.Fatal("the parent was not hidden:", err)
+	}
 	b.Units[0].Commit = next
 	if err := j.push(t.Context(), dir, b, 0); err != nil {
 		t.Fatal("another commit:", err)

@@ -39,7 +39,7 @@ func (s Sweeper) now(ctx context.Context, u *Unit, st ports.RequestState) (strin
 		return "", err
 	}
 	state := Replay(recs, s.Test)
-	i := slices.IndexFunc(state.Units, func(o *Unit) bool { return o.Seq == u.Seq })
+	i := state.find(u)
 	if i < 0 || state.Units[i].Done {
 		return "", nil
 	}

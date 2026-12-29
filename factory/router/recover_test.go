@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -74,6 +75,10 @@ type plant struct {
 	talk      func(context.Context) // what the writer leaves behind to look at
 	newest    func() *config.Config
 	sizes     []contract.Limits // what each run of the writer may use
+	solves    bool              // the switch resolve_conflicts
+	clash     func() bool       // whether the forge says that there is a conflict
+	then      func()            // runs when the request is open
+	target    string            // the branch that the request merges into, when the forge names it
 }
 
 func (p *plant) Ticket(context.Context, domain.Issue) (contract.Ticket, *contract.Plan, error) {
@@ -126,6 +131,9 @@ func (p *plant) Open(context.Context, ports.OpenIn) (ports.Request, error) {
 	}
 	err := p.open.do()
 	p.opened = err == nil || p.lost
+	if p.then != nil {
+		p.then()
+	}
 	return ports.Request{ID: "1", URL: "plant:1"}, err
 }
 
@@ -142,7 +150,7 @@ func (p *plant) State(context.Context, string, string) (ports.RequestState, erro
 	if len(p.heads) == 0 || p.heads[len(p.heads)-1] != head {
 		p.heads = append(p.heads, head)
 	}
-	s := ports.RequestState{State: "open", Head: head, CI: p.ci[min(len(p.heads), len(p.ci))-1], CILog: "log of the CI"}
+	s := ports.RequestState{State: "open", Head: head, CI: p.ci[min(len(p.heads), len(p.ci))-1], CILog: "log of the CI", Base: p.target, Conflict: p.clash != nil && p.clash()}
 	if p.closed {
 		s.State = "closed"
 	}
@@ -176,6 +184,9 @@ func (b builder) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 		text = b.writes[min(b.build.calls, len(b.writes))-1]
 	}
 	src, _ := os.ReadFile(filepath.Join(r.Source, ".gitea/workflows/ci.yml"))
+	if b, err := os.ReadFile(filepath.Join(r.Source, ".gitattributes")); err == nil {
+		os.WriteFile(filepath.Join(r.Result, ".gitattributes"), b, 0o644)
+	}
 	return ports.Outcome{Usage: used}, errors.Join(os.MkdirAll(filepath.Join(r.Result, ".gitea/workflows"), 0o700),
 		os.WriteFile(filepath.Join(r.Result, ".gitea/workflows/ci.yml"), src, 0o644), os.WriteFile(filepath.Join(r.Result, "x"), []byte(text), 0o644))
 }
@@ -223,15 +234,21 @@ func (p *plant) start(t *testing.T) {
 // run is one run of the factory. A second one finds what the first one left on disk.
 func (p *plant) run(ctx context.Context, t *testing.T) Result {
 	t.Helper()
+	r := p.router(t)
+	r.Do(ctx, domain.Issue{Identifier: "1"})
+	return r.Results()[0]
+}
+
+func (p *plant) router(t *testing.T) *Router {
+	t.Helper()
 	book, err := ledger.Open(filepath.Join(p.dir, "route"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := &Router{cfg: p.cfg, log: p.log, actor: "test", Intake: p, planner: p, gates: p.gates, forge: p, ledger: book, models: p,
 		writer: builder{plant: p}, checks: []ports.Check{p}, data: p.dir, Trace: p.dir, scheduler: p.scheduler, Newest: p.newest}
-	r.route.To.Repos = []string{"a/app"}
-	r.Do(ctx, domain.Issue{Identifier: "1"})
-	return r.Results()[0]
+	r.route.To.Repos, r.route.ResolveConflicts = []string{"a/app"}, p.solves
+	return r
 }
 
 type try struct {
@@ -571,5 +588,30 @@ func TestWhatGitSays(t *testing.T) {
 		if err == nil || mayPass(t.Context(), err) != want {
 			t.Errorf("%d: another try %v, want %v: %v", code, !want, want, err)
 		}
+	}
+}
+
+// A git server can repeat what it was sent. The reason of a failed job goes into the log, the ledger and the panel.
+func TestTheReasonOfAJobHoldsNoSecret(t *testing.T) {
+	for said, want := range map[string]string{"hush-hush": "[secret]", "the disk is full": "the disk is full"} { // the second one is the control
+		p := &plant{}
+		p.start(t)
+		hook := filepath.Join(p.repo, "hooks", "pre-receive")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(hook), 0o700), os.WriteFile(hook, []byte("#!/bin/sh\necho "+said+" >&2\nexit 1\n"), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		r := p.run(t.Context(), t)
+		if r.State != "failed" || !strings.Contains(r.Reason, want) || !strings.Contains(r.Reason, "declined") {
+			t.Errorf("%s: %q", r.State, r.Reason)
+		}
+		filepath.WalkDir(p.dir, func(path string, d fs.DirEntry, err error) error {
+			if d == nil || d.IsDir() || strings.HasPrefix(path, p.repo) {
+				return err
+			}
+			if b, _ := os.ReadFile(path); strings.Contains(string(b), "hush-hush") {
+				t.Errorf("%s holds the secret", path)
+			}
+			return err
+		})
 	}
 }

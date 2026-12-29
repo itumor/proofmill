@@ -58,7 +58,8 @@ func replayAll(ctx context.Context, e command.Env, repo string, only []string, s
 		res, err := d.judge(ctx, repo, name, files, tmp)
 		if err != nil {
 			// No verdict is no reason to remove a lesson.
-			if err := d.Record("lesson.unjudged", "", map[string]string{"lesson": name, "reason": err.Error()}); err != nil {
+			_, _, secrets := d.forge.Remote(repo)
+			if err := d.Record("lesson.unjudged", "", map[string]string{"lesson": name, "reason": patch.Hide(err.Error(), secrets)}); err != nil {
 				return err
 			}
 			fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
