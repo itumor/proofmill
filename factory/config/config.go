@@ -205,6 +205,9 @@ func (c *Config) Feature(port string) Feature {
 type Limits map[string]float64
 
 func (l Limits) MarshalJSON() ([]byte, error) {
+	if l == nil { // as a plain map does it, or finished work of an older version loses its print
+		return []byte("null"), nil
+	}
 	out := map[string]contract.Amount{}
 	for name, v := range l {
 		out[name] = contract.Amount(v)
