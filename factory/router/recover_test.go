@@ -72,6 +72,8 @@ type plant struct {
 	kill      func() // runs in the middle of run number killAt of the writer
 	killAt    int
 	talk      func(context.Context) // what the writer leaves behind to look at
+	newest    func() *config.Config
+	sizes     []contract.Limits // what each run of the writer may use
 }
 
 func (p *plant) Ticket(context.Context, domain.Issue) (contract.Ticket, *contract.Plan, error) {
@@ -154,7 +156,7 @@ type builder struct {
 }
 
 func (b builder) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
-	b.fed = append(b.fed, r.Feedback)
+	b.fed, b.sizes = append(b.fed, r.Feedback), append(b.sizes, r.Limits)
 	if b.talk != nil {
 		b.talk(ctx)
 	}
@@ -226,7 +228,7 @@ func (p *plant) run(ctx context.Context, t *testing.T) Result {
 		t.Fatal(err)
 	}
 	r := &Router{cfg: p.cfg, log: p.log, actor: "test", Intake: p, planner: p, gates: p.gates, forge: p, ledger: book, models: p,
-		writer: builder{plant: p}, checks: []ports.Check{p}, data: p.dir, Trace: p.dir, scheduler: p.scheduler}
+		writer: builder{plant: p}, checks: []ports.Check{p}, data: p.dir, Trace: p.dir, scheduler: p.scheduler, Newest: p.newest}
 	r.route.To.Repos = []string{"a/app"}
 	r.Do(ctx, domain.Issue{Identifier: "1"})
 	return r.Results()[0]
@@ -371,6 +373,40 @@ func TestTriesShareTheSpendingLimit(t *testing.T) {
 	p.start(t)
 	if r := p.run(t.Context(), t); p.build.calls != 2 || !strings.Contains(r.Reason, "usd_per_run") {
 		t.Errorf("%s: %s, %d runs", r.State, r.Reason, p.build.calls)
+	}
+}
+
+// The settings change while the writer works. The job keeps its number of tries and the size of its
+// worker, also in the tries that come after the change.
+func TestAJobKeepsItsTries(t *testing.T) {
+	settings := func(tries, mb float64) *config.Config {
+		return &config.Config{Limits: config.Limits{"repair_rounds": tries, "worker_memory_mb": mb}}
+	}
+	for name, c := range map[string]struct {
+		first, then *config.Config
+		runs, mb    int
+	}{
+		"more":    {settings(1, 4096), settings(4, 8192), 2, 4096},
+		"fewer":   {settings(4, 8192), settings(0, 4096), 5, 8192},
+		"control": {settings(4, 8192), nil, 5, 8192},
+	} {
+		now := c.first
+		p := &plant{build: step{n: 1000, err: errors.New("broke")}, cfg: c.first, killAt: 1, newest: func() *config.Config { return now }}
+		p.kill = func() {
+			if c.then != nil {
+				now = c.then
+			}
+		}
+		p.start(t)
+		r := p.run(t.Context(), t)
+		if len(p.sizes) != c.runs || r.State != "failed" {
+			t.Errorf("%s: %d runs of the writer, want %d: %s", name, len(p.sizes), c.runs, r.Reason)
+		}
+		for _, l := range p.sizes {
+			if l.MemoryMB != c.mb {
+				t.Errorf("%s: a worker with %d MB", name, l.MemoryMB)
+			}
+		}
 	}
 }
 

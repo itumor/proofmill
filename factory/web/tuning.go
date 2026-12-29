@@ -44,7 +44,7 @@ func hints(c *config.Config) map[string]string {
 	return map[string]string{
 		"parallel":         burden(c),
 		"open_requests":    "Above it a job waits until a person merges one.",
-		"repair_rounds":    "How often the writer may try again after a failed check. There is always a limit, because a change that can never pass would go round for ever.",
+		"repair_rounds":    "How often a job may try again after a failure, in every project without a number of its own. There is always a limit, because a change that can never pass would go round for ever.",
 		"usd_per_run":      "A job over it is stopped.",
 		"usd_per_day":      "For all jobs of a day together.",
 		"worker_cpus":      "For the planner, the writer and the reviewer, each in its own container.",

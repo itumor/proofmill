@@ -341,3 +341,26 @@ func TestAnOverlayMayTryLessOften(t *testing.T) {
 		}
 	}
 }
+
+// The base has no limit for the open requests. Its number of tries still counts for every route.
+func TestTriesBelowABaseWithoutLimits(t *testing.T) {
+	const route = "routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [c/d] }, recover: "
+	base := func(limits string) string {
+		text := strings.Replace(baseText, "limits: { open_requests: 3 }", "limits: { "+limits+" }", 1)
+		if text == baseText {
+			t.Fatal("the base has other limits now")
+		}
+		return text
+	}
+	free := base("open_requests: none, repair_rounds: 1")
+	c, _, err := loadOverlay(t, free, "limits: { open_requests: 500 }\n"+route+"1 }]")
+	if err != nil || c.Limit("open_requests") != 500 || c.Tries(c.Routes[len(c.Routes)-1]) != 1 {
+		t.Error("below no limit every number is tighter:", err)
+	}
+	if _, _, err := loadOverlay(t, free, route+"2 }]"); err == nil || !strings.Contains(err.Error(), "repair_rounds of the base allows 1") {
+		t.Error("more tries than the base:", err)
+	}
+	if _, _, err := loadOverlay(t, base("repair_rounds: none"), route+"5 }]"); err == nil || !strings.Contains(err.Error(), "repair_rounds") {
+		t.Error("tries without an end in the base:", err)
+	}
+}
