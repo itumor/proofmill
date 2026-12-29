@@ -26,6 +26,15 @@ func repo(t *testing.T) (clone, tree string) {
 	return
 }
 
+// Without a name git looks for the one of this machine in the DNS, for each step that writes a reflog.
+func TestGitHasAName(t *testing.T) {
+	for _, who := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+		if out, err := Git(t.Context(), t.TempDir(), nil, nil, "var", who); err != nil || !strings.HasPrefix(string(out), "proofmill <proofmill@localhost> ") {
+			t.Errorf("%s: %s %v", who, out, err)
+		}
+	}
+}
+
 func TestApply(t *testing.T) {
 	const own = "router-credential-0001"
 	write := func(name, text string) func(string) {
