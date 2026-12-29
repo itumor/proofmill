@@ -89,7 +89,6 @@ Brothers: the flag mistake (12) was also in `mcp`, `audit-mirror` and `audit-otl
 | Panel behind a real TLS proxy | `UNPROVEN`: `--url https://...` was checked with the Host and Origin headers that a proxy sends |
 | A real model behind a planner that lowers a class | the planner names the class, and the text of the ticket is its input. If the requester rewrites a `network_exposure` ticket as `code`, the new plan is `code` and needs nobody. Only paths that the factory knows (`iam/`, CI files, migrations) are caught. Whoever needs more sets `plan_approval: [all]` |
 | Sums of a run that was killed | they are in the log and on the Cost page, but that run sends no trace |
-| At `propose` the panel does not follow the merge | the job stays "for a person". Only `shadow` and `auto` watch the request |
 | A run that was stopped from outside | shows as moving until the next run |
 | The question of a closed ticket | stays on Approvals. An answer has no effect until the ticket is open again |
 | A refused policy file | every page answers with an error (500) and the reason. It is closed, but not pretty |

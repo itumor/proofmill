@@ -64,7 +64,11 @@ type Program struct {
 func New(e ports.Env) (*Program, error) {
 	if e.Settings["env"] != nil {
 		n := 0
-		for _, name := range (config.Feature{Settings: e.Settings}).Names() {
+		names := (config.Feature{Settings: e.Settings}).Names()
+		if e.Settings["roles"] != nil || e.Settings["programs"] != nil {
+			names = e.Config.Choices()
+		}
+		for _, name := range names {
 			if strings.HasPrefix(name, "exec:") {
 				n++
 			}

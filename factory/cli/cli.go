@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	proofmill "github.com/itumor/proofmill"
+	"github.com/itumor/proofmill/factory/afterwards"
 	_ "github.com/itumor/proofmill/factory/all" // every built-in provider
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
@@ -27,6 +29,7 @@ import (
 	"github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/factory/web"
 	"github.com/itumor/proofmill/internal/agent/factoryjob"
 	"github.com/itumor/proofmill/packs"
@@ -82,12 +85,19 @@ func run(ctx context.Context, args []string, engine Engine) error {
 
 	logFile := audit.File(*data)
 	policy.Unsafe = *unsafe
+	changes := config.ChangesFile(*data)
+	again := func() (*config.Config, error) {
+		c, err := config.Load(*file, changes)
+		if err == nil {
+			c.Unsafe = *unsafe
+		}
+		return c, err
+	}
 	load := func() (*config.Config, error) {
-		c, err := config.Load(*file)
+		c, err := again()
 		if err != nil {
 			return nil, err
 		}
-		c.Unsafe = *unsafe
 		if w := policy.Warning(c); w != "" {
 			fmt.Fprintln(os.Stderr, w)
 		}
@@ -97,7 +107,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if p := c.Problems(); len(p) > 0 {
 			return fmt.Errorf("the config has problems, run doctor: %s", p[0])
 		}
-		return jobs(ctx, c, *data, logFile, actor, role, engine)
+		return jobs(ctx, c, again, *data, logFile, actor, role, engine)
 	}
 
 	switch cmd {
@@ -143,18 +153,21 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	if extra, ok := command.All[cmd]; ok {
 		c, err := load()
+		if cmd == "open" {
+			c, err = &config.Config{}, nil // it only needs the data folder
+		}
 		if cmd == "kit" && slices.Equal(fs.Args()[1:], []string{"guide"}) {
 			c, err = &config.Config{}, nil // it says how to write the first config
 		}
+		if err != nil && cmd == "panel" { // it is the place to take back changes that do not fit any more
+			if plain, err2 := config.Load(*file); err2 == nil {
+				fmt.Fprintln(os.Stderr, "panel: no run can start:", err)
+				plain.Unsafe = *unsafe
+				c, err = plain, nil
+			}
+		}
 		if err != nil {
 			return err
-		}
-		again := func() (*config.Config, error) {
-			c, err := config.Load(*file)
-			if err == nil {
-				c.Unsafe = *unsafe
-			}
-			return c, err
 		}
 		web.Start = func(ctx context.Context, actor, role string) error {
 			c, err := again() // somebody may have changed a project since the panel started
@@ -183,7 +196,7 @@ var idle = 5 * time.Minute
 
 // jobs hands each route to the orchestrator, one after the other.
 // ponytail: one route at a time, one poll. A service that polls all routes is feature 1 and 3.
-func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string, engine Engine) error {
+func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, error), data, logFile, who, role string, engine Engine) error {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return err
 	}
@@ -200,6 +213,9 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 		return err
 	}
 	clean(c, data)
+	if err := trace.Sweep(data, int(c.Limit("transcript_days"))); err != nil {
+		fmt.Fprintln(os.Stderr, "old transcripts could not be removed:", err)
+	}
 	gone, err := scratch(data)
 	if err != nil {
 		return err
@@ -217,21 +233,25 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 	if err != nil {
 		return err
 	}
+	now := &running{c: c, load: load, log: log, who: who}
+	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role})()
 	total, bad, seen := 0, 0, &sync.Map{}
 	one := func(i int, route config.Route) error {
 		dir := filepath.Join(data, c.Folder(i))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
+		c := now.newest()
 		r, err := router.New(c, route, log, who, role, dir)
 		if err != nil {
 			return err
 		}
+		r.Newest = now.newest
 		flow, err := workflow(c, r.Intake, dir)
 		if err != nil {
 			return err
 		}
-		r.Seen = seen
+		r.Seen, r.Trace = seen, data
 		factoryjob.Active = r
 		turn, end := context.WithCancel(ctx)
 		defer end()
@@ -251,9 +271,15 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 				}
 			}
 		}()
+		followed := make(chan struct{})
+		go func() {
+			defer close(followed)
+			follow(turn, now, c, flow)
+		}()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
 		end()
 		<-over
+		<-followed
 		for _, res := range r.Results() {
 			b, _ := json.Marshal(res)
 			fmt.Println(string(b))
@@ -289,6 +315,39 @@ func jobs(ctx context.Context, c *config.Config, data, logFile, who, role string
 		return fmt.Errorf("%d of %d runs did not reach a request", bad, total)
 	}
 	return ctx.Err()
+}
+
+// followEvery is how often a run looks at the open requests while its jobs work.
+var followEvery = 5 * time.Minute
+
+// followMerges looks at the open requests now, regularly, and once more when the caller is done. What goes
+// wrong is told and never stops a job.
+func followMerges(ctx context.Context, e command.Env) (done func()) {
+	look := func(age time.Duration) {
+		if err := afterwards.Look(ctx, e, afterwards.Options{Age: age}); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "requests:", err)
+		}
+	}
+	look(0) // whoever starts a run after a merge wants to see it
+	stop, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		tick := time.NewTicker(followEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				look(time.Minute)
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-over
+		look(time.Minute)
+	}
 }
 
 // clean removes the sandboxes that a killed run left behind, also those of a route that was changed
@@ -363,7 +422,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		// A job gives no sign of life while its worker runs, or while it waits for another writer. The
 		// sandbox has its own time limit.
 		"stall_timeout_ms": 0, "turn_timeout_ms": int((24 * time.Hour).Milliseconds()),
-		"max_concurrent_agents": int(c.Limit("parallel")), "max_cost_usd": c.Limit("usd_per_run"), "max_daily_cost_usd": c.Limit("usd_per_day")}
+		"max_concurrent_agents": places(c), "max_cost_usd": ceiling(c, "usd_per_run"), "max_daily_cost_usd": ceiling(c, "usd_per_day")}
 	// JSON is valid YAML, so nothing in a path can change the structure.
 	b, err := json.MarshalIndent(front, "", "  ")
 	if err != nil {
@@ -386,6 +445,18 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		fmt.Printf("%-14s %s\n", port, state)
 	}
 	problems := problems(ctx, c, data, offline)
+	if len(c.Problems()) == 0 && c.Feature("model_choice").On {
+		for _, x := range ports.Reach(ports.Env{Config: c}) {
+			who := "the " + x.Role + " reaches its model"
+			if x.Role == config.EveryRole {
+				who = "models are reached"
+			}
+			fmt.Printf("note: %s this way: %s (%s). %s\n", who, x.Way.Title, x.Name, x.Way.About)
+			if x.Way.Estimated {
+				fmt.Println("note: the dollars of this way are an estimate, not billed. They count for the limits all the same.")
+			}
+		}
+	}
 	for i, r := range c.Routes {
 		if len(r.To.Repos) > 1 {
 			fmt.Printf("note: route %d has %d repos. The planner reads all of them, and its text stands in the request of each, so everybody who can read one of them must be allowed to read all.\n", i+1, len(r.To.Repos))
@@ -393,6 +464,22 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	}
 	if len(c.Models) > 0 {
 		fmt.Println("note: no model server was called. The first job shows whether address, key and model name are right.")
+	}
+	if set := c.Changed(); len(set) > 0 {
+		fmt.Printf("note: these settings come from the panel and win over the config file: %s. To go back, use the setup page or remove %s.\n", strings.Join(set, ", "), config.ChangesFile(data))
+	}
+	var free []string
+	for _, r := range config.Ranges {
+		if math.IsInf(c.Limit(r.Name), 1) {
+			free = append(free, r.Text)
+		}
+	}
+	if len(free) > 0 {
+		fmt.Printf("note: no limit is set for: %s.\n", strings.Join(free, ", "))
+	}
+	if math.IsInf(c.Limit("parallel"), 1) {
+		cpus, mb := c.Peak()
+		fmt.Printf("note: every waiting job starts at once. One job needs up to %v CPUs and %v MB, and this machine or cluster has to carry all of them.\n", cpus, mb)
 	}
 	for _, p := range problems {
 		fmt.Println("PROBLEM:", p)
@@ -437,15 +524,15 @@ func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandb
 		if name, ok := f.Settings["model"].(string); ok {
 			role = name
 		}
-		if _, set := c.Models[role]; !set || !f.On {
+		if _, set := c.Models[role]; !set && c.Way(role) == "builtin" || !f.On {
 			continue
 		}
 		w, err := m.Worker(role)
 		if err != nil && port == "review_agent" {
 			continue // reviewer names it
 		}
-		if err == nil && w.Image != writer.Image {
-			err = s.Ready(ctx, w.Image)
+		if err == nil && (w.Image != writer.Image || c.Way(role) != c.Way("writer")) {
+			err = ports.ReadyFor(ctx, s, role, w.Image)
 		}
 		if err != nil {
 			out = append(out, fmt.Sprintf("The %s cannot work: %v", role, err))
@@ -472,6 +559,9 @@ func problems(ctx context.Context, c *config.Config, data string, offline bool) 
 		return append(out, stored(c, data)...) // the rest needs a config that is sound
 	}
 	out = stored(c, data)
+	for _, x := range ports.Reach(ports.Env{Config: c}) {
+		out = append(append(out, x.Unfit...), x.Missing...)
+	}
 	out = append(out, reviewer(c)...)
 	if !offline {
 		out = append(out, live(ctx, c)...)
@@ -528,13 +618,15 @@ func live(ctx context.Context, c *config.Config) []string {
 			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, err))
 		} else if !ok {
 			out = append(out, fmt.Sprintf("Route %d: feature sandbox is off, and no job runs without it.", i+1))
-		} else if err := s.Ready(ctx, w.Image); err != nil {
+		} else if err := ports.ReadyFor(ctx, s, "writer", w.Image); err != nil {
 			out = append(out, err.Error())
 		} else {
 			out = append(out, others(ctx, c, m, s, w)...)
 		}
 		if err := reachTracker(ctx, env); err != nil {
 			out = append(out, fmt.Sprintf("Route %d cannot read tickets from %s: %v.", i+1, r.From.Connection, err))
+		} else if err := closable(ctx, env); err != nil {
+			out = append(out, fmt.Sprintf("Route %d cannot close a ticket on %s after the merge: %v. Correct it, or set close_ticket: false.", i+1, r.From.Connection, err))
 		}
 		f, err := router.Forge(env)
 		if err != nil {
@@ -554,6 +646,18 @@ func live(ctx context.Context, c *config.Config) []string {
 		}
 	}
 	return out
+}
+
+// closable asks whether the tracker can set the status for finished tickets.
+func closable(ctx context.Context, env ports.Env) error {
+	if !env.Route.Closes() {
+		return nil
+	}
+	in, _, err := ports.One[ports.Intake](env, "intake")
+	if c, ok := in.(ports.Closer); err == nil && ok {
+		return c.Closable(ctx)
+	}
+	return err
 }
 
 // reachTracker asks the tracker once for its tickets, in the way the orchestrator does.

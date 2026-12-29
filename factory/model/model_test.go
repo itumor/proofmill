@@ -70,3 +70,29 @@ func TestNoModelNameBecomesACommand(t *testing.T) {
 		}
 	}
 }
+
+// The transcript is copied only when somebody wants it, and the harness still says how it ended.
+func TestClaudeCodeLeavesItsTranscript(t *testing.T) {
+	script, err := harness(config.Model{Harness: "claude-code", Provider: "anthropic", Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, there := range map[string]bool{"": false, "1": true} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "uuid"), []byte("one-id\n"), 0o600)
+		os.WriteFile(filepath.Join(dir, "claude"), []byte(`#!/bin/sh
+while [ "$1" != --session-id ]; do shift; done
+mkdir -p "$HOME/.claude/projects/-work-src"; echo talk > "$HOME/.claude/projects/-work-src/$2.jsonl"; echo old > "$HOME/.claude/projects/-work-src/other.jsonl"
+exit 7
+`), 0o700)
+		cmd := exec.Command("sh", "-c", prompt+strings.NewReplacer("/proc/sys/kernel/random/uuid", dir+"/uuid", "/work/proofmill-transcript.jsonl", dir+"/transcript").Replace(script), "harness")
+		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir, "TRANSCRIPT=" + want}
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != 7 {
+			t.Errorf("exit code %d: %s", cmd.ProcessState.ExitCode(), out)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "transcript")); (err == nil) != there || there && string(b) != "talk\n" {
+			t.Errorf("TRANSCRIPT=%q: %q %v", want, b, err)
+		}
+	}
+}

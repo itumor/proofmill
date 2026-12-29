@@ -41,6 +41,7 @@ Which tickets go to which repos.
 | `pack` | list of text |  | Packs with checks, prompts and policy for the kind of repo: a name from `packs/`, or a folder next to this file. |
 | `engine` | text | `builtin` | What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply. |
 | `autonomy` | `observe`, `propose`, `shadow`, `auto` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that. Some classes always stay at `propose`. |
+| `close_ticket` | `true` or `false` | `true` | Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`. |
 | `recover` | whole number, 0 to 5 |  | How often a job of this project may try again after a failure, all steps together. `0` turns it off. Without it, `limits.repair_rounds` counts, which is 3 when nothing is set. |
 
 ## features
@@ -180,12 +181,14 @@ Writes the log of all actions as a hash chain. Off only with the start flag `--u
 
 ### model_choice
 
-Picks harness, model and price for each role.
+How each role reaches its model: harness, model, access and price.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
-| `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `provider` | text or list of text | `builtin` | How the roles reach their models. `builtin`: through the API, with a key that the proxy adds. `exec:command`: a program of your own. An extension that is compiled in has a name of its own. |
+| `roles` | entries |  | Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`. |
+| `programs` | list of text |  | Programs of your own that the setup page offers as well, although no role uses them now. |
 | `images` | entries |  | Image for each harness. |
 | `prices` | entries |  | US dollars for one million tokens of a model. They win over the builtin table. |
 | `prices.<name>.input` | number, 0 or more | **required** | Tokens that the model reads. |
@@ -195,7 +198,7 @@ Picks harness, model and price for each role.
 
 ## models
 
-The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`.
+The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
@@ -207,15 +210,21 @@ The roles that a model has, and which one. The usual roles are `planner`, `write
 
 ## limits
 
-What the factory may use.
+What the factory may use. A run that is under way takes a new value for its next job. A job that has started keeps the values that it began with.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
-| `parallel` | whole number, 1 or more | `4` | Jobs at the same time. |
-| `open_requests` | whole number, 1 or more | `10` | Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. |
+| `parallel` | whole number, 1 or more or `none` | `4` | Jobs at the same time. `none` is no limit: then this machine or cluster must carry every job that waits. |
+| `open_requests` | whole number, 1 or more or `none` | `10` | Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. `none` is no limit. |
 | `repair_rounds` | whole number, 0 or more | `3` | How often a job may try again after a failure, for every route without a number of its own in `recover`. |
-| `usd_per_run` | number, 0 or more | `5` | US dollars for one job. A job over it is stopped. |
-| `usd_per_day` | number, 0 or more | `20` | US dollars for all jobs of a day. |
+| `usd_per_run` | number, 0 or more or `none` | `5` | US dollars for one job. A job over it is stopped. `none` is no limit. |
+| `usd_per_day` | number, 0 or more or `none` | `20` | US dollars for all jobs of a day. `none` is no limit. |
+| `worker_cpus` | number, 0.1 or more | `1` | CPUs of one worker with a model: the planner, the writer or the reviewer. |
+| `worker_memory_mb` | whole number, 256 or more | `1024` | Memory of such a worker in MB. Half of it is the largest size of its `/tmp`. A writer that compiles a big repo needs more than the default. |
+| `worker_minutes` | whole number, 1 to 480 | `10` | Minutes after which such a worker is stopped, up to 480. |
+| `check_cpus` | number, 0.1 or more | `2` | CPUs of one check. A job runs up to two checks side by side. |
+| `check_memory_mb` | whole number, 256 or more | `2048` | Memory of one check in MB. |
+| `transcript_days` | whole number, 0 or more | `14` | Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there. |
 
 ## extra_protected_classes
 

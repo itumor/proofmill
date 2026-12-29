@@ -54,6 +54,7 @@ func (r Route) Project() Project {
 // Draft is a changed settings file that passed every check and is not in its place yet.
 type Draft struct {
 	Old, New *Config
+	Apart    bool // it changes the changes file, and factory.yaml stays as it is
 	file     string
 	raw, now []byte
 }
@@ -61,21 +62,32 @@ type Draft struct {
 // ErrChanged says that somebody else changed the file since the page was opened.
 var ErrChanged = errors.New("factory.yaml changed since you opened this page")
 
-// Revision names the content of the file.
-func Revision(file string) (string, error) {
+// Revision names the content of the file and of the changes that lie over it.
+func Revision(file string, changes ...string) (string, error) {
 	b, err := os.ReadFile(file)
 	h := sha256.Sum256(b)
+	for _, name := range changes {
+		over, err2 := os.ReadFile(name)
+		if errors.Is(err2, os.ErrNotExist) {
+			continue
+		}
+		err = errors.Join(err, err2)
+		h = sha256.Sum256(append(h[:], over...))
+	}
 	return hex.EncodeToString(h[:]), err
 }
 
 // EditProject changes route i. An index of -1 adds a project, and a nil p removes one.
-func EditProject(file, revision string, i int, p *Project) (*Draft, error) {
+func EditProject(file, revision string, i int, p *Project, changes ...string) (*Draft, error) {
 	if p != nil {
 		if err := p.check(); err != nil {
 			return nil, err
 		}
 	}
-	d, err := draft(file, revision, func(top *yaml.Node, old *Config) error {
+	d, err := draft(file, revision, changes, func(top *yaml.Node, old *Config) error {
+		if child(top, "extends") != nil {
+			return errExtends
+		}
 		routes := child(top, "routes")
 		if routes == nil || routes.Kind != yaml.SequenceNode || i < -1 || i >= len(routes.Content) || p == nil && i < 0 {
 			return errors.New("the file has no such project")
@@ -116,6 +128,8 @@ func EditProject(file, revision string, i int, p *Project) (*Draft, error) {
 	})
 	if err != nil {
 		return nil, err
+	} else if !writable(file) {
+		return nil, errReadOnly
 	}
 	// Whatever YAML can do, such as an anchor that two places share, nothing else may change.
 	was, is := slices.Clone(d.Old.Routes), slices.Clone(d.New.Routes)
@@ -140,11 +154,14 @@ func EditProject(file, revision string, i int, p *Project) (*Draft, error) {
 
 // EditConnection adds or changes a connection, or removes it when to is nil. Fields that people do
 // not change in the panel, such as ca_file, stay.
-func EditConnection(file, revision, name string, to *Connection) (*Draft, error) {
+func EditConnection(file, revision, name string, to *Connection, changes ...string) (*Draft, error) {
 	if !connectionName.MatchString(name) {
 		return nil, errors.New("the name of a connection has up to 40 letters, digits, - and _")
 	}
-	d, err := draft(file, revision, func(top *yaml.Node, old *Config) error {
+	d, err := draft(file, revision, changes, func(top *yaml.Node, old *Config) error {
+		if child(top, "extends") != nil {
+			return errExtends
+		}
 		before, exists := old.Connections[name]
 		all := child(top, "connections")
 		if all == nil || all.Kind != yaml.MappingNode {
@@ -181,6 +198,8 @@ func EditConnection(file, revision, name string, to *Connection) (*Draft, error)
 	})
 	if err != nil {
 		return nil, err
+	} else if !writable(file) {
+		return nil, errReadOnly
 	}
 	was, is := maps.Clone(d.Old.Connections), maps.Clone(d.New.Connections)
 	delete(was, name)
@@ -199,6 +218,8 @@ func EditConnection(file, revision, name string, to *Connection) (*Draft, error)
 }
 
 var (
+	errExtends     = errors.New("this file extends another one, so change it by hand")
+	errReadOnly    = errors.New("the panel cannot write factory.yaml here, so change it where it comes from, such as the values of the chart")
 	errByHand      = errors.New("the file is written in a way that the panel cannot change safely, so change it by hand")
 	connectionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$`)
 	repoPath       = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$`)
@@ -296,12 +317,20 @@ func (c *Config) safe(name string, before, to Connection) error {
 			return errors.New("this variable holds the key of a model, and it must not go to a tracker or a forge")
 		}
 	}
-	taken := false
+	if c.inFeature(to.Token) {
+		return errors.New("a feature uses this variable already, and it must not go to a tracker or a forge")
+	}
+	return nil
+}
+
+// inFeature reports whether the settings of a feature hold this reference.
+func (c *Config) inFeature(ref string) bool {
+	found := false
 	var look func(v any)
 	look = func(v any) {
 		switch v := v.(type) {
 		case string:
-			taken = taken || strings.Contains(v, to.Token)
+			found = found || strings.Contains(v, ref)
 		case []any:
 			for _, x := range v {
 				look(x)
@@ -315,10 +344,7 @@ func (c *Config) safe(name string, before, to Connection) error {
 	for _, f := range c.Features {
 		look(f.Settings)
 	}
-	if taken {
-		return errors.New("a feature uses this variable already, and it must not go to a tracker or a forge")
-	}
-	return nil
+	return found
 }
 
 // home is the server to which a connection sends its token.
@@ -356,7 +382,7 @@ func (d *Draft) rest() bool {
 	return equal(other(d.Old), other(d.New))
 }
 
-func draft(file, revision string, change func(top *yaml.Node, old *Config) error) (*Draft, error) {
+func draft(file, revision string, changes []string, change func(top *yaml.Node, old *Config) error) (*Draft, error) {
 	file, err := filepath.EvalSymlinks(file)
 	if err != nil {
 		return nil, err
@@ -365,10 +391,12 @@ func draft(file, revision string, change func(top *yaml.Node, old *Config) error
 	if d.raw, err = os.ReadFile(file); err != nil {
 		return nil, err
 	}
-	if h := sha256.Sum256(d.raw); hex.EncodeToString(h[:]) != revision {
+	if now, err := Revision(file, changes...); err != nil {
+		return nil, err
+	} else if now != revision {
 		return nil, ErrChanged
 	}
-	if d.Old, err = Load(file); err != nil {
+	if d.Old, err = Load(file, changes...); err != nil {
 		return nil, errors.New("the file has a mistake already, so correct it by hand first")
 	}
 	var doc yaml.Node
@@ -379,9 +407,6 @@ func draft(file, revision string, change func(top *yaml.Node, old *Config) error
 		return nil, errByHand
 	}
 	top := doc.Content[0]
-	if child(top, "extends") != nil {
-		return nil, errors.New("this file extends another one, so change it by hand")
-	}
 	if err := change(top, d.Old); err != nil {
 		return nil, err
 	}
@@ -397,28 +422,37 @@ func draft(file, revision string, change func(top *yaml.Node, old *Config) error
 		return nil, err
 	}
 	defer os.Remove(name)
-	if d.New, err = Load(name); err != nil {
+	if d.New, err = Load(name, changes...); err != nil {
 		return nil, errors.New(strings.ReplaceAll(err.Error(), name, "factory.yaml"))
 	}
+	return d, d.worse()
+}
+
+// worse names a problem that the old settings did not have.
+func (d *Draft) worse() error {
 	if now, was := d.New.Problems(), d.Old.Problems(); len(now) > len(was) {
-		return nil, errors.New(strings.TrimSuffix(now[len(now)-1], "."))
+		return errors.New(strings.TrimSuffix(now[len(now)-1], "."))
 	}
-	return d, nil
+	return nil
 }
 
 // beside writes the new text next to the file, so that relative paths in it mean the same and the
 // change of name at the end happens at once.
 func (d *Draft) beside() (string, error) {
-	info, err := os.Stat(d.file)
-	if err != nil {
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(d.file); err == nil {
+		mode = info.Mode().Perm()
+	} else if !d.Apart || !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	f, err := os.CreateTemp(filepath.Dir(d.file), ".factory-*.yaml")
-	if err != nil {
+	if err != nil && d.Apart {
+		return "", errors.New("the panel can write neither factory.yaml nor the data folder")
+	} else if err != nil {
 		return "", errors.New("the panel cannot write next to factory.yaml, so change the file at the place it comes from")
 	}
 	_, err = f.Write(d.now)
-	if err = errors.Join(err, f.Chmod(info.Mode().Perm()), f.Sync(), f.Close()); err != nil {
+	if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err != nil {
 		os.Remove(f.Name())
 		return "", err
 	}
@@ -427,7 +461,7 @@ func (d *Draft) beside() (string, error) {
 
 // Write puts the new file in its place and keeps the old one as backup.
 func (d *Draft) Write(backup string) error {
-	if b, err := os.ReadFile(d.file); err != nil || !bytes.Equal(b, d.raw) {
+	if b, err := os.ReadFile(d.file); err != nil && !(d.Apart && errors.Is(err, os.ErrNotExist)) || !bytes.Equal(b, d.raw) {
 		return errors.Join(ErrChanged, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(backup), 0o700); err != nil {
@@ -435,6 +469,12 @@ func (d *Draft) Write(backup string) error {
 	}
 	if err := os.WriteFile(backup, d.raw, 0o600); err != nil {
 		return err
+	}
+	if d.Apart && len(d.now) == 0 { // nothing differs from factory.yaml any more
+		if err := os.Remove(d.file); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
 	name, err := d.beside()
 	if err != nil {

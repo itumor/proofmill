@@ -24,8 +24,9 @@ type Spend struct {
 
 // spent is the money of one day (UTC), kept up to date with the log.
 type spent struct {
-	day string
-	usd float64
+	day   string
+	usd   float64
+	guess bool // some of it is an estimate
 }
 
 func (s *spent) add(r Record) {
@@ -34,9 +35,10 @@ func (s *spent) add(r Record) {
 		return
 	}
 	if day := r.At[:10]; day != s.day {
-		s.day, s.usd = day, 0
+		s.day, s.usd, s.guess = day, 0, false
 	}
 	s.usd += d.Usage.USD
+	s.guess = s.guess || d.Usage.Estimated
 }
 
 func (l *Log) today() float64 {
@@ -46,7 +48,17 @@ func (l *Log) today() float64 {
 	return l.spent.usd
 }
 
-type meterKey struct{}
+type (
+	meterKey    struct{}
+	estimateKey struct{}
+)
+
+// Estimate marks every use that is booked with this context as an estimate that nobody bills.
+func Estimate(ctx context.Context) context.Context {
+	return context.WithValue(ctx, estimateKey{}, true)
+}
+
+func estimated(ctx context.Context) bool { return ctx.Value(estimateKey{}) != nil }
 
 type meter struct {
 	log        *Log
@@ -55,22 +67,24 @@ type meter struct {
 	cancel     context.CancelCauseFunc
 	mu         sync.Mutex
 	usd        float64        // of the whole run
+	guess      bool           // some of it is an estimate
 	stage      contract.Usage // reported since the last Settle
 	stop       error
 }
 
 // Watch starts the meter of one run. The returned context ends with ErrLimit as its cause as soon
 // as the run costs more than run, or all runs of this day (UTC) more than day, in US dollars.
+// Infinity is no limit.
 // Call done when the run is over.
 func Watch(ctx context.Context, log *Log, actor, job string, run, day float64) (watched context.Context, done func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	m := &meter{log: log, actor: actor, job: job, run: run, day: day, cancel: cancel}
-	today, err := log.refresh()
+	today, guess, err := log.refresh()
 	if err != nil {
 		m.halt(fmt.Errorf("%w: the use of this day cannot be read: %w", ErrLimit, err))
 	}
 	if today > 0 && today >= day {
-		m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)", ErrLimit, today, day))
+		m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)%s", ErrLimit, today, day, note(guess)))
 	}
 	return context.WithValue(ctx, meterKey{}, m), func() { cancel(nil) }
 }
@@ -82,6 +96,7 @@ func Report(ctx context.Context, role, model string, u contract.Usage) error {
 	if !ok {
 		return errors.New("this context has no meter, see audit.Watch")
 	}
+	u.Estimated = u.Estimated || estimated(ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stage = contract.Usage{InputTokens: m.stage.InputTokens + u.InputTokens, OutputTokens: m.stage.OutputTokens + u.OutputTokens, USD: m.stage.USD + u.USD}
@@ -101,7 +116,7 @@ func Settle(ctx context.Context, stage contract.Usage) error {
 	live := m.stage
 	m.stage = contract.Usage{}
 	rest := contract.Usage{InputTokens: max(0, stage.InputTokens-live.InputTokens), OutputTokens: max(0, stage.OutputTokens-live.OutputTokens),
-		USD: stage.USD, Measured: stage.Measured}
+		USD: stage.USD, Measured: stage.Measured, Estimated: stage.Estimated || estimated(ctx)}
 	if stage.USD >= 0 {
 		rest.USD = max(0, stage.USD-live.USD)
 	}
@@ -117,21 +132,30 @@ func (m *meter) book(role, model string, u contract.Usage, known bool) error {
 		return m.halt(fmt.Errorf("%w: a model call reported an impossible usage", ErrLimit))
 	}
 	m.usd += u.USD
+	m.guess = m.guess || u.Estimated
 	m.log.mu.Lock()
 	_, err := m.log.append(m.actor, "usage", m.job, Spend{role, model, u})
-	today := m.log.today()
+	today, guess := m.log.today(), m.log.spent.guess
 	m.log.mu.Unlock()
 	switch {
 	case err != nil:
 		return m.halt(fmt.Errorf("%w: usage cannot be recorded: %w", ErrLimit, err))
-	case !known:
+	case !known && !(math.IsInf(m.run, 1) && math.IsInf(m.day, 1)):
 		return m.halt(fmt.Errorf("%w: a model call has no price, so the limits cannot be checked", ErrLimit))
 	case m.usd > m.run:
-		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)", ErrLimit, m.usd, m.run))
+		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)%s", ErrLimit, m.usd, m.run, note(m.guess)))
 	case today > m.day:
-		return m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)", ErrLimit, today, m.day))
+		return m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)%s", ErrLimit, today, m.day, note(guess)))
 	}
 	return m.stop
+}
+
+// note keeps a limit from sounding like a bill.
+func note(guess bool) string {
+	if guess {
+		return ", which holds an estimate that is not billed"
+	}
+	return ""
 }
 
 // halt ends the run. The first reason stays.

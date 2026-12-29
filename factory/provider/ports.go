@@ -23,6 +23,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/internal/domain"
 	"github.com/itumor/proofmill/packs"
 )
@@ -43,6 +44,7 @@ func init() {
 	// The audit log itself stays built in. An external program gets a copy from
 	// `proofmill audit-mirror`.
 	config.Built["audit"] = append(config.Built["audit"], "exec")
+	ports.AskWay = askWay
 }
 
 func register[T any](port string, make func(*Program, ports.Env) (T, error)) {
@@ -207,14 +209,21 @@ func (x Sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 		in["feedback"] = r.Feedback
 	}
 	var out struct {
-		Patch    string
-		Evidence []contract.Evidence
-		Usage    contract.Usage
-		Error    string
+		Patch      string
+		Evidence   []contract.Evidence
+		Usage      contract.Usage
+		Error      string
+		Transcript string
 	}
+	seen := trace.Begin(ctx, r.Role)
+	defer seen.End()
+	seen.Hide(x.P.secrets...)
 	state, err := x.P.Job(ctx, "sandbox", time.Duration(r.Limits.TimeoutS)*time.Second, in, &out)
 	if err != nil {
 		return ports.Outcome{Usage: out.Usage}, err
+	}
+	if out.Transcript != "" {
+		seen.Keep(strings.NewReader(out.Transcript))
 	}
 	o := ports.Outcome{Usage: out.Usage, Log: out.Error}
 	for _, e := range out.Evidence {
@@ -648,6 +657,30 @@ func (x models) Worker(role string) (ports.Worker, error) {
 	return w, nil
 }
 
+// askWay lets the program say what it is, in fields that resolve may carry besides its answer.
+func askWay(e ports.Env) (w ports.Way, err error) {
+	p, err := New(e)
+	if err != nil {
+		return w, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) // a page waits for it
+	defer cancel()
+	var out struct {
+		Title, About string
+		Estimated    bool
+		Needs        []string
+	}
+	in := map[string]string{"role": "writer", "job": "any"}
+	if err := p.Call(ctx, "model_choice", "resolve", Key("resolve", in, time.Now().UnixNano()), in, &out); err != nil {
+		return w, err
+	}
+	w = ports.Way{Title: out.Title, About: out.About, Estimated: out.Estimated}
+	if len(out.Needs) > 0 {
+		w.Needs = func(ports.Env) []string { return out.Needs }
+	}
+	return w, nil
+}
+
 // ---- intake
 
 // intake polls once for each run. Tickets stay in a file, because the cursor moves on and a ticket
@@ -877,9 +910,21 @@ func (f *forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 		State, Head, CI string
 		Approvals       []string
 		CILog           string `json:"ci_log"`
+		Conflict        bool
+		MergedAt        time.Time `json:"merged_at"`
+		MergedBy        string    `json:"merged_by"`
 	}
 	err := f.p.Call(ctx, "request", "state", Key("state", in, time.Now().UnixNano()), in, &out)
-	return ports.RequestState{State: out.State, Head: out.Head, CI: out.CI, Approvals: out.Approvals, CILog: out.CILog}, err
+	return ports.RequestState{State: out.State, Head: out.Head, CI: out.CI, Approvals: out.Approvals, CILog: out.CILog,
+		Conflict: out.Conflict, MergedAt: out.MergedAt, MergedBy: login(out.MergedBy)}, err
+}
+
+// login keeps an address out of the log and the panel.
+func login(name string) string {
+	if strings.Contains(name, "@") {
+		return ""
+	}
+	return name
 }
 
 func (f *forge) Merge(ctx context.Context, repo, id, expectedHead string) error {

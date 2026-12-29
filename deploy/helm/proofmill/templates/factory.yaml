@@ -14,6 +14,40 @@
 {{- fail (printf "%s may not hold a name or a password" $at) }}
 {{- end }}
 {{- end }}
+{{- /* The pod of a run, and with an address in panel the pod of the panel: the same rights and the same settings. */}}
+{{- define "factory.pod" -}}
+serviceAccountName: {{ .Release.Name }}
+automountServiceAccountToken: true
+terminationGracePeriodSeconds: 60
+securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+{{- with .Values.pullSecret }}
+imagePullSecrets: [{ name: {{ . | quote }} }]
+{{- end }}
+containers:
+  - name: factory
+    {{- if .panel }}
+    args: [--config, /factory/factory.yaml, --data, /data, panel, --listen, "0.0.0.0:8470", --url, {{ .panel | quote }}]
+    ports: [{ name: http, containerPort: 8470 }]
+    readinessProbe: { tcpSocket: { port: http } }
+    {{- end }}
+    image: {{ .Values.image | quote }}
+    imagePullPolicy: {{ .Values.pullPolicy | quote }}
+    {{- with .Values.secretName }}
+    envFrom: [{ secretRef: { name: {{ . | quote }} } }]
+    {{- end }}
+    resources: {{ toJson .Values.resources }}
+    securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+    volumeMounts:
+      - { name: config, mountPath: /factory, readOnly: true }
+      - { name: data, mountPath: /data }
+      - { name: tmp, mountPath: /tmp }
+      {{- with .Values.volumeMounts }}{{ toYaml . | nindent 6 }}{{ end }}
+volumes:
+  - { name: config, configMap: { name: {{ .Release.Name }} } }
+  - { name: data, persistentVolumeClaim: { claimName: {{ .Release.Name }} } }
+  - { name: tmp, emptyDir: {} }
+  {{- with .Values.volumes }}{{ toYaml . | nindent 2 }}{{ end }}
+{{- end }}
 {{- $sandbox := dict "on" true "provider" "kubernetes" "namespace" .Release.Namespace "proxy_image" .Values.image }}
 {{- if .Values.pullSecret }}{{ $_ := set $sandbox "pull_secret" .Values.pullSecret }}{{ end }}
 {{- $_ := required "set config to the content of factory.yaml" .Values.config.version }}
@@ -27,6 +61,7 @@
 {{- include "factory.secrets" (dict "at" "config" "v" $config) }}
 {{- $name := .Release.Name }}
 {{- $labels := dict "app.kubernetes.io/name" "proofmill" "app.kubernetes.io/instance" $name }}
+{{- $panel := dict "app.kubernetes.io/name" "proofmill-panel" "app.kubernetes.io/instance" $name }}
 apiVersion: v1
 kind: ConfigMap
 metadata: { name: {{ $name }}, labels: {{ toJson $labels }} }
@@ -83,29 +118,39 @@ spec:
         metadata: { labels: {{ toJson $labels }} }
         spec:
           restartPolicy: Never
-          serviceAccountName: {{ $name }}
-          automountServiceAccountToken: true
-          terminationGracePeriodSeconds: 60
-          securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
-          {{- with .Values.pullSecret }}
-          imagePullSecrets: [{ name: {{ . | quote }} }]
+          {{- if .Values.panel.enabled }}
+          affinity: # the panel holds the volume, which only one node may use
+            podAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - { weight: 100, podAffinityTerm: { topologyKey: kubernetes.io/hostname, labelSelector: { matchLabels: {{ toJson $panel }} } } }
           {{- end }}
-          containers:
-            - name: factory
-              image: {{ .Values.image | quote }}
-              imagePullPolicy: {{ .Values.pullPolicy | quote }}
-              {{- with .Values.secretName }}
-              envFrom: [{ secretRef: { name: {{ . | quote }} } }]
-              {{- end }}
-              resources: {{ toJson .Values.resources }}
-              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
-              volumeMounts:
-                - { name: config, mountPath: /factory, readOnly: true }
-                - { name: data, mountPath: /data }
-                - { name: tmp, mountPath: /tmp }
-                {{- with .Values.volumeMounts }}{{ toYaml . | nindent 16 }}{{ end }}
-          volumes:
-            - { name: config, configMap: { name: {{ $name }} } }
-            - { name: data, persistentVolumeClaim: { claimName: {{ $name }} } }
-            - { name: tmp, emptyDir: {} }
-            {{- with .Values.volumes }}{{ toYaml . | nindent 12 }}{{ end }}
+          {{- include "factory.pod" . | nindent 10 }}
+{{- if .Values.panel.enabled }}
+{{- if not (hasPrefix "https://" .Values.panel.url) }}
+{{- fail "panel.url must be the https address at which people open the panel" }}
+{{- end }}
+{{- if not (dig "features" "gates" "policy" "" $config) }}
+{{- fail "the panel needs a policy file with a login: set config.features.gates.policy, and mount the file with volumes and volumeMounts" }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: {{ $name }}-panel, labels: {{ toJson $panel }} }
+spec:
+  replicas: 1 # logins live in memory
+  strategy: { type: Recreate }
+  selector: { matchLabels: {{ toJson $panel }} }
+  template:
+    metadata: { labels: {{ toJson $panel }} }
+    spec:
+      {{- include "factory.pod" (merge (dict "panel" .Values.panel.url) .) | nindent 6 }}
+---
+# Only inside the cluster. An Ingress with TLS is yours to add.
+apiVersion: v1
+kind: Service
+metadata: { name: {{ $name }}-panel, labels: {{ toJson $panel }} }
+spec:
+  type: ClusterIP
+  selector: {{ toJson $panel }}
+  ports: [{ name: http, port: 80, targetPort: http }]
+{{- end }}

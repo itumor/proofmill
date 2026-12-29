@@ -248,6 +248,7 @@ type Sweeper struct {
 	Route     config.Route
 	Protected []string
 	Test      bool                                   // count test data; only for tests
+	Watch     bool                                   // record, and leave every merge to somebody else
 	May       func(job, class string) ports.Decision // the last word before a merge; nil means yes
 }
 
@@ -307,7 +308,7 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 		}
 		line = fmt.Sprintf("would merge: %t", e.Would)
 	}
-	if u.Failed() || u.Level != "auto" || s.Route.Level(u.Class, s.Protected) != "auto" || slices.Contains(s.Protected, u.Class) || u.Siblings != 1 || st.CI != "passed" {
+	if s.Watch || u.Failed() || u.Level != "auto" || s.Route.Level(u.Class, s.Protected) != "auto" || slices.Contains(s.Protected, u.Class) || u.Siblings != 1 || st.CI != "passed" {
 		return line, nil
 	}
 	// Read again: a revert, or the decision above, may be newer than the start of this sweep.

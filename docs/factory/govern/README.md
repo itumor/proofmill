@@ -71,25 +71,33 @@ A login lasts eight hours. It ends earlier when the person logs out, when the pa
 when the policy file names another provider or claim. A person who is taken out of the policy file is
 refused on the next click.
 
+**On Kubernetes** the chart starts the panel when you [ask for it](../run/README.md#self-host).
+
 See it first with sample jobs, without a factory or a login: `make ui-demo`, then open
 `http://127.0.0.1:8470`.
 
 | Page | What it shows |
 |---|---|
 | Jobs | every job on the line: Start, Plan, Approval, Build, Checks, Request, Merge. Where it is, where it stopped and why |
-| a job | its plan, each attempt with its evidence, the cost of each model, and all records |
+| a job | what the role that works does now, its plan, each attempt with its evidence, its requests and ticket after the merge, the cost of each model, how to [look at the work in Claude Code](../guides/open.md), and all records |
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
 | Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
-| Setup | projects, connections, features, models and limits, without secrets. An admin adds, changes and removes projects and connections here |
+| Setup | projects, connections, how models are reached, features, models and limits, without secrets. An admin changes all of them but the features here |
 
 An open page follows the log every five seconds. The Approvals page never changes by itself: it says
 that there is news, so that no other plan slides under the button. Everything works without
 JavaScript too, after a reload. A job whose run was stopped from outside shows as moving until the
 next run takes it up. On the Cost page the chart shows 30 days and the tables count the whole log.
-"Merge" stays with the sign of a person at the levels observe and
-propose, because the factory does not follow a request there.
+
+"Merge" shows what the forge said last about the request: open, with its checks, a conflict and
+approvals; merged, when and by whom; or closed without a merge. The page of the job links each request,
+says how old the answer is, and shows what happened to the ticket. The panel asks every five minutes
+when it has the tokens of the forge, once for each request and never for a visitor. **Check now** asks
+at once. It needs the right to start a job, and the log keeps the click as `panel.start` with the name
+of the job. Without a token, or when the forge does not answer, the page says so and shows the last
+known state. A level where the factory may merge is looked at every minute as before.
 
 ### Set up projects
 
@@ -115,7 +123,50 @@ What the page does not do, on purpose:
 - **Send a secret somewhere else.** It takes only variables that start with `PROOFMILL_`, refuses the key
   of a model or of a feature, and refuses a token that another connection sends to another server.
   An admin can still move a connection with its token to a new address; the review says so and the log keeps it.
-- **Change a file that `extends` another one,** or a private certificate (`ca_file`). Use the file.
+- **Change projects and connections of a file that `extends` another one,** or a private certificate
+  (`ca_file`). Use the file.
+
+### Set models, the way to reach them, and limits
+
+**Setup, Change the models** sets for each role the program, the provider, the name of the model, the
+address of the server and the **name** of the variable that holds the key. The page offers only the pairs
+that work together, and never asks for a key. **Setup, Change the limits** sets the values of `limits`.
+An empty field means the default, which the page shows.
+
+**No limit** is a choice for the jobs at the same time, the open requests and both amounts of money. In the
+file it is the word `none`, such as `usd_per_day: none`. The review says what you give up. Without both
+amounts nothing in the factory stops the cost, so set a limit at the provider of the model. Repair rounds
+always have a limit, because a change that can never pass would go round for ever. The same page sets the
+CPUs, the memory and the minutes of a worker and of a check. They have no "no limit", because one job could
+then take the whole machine.
+
+**Setup, Change how models are reached** chooses the way for every role, and another one for a single role.
+Each choice says what it is and [what it still needs](../run/README.md#how-models-are-reached). The page offers
+what is built into the program and the programs that `factory.yaml` names in `model_choice.programs`; nobody
+can name a new program here, because that would be the right to run commands.
+
+A change counts from the next job, also in a run that is under way; nothing has to start again. A job that
+has started keeps its models, its way and its limits to the end. Three things to know:
+
+- **A mistake does not stop a run.** When `factory.yaml` breaks, or a new model has no key or no known price
+  in the running program, the run goes on with the last good values. It says so in its output and in the log
+  as `config.kept`. When it takes new values, the log has `config.used`.
+- **A new variable** reaches a run only when that run starts with it.
+- **An open request over a new, lower `open_requests`** stays. New jobs wait until there is room.
+
+The rules are those of the projects: only an admin, a review first, `config.changed` in the log with the old
+and the new values, and the file before the change in `settings/`. A key stays with its server: when the
+provider or the address changes to another server, name another variable. In a file that `extends` a company
+file, the limits only go down and the models of the company file stay. That is also so for `none`, and for a
+limit that the company file does not name: its default is then the most. A company with big repos raises
+`worker_memory_mb` in its own file.
+
+**Where nobody can write `factory.yaml`,** as in the ConfigMap of the chart, the panel keeps the changed
+values in `changes.yaml` in the data folder. Each command lays them over `factory.yaml`, under the same
+rules, and the setup page and `doctor` name them. They win over the file, also after an update of the file.
+**Go back to factory.yaml** on the setup page removes them, and so does removing `changes.yaml`.
+When the two do not fit together any more, a new run does not start and says why; the panel still does, so
+that you can go back there.
 
 ## Autonomy
 
@@ -133,8 +184,9 @@ real revert like for a cancel, so that a freeze of new work does not hide a wron
 `after-merge` ask for both: without the right to start they draft nothing, but the class is locked.
 `undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
 
-A prediction counts when `autonomy` ran twice: once after the CI of the request passed, and once after
-a person merged it. A merge by the factory does not count. After a real revert the 20 start again, and
+A prediction counts when the factory looked twice: once after the CI of the request passed, and once
+after a person merged it. `autonomy`, a run, `after-merge` and the panel all look; `autonomy` prints only
+what it did itself. Only `autonomy` and the panel merge. A merge by the factory does not count. After a real revert the 20 start again, and
 the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked":false` in the output of
 `autonomy` says that a person has to merge.
 
@@ -159,4 +211,6 @@ timer.
   planner of your own, can go over the limit with its last call, and with `parallel` jobs each of
   them can. A job over `usd_per_run` is tried three times, and then again only after a change of the
   ticket or the config. A model call without a price also stops it, because the limit cannot be
-  checked.
+  checked, unless both limits are `none`.
+- Dollars of a way that [says so](../run/README.md#how-models-are-reached) are an estimate. Each record of
+  them has `estimated: true`, the pages say "estimate, not billed", and the limits count them all the same.

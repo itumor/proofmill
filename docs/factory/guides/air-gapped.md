@@ -71,7 +71,7 @@ features:
 - When the model server is a container on the same machine, set `sandbox.network` to its Docker network, or its name is not found.
 - The model server may have a private address without any other setting. Only when a worker also needs a host of your network, such as a package mirror, name it in `sandbox.allow_hosts` and its network in `sandbox.private_ranges`.
 - `ca_file` exists for trackers and forges, not for models. A model server needs `http`, or a certificate that a public authority signed.
-- A price of 0 is fine for a model of your own. `limits.usd_per_run` then stops nothing, so watch the ten minutes that each round may take.
+- A price of 0 is fine for a model of your own. `limits.usd_per_run` then stops nothing, so watch `limits.worker_minutes`, the time that each round may take.
 
 ## 3. Check it
 

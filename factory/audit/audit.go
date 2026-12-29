@@ -156,23 +156,23 @@ func (l *Log) catchUp(f *os.File) error {
 	return nil
 }
 
-// refresh reads what other processes added and returns the money spent today.
-func (l *Log) refresh() (float64, error) {
+// refresh reads what other processes added and returns the money spent today, and whether it holds an estimate.
+func (l *Log) refresh() (usd float64, guess bool, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.path == "" {
-		return l.today(), nil
+		return l.today(), l.spent.guess, nil
 	}
 	f, err := os.Open(l.path)
 	if errors.Is(err, fs.ErrNotExist) && l.size == 0 {
-		return l.today(), nil
+		return l.today(), l.spent.guess, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer f.Close()
 	err = l.catchUp(f) // first, because it changes what today returns
-	return l.today(), err
+	return l.today(), l.spent.guess, err
 }
 
 // Checkpoint returns the position to store outside this file.

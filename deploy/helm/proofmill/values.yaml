@@ -13,5 +13,9 @@ schedule: "* * * * *" # one run looks once at every route; two runs never overla
 storage: { size: 5Gi, className: "" }
 resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
 
+# The panel, off by default. It needs a login server: name a policy file in config.features.gates.policy and
+# mount it with volumes. The chart makes a Service that only the cluster reaches, and no Ingress.
+panel: { enabled: false, url: "" } # url is the https address at which people open the panel
+
 volumes: [] # more volumes for the router, for example certificates
 volumeMounts: []

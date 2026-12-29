@@ -92,7 +92,11 @@ func (s Session) Record(action, job string, detail any) error {
 
 // Watch starts the cost meter for as much work as jobs would do.
 func (s Session) Watch(ctx context.Context, name string, jobs int) (context.Context, func()) {
-	return audit.Watch(ctx, s.log, s.Actor, name, float64(jobs)*s.Config.Limit("usd_per_run"), s.Config.Limit("usd_per_day"))
+	run := 0.0
+	if jobs > 0 { // zero times no limit is not a number
+		run = float64(jobs) * s.Config.Limit("usd_per_run")
+	}
+	return audit.Watch(ctx, s.log, s.Actor, name, run, s.Config.Limit("usd_per_day"))
 }
 
 // RouteEnv is what the providers of a route get.
@@ -339,6 +343,15 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 		}
 		for _, x := range seen {
 			show(x)
+		}
+	}
+	for _, refused := range allowed {
+		if refused == nil { // after the loop, so that a new revert is seen too
+			// Not an error of the watch: a program that serves as the forge may not know this question.
+			if err := Look(ctx, e, Options{Job: strings.Join(args, "")}); err != nil {
+				fmt.Fprintln(os.Stderr, "requests:", err)
+			}
+			break
 		}
 	}
 	if bad > 0 {

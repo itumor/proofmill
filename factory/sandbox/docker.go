@@ -39,7 +39,12 @@ const script = `tar -xf - -C /work && cd /work/src || exit 125
 rc=$?
 [ "$(id -u)" != 65532 ] || kill -9 -1 2>/dev/null
 [ -z "$RETURN" ] || tar -cf - -C /work/src . || exit 125
+[ -z "$TRANSCRIPT" ] || tar -cf - -C /work ` + transcriptName + ` 2>/dev/null
 exit $rc`
+
+// transcriptName is where a harness leaves its transcript, in /work. It comes back as a second archive
+// behind the files, so that no file of the repo can take its place.
+const transcriptName = "proofmill-transcript.jsonl"
 
 func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err error) {
 	started := false
@@ -95,7 +100,7 @@ func (d Docker) Run(ctx context.Context, r ports.Run) (out ports.Outcome, err er
 		"--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "512", "--memory", mem+"m", "--memory-swap", mem+"m",
 		"--cpus", strconv.FormatFloat(r.Limits.CPU, 'f', -1, 64),
-		"--env", "RETURN="+ret,
+		"--env", "RETURN="+ret, "--env", "TRANSCRIPT="+wanted(ctx, r),
 		"--entrypoint", "sh", r.Image, "-c", script, "sh")
 	defer remove(name)
 	if err := create(ctx, "create", append(args, r.Command...)...); err != nil {

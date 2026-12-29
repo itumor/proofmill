@@ -135,18 +135,22 @@ func TestLimits(t *testing.T) {
 		use      []contract.Usage
 		want     string
 	}{
-		"below (control)":  {1, 5, []contract.Usage{usd(.5), usd(.5)}, ""},
-		"run":              {1, 5, []contract.Usage{usd(.5), usd(.6)}, "usd_per_run"},
-		"day":              {9, 1, []contract.Usage{usd(.5), usd(.6)}, "usd_per_day"},
-		"nothing allowed":  {0, 5, []contract.Usage{usd(.01)}, "usd_per_run"},
-		"exactly the day":  {9, 1, []contract.Usage{usd(.5), usd(.5)}, ""},
-		"nothing known":    {1, 5, []contract.Usage{{}}, "no price"},
-		"no price":         {1, 5, []contract.Usage{{InputTokens: 5}}, "no price"},
-		"not a number":     {1, 5, []contract.Usage{usd(math.NaN())}, "impossible"},
-		"infinite":         {1, 5, []contract.Usage{usd(math.Inf(1))}, "impossible"},
-		"negative":         {1, 5, []contract.Usage{usd(-3)}, "impossible"},
-		"negative tokens":  {1, 5, []contract.Usage{{InputTokens: -3, Measured: true}}, "impossible"},
-		"free own machine": {1, 5, []contract.Usage{usd(0)}, ""},
+		"below (control)":   {1, 5, []contract.Usage{usd(.5), usd(.5)}, ""},
+		"run":               {1, 5, []contract.Usage{usd(.5), usd(.6)}, "usd_per_run"},
+		"day":               {9, 1, []contract.Usage{usd(.5), usd(.6)}, "usd_per_day"},
+		"nothing allowed":   {0, 5, []contract.Usage{usd(.01)}, "usd_per_run"},
+		"exactly the day":   {9, 1, []contract.Usage{usd(.5), usd(.5)}, ""},
+		"nothing known":     {1, 5, []contract.Usage{{}}, "no price"},
+		"no price":          {1, 5, []contract.Usage{{InputTokens: 5}}, "no price"},
+		"not a number":      {1, 5, []contract.Usage{usd(math.NaN())}, "impossible"},
+		"infinite":          {1, 5, []contract.Usage{usd(math.Inf(1))}, "impossible"},
+		"negative":          {1, 5, []contract.Usage{usd(-3)}, "impossible"},
+		"negative tokens":   {1, 5, []contract.Usage{{InputTokens: -3, Measured: true}}, "impossible"},
+		"no limit":          {math.Inf(1), math.Inf(1), []contract.Usage{usd(1e9), {InputTokens: 5}}, ""},
+		"no run limit":      {math.Inf(1), 1, []contract.Usage{usd(.5), usd(.6)}, "usd_per_day"},
+		"unknown for a day": {math.Inf(1), 5, []contract.Usage{{}}, "no price"},
+		"no limit, broken":  {math.Inf(1), math.Inf(1), []contract.Usage{usd(math.Inf(1))}, "impossible"},
+		"free own machine":  {1, 5, []contract.Usage{usd(0)}, ""},
 	} {
 		l, _ := Open(filepath.Join(t.TempDir(), "a.jsonl"))
 		ctx, done := Watch(t.Context(), l, "me", "J", c.run, c.day)
@@ -292,5 +296,43 @@ func TestCutLastLine(t *testing.T) {
 		if _, what, err := Verify(path, 0, ""); what != "" || err != nil {
 			t.Error(cut, what, err)
 		}
+	}
+}
+
+// Dollars of a way that nobody bills count for the limits, and each message and record says what they are.
+func TestAnEstimate(t *testing.T) {
+	for name, guess := range map[string]bool{"billed (control)": false, "estimated": true} {
+		file := filepath.Join(t.TempDir(), "a.jsonl")
+		l, _ := Open(file)
+		ctx, done := Watch(t.Context(), l, "me", "J", .5, 5)
+		if guess {
+			ctx = Estimate(ctx)
+		}
+		err := Report(ctx, "writer", "m", usd(.6))
+		done()
+		if !errors.Is(err, ErrLimit) || strings.Contains(err.Error(), "estimate that is not billed") != guess {
+			t.Errorf("%s: %v", name, err)
+		}
+		ctx, done = Watch(t.Context(), l, "me", "K", 9, 5)
+		if guess {
+			ctx = Estimate(ctx)
+		}
+		if err := Settle(ctx, contract.Usage{USD: 1, Measured: true}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		done()
+		recs, _ := l.Records()
+		for _, r := range recs {
+			if r.Action == "usage" && strings.Contains(string(r.Detail), `"estimated":true`) != guess {
+				t.Errorf("%s: %s", name, r.Detail)
+			}
+		}
+		// A new process knows it from the log.
+		l, _ = Open(file)
+		ctx, done = Watch(t.Context(), l, "me", "L", 9, 1)
+		if err := Limit(ctx); err == nil || strings.Contains(err.Error(), "estimate that is not billed") != guess {
+			t.Errorf("%s: %v", name, err)
+		}
+		done()
 	}
 }

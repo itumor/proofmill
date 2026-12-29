@@ -45,7 +45,7 @@ func withFile(t *testing.T) (*panel, string) {
 		t.Fatal(err)
 	}
 	p.s.env.File, p.s.env.Config = file, c
-	p.s.env.Load = func() (*config.Config, error) { return config.Load(file) }
+	p.s.env.Load = func() (*config.Config, error) { return config.Load(file, config.ChangesFile(p.dir)) }
 	return p, file
 }
 

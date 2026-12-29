@@ -175,7 +175,10 @@
         },
         "ci_log": {
           "type": "string"
-        }
+        },
+        "conflict": { "type": "boolean", "description": "true: the request cannot merge, because the base branch has other changes in the same place." },
+        "merged_at": { "type": "string", "format": "date-time" },
+        "merged_by": { "type": "string", "description": "The login of the person who merged. No e-mail address." }
       }
     },
     "merge.in": {

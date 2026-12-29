@@ -253,6 +253,11 @@
             "default": "propose",
             "description": "What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that. Some classes always stay at `propose`."
           },
+          "close_ticket": {
+            "type": "boolean",
+            "default": true,
+            "description": "Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`."
+          },
           "recover": {
             "type": "integer",
             "minimum": 0,
@@ -874,8 +879,27 @@
                   "minItems": 1
                 }
               ],
-              "description": "`builtin` or `exec:command` for a program of your own.",
+              "description": "How the roles reach their models. `builtin`: through the API, with a key that the proxy adds. `exec:command`: a program of your own. An extension that is compiled in has a name of its own.",
               "default": "builtin"
+            },
+            "roles": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
+              },
+              "description": "Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`."
+            },
+            "programs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^exec:.+$"
+              },
+              "description": "Programs of your own that the setup page offers as well, although no role uses them now."
             },
             "images": {
               "type": "object",
@@ -928,7 +952,7 @@
               "description": "US dollars for one million tokens of a model. They win over the builtin table."
             }
           },
-          "description": "Picks harness, model and price for each role."
+          "description": "How each role reaches its model: harness, model, access and price."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."
@@ -982,7 +1006,7 @@
           }
         }
       },
-      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`."
+      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job."
     },
     "limits": {
       "type": "object",
@@ -990,16 +1014,30 @@
       "required": [],
       "properties": {
         "parallel": {
-          "type": "integer",
-          "minimum": 1,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "const": "none"
+            }
+          ],
           "default": 4,
-          "description": "Jobs at the same time."
+          "description": "Jobs at the same time. `none` is no limit: then this machine or cluster must carry every job that waits."
         },
         "open_requests": {
-          "type": "integer",
-          "minimum": 1,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "const": "none"
+            }
+          ],
           "default": 10,
-          "description": "Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash."
+          "description": "Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. `none` is no limit."
         },
         "repair_rounds": {
           "type": "integer",
@@ -1008,19 +1046,70 @@
           "description": "How often a job may try again after a failure, for every route without a number of its own in `recover`."
         },
         "usd_per_run": {
-          "type": "number",
-          "minimum": 0,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "const": "none"
+            }
+          ],
           "default": 5,
-          "description": "US dollars for one job. A job over it is stopped."
+          "description": "US dollars for one job. A job over it is stopped. `none` is no limit."
         },
         "usd_per_day": {
-          "type": "number",
-          "minimum": 0,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "const": "none"
+            }
+          ],
           "default": 20,
-          "description": "US dollars for all jobs of a day."
+          "description": "US dollars for all jobs of a day. `none` is no limit."
+        },
+        "worker_cpus": {
+          "type": "number",
+          "minimum": 0.1,
+          "default": 1,
+          "description": "CPUs of one worker with a model: the planner, the writer or the reviewer."
+        },
+        "worker_memory_mb": {
+          "type": "integer",
+          "minimum": 256,
+          "default": 1024,
+          "description": "Memory of such a worker in MB. Half of it is the largest size of its `/tmp`. A writer that compiles a big repo needs more than the default."
+        },
+        "worker_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 480,
+          "default": 10,
+          "description": "Minutes after which such a worker is stopped, up to 480."
+        },
+        "check_cpus": {
+          "type": "number",
+          "minimum": 0.1,
+          "default": 2,
+          "description": "CPUs of one check. A job runs up to two checks side by side."
+        },
+        "check_memory_mb": {
+          "type": "integer",
+          "minimum": 256,
+          "default": 2048,
+          "description": "Memory of one check in MB."
+        },
+        "transcript_days": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 14,
+          "description": "Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there."
         }
       },
-      "description": "What the factory may use."
+      "description": "What the factory may use. A run that is under way takes a new value for its next job. A job that has started keeps the values that it began with."
     },
     "extra_protected_classes": {
       "type": "array",

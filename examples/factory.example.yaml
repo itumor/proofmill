@@ -13,6 +13,7 @@ routes:
     to:   { connection: gh, repos: [acme/website] }
     pack: [node]
     autonomy: shadow
+    close_ticket: false   # a person closes these after the merge
 features:
   sandbox:       { on: true, provider: docker }
   review_agent:  { on: true, provider: builtin, model: reviewer }

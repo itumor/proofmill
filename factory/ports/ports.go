@@ -37,6 +37,26 @@ type Intake interface {
 	Ticket(ctx context.Context, issue domain.Issue) (contract.Ticket, *contract.Plan, error)
 }
 
+// Closer is an intake that can close the ticket of a job and open it again. An external program does
+// not have it. Both calls change nothing when they did their work before, also when that call was cut
+// off half way. kept says why the ticket was left alone, which is for good.
+type Closer interface {
+	Close(ctx context.Context, e Ended) (kept string, err error)
+	Reopen(ctx context.Context, e Ended) (kept string, err error)
+	// Closable finds a status "done" that the tracker does not have, before a merge needs it.
+	Closable(ctx context.Context) error
+}
+
+type Ended struct {
+	Ticket  contract.Ticket // as the job read it
+	Since   time.Time       // the last merge
+	Moved   time.Time       // until then the factory itself may have changed the status
+	Comment string          // its first line names the job, and tells our comment from all others
+}
+
+// ErrOtherTicket says that the tracker of a route has no such ticket, or one with another address.
+var ErrOtherTicket = errors.New("the ticket is not the one that the job was made for")
+
 // Planner writes the plan (feature 2).
 type Planner interface {
 	Plan(ctx context.Context, in PlanIn) (contract.Plan, contract.Usage, error)
@@ -140,6 +160,10 @@ type RequestState struct {
 	CI        string // none, pending, passed, failed
 	Approvals []string
 	CILog     string
+
+	Conflict bool      // it cannot merge, because the base branch has other changes in the same place
+	MergedAt time.Time // zero when the forge does not say it
+	MergedBy string    // the login, never an e-mail address; empty when the forge does not say it
 }
 
 // Landing says whether and how a request came to its base branch. A forge can offer it with the
@@ -212,6 +236,23 @@ type Models interface {
 	Worker(role string) (Worker, error)
 }
 
+// Way describes a provider of model_choice to people: one way in which roles reach their models.
+type Way struct {
+	Title string // such as "Through the API, with a key"
+	About string // one sentence
+	// Estimated says that its dollars are an estimate and that nobody sends a bill for them. The sandbox
+	// that Get returns marks the use then, also what the provider books with audit.Report.
+	Estimated bool
+	// Roles are the only ones that it can work for. Empty: every role.
+	Roles []string
+	// Sandbox is the sandbox provider that its workers need. Empty: the one of the settings. So one
+	// choice is enough, and the checks of a job stay where they were.
+	Sandbox string
+	// Needs says what is missing before a job can work, one sentence each. Nil: nothing. It must not
+	// call a model.
+	Needs func(Env) []string
+}
+
 type Worker struct {
 	Image   string
 	Command []string
@@ -243,19 +284,27 @@ func Get[T any](env Env, port string) ([]T, error) {
 	}
 	var out []T
 	for _, name := range f.Names() {
-		key, _, _ := strings.Cut(name, ":")
-		make, ok := providers[entry{port, key}].(func(Env) (T, error))
-		if !ok {
-			return nil, fmt.Errorf("feature %s has no provider %q", port, name)
-		}
-		env.Name, env.Settings = name, f.Settings
-		p, err := make(env)
+		p, err := made[T](env, port, name)
 		if err != nil {
-			return nil, fmt.Errorf("feature %s: %w", port, err)
+			return nil, err
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// made makes one provider with the settings of its feature.
+func made[T any](env Env, port, name string) (p T, err error) {
+	key, _, _ := strings.Cut(name, ":")
+	make, ok := providers[entry{port, key}].(func(Env) (T, error))
+	if !ok {
+		return p, fmt.Errorf("feature %s has no provider %q", port, name)
+	}
+	env.Name, env.Settings = name, env.Config.Feature(port).Settings
+	if p, err = make(env); err != nil {
+		return p, fmt.Errorf("feature %s: %w", port, err)
+	}
+	return p, nil
 }
 
 // One is Get for a port with exactly one provider. ok is false when the port is off.
@@ -267,5 +316,5 @@ func One[T any](env Env, port string) (p T, ok bool, err error) {
 	if len(all) > 1 {
 		return p, false, fmt.Errorf("feature %s takes one provider", port)
 	}
-	return all[0], true, nil
+	return byRole(env, all[0]), true, nil
 }

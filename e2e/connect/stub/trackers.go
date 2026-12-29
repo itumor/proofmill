@@ -26,6 +26,7 @@ type Item struct {
 	Labels                           []string
 	Editors                          []string // people who changed the description
 	SoftBreaks                       bool     // Cloud: the lines were typed with Shift+Enter
+	Moved                            []string // Jira: when the status changed, after the first time
 }
 
 // Tracker is a Jira or Linear with one project.
@@ -73,6 +74,8 @@ func reply(w http.ResponseWriter, code int, v any) {
 		json.NewEncoder(w).Encode(v)
 	}
 }
+
+const jiraTime = "2006-01-02T15:04:05.000-0700"
 
 func id(n int) string { return strconv.Itoa(10001 + n) }
 
@@ -176,6 +179,14 @@ func (s *Tracker) jira(w http.ResponseWriter, r *http.Request, path string, clou
 		return
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 3 && parts[0] == "project" && parts[2] == "statuses" && r.Method == "GET" { // one entry for each type of issue
+		all := []any{}
+		for k, name := range s.Statuses {
+			all = append(all, map[string]any{"id": strconv.Itoa(k), "name": name})
+		}
+		reply(w, 200, []any{map[string]any{"id": "3", "name": "Task", "subtask": false, "statuses": all}})
+		return
+	}
 	if len(parts) < 2 || parts[0] != "issue" {
 		s.bad(w, 404, "no resource "+path)
 		return
@@ -240,6 +251,7 @@ func (s *Tracker) jira(w http.ResponseWriter, r *http.Request, path string, clou
 			s.before[n] = s.Items[n].Status
 		}
 		s.Items[n].Status = to
+		s.Items[n].Moved = append(s.Items[n].Moved, time.Now().Format(jiraTime))
 		w.WriteHeader(204)
 	case "GET comment":
 		s.comments(w, n, q, cloud)
@@ -340,12 +352,16 @@ func user(name string, cloud bool) map[string]any {
 
 // changelog of Cloud holds the newest 100 changes only, and its total counts what is on the page.
 func (s *Tracker) changelog(n int, cloud bool) map[string]any {
-	change := func(who, field string) any {
-		return map[string]any{"author": user(who, cloud), "items": []any{map[string]any{"field": field}}}
+	change := func(who, field, at string) any {
+		return map[string]any{"author": user(who, cloud), "created": at, "items": []any{map[string]any{"field": field}}}
 	}
-	all := []any{change("robot", "status")}
+	const old = "2026-01-01T00:00:00.000+0000"
+	all := []any{change("robot", "status", old)}
 	for _, e := range s.Items[n].Editors {
-		all = append(all, change(e, "description"))
+		all = append(all, change(e, "description", old))
+	}
+	for _, at := range s.Items[n].Moved {
+		all = append(all, change("robot", "status", at))
 	}
 	size := len(all)
 	if cloud {
@@ -703,7 +719,16 @@ func (s *Tracker) linear(query string, v map[string]any) (map[string]any, error)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"issue": s.node(n)}, nil
+		node := s.node(n)
+		if name == "IssueComments" {
+			all := []any{}
+			for k, text := range s.Comments {
+				all = append(all, map[string]any{"id": "c" + strconv.Itoa(k), "body": text, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+					"user": map[string]any{"id": "u", "displayName": "robot", "name": "robot", "email": "robot@example.com", "app": false}, "botActor": nil, "externalUser": nil})
+			}
+			node["comments"] = map[string]any{"nodes": all, "pageInfo": map[string]any{"hasNextPage": false}}
+		}
+		return map[string]any{"issue": node}, nil
 	}
 }
 

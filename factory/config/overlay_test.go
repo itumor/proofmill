@@ -114,6 +114,9 @@ func TestAnOverlayCannotWeaken(t *testing.T) {
 		"env of a base program":       {"features: { deeper_checks: { on: true, env: { MODE: 'env:X' } } }", "would reach a program of the base"},
 		"unset setting of the base":   {"features: { request: { on: true, settle_minutes: 0 } }", "cannot tune"},
 		"limit up":                    {"limits: { open_requests: 4 }", "can only go down"},
+		"no limit":                    {"limits: { open_requests: none }", "limits.open_requests is 3"},
+		"no limit over a default":     {"limits: { usd_per_run: none }", "limits.usd_per_run is 5"},
+		"default worker size up":      {"limits: { worker_memory_mb: 4096 }", "can only go down"},
 		"default limit up":            {"limits: { usd_per_run: 5.01 }", "can only go down"},
 		"more tries than the default": {route + "recover: 4 }]", "limits.repair_rounds of the base allows 3"},
 		"connection redefined":        {"connections: { forge: { type: gitea, url: 'http://evil.example', token: 'env:X' } }", "connections.forge is defined"},
@@ -336,5 +339,28 @@ func TestAnOverlayMayTryLessOften(t *testing.T) {
 		} else if n := c.Tries(c.Routes[len(c.Routes)-1]); n != want {
 			t.Errorf("%s: %d tries, want %d", text, n, want)
 		}
+	}
+}
+
+// The base has no limit for the open requests. Its number of tries still counts for every route.
+func TestTriesBelowABaseWithoutLimits(t *testing.T) {
+	const route = "routes: [{ from: { connection: tickets }, to: { connection: forge, repos: [c/d] }, recover: "
+	base := func(limits string) string {
+		text := strings.Replace(baseText, "limits: { open_requests: 3 }", "limits: { "+limits+" }", 1)
+		if text == baseText {
+			t.Fatal("the base has other limits now")
+		}
+		return text
+	}
+	free := base("open_requests: none, repair_rounds: 1")
+	c, _, err := loadOverlay(t, free, "limits: { open_requests: 500 }\n"+route+"1 }]")
+	if err != nil || c.Limit("open_requests") != 500 || c.Tries(c.Routes[len(c.Routes)-1]) != 1 {
+		t.Error("below no limit every number is tighter:", err)
+	}
+	if _, _, err := loadOverlay(t, free, route+"2 }]"); err == nil || !strings.Contains(err.Error(), "repair_rounds of the base allows 1") {
+		t.Error("more tries than the base:", err)
+	}
+	if _, _, err := loadOverlay(t, base("repair_rounds: none"), route+"5 }]"); err == nil || !strings.Contains(err.Error(), "repair_rounds") {
+		t.Error("tries without an end in the base:", err)
 	}
 }

@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,13 +16,16 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/provider"
 	"github.com/itumor/proofmill/factory/proxy"
+	"github.com/itumor/proofmill/factory/trace"
 )
 
 // exchange runs cmd, which runs script in the sandbox: files go in on standard input and come back
 // on standard output.
 func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (out ports.Outcome, err error) {
 	log := &provider.Tail{Max: 64 << 10}
-	cmd.Stderr = log
+	seen := trace.Begin(ctx, r.Role)
+	defer seen.End()
+	cmd.Stderr = io.MultiWriter(log, seen)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return out, err
@@ -43,6 +48,8 @@ func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (o
 	}
 	if unpackErr != nil {
 		cancel()
+	} else if seen.Wants() {
+		transcript(stdout, seen)
 	}
 	io.Copy(io.Discard, stdout)
 	err = cmd.Wait()
@@ -69,6 +76,37 @@ func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (o
 		return out, unpackErr
 	}
 	return out, sendErr
+}
+
+// wanted is what the script in the sandbox gets to know about a transcript.
+func wanted(ctx context.Context, r ports.Run) string {
+	if r.Role != "" && trace.Wanted(ctx) {
+		return "1"
+	}
+	return ""
+}
+
+// transcript reads the second archive. The worker wrote what is in it, so only one plain file with
+// the right name counts. Nothing in it can make a job fail.
+func transcript(r io.Reader, seen *trace.Worker) {
+	var block [512]byte
+	for block == [512]byte{} { // the end of the first archive is filled up with zeros
+		if _, err := io.ReadFull(r, block[:]); err != nil {
+			return // no second one: this harness leaves no transcript
+		}
+	}
+	tr := tar.NewReader(io.MultiReader(bytes.NewReader(block[:]), r))
+	h, err := tr.Next()
+	switch {
+	case err != nil:
+		seen.Drop("it cannot be read")
+	case h.Name != transcriptName || h.Typeflag != tar.TypeReg:
+		seen.Drop("it is no plain file")
+	case h.Size > trace.MaxTranscript:
+		seen.Drop(fmt.Sprintf("it is larger than %d MB", trace.MaxTranscript>>20))
+	default:
+		seen.Keep(tr)
+	}
 }
 
 // session is a running proxy.
@@ -123,7 +161,7 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 		if m := way.Model; m != nil {
 			free := m.Price == (proxy.Price{})
 			if !free {
-				most = m.LimitUSD
+				most = float64(m.LimitUSD)
 			}
 			book = func(u contract.Usage) error {
 				u.Measured = u.Measured || free // it costs nothing, also when its server counts no tokens

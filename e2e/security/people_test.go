@@ -879,7 +879,7 @@ limits: { usd_per_run: 1 }
 		if err != nil {
 			t.Fatal(err)
 		}
-		up.LimitUSD = c.Limit("usd_per_run") // as the sandbox does
+		up.LimitUSD = contract.Amount(c.Limit("usd_per_run")) // as the sandbox does
 		m, err := proxy.NewModel(*up, func(proxy.Event) {})
 		if err != nil {
 			t.Fatal(err)

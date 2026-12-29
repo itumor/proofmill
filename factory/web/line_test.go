@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -31,6 +32,10 @@ func TestLine(t *testing.T) {
 	again := map[string]any{"repo": "a/b", "round": 1, "files": []string{"x"}, "evidence": []contract.Evidence{{Name: "t", Result: "passed"}}}
 	outside := map[string]any{"repo": "a/b", "round": 0, "refused": "outside the plan"}
 	end := func(reason string) any { return map[string]any{"result": map[string]any{"reason": reason}} }
+	at := func(url, state string) rec { return rec{"request.state", map[string]any{"url": url, "state": state}} }
+	back := rec{"request.state", map[string]any{"url": "u9", "state": "merged", "reverts": true}}
+	open := rec{"job.opened", map[string]any{"result": map[string]any{"requests": []string{"u1"}}}}
+	two := rec{"job.opened", map[string]any{"result": map[string]any{"requests": []string{"u1", "u2"}}}}
 	try := func(step string, n int) any {
 		return map[string]any{"step": step, "try": n, "limit": 3, "cause": "exit code 1"}
 	}
@@ -65,6 +70,17 @@ func TestLine(t *testing.T) {
 		"reverted":             {with(rec{"round", good}, rec{"job.opened", end("")}, rec{"autonomy.outcome", map[string]bool{"merged": true}}, rec{"autonomy.revert", nil}), "ppppppf", "reverted", "stopped", 0},
 		"practised revert":     {with(rec{"round", good}, rec{"job.opened", end("")}, rec{"autonomy.revert", map[string]bool{"practised": true}}), "pppppph", "opened", "done", 0},
 		"after a crash":        {with(rec{"round", good}, rec{"job.failed", end("no forge")}, rec{"gate.start", yes}, rec{"publish.resume", nil}, rec{"job.opened", end("")}), "pppppph", "opened", "done", 0},
+		"seen open":            {with(rec{"round", good}, open, at("u1", "open")), "pppppph", "opened", "done", 0},
+		"seen merged":          {with(rec{"round", good}, open, at("u1", "open"), at("u1", "merged")), "ppppppp", "merged", "done", 0},
+		"seen closed":          {with(rec{"round", good}, open, at("u1", "closed")), "ppppppf", "closed", "done", 0},
+		"opened again":         {with(rec{"round", good}, open, at("u1", "closed"), at("u1", "open")), "pppppph", "opened", "done", 0},
+		"one of two merged":    {with(rec{"round", good}, two, at("u1", "merged"), at("u2", "open")), "pppppph", "opened", "done", 0},
+		"one of two unknown":   {with(rec{"round", good}, two, at("u1", "merged")), "pppppph", "opened", "done", 0},
+		"one counted already":  {with(rec{"round", good}, two, rec{"autonomy.outcome", map[string]bool{"merged": true}}, at("u1", "merged"), at("u2", "open")), "pppppph", "opened", "done", 0},
+		"one of two closed":    {with(rec{"round", good}, two, at("u1", "merged"), at("u2", "closed")), "ppppppf", "closed", "done", 0},
+		"both merged":          {with(rec{"round", good}, two, at("u1", "merged"), at("u2", "merged")), "ppppppp", "merged", "done", 0},
+		"taken back":           {with(rec{"round", good}, open, at("u1", "merged"), back), "ppppppf", "reverted", "stopped", 0},
+		"merged, a new run":    {with(rec{"round", good}, open, at("u1", "merged"), rec{"gate.start", yes}), "pn-----", "running", "running", 0},
 		"planner again":        {[]rec{{"gate.start", yes}, {"recover", try("plan", 1)}}, "pn-----", "running", "running", 0},
 		"planner done":         {[]rec{{"gate.start", yes}, {"recover", try("plan", 1)}, {"plan", plan}}, "ppn----", "running", "running", 0},
 		"writer again":         {with(rec{"recover", try("build", 1)}), "pppn---", "running", "running", 0},
@@ -233,6 +249,9 @@ func TestCostChart(t *testing.T) {
 	}
 	if c := costChart(map[string]*spend{"2026-03-31": {USD: 1}}, today, 20); c.LimitY != 0 {
 		t.Error("a limit far away squeezes the bars")
+	}
+	if c := costChart(map[string]*spend{"2026-03-31": {USD: 12}}, today, math.Inf(1)); c.LimitY != 0 || c.Bars[days-1].H < 50 {
+		t.Errorf("no limit: %+v", c)
 	}
 	if c := costChart(nil, today, 20); len(c.Bars) != days || len(c.Ticks) != 0 {
 		t.Errorf("%+v", c)

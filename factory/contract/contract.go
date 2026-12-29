@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"sync"
@@ -56,7 +57,29 @@ type Limits struct {
 	CPU      float64 `json:"cpu"`
 	MemoryMB int     `json:"memory_mb"`
 	TimeoutS int     `json:"timeout_s"`
-	USD      float64 `json:"usd"`
+	USD      Amount  `json:"usd"`
+}
+
+// Amount is a number that may have no end. Infinity is the word none in JSON, which has no infinity.
+// Whoever does not know the word refuses it, so nothing spends without a limit by mistake.
+type Amount float64
+
+// NoLimit is an Amount without an end.
+var NoLimit = Amount(math.Inf(1))
+
+func (a Amount) MarshalJSON() ([]byte, error) {
+	if a == NoLimit {
+		return []byte(`"none"`), nil
+	}
+	return json.Marshal(float64(a))
+}
+
+func (a *Amount) UnmarshalJSON(b []byte) error {
+	if string(b) == `"none"` {
+		*a = NoLimit
+		return nil
+	}
+	return json.Unmarshal(b, (*float64)(a))
 }
 
 type Usage struct {
@@ -64,6 +87,8 @@ type Usage struct {
 	OutputTokens int64   `json:"output_tokens"`
 	USD          float64 `json:"usd"`
 	Measured     bool    `json:"measured"`
+	// Estimated says that nobody sends a bill for USD: it is what the use would have cost.
+	Estimated bool `json:"estimated,omitempty"`
 }
 
 // Add sums two figures. The sum is measured only if both are, or if one is empty.
@@ -74,7 +99,7 @@ func (u Usage) Add(v Usage) Usage {
 	if v == (Usage{}) {
 		return u
 	}
-	return Usage{u.InputTokens + v.InputTokens, u.OutputTokens + v.OutputTokens, u.USD + v.USD, u.Measured && v.Measured}
+	return Usage{u.InputTokens + v.InputTokens, u.OutputTokens + v.OutputTokens, u.USD + v.USD, u.Measured && v.Measured, u.Estimated || v.Estimated}
 }
 
 var (

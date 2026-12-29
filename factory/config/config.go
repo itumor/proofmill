@@ -54,10 +54,16 @@ type Route struct {
 	Pack     []string `json:"pack"`
 	Engine   string   `json:"engine"`
 	Autonomy any      `json:"autonomy"` // a level, or a map of change class to level
+	// Whether the ticket is closed after the merge; see Closes. It is left out when it is not set, so that
+	// finished work of an older version keeps its print.
+	CloseTicket *bool `json:"close_ticket,omitempty"`
 	// How often a job tries again after a failure. Without it, limits.repair_rounds counts. It is left
 	// out when it is not set, so that finished work of an older version keeps its print.
 	Recover *int `json:"recover,omitempty"`
 }
+
+// Closes says whether the ticket of a job is closed when all its requests are merged.
+func (r Route) Closes() bool { return r.CloseTicket == nil || *r.CloseTicket }
 
 // Level returns the autonomy for one change class. Protected classes never rise above propose.
 func (r Route) Level(class string, protected []string) string {
@@ -120,9 +126,11 @@ type Config struct {
 	Routes         []Route               `json:"routes"`
 	Features       map[string]Feature    `json:"features"`
 	Models         map[string]Model      `json:"models"`
-	Limits         map[string]float64    `json:"limits"`
+	Limits         Limits                `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
 	Dir            string                `json:"-"` // folder of the file, base for relative paths
+	changed        []string              // settings that come from the changes file
+	below          map[string]float64    // the limits of the base of an overlay
 	homes          map[string]string     // the folder of a command that comes from the base of an overlay
 	Unsafe         bool                  `json:"-"` // start flag --unsafe: sandbox, gates and audit may be off
 }
@@ -193,12 +201,48 @@ func (c *Config) Feature(port string) Feature {
 	return f
 }
 
+// Limits holds the limits by name. No limit is infinity, and the word none in a file.
+type Limits map[string]float64
+
+func (l Limits) MarshalJSON() ([]byte, error) {
+	out := map[string]contract.Amount{}
+	for name, v := range l {
+		out[name] = contract.Amount(v)
+	}
+	return json.Marshal(out)
+}
+
+func (l *Limits) UnmarshalJSON(b []byte) error {
+	var in map[string]contract.Amount
+	if err := json.Unmarshal(b, &in); err != nil {
+		return err
+	}
+	*l = Limits{}
+	for name, v := range in {
+		(*l)[name] = float64(v)
+	}
+	return nil
+}
+
+// WorkerLimits is what one container with a model may use: the planner, the writer or the reviewer.
+func (c *Config) WorkerLimits() contract.Limits {
+	return contract.Limits{CPU: c.Limit("worker_cpus"), MemoryMB: int(c.Limit("worker_memory_mb")), TimeoutS: 60 * int(c.Limit("worker_minutes")),
+		USD: contract.Amount(c.Limit("usd_per_run"))}
+}
+
+// Peak is the most that one job uses at a time, without the small proxies: its worker, or two checks
+// side by side.
+func (c *Config) Peak() (cpus, mb float64) {
+	return max(c.Limit("worker_cpus"), 2*c.Limit("check_cpus")), max(c.Limit("worker_memory_mb"), 2*c.Limit("check_memory_mb"))
+}
+
 // Limit returns a limit, or the default that factory.schema.json documents.
 func (c *Config) Limit(name string) float64 {
 	if v, ok := c.Limits[name]; ok {
 		return v
 	}
-	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20}[name]
+	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20, "transcript_days": 14,
+		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "check_cpus": 2, "check_memory_mb": 2048}[name]
 }
 
 // MaxRecover is the highest number of tries that a project can set.
@@ -228,8 +272,9 @@ func recovers(doc any) error {
 	return nil
 }
 
-// Load reads and validates the file. It resolves no secret and opens no connection.
-func Load(path string) (*Config, error) {
+// Load reads and validates the file, with the changes from the panel laid over it. It resolves no
+// secret and opens no connection.
+func Load(path string, changes ...string) (*Config, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -238,8 +283,14 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s is not valid YAML: %w", path, err)
 	}
-	homes := map[string]string{}
-	if doc, err = overlay(path, doc, homes); err != nil {
+	var changed []string
+	for _, file := range changes {
+		if doc, changed, err = lay(file, doc); err != nil {
+			return nil, err
+		}
+	}
+	homes, below := map[string]string{}, map[string]float64{}
+	if doc, err = overlay(path, doc, homes, below); err != nil {
 		return nil, err
 	}
 	if err := recovers(doc); err != nil {
@@ -260,7 +311,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.Dir, c.homes = filepath.Dir(abs), homes
+	c.Dir, c.homes, c.below, c.changed = filepath.Dir(abs), homes, below, changed
 	for name, conn := range c.Connections {
 		if conn.CAFile != "" && !filepath.IsAbs(conn.CAFile) {
 			conn.CAFile = filepath.Join(c.Dir, conn.CAFile)
@@ -284,7 +335,11 @@ func (c *Config) misspelled() error {
 		return err
 	}
 	for port, f := range c.Features {
-		if slices.ContainsFunc(f.Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
+		names := f.Names()
+		if port == "model_choice" {
+			names = c.Choices()
+		}
+		if slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
 			continue
 		}
 		for k := range f.Settings {
@@ -355,6 +410,7 @@ func (c *Config) Problems() []string {
 			}
 		}
 	}
+	c.wayProblems(add)
 	targets, _ := c.Feature("after_merge").Settings["targets"].(map[string]any)
 	for _, repo := range slices.Sorted(maps.Keys(targets)) {
 		if !slices.ContainsFunc(c.Routes, func(r Route) bool { return slices.Contains(r.To.Repos, repo) }) {

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,7 +23,9 @@ var className = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // overlay merges the file that `extends` names under doc. A company keeps doc in a repo of its own.
 // It may add connections, routes, models, checks and protected classes, and it may lower limits.
 // Everything that would weaken the base is an error, never a silent repair.
-func overlay(path string, doc any, homes map[string]string) (any, error) {
+//
+// It fills homes with the folders of the programs of the base, and below with its limits.
+func overlay(path string, doc any, homes map[string]string, below map[string]float64) (any, error) {
 	top, ok := doc.(map[string]any)
 	if !ok || top["extends"] == nil {
 		return doc, nil // the schema has the last word
@@ -62,6 +65,13 @@ func overlay(path string, doc any, homes map[string]string) (any, error) {
 		base = map[string]any{}
 	}
 	programs(base, "", func(command string) { homes[command] = filepath.Dir(ref) })
+	if set, ok := base["limits"].(map[string]any); ok {
+		for name, v := range set {
+			if n, ok := amount(v); ok {
+				below[name] = n
+			}
+		}
+	}
 	// Both files now name one program with one text.
 	top = maps.Clone(top)
 	top["features"] = absolute(top["features"], here, here, "")
@@ -195,6 +205,9 @@ func programs(v any, key string, found func(command string)) {
 	switch v := v.(type) {
 	case map[string]any:
 		for k, x := range v {
+			if key == "roles" || k == "programs" {
+				k = "provider" // of one role, or one that people can choose
+			}
 			programs(x, k, found)
 		}
 	case []any:
@@ -293,6 +306,13 @@ func features(base, ours map[string]any, used, trackers []string, refuse func(st
 						}
 					}
 				}
+			case port == "model_choice" && key == "roles" && was.On && !set:
+				own, _ := mine[key].(map[string]any)
+				for _, role := range slices.Sorted(maps.Keys(own)) {
+					if name, _ := own[role].(string); !slices.Contains(was.Names(), name) {
+						refuse("features.model_choice.roles.%s must keep the provider %s", role, strings.Join(was.Names(), ", "))
+					}
+				}
 			case set && !reflect.DeepEqual(before, mine[key]):
 				refuse("features.%s.%s is set in the base and cannot change", port, key)
 			case set || !was.On:
@@ -348,7 +368,7 @@ func moreTries(base map[string]any, ours []any, refuse func(string, ...any)) {
 func numbers(limits map[string]any) *Config {
 	c := &Config{Limits: map[string]float64{}}
 	for name, v := range limits {
-		if n, ok := number(v); ok {
+		if n, ok := amount(v); ok {
 			c.Limits[name] = n
 		}
 	}
@@ -363,12 +383,20 @@ func limits(base, ours map[string]any, refuse func(string, ...any)) map[string]a
 	}
 	for _, name := range slices.Sorted(maps.Keys(ours)) {
 		// Not a number, or no such limit: the schema refuses it.
-		if n, ok := number(ours[name]); ok && !(n <= c.Limit(name)) {
+		if n, ok := amount(ours[name]); ok && !(n <= c.Limit(name)) {
 			refuse("limits.%s is %v in the base and can only go down", name, c.Limit(name))
 		}
 		out[name] = ours[name]
 	}
 	return out
+}
+
+// amount reads a limit. The word none is no limit, so it is above every number.
+func amount(v any) (float64, bool) {
+	if v == "none" {
+		return math.Inf(1), true
+	}
+	return number(v)
 }
 
 func number(v any) (float64, bool) {
