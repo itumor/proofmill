@@ -69,6 +69,7 @@ type outcome struct {
 type runner struct {
 	packs  []packs.Pack
 	images map[string]string
+	limits contract.Limits
 
 	mu   sync.Mutex
 	base map[string]outcome
@@ -80,7 +81,8 @@ func newRunner(e ports.Env, names []string) (*runner, error) {
 		return nil, err
 	}
 	images, err := packs.Images(e.Settings["images"])
-	return &runner{packs: p, images: images, base: map[string]outcome{}}, err
+	limits := contract.Limits{CPU: e.Config.Limit("check_cpus"), MemoryMB: int(e.Config.Limit("check_memory_mb")), TimeoutS: stopAfter + 60}
+	return &runner{packs: p, images: images, limits: limits, base: map[string]outcome{}}, err
 }
 
 // used returns the packs that fit the repo, and the repo's own checks from the base commit.
@@ -152,7 +154,7 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 			return outcome{}, err
 		}
 	}
-	job := ports.Run{Image: image, Source: tree, Plan: in.Plan, Ticket: in.Ticket, Limits: contract.Limits{CPU: 2, MemoryMB: 2048, TimeoutS: stopAfter + 60}}
+	job := ports.Run{Image: image, Source: tree, Plan: in.Plan, Ticket: in.Ticket, Limits: r.limits}
 	word := rand.Text()
 	job.Command = []string{"sh", "-c", wrap, "sh", c.run, c.passed, word, strconv.Itoa(stopAfter), strconv.Itoa(maxNames)}
 	if c.out {

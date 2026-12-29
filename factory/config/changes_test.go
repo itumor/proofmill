@@ -1,13 +1,18 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 const envKey = "env:PROOFMILL_" + "MODEL_KEY"
@@ -319,5 +324,64 @@ func TestTheCompanyFileHasTheLastWord(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// No limit is a word in the file, and a choice for some limits only.
+func TestNoLimit(t *testing.T) {
+	file, _ := written(t, two)
+	for _, changes := range []string{ChangesFile(t.TempDir()), sealed(t, file)} {
+		for _, r := range Ranges {
+			want := map[string]float64{r.Name: math.Inf(1)}
+			d, err := EditLimits(file, revision(t, file, changes), want, changes)
+			if !r.None {
+				if err == nil || err.Error() != r.Wrong().Error() || strings.Contains(err.Error(), "no limit") {
+					t.Errorf("%s: %v", r.Name, err)
+				}
+				continue
+			}
+			if err != nil || !math.IsInf(d.New.Limit(r.Name), 1) || math.IsInf(d.Old.Limit(r.Name), 1) {
+				t.Fatal(r.Name, err)
+			}
+			if b, err := json.Marshal(d.New.Limits); err != nil || !strings.Contains(string(b), `"`+r.Name+`":"none"`) {
+				t.Errorf("%s: %s %v", r.Name, b, err)
+			}
+		}
+	}
+	file, rev := written(t, two)
+	d, err := EditLimits(file, rev, map[string]float64{"usd_per_day": math.Inf(1)})
+	c := save(t, file, d, err)
+	if b, _ := os.ReadFile(file); !strings.Contains(string(b), "usd_per_day: none") || !math.IsInf(c.Limit("usd_per_day"), 1) {
+		t.Errorf("%s", b)
+	}
+	if c.Limit("usd_per_run") != 5 {
+		t.Error("another limit went too")
+	}
+}
+
+func TestLimitsInTheFile(t *testing.T) {
+	for text, good := range map[string]bool{
+		"usd_per_day: none": true, "parallel: none": true, "worker_memory_mb: 8192": true, "worker_cpus: 0.5": true,
+		"usd_per_day: .inf": false, "usd_per_day: all": false, "usd_per_day: 'no limit'": false, "repair_rounds: none": false,
+		"worker_memory_mb: none": false, "worker_minutes: 0": false, "worker_minutes: 481": false, "check_cpus: 0": false, "check_memory_mb: 1.5": false,
+	} {
+		file, _ := written(t, regexp.MustCompile(`(?m)^limits:.*\n`).ReplaceAllString(two, "")+"limits: { "+text+" }\n")
+		if _, err := Load(file); (err == nil) != good {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+	c := &Config{}
+	if w := c.WorkerLimits(); w != (contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: 5}) {
+		t.Errorf("the defaults changed: %+v", w)
+	}
+	c.Limits = Limits{"worker_cpus": 6, "worker_memory_mb": 8192, "worker_minutes": 30, "usd_per_run": math.Inf(1)}
+	if w := c.WorkerLimits(); w != (contract.Limits{CPU: 6, MemoryMB: 8192, TimeoutS: 1800, USD: contract.NoLimit}) {
+		t.Errorf("%+v", w)
+	}
+	if cpus, mb := c.Peak(); cpus != 6 || mb != 8192 {
+		t.Error("the larger one counts:", cpus, mb)
+	}
+	if cpus, mb := (&Config{}).Peak(); cpus != 4 || mb != 4096 {
+		t.Error("two checks side by side:", cpus, mb)
 	}
 }

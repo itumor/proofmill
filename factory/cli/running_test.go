@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,5 +174,34 @@ func TestLimitNeedsItsOwnFile(t *testing.T) {
 	os.WriteFile(flow, []byte("---\nnot json\n---\n"), 0o600)
 	if err := limit(flow, &config.Config{}); err == nil {
 		t.Error("changed a file that it cannot read")
+	}
+}
+
+// To the orchestrator 0 is no limit, and that never goes back to an amount while jobs may still run.
+func TestNoLimitForTheOrchestrator(t *testing.T) {
+	free := &config.Config{Limits: config.Limits{"parallel": math.Inf(1), "usd_per_run": math.Inf(1), "usd_per_day": math.Inf(1)}}
+	flow, err := workflow(&config.Config{}, quiet{}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := agentOf(t, flow); a["max_concurrent_agents"] != 4.0 || a["max_cost_usd"] != 5.0 || a["max_daily_cost_usd"] != 20.0 {
+		t.Fatal("control:", a)
+	}
+	for _, c := range []*config.Config{free, {}} {
+		if err := limit(flow, c); err != nil {
+			t.Fatal(err)
+		}
+		if a := agentOf(t, flow); a["max_concurrent_agents"] != float64(places(c)) || a["max_cost_usd"] != 0.0 || a["max_daily_cost_usd"] != 0.0 {
+			t.Error(a)
+		}
+	}
+	if places(free) < 1000 {
+		t.Error("a limit after all:", places(free))
+	}
+	if flow, err = workflow(free, quiet{}, t.TempDir()); err != nil || agentOf(t, flow)["max_cost_usd"] != 0.0 {
+		t.Error(err)
+	}
+	if b, err := json.Marshal(shown(free)); err != nil || !strings.Contains(string(b), `"usd_per_day":"none"`) {
+		t.Errorf("the log: %s %v", b, err)
 	}
 }

@@ -185,6 +185,13 @@ type tick struct {
 
 const days = 30
 
+func money(v float64) string {
+	if math.IsInf(v, 1) {
+		return "no limit"
+	}
+	return fmt.Sprintf("%.2f", v)
+}
+
 func costChart(byDay map[string]*spend, today time.Time, limit float64) chart {
 	c := chart{W: 790, H: 220, Base: 190}
 	top, highest := 0.0, -1
@@ -265,6 +272,9 @@ func (s *server) cost(v *visit) {
 		since = list[len(list)-1].Name
 	}
 	title := fmt.Sprintf("%.2f of %.2f US dollars used today", today.USD, c.Limit("usd_per_day"))
+	if math.IsInf(c.Limit("usd_per_day"), 1) {
+		title = fmt.Sprintf("%.2f US dollars used today, no limit", today.USD)
+	}
 	if g := today.Guess(); g != "" {
 		title += " (" + g + ")"
 	}
@@ -401,8 +411,8 @@ func (s *server) setup(v *visit) {
 	for _, r := range config.Ranges {
 		_, set := c.Limits[r.Name]
 		value := number(c.Limit(r.Name))
-		if !r.Whole {
-			value = fmt.Sprintf("%.2f", c.Limit(r.Name))
+		if strings.HasPrefix(r.Name, "usd_") {
+			value = money(c.Limit(r.Name))
 		}
 		limits = append(limits, limit{r.Text, value, !set})
 	}

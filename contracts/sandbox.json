@@ -151,8 +151,15 @@
               "minimum": 0
             },
             "usd": {
-              "type": "number",
-              "minimum": 0
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "const": "none"
+                }
+              ]
             }
           }
         },

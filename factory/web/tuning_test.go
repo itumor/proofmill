@@ -1,6 +1,7 @@
 package web
 
 import (
+	"math"
 	"net/url"
 	"os"
 	"strings"
@@ -245,11 +246,77 @@ func TestCompanyLimitsInThePanel(t *testing.T) {
 	if code, page := p.post(admin, "/setup/limits", with(carry(form), "usd_per_run", "5", "step", "check")); code != 422 {
 		t.Error("looser than the company file:", code, page)
 	}
+	if code, page := p.post(admin, "/setup/limits", with(carry(form), "none_usd_per_run", "on", "step", "check")); code != 422 || !strings.Contains(page, "can only go down") {
+		t.Error("no limit against the company file:", code, page)
+	}
 	if code, page := p.post(admin, "/setup/limits", with(carry(form), "usd_per_run", "2", "step", "check")); code != 200 {
 		t.Error("control, tighter:", code, page)
 	}
 	_, form = p.get(admin, "/setup/models")
 	if code, _ := p.post(admin, "/setup/models", with(typed(form), "model1", "cheap-one")); code != 422 {
 		t.Error("a model of the company file:", code)
+	}
+}
+
+func TestNoLimitInThePanel(t *testing.T) {
+	p, file := withModels(t)
+	admin, _, _ := p.login("admin@example.com", nil, nil)
+	_, form := p.get(admin, "/setup/limits")
+	for name, want := range map[string]bool{"parallel": true, "open_requests": true, "usd_per_run": true, "usd_per_day": true, "repair_rounds": false, "worker_memory_mb": false} {
+		if strings.Contains(form, `name="none_`+name+`"`) != want || strings.Contains(form, `checked name="none_`+name) {
+			t.Error(name, "has the wrong choice")
+		}
+	}
+	for _, want := range []string{"up to 4 CPUs and 4096 MB at its peak", "with 2 CPUs and 2048 MB each", "would go round for ever", `placeholder="1024"`} {
+		if !strings.Contains(form, want) {
+			t.Error("the form lacks", want)
+		}
+	}
+	// The box wins over the number that still stands in the field.
+	all := with(carry(form), "usd_per_run", "4", "none_usd_per_run", "on", "none_usd_per_day", "on", "none_parallel", "on", "none_open_requests", "on", "worker_memory_mb", "8192", "step", "check")
+	code, review := p.post(admin, "/setup/limits", all)
+	for _, want := range []string{"no limit", "nothing in the factory stops the cost", "Every waiting job starts at once", "up to 4 CPUs and 8192 MB", "8192"} {
+		if code != 200 || !strings.Contains(review, want) {
+			t.Error("the review lacks", want, code)
+		}
+	}
+	for field, want := range map[string]string{"none_usd_per_run": "whole amount of the day", "none_usd_per_day": "Only each job has its limit"} {
+		if _, one := p.post(admin, "/setup/limits", with(carry(form), field, "on", "step", "check")); !strings.Contains(one, want) || strings.Contains(one, "nothing in the factory") {
+			t.Error("the review of", field, "lacks", want)
+		}
+	}
+	if strings.Contains(review, "Inf") {
+		t.Error("the review shows a sign for infinity")
+	}
+	if code, back := p.post(admin, "/setup/limits", with(carry(review), "step", "back")); code != 200 || !strings.Contains(back, `checked name="none_usd_per_day"`) {
+		t.Error("back lost the choice:", code)
+	}
+	// No limit for the repair rounds, typed by hand into the request.
+	if code, _ := p.post(admin, "/setup/limits", with(all, "none_repair_rounds", "on", "repair_rounds", "Inf")); code != 422 {
+		t.Error("repair rounds without an end:", code)
+	}
+	if code, _ := p.post(admin, "/setup/limits", with(all, "none_usd_per_day", "", "usd_per_day", "Inf")); code != 422 {
+		t.Error("infinity as a number:", code)
+	}
+	code, setup := p.post(admin, "/setup/limits", with(carry(review), "step", "save"))
+	c, err := config.Load(file)
+	if code != 200 || err != nil || !math.IsInf(c.Limit("usd_per_day"), 1) || c.WorkerLimits().MemoryMB != 8192 || strings.Count(setup, "no limit") < 4 {
+		t.Fatal(code, err, c.Limits)
+	}
+	log, _ := os.ReadFile(audit.File(p.dir))
+	if p.count("config.changed") != 1 || !strings.Contains(string(log), `"usd_per_day":"none"`) {
+		t.Error("the log lacks the change")
+	}
+	_, cost := p.get(admin, "/cost")
+	if !strings.Contains(cost, "0.00 US dollars used today, no limit") || !strings.Contains(cost, "A single job has no limit") || strings.Contains(cost, "Inf") {
+		t.Error(cost)
+	}
+	_, form = p.get(admin, "/setup/limits")
+	if !strings.Contains(form, `checked name="none_usd_per_day"`) {
+		t.Error("the form forgot the choice")
+	}
+	// Tighter again, without a warning.
+	if code, review = p.post(admin, "/setup/limits", with(carry(form), "usd_per_run", "4", "usd_per_day", "9", "open_requests", "", "parallel", "2", "step", "check")); code != 200 || strings.Contains(review, "stops the cost") {
+		t.Error(code, review)
 	}
 }

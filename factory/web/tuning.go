@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"os"
 	"slices"
@@ -23,7 +24,37 @@ const (
 	apart    = "The panel cannot write factory.yaml here, so it keeps this in the data folder. It wins over factory.yaml until you go back to the file on the setup page."
 )
 
-func number(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+// number is a limit in words: people read no limit, and no sign for infinity.
+func number(v float64) string {
+	if math.IsInf(v, 1) {
+		return "no limit"
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// burden says what every job at the same time costs this machine.
+func burden(c *config.Config) string {
+	cpus, mb := c.Peak()
+	return fmt.Sprintf("One job needs up to %s CPUs and %s MB at its peak, for its worker or for two checks side by side with %s CPUs and %s MB each. This machine or cluster has to carry that for every job at the same time.",
+		number(cpus), number(mb), number(c.Limit("check_cpus")), number(c.Limit("check_memory_mb")))
+}
+
+// hints says below a field what the limit does.
+func hints(c *config.Config) map[string]string {
+	return map[string]string{
+		"parallel":         burden(c),
+		"open_requests":    "Above it a job waits until a person merges one.",
+		"repair_rounds":    "How often the writer may try again after a failed check. There is always a limit, because a change that can never pass would go round for ever.",
+		"usd_per_run":      "A job over it is stopped.",
+		"usd_per_day":      "For all jobs of a day together.",
+		"worker_cpus":      "For the planner, the writer and the reviewer, each in its own container.",
+		"worker_memory_mb": "A writer that compiles a big repo needs more than the default. Without enough memory the system kills it.",
+		"worker_minutes":   "After them the worker is stopped.",
+		"check_cpus":       "For one check. Two of them can run side by side.",
+		"check_memory_mb":  "For one check.",
+		"transcript_days":  "What Claude Code did for each job, to look at later. 0 keeps none and removes those that are there.",
+	}
+}
 
 // settingName is limits.parallel or models.writer in the words of the pages.
 func settingName(key string) string {
@@ -51,7 +82,9 @@ func (s *server) limitsForm(v *visit) {
 	}
 	typed := map[string]string{}
 	for _, r := range config.Ranges {
-		if x, own := c.Own(r.Name); own {
+		if x, own := c.Own(r.Name); own && math.IsInf(x, 1) {
+			typed["none_"+r.Name] = "on"
+		} else if own {
 			typed[r.Name] = number(x)
 		}
 	}
@@ -61,11 +94,13 @@ func (s *server) limitsForm(v *visit) {
 func (s *server) limits(v *visit, status int, c *config.Config, rev string, typed map[string]string, wrong string) {
 	type row struct {
 		config.Range
-		Value, Default string
+		Value, Default, Hint string
+		Free                 bool
 	}
 	var rows []row
+	hint := hints(c)
 	for _, r := range config.Ranges {
-		rows = append(rows, row{r, typed[r.Name], number(c.Default(r.Name))})
+		rows = append(rows, row{r, typed[r.Name], number(c.Default(r.Name)), hint[r.Name], typed["none_"+r.Name] != ""})
 	}
 	s.form(v, status, "limits", "Change the limits", map[string]any{"Revision": rev, "Rows": rows, "Wrong": wrong, "When": fromWhen, "Guess": estimates(c)})
 }
@@ -78,11 +113,15 @@ func (s *server) limitsChange(v *visit) {
 	rev, step := v.r.PostFormValue("revision"), v.r.PostFormValue("step")
 	typed, want, err := map[string]string{}, map[string]float64{}, error(nil)
 	for _, r := range config.Ranges {
-		if typed[r.Name] = field(v, r.Name); typed[r.Name] == "" {
+		typed[r.Name] = field(v, r.Name)
+		if r.None && field(v, "none_"+r.Name) != "" { // it wins over a number that still stands in the field
+			typed["none_"+r.Name], want[r.Name] = "on", math.Inf(1)
+			continue
+		} else if typed[r.Name] == "" {
 			continue // the default
 		}
 		x, bad := strconv.ParseFloat(typed[r.Name], 64)
-		if bad != nil && err == nil {
+		if (bad != nil || math.IsInf(x, 0)) && err == nil {
 			err = r.Wrong()
 		}
 		want[r.Name] = x
@@ -102,7 +141,28 @@ func (s *server) limitsChange(v *visit) {
 		s.limits(v, http.StatusUnprocessableEntity, c, rev, typed, sentence(err))
 		return
 	}
-	s.review(v, d, "Save the limits", "/setup/limits", nil)
+	s.review(v, d, "Save the limits", "/setup/limits", loosened(d))
+}
+
+// loosened warns of each limit that is gone after the change.
+func loosened(d *config.Draft) (notes []string) {
+	open := func(name string) bool { return math.IsInf(d.New.Limit(name), 1) && !math.IsInf(d.Old.Limit(name), 1) }
+	run, day := open("usd_per_run"), open("usd_per_day")
+	switch {
+	case (run || day) && math.IsInf(d.New.Limit("usd_per_run"), 1) && math.IsInf(d.New.Limit("usd_per_day"), 1):
+		notes = append(notes, "Without both amounts nothing in the factory stops the cost. Set a limit at the provider of the model.")
+	case run:
+		notes = append(notes, "No amount stops a single job any more. One that goes wrong can use up the whole amount of the day.")
+	case day:
+		notes = append(notes, "No amount stops the factory for the day any more. Only each job has its limit.")
+	}
+	if open("open_requests") {
+		notes = append(notes, "The factory opens requests also when nobody merges them.")
+	}
+	if open("parallel") {
+		notes = append(notes, "Every waiting job starts at once. "+burden(d.New))
+	}
+	return notes
 }
 
 // roles lists who has a model or may have one: the usual three, those that a feature names, and the rest.
@@ -318,7 +378,7 @@ func (s *server) review(v *visit, d *config.Draft, title, action string, notes [
 
 // tuned is what the log keeps. It names variables and servers, and no command or login.
 func tuned(c *config.Config) map[string]any {
-	limits, models := map[string]float64{}, map[string]any{}
+	limits, models := config.Limits{}, map[string]any{}
 	for _, r := range config.Ranges {
 		limits[r.Name] = c.Limit(r.Name)
 	}

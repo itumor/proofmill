@@ -1009,16 +1009,30 @@
       "required": [],
       "properties": {
         "parallel": {
-          "type": "integer",
-          "minimum": 1,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "const": "none"
+            }
+          ],
           "default": 4,
-          "description": "Jobs at the same time."
+          "description": "Jobs at the same time. `none` is no limit: then this machine or cluster must carry every job that waits."
         },
         "open_requests": {
-          "type": "integer",
-          "minimum": 1,
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "const": "none"
+            }
+          ],
           "default": 10,
-          "description": "Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash."
+          "description": "Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. `none` is no limit."
         },
         "repair_rounds": {
           "type": "integer",
@@ -1027,16 +1041,61 @@
           "description": "How often a job may try again after a failure, for every route without a number of its own in `recover`."
         },
         "usd_per_run": {
-          "type": "number",
-          "minimum": 0,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "const": "none"
+            }
+          ],
           "default": 5,
-          "description": "US dollars for one job. A job over it is stopped."
+          "description": "US dollars for one job. A job over it is stopped. `none` is no limit."
         },
         "usd_per_day": {
-          "type": "number",
-          "minimum": 0,
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "const": "none"
+            }
+          ],
           "default": 20,
-          "description": "US dollars for all jobs of a day."
+          "description": "US dollars for all jobs of a day. `none` is no limit."
+        },
+        "worker_cpus": {
+          "type": "number",
+          "minimum": 0.1,
+          "default": 1,
+          "description": "CPUs of one worker with a model: the planner, the writer or the reviewer."
+        },
+        "worker_memory_mb": {
+          "type": "integer",
+          "minimum": 256,
+          "default": 1024,
+          "description": "Memory of such a worker in MB. Half of it is the largest size of its `/tmp`. A writer that compiles a big repo needs more than the default."
+        },
+        "worker_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 480,
+          "default": 10,
+          "description": "Minutes after which such a worker is stopped, up to 480."
+        },
+        "check_cpus": {
+          "type": "number",
+          "minimum": 0.1,
+          "default": 2,
+          "description": "CPUs of one check. A job runs up to two checks side by side."
+        },
+        "check_memory_mb": {
+          "type": "integer",
+          "minimum": 256,
+          "default": 2048,
+          "description": "Memory of one check in MB."
         },
         "transcript_days": {
           "type": "integer",

@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,5 +134,17 @@ func TestAllowHostsWithABadPort(t *testing.T) {
 	good := map[string]any{"allow_hosts": []string{"example.com", "*.example.com", "example.com:8443"}, "runtime": "gvisor"}
 	if _, err := newCore(ports.Env{Settings: good}); err != nil {
 		t.Error(err)
+	}
+}
+
+// Without a limit nobody knows what a proxy that broke has spent. The meter has to hear of it.
+func TestABrokenProxyWithoutALimit(t *testing.T) {
+	var booked []contract.Usage
+	stopped := false
+	k := &core{spent: map[string]float64{}}
+	k.watch("J", strings.NewReader(`{"type":"ready"}`+"\n"+`{"type":"usage","usd":2,"measured":true}`+"\n"), math.Inf(1), make(chan struct{}),
+		func(error) { stopped = true }, func(u contract.Usage) error { booked = append(booked, u); return nil })
+	if !stopped || len(booked) != 2 || booked[1] != (contract.Usage{}) || k.spent["J"] != 2 {
+		t.Errorf("%v %+v %v", stopped, booked, k.spent)
 	}
 }

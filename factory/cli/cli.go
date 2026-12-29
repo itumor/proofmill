@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -386,7 +387,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		// A job gives no sign of life while its worker runs, or while it waits for another writer. The
 		// sandbox has its own time limit.
 		"stall_timeout_ms": 0, "turn_timeout_ms": int((24 * time.Hour).Milliseconds()),
-		"max_concurrent_agents": int(c.Limit("parallel")), "max_cost_usd": c.Limit("usd_per_run"), "max_daily_cost_usd": c.Limit("usd_per_day")}
+		"max_concurrent_agents": places(c), "max_cost_usd": ceiling(c, "usd_per_run"), "max_daily_cost_usd": ceiling(c, "usd_per_day")}
 	// JSON is valid YAML, so nothing in a path can change the structure.
 	b, err := json.MarshalIndent(front, "", "  ")
 	if err != nil {
@@ -431,6 +432,19 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	}
 	if set := c.Changed(); len(set) > 0 {
 		fmt.Printf("note: these settings come from the panel and win over the config file: %s. To go back, use the setup page or remove %s.\n", strings.Join(set, ", "), config.ChangesFile(data))
+	}
+	var free []string
+	for _, r := range config.Ranges {
+		if math.IsInf(c.Limit(r.Name), 1) {
+			free = append(free, r.Text)
+		}
+	}
+	if len(free) > 0 {
+		fmt.Printf("note: no limit is set for: %s.\n", strings.Join(free, ", "))
+	}
+	if math.IsInf(c.Limit("parallel"), 1) {
+		cpus, mb := c.Peak()
+		fmt.Printf("note: every waiting job starts at once. One job needs up to %v CPUs and %v MB, and this machine or cluster has to carry all of them.\n", cpus, mb)
 	}
 	for _, p := range problems {
 		fmt.Println("PROBLEM:", p)

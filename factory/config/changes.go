@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -27,16 +28,22 @@ type Range struct {
 	Name, Text string
 	Whole      bool
 	Min, Max   float64
+	None       bool // no limit is a choice
 }
 
 // Ranges lists the limits in the order in which people read them.
 var Ranges = []Range{
-	{"parallel", "Jobs at the same time", true, 1, 1000},
-	{"open_requests", "Open requests", true, 1, 1000},
-	{"repair_rounds", "Repair rounds", true, 0, 100},
-	{"usd_per_run", "US dollars for each run", false, 0, 100_000},
-	{"usd_per_day", "US dollars for each day", false, 0, 1_000_000},
-	{"transcript_days", "Days to keep transcripts", true, 0, 3650},
+	{"parallel", "Jobs at the same time", true, 1, 1000, true},
+	{"open_requests", "Open requests", true, 1, 1000, true},
+	{"repair_rounds", "Repair rounds", true, 0, 100, false}, // a change that can never pass would go round for ever
+	{"usd_per_run", "US dollars for each run", false, 0, 100_000, true},
+	{"usd_per_day", "US dollars for each day", false, 0, 1_000_000, true},
+	{"worker_cpus", "CPUs of a worker", false, 0.1, 256, false},
+	{"worker_memory_mb", "Memory of a worker in MB", true, 256, 1_048_576, false},
+	{"worker_minutes", "Minutes of a worker", true, 1, 480, false},
+	{"check_cpus", "CPUs of a check", false, 0.1, 256, false},
+	{"check_memory_mb", "Memory of a check in MB", true, 256, 1_048_576, false},
+	{"transcript_days", "Days to keep transcripts", true, 0, 3650, false},
 }
 
 // Wrong says in one sentence which values the limit takes.
@@ -45,7 +52,11 @@ func (r Range) Wrong() error {
 	if r.Whole {
 		kind = "whole number"
 	}
-	return fmt.Errorf("%s: this must be a %s from %.0f to %.0f", r.Text, kind, r.Min, r.Max)
+	or := ""
+	if r.None {
+		or = ", or no limit"
+	}
+	return fmt.Errorf("%s: this must be a %s from %v to %.0f%s", r.Text, kind, r.Min, r.Max, or)
 }
 
 // Changed names the settings that come from the changes file, such as limits.parallel.
@@ -157,6 +168,8 @@ func EditLimits(file, revision string, want map[string]float64, changes ...strin
 			case set == had && v == was:
 			case !set:
 				limits[r.Name] = nil
+			case r.None && math.IsInf(v, 1):
+				limits[r.Name] = "none"
 			case !(v >= r.Min && v <= r.Max) || r.Whole && v != float64(int(v)):
 				return nil, r.Wrong()
 			default:
@@ -302,6 +315,8 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 						put(all, name, nil)
 					case float64:
 						put(all, name, figure(v))
+					case string:
+						put(all, name, text(v))
 					case map[string]any:
 						m := section(all, name)
 						for _, k := range []string{"harness", "provider", "model", "url", "key"} {
@@ -335,7 +350,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 		}
 	}
 	for name, v := range limits {
-		if v != nil && d.New.Limits[name] != v {
+		if got, _ := amount(v); v != nil && d.New.Limits[name] != got {
 			return nil, errByHand
 		}
 	}

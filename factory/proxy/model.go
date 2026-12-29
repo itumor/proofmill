@@ -15,16 +15,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/itumor/proofmill/factory/contract"
 )
 
 // Upstream is the model server of one role. Only this process knows the key.
 type Upstream struct {
-	Provider string  `json:"provider"` // anthropic, openai, openai-compatible, bedrock, vertex
-	URL      string  `json:"url"`
-	Model    string  `json:"model"`
-	Key      string  `json:"key,omitempty"`
-	Price    Price   `json:"price"`
-	LimitUSD float64 `json:"limit_usd"` // 0: nothing may be spent, so only a model without a price works
+	Provider string          `json:"provider"` // anthropic, openai, openai-compatible, bedrock, vertex
+	URL      string          `json:"url"`
+	Model    string          `json:"model"`
+	Key      string          `json:"key,omitempty"`
+	Price    Price           `json:"price"`
+	LimitUSD contract.Amount `json:"limit_usd"` // 0: nothing may be spent, so only a model without a price works
 }
 
 // Event is one line from the proxy to the router.
@@ -340,7 +342,7 @@ func (m *Model) call(ctx context.Context, path string, from http.Header, body []
 func (m *Model) reserve(usd float64) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if usd > 0 && m.spent+m.reserved+usd > m.up.LimitUSD {
+	if usd > 0 && m.spent+m.reserved+usd > float64(m.up.LimitUSD) {
 		return false
 	}
 	m.reserved += usd

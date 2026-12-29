@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -106,7 +107,7 @@ func (c *core) way(r ports.Run) (*proxy.Config, error) {
 		}
 		if up != nil {
 			c.mu.Lock()
-			up.LimitUSD = max(r.Limits.USD-c.spent[r.Ticket.Key], 0)
+			up.LimitUSD = max(r.Limits.USD-contract.Amount(c.spent[r.Ticket.Key]), 0)
 			c.mu.Unlock()
 		}
 		p.Model = up
@@ -181,7 +182,9 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 	if !ended && ready == nil {
 		stop(errors.New("the proxy of the sandbox broke"))
 		io.Copy(io.Discard, events) // or the proxy could never end
-		if rest := most - used.USD; rest > 0 {
+		if rest := most - used.USD; math.IsInf(rest, 1) {
+			add(contract.Usage{}) // nobody knows how much, and the meter stops the run when another limit counts
+		} else if rest > 0 {
 			add(contract.Usage{USD: rest})
 		}
 	}

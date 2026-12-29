@@ -108,7 +108,7 @@ func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v ve
 	}
 	used, err = ask.Do(ctx, ask.Question{Sandbox: in.Sandbox, Worker: w, Role: r.role(), Ticket: in.Ticket, Dir: dir,
 		Prompt: reviewPrompt + packs.Text(r.packs, "review"), Answer: "review.json",
-		Limits: contract.Limits{CPU: 1, MemoryMB: 1024, TimeoutS: 600, USD: r.env.Config.Limit("usd_per_run")},
+		Limits: r.env.Config.WorkerLimits(),
 		Take: func(b []byte) error {
 			v = verdict{}
 			if err := ask.JSON(b, &v); err != nil {

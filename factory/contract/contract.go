@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"sync"
@@ -56,7 +57,29 @@ type Limits struct {
 	CPU      float64 `json:"cpu"`
 	MemoryMB int     `json:"memory_mb"`
 	TimeoutS int     `json:"timeout_s"`
-	USD      float64 `json:"usd"`
+	USD      Amount  `json:"usd"`
+}
+
+// Amount is a number that may have no end. Infinity is the word none in JSON, which has no infinity.
+// Whoever does not know the word refuses it, so nothing spends without a limit by mistake.
+type Amount float64
+
+// NoLimit is an Amount without an end.
+var NoLimit = Amount(math.Inf(1))
+
+func (a Amount) MarshalJSON() ([]byte, error) {
+	if a == NoLimit {
+		return []byte(`"none"`), nil
+	}
+	return json.Marshal(float64(a))
+}
+
+func (a *Amount) UnmarshalJSON(b []byte) error {
+	if string(b) == `"none"` {
+		*a = NoLimit
+		return nil
+	}
+	return json.Unmarshal(b, (*float64)(a))
 }
 
 type Usage struct {

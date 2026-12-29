@@ -135,18 +135,22 @@ func TestLimits(t *testing.T) {
 		use      []contract.Usage
 		want     string
 	}{
-		"below (control)":  {1, 5, []contract.Usage{usd(.5), usd(.5)}, ""},
-		"run":              {1, 5, []contract.Usage{usd(.5), usd(.6)}, "usd_per_run"},
-		"day":              {9, 1, []contract.Usage{usd(.5), usd(.6)}, "usd_per_day"},
-		"nothing allowed":  {0, 5, []contract.Usage{usd(.01)}, "usd_per_run"},
-		"exactly the day":  {9, 1, []contract.Usage{usd(.5), usd(.5)}, ""},
-		"nothing known":    {1, 5, []contract.Usage{{}}, "no price"},
-		"no price":         {1, 5, []contract.Usage{{InputTokens: 5}}, "no price"},
-		"not a number":     {1, 5, []contract.Usage{usd(math.NaN())}, "impossible"},
-		"infinite":         {1, 5, []contract.Usage{usd(math.Inf(1))}, "impossible"},
-		"negative":         {1, 5, []contract.Usage{usd(-3)}, "impossible"},
-		"negative tokens":  {1, 5, []contract.Usage{{InputTokens: -3, Measured: true}}, "impossible"},
-		"free own machine": {1, 5, []contract.Usage{usd(0)}, ""},
+		"below (control)":   {1, 5, []contract.Usage{usd(.5), usd(.5)}, ""},
+		"run":               {1, 5, []contract.Usage{usd(.5), usd(.6)}, "usd_per_run"},
+		"day":               {9, 1, []contract.Usage{usd(.5), usd(.6)}, "usd_per_day"},
+		"nothing allowed":   {0, 5, []contract.Usage{usd(.01)}, "usd_per_run"},
+		"exactly the day":   {9, 1, []contract.Usage{usd(.5), usd(.5)}, ""},
+		"nothing known":     {1, 5, []contract.Usage{{}}, "no price"},
+		"no price":          {1, 5, []contract.Usage{{InputTokens: 5}}, "no price"},
+		"not a number":      {1, 5, []contract.Usage{usd(math.NaN())}, "impossible"},
+		"infinite":          {1, 5, []contract.Usage{usd(math.Inf(1))}, "impossible"},
+		"negative":          {1, 5, []contract.Usage{usd(-3)}, "impossible"},
+		"negative tokens":   {1, 5, []contract.Usage{{InputTokens: -3, Measured: true}}, "impossible"},
+		"no limit":          {math.Inf(1), math.Inf(1), []contract.Usage{usd(1e9), {InputTokens: 5}}, ""},
+		"no run limit":      {math.Inf(1), 1, []contract.Usage{usd(.5), usd(.6)}, "usd_per_day"},
+		"unknown for a day": {math.Inf(1), 5, []contract.Usage{{}}, "no price"},
+		"no limit, broken":  {math.Inf(1), math.Inf(1), []contract.Usage{usd(math.Inf(1))}, "impossible"},
+		"free own machine":  {1, 5, []contract.Usage{usd(0)}, ""},
 	} {
 		l, _ := Open(filepath.Join(t.TempDir(), "a.jsonl"))
 		ctx, done := Watch(t.Context(), l, "me", "J", c.run, c.day)

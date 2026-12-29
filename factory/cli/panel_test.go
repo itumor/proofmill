@@ -36,4 +36,11 @@ func TestDoctorNamesTheChangesOfThePanel(t *testing.T) {
 	if text := said(); !strings.Contains(text, "come from the panel and win over the config file: limits.parallel") || !strings.Contains(text, "remove "+config.ChangesFile(data)) {
 		t.Error(text)
 	}
+	if text := said(); strings.Contains(text, "no limit is set") || strings.Contains(text, "every waiting job") {
+		t.Error("control:", text)
+	}
+	os.WriteFile(config.ChangesFile(data), []byte("limits: { parallel: none, usd_per_day: none }\n"), 0o600)
+	if text := said(); !strings.Contains(text, "no limit is set for: Jobs at the same time, US dollars for each day.") || !strings.Contains(text, "up to 4 CPUs and 4096 MB") {
+		t.Error(text)
+	}
 }

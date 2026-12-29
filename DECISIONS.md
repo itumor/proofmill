@@ -161,6 +161,8 @@ In the chart `factory.yaml` is a read-only ConfigMap. There the panel keeps only
 
 The chart gets the panel as an option that is off by default, with a login server and without an Ingress. It has the rights of the factory, because it can start a run.
 
+Four limits can be `none`: jobs at the same time, open requests, and the money for a run and for a day. It is a word and not a high number or 0, because 0 US dollars already means that nothing may be spent, and a high number looks like a limit that somebody chose. The word also goes to the proxy and to external programs, and one that does not know it refuses the job instead of spending without a limit. Repair rounds have no `none`, because a change that can never pass would go round for ever. The size of a worker and of a check are limits too, with the fixed values from before as defaults. In a file that extends a company file they only go down like the others, because they decide what one project may take of a shared machine.
+
 ## D31. A way to reach a model is a provider of `model_choice`
 How a role reaches its model was already a provider of the feature `model_choice`. It got a name for people, one sentence, what it still needs, and a place for single roles (`model_choice.roles`), and no new concept beside it. A provider brings its own sandbox when it needs one, so one choice is enough. The setup page offers only what is built in or named in `factory.yaml`.
 

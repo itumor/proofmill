@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -66,7 +67,7 @@ func overlay(path string, doc any, homes map[string]string, below map[string]flo
 	programs(base, "", func(command string) { homes[command] = filepath.Dir(ref) })
 	if set, ok := base["limits"].(map[string]any); ok {
 		for name, v := range set {
-			if n, ok := number(v); ok {
+			if n, ok := amount(v); ok {
 				below[name] = n
 			}
 		}
@@ -367,7 +368,7 @@ func moreTries(base map[string]any, ours []any, refuse func(string, ...any)) {
 func numbers(limits map[string]any) *Config {
 	c := &Config{Limits: map[string]float64{}}
 	for name, v := range limits {
-		if n, ok := number(v); ok {
+		if n, ok := amount(v); ok {
 			c.Limits[name] = n
 		}
 	}
@@ -382,12 +383,20 @@ func limits(base, ours map[string]any, refuse func(string, ...any)) map[string]a
 	}
 	for _, name := range slices.Sorted(maps.Keys(ours)) {
 		// Not a number, or no such limit: the schema refuses it.
-		if n, ok := number(ours[name]); ok && !(n <= c.Limit(name)) {
+		if n, ok := amount(ours[name]); ok && !(n <= c.Limit(name)) {
 			refuse("limits.%s is %v in the base and can only go down", name, c.Limit(name))
 		}
 		out[name] = ours[name]
 	}
 	return out
+}
+
+// amount reads a limit. The word none is no limit, so it is above every number.
+func amount(v any) (float64, bool) {
+	if v == "none" {
+		return math.Inf(1), true
+	}
+	return number(v)
 }
 
 func number(v any) (float64, bool) {

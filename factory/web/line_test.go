@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -233,6 +234,9 @@ func TestCostChart(t *testing.T) {
 	}
 	if c := costChart(map[string]*spend{"2026-03-31": {USD: 1}}, today, 20); c.LimitY != 0 {
 		t.Error("a limit far away squeezes the bars")
+	}
+	if c := costChart(map[string]*spend{"2026-03-31": {USD: 12}}, today, math.Inf(1)); c.LimitY != 0 || c.Bars[days-1].H < 50 {
+		t.Errorf("no limit: %+v", c)
 	}
 	if c := costChart(nil, today, 20); len(c.Bars) != days || len(c.Ticks) != 0 {
 		t.Errorf("%+v", c)
