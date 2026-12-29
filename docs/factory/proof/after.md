@@ -77,8 +77,9 @@ failed every time, 12 of 12. Its ticket has no plan now; what it asserts is unch
   get the slot either. Needs: the fourth command, once here and once there with the test file copied.
 - `./e2e/learn` ran whole on `15c9deeb`: 19 passed, Argo CD was skipped, and two failed because their
   text was older than fix 15. Both are corrected and passed on `f333cb34`, which changes only tests.
-- Two fresh attackers with only the program and the docs found mistakes 8 to 13 and 15 to 19. Their
-  scripts were run again after the fixes and failed. The fixes 15 to 19 saw no third attacker.
+- Two fresh attackers with only the program and the docs found mistakes 8 to 13 and 15 to 19. Most
+  of their scripts were run again after the fixes and failed; the freeze, the endless pages and the bytes
+  that are no text are held only by the tests named above. The fixes 15 to 19 saw no third attacker.
 - The second one saw two more things, not changed: `--role viewer autonomy` lets the factory merge a
   class that is unlocked (`--role` is documented as no security boundary), and a new executable file
   in a job of class `docs` ends with the misleading message "already exists in working directory".
