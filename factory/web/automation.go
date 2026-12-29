@@ -182,7 +182,7 @@ func (s *server) automation(v *visit, status int, c *config.Config, rev string, 
 	single := c.Routes[n]
 	single.AutoMode = false // the choice names the level that counts again without auto mode
 	s.form(v, status, "automation", "Automation of "+routeName(c.Routes[n]), map[string]any{"N": n, "Revision": rev, "A": a, "Tries": tries, "Default": number(c.Limit("repair_rounds")),
-		"MaxTries": config.MaxRecover, "Projects": list, "Wrong": wrong, "MayChange": s.mayChange(v), "State": doing, "Guarded": guardedWords(c),
+		"MaxTries": config.MaxRecover, "Projects": list, "Wrong": wrong, "MayChange": s.mayChange(v) && !c.FromBase(n), "Base": c.FromBase(n), "State": doing, "Guarded": guardedWords(c),
 		"NoConflicts": !conflicts, "NoNow": !now, "NoAuto": !conflicts || !now, "FileMerge": was.Merge == "", "FileLevel": single.Level("code", c.Protected()),
 		"OffConflicts": !conflicts && !was.Conflicts, "OffNow": !now && was.Merge != "auto_now", "OffAuto": (!conflicts || !now) && !was.Auto})
 }
@@ -215,7 +215,7 @@ func (s *server) automationChange(v *visit) {
 	if err == nil {
 		d, err = config.EditAutomation(s.current().File, rev, n, a, s.changes())
 	}
-	if errors.Is(err, config.ErrChanged) {
+	if errors.Is(err, config.ErrChanged) || errors.Is(err, config.ErrBase) {
 		s.say(v.w, http.StatusConflict, sentence(err))
 		return
 	} else if err != nil {

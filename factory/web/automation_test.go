@@ -272,3 +272,41 @@ func TestSummary(t *testing.T) {
 		t.Error("the start page has no summary")
 	}
 }
+
+// The page of a project of the base is there to read, and ours goes to the right place of our own file.
+func TestAutomationOfAnExtendingFile(t *testing.T) {
+	p, file := automated(t)
+	base := filepath.Join(p.dir, "company.yaml")
+	company := strings.Replace(settings, "name: Shop", "name: Company shop", 1)
+	os.WriteFile(base, []byte(company), 0o600)
+	os.WriteFile(file, []byte("version: 1\nextends: company.yaml\nroutes:\n  - { name: Ours, from: { connection: gh }, to: { connection: gh, repos: [our/web] } }\n"), 0o600)
+	admin, _, _ := p.login("admin@example.com", nil, nil)
+	if _, page := p.get(admin, at+"?n=0"); !strings.Contains(page, "comes from the base") || strings.Contains(page, "Review the change") || !strings.Contains(page, "fieldset disabled") {
+		t.Error("the page of a project of the base")
+	}
+	if _, page := p.get(admin, at+"?n=1"); strings.Contains(page, "comes from the base") || !strings.Contains(page, "Review the change") {
+		t.Error("control, the page of our project")
+	}
+	for _, step := range []string{"check", "save"} {
+		if code, page := p.post(admin, at, p.flip(step, "n", "0", "resolve_conflicts", "on")); code != 409 || !strings.Contains(page, "comes from the base") {
+			t.Error("a project of the base,", step, code)
+		}
+	}
+	for name, x := range map[string][]string{"auto mode": {"auto_mode", "on", "sure", "on"}, "at once": {"merge", "auto_now", "sure", "on"}, "more tries": {"recover", "4"}} {
+		if code, _ := p.post(admin, at, p.flip("save", append(x, "n", "1")...)); code != 422 {
+			t.Errorf("%s against the company file: %d", name, code)
+		}
+	}
+	if p.count("config.changed") != 0 {
+		t.Error("a refused change is in the log")
+	}
+	if code, _ := p.post(admin, at, p.flip("save", "n", "1", "resolve_conflicts", "on")); code != 200 {
+		t.Fatal(code)
+	}
+	if c := p.s.config(); c.Routes[0].ResolveConflicts || !c.Routes[1].ResolveConflicts {
+		t.Errorf("%+v", c.Routes)
+	}
+	if now, _ := os.ReadFile(base); string(now) != company {
+		t.Error("the base changed")
+	}
+}

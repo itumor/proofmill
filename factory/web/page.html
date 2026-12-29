@@ -71,7 +71,7 @@
 {{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
 {{if gt (len .Projects) 1}}<div class="tabs" role="group" aria-label="Which project">{{range .Projects}}<a href="/setup/automation?n={{.N}}"{{if eq .N $.N}} aria-current="true"{{end}}>{{t .Name}}{{if .Auto}} <span>auto</span>{{end}}</a>{{end}}</div>{{end}}
 {{template "state" .State}}
-{{if not .MayChange}}<p>Only an admin changes these switches.</p>{{end}}
+{{if .Base}}<p>This project comes from the base, so it can only change there.</p>{{else if not .MayChange}}<p>Only an admin changes these switches.</p>{{end}}
 <form method="post" action="/setup/automation" class="fields narrow"><input type="hidden" name="n" value="{{.N}}"><input type="hidden" name="revision" value="{{.Revision}}">
 <fieldset{{if not .MayChange}} disabled{{end}}><legend>Auto mode</legend>
 <div class="group"><label><input type="checkbox" name="auto_mode" value="on"{{if .A.Auto}} checked{{end}}{{if .OffAuto}} disabled{{end}} aria-describedby="h-auto"> Do everything without a person</label>
@@ -263,7 +263,7 @@
 {{if .MayChange}}<form method="post" action="/setup/reset"><input type="hidden" name="revision" value="{{.Revision}}"><button name="step" value="check" class="quiet">Go back to factory.yaml</button></form>{{end}}</div>{{end}}
 <h2>Projects</h2>
 {{if .MayChange}}<p><a class="button" href="/setup/project">Add a project</a></p>{{end}}
-{{range .Routes}}<h3>{{t .Name}}{{if $.MayChange}} <a href="/setup/project?n={{.N}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}} <a href="/setup/automation?n={{.N}}">Automation<span class="hidden"> of {{t .Name}}</span></a></h3>
+{{range .Routes}}<h3>{{t .Name}}{{if .Base}} <small>from the base</small>{{else if $.MayChange}} <a href="/setup/project?n={{.N}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}} <a href="/setup/automation?n={{.N}}">Automation<span class="hidden"> of {{t .Name}}</span></a></h3>
 <div class="route"><p><b>{{t .From.Name}}</b><span>{{t .From.Type}}{{if .From.Host}} at {{t .From.Host}}{{end}}</span>{{if .From.Place}}<span>tickets of {{t .From.Place}}</span>{{end}}{{if .Labels}}<span>tickets with {{range $i, $l := .Labels}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
 <p class="mid"><b>{{t .Engine}} engine</b><span>{{if .Auto}}auto mode{{else}}level {{t .Level}}{{end}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
 <p><b>{{t .To.Name}}</b><span>{{t .To.Type}}{{if .To.Host}} at {{t .To.Host}}{{end}}</span><span>{{range $i, $l := .Repos}}{{if $i}}, {{end}}{{t $l}}{{end}}</span></p></div>
