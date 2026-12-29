@@ -237,7 +237,9 @@ func (s *server) save(v *visit, d *config.Draft, detail map[string]any) {
 	s.saving.Lock()
 	defer s.saving.Unlock()
 	backup := filepath.Join(s.env.Data, "settings", time.Now().UTC().Format("20060102T150405.000000000")+".yaml")
-	detail["backup"] = backup
+	if !d.First {
+		detail["backup"] = backup
+	}
 	if _, err := s.log.Append(v.who.ID, "config.changed", "", detail); err != nil {
 		s.fail(v.w, err)
 		return
