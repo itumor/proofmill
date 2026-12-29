@@ -327,3 +327,32 @@ func TestOneFactoryForEachFolder(t *testing.T) {
 		t.Error("a second one:", err)
 	}
 }
+
+func TestRunNeedsARoleThatMayStart(t *testing.T) {
+	file := configured(t, sound)
+	for role, may := range map[string]bool{"operator": true, "viewer": false, "approver": false} {
+		for _, args := range [][]string{{"run"}, {"run", "--watch"}} {
+			ctx, cancel := context.WithCancel(t.Context())
+			rounds := 0
+			engine := func(context.Context, []string, io.Writer, io.Writer) int { rounds++; cancel(); return 0 }
+			err := run(ctx, append([]string{"--config", file, "--data", t.TempDir(), "--role", role}, args...), engine)
+			cancel()
+			if refused := err != nil && strings.Contains(err.Error(), "may not start"); refused == may || (rounds > 0) != may {
+				t.Errorf("%s %v: %d rounds, %v", role, args, rounds, err)
+			}
+		}
+	}
+}
+
+// Its labels or repos make a project another one. The round under way must not fall back to the defaults.
+func TestAChangedProjectKeepsItsLevelInARound(t *testing.T) {
+	watching := strings.Replace(sound, "pack: [go]", "pack: [go]\n    autonomy: observe\n    close_ticket: false", 1)
+	l, file, _ := under(t, watching)
+	os.WriteFile(file, []byte(strings.Replace(watching, "[a/two]", "[a/two, a/three]", 1)), 0o600)
+	if c, err := l.load(); err != nil || c.Folder(0) == l.c.Folder(0) {
+		t.Fatal("control: the project is the same one:", err)
+	}
+	if r := l.newest().Routes[0]; r.Level("code", nil) != "observe" || r.Closes() {
+		t.Errorf("level %s, closes the ticket %v", r.Level("code", nil), r.Closes())
+	}
+}

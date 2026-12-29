@@ -21,6 +21,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates"
+	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
@@ -142,9 +143,11 @@ func (l *look) sweep(ctx context.Context, merge bool) ([]string, error) {
 }
 
 // settled returns the settings with the newest switches of each project, and whether anything may merge now.
-// A settings file with a mistake allows no merge: it could be the one that turns a switch off.
+// A settings file with a mistake allows no merge: it could be the one that turns a switch off. Neither does a
+// role that may not start a job.
 func settled(e command.Env) (*config.Config, bool) {
-	if control.Check(e.Data) != nil {
+	p, err := policy.Load(e.Config)
+	if err != nil || !p.Authorize(ports.AuthRequest{Actor: e.Actor, Role: e.Role, Action: "start"}).Allow || control.Check(e.Data) != nil {
 		return e.Config, false
 	}
 	if e.Load == nil {
@@ -247,7 +250,7 @@ func (l *look) forge(route int) (*remembering, error) {
 			if err := control.Check(l.Data); err != nil { // the last question before the merge
 				return err
 			}
-			if !ok || !now.Routes[route].SameSwitches(l.Config.Routes[route]) {
+			if !ok || !now.Routes[route].SameSwitches(l.Config.Routes[route]) || len(now.ExtraProtected) != len(l.Config.ExtraProtected) {
 				return errors.New("the settings changed a moment ago")
 			}
 			return nil

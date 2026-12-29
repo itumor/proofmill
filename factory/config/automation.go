@@ -77,18 +77,50 @@ func (r Route) Switched(o Route) Route {
 // SameSwitches reports whether r and o do the same without a person.
 func (r Route) SameSwitches(o Route) bool { return equal(Route{}.Switched(r), Route{}.Switched(o)) }
 
-// Follow returns c with the switches that its projects have in n. It is c itself when they are the same.
-// A project that n does not have any more keeps nothing that merges without a person.
+// attended returns r with every merge left to a person.
+func (r Route) attended() Route {
+	person := func(level any) any {
+		if level == "auto" || level == "auto_now" {
+			return "propose"
+		}
+		return level
+	}
+	r.AutoMode = false
+	if m, ok := r.Autonomy.(map[string]any); ok {
+		m = maps.Clone(m)
+		for class, level := range m {
+			m[class] = person(level)
+		}
+		r.Autonomy = m
+	} else {
+		r.Autonomy = person(r.Autonomy)
+	}
+	return r
+}
+
+// Follow returns c with the switches that its projects have in n, and with the classes that n protects as
+// well. It is c itself when they are the same. A project that n does not have, for example because its labels
+// changed, keeps its switches, but a machine merges nothing of it any more.
 func (c *Config) Follow(n *Config) *Config {
 	now := map[string]Route{}
 	for i, r := range n.Routes {
 		now[n.Folder(i)] = r
 	}
 	next := *c
-	next.Routes, next.AllowAutoMode = slices.Clone(c.Routes), n.AllowAutoMode
-	same := true
+	next.Routes, next.AllowAutoMode, next.ExtraProtected = slices.Clone(c.Routes), n.AllowAutoMode, slices.Clone(c.ExtraProtected)
+	for _, class := range n.ExtraProtected {
+		if !slices.Contains(next.ExtraProtected, class) {
+			next.ExtraProtected = append(next.ExtraProtected, class)
+		}
+	}
+	same := len(next.ExtraProtected) == len(c.ExtraProtected)
 	for i, r := range c.Routes {
-		if next.Routes[i] = r.Switched(now[c.Folder(i)]); !next.Routes[i].SameSwitches(r) {
+		if there, ok := now[c.Folder(i)]; ok {
+			next.Routes[i] = r.Switched(there)
+		} else {
+			next.Routes[i] = r.attended()
+		}
+		if !next.Routes[i].SameSwitches(r) {
 			same = false
 		}
 	}

@@ -128,6 +128,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if err != nil {
 			return err
 		}
+		if err := mayStart(c, actor(), *role); err != nil {
+			return err
+		}
 		if !*watch {
 			return start(ctx, c, actor(), *role)
 		}
@@ -210,18 +213,26 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	return fmt.Errorf("unknown command")
 }
 
+// mayStart asks the policy whether somebody with this role may start work.
+func mayStart(c *config.Config, who, role string) error {
+	p, err := policy.Load(c)
+	if err != nil {
+		return err
+	}
+	if d := p.Authorize(ports.AuthRequest{Actor: who, Role: role, Action: "start"}); !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	return nil
+}
+
 // sweep is the command autonomy. A look that knows a stop and the newest switches does the merges, and
 // then the command itself, with no level at which it merges, prints how far each class is.
 func sweep(ctx context.Context, e command.Env, show func(context.Context, command.Env, []string) error, args []string) error {
 	if err := command.None(args); err != nil {
 		return err
 	}
-	p, err := policy.Load(e.Config)
-	if err != nil {
+	if err := mayStart(e.Config, e.Actor, e.Role); err != nil {
 		return err
-	}
-	if d := p.Authorize(ports.AuthRequest{Actor: e.Actor, Role: e.Role, Action: "start"}); !d.Allow {
-		return errors.New("refused: " + d.Reason)
 	}
 	did, err := afterwards.Merge(ctx, e)
 	for _, l := range did {

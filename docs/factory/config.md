@@ -234,7 +234,7 @@ Whether projects may merge without earning it first, with `auto_mode` or the lev
 
 ## extra_protected_classes
 
-Adds to the built-in protected classes. Nothing here can remove one.
+Adds to the built-in protected classes. Nothing here can remove one. A class that you add counts at once for merges, also during a run. A class that you take out counts from the next round.
 
 ## External programs
 
