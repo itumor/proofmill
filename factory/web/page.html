@@ -98,8 +98,9 @@
 </div>
 {{if .Job.Rounds}}<h2>Attempts</h2>
 <ol class="rounds">{{range .Job.Rounds}}<li>
-<h3>{{if .CI}}CI of the request: {{t .CI}}{{else if .Refused}}Refused{{else}}Accepted{{end}}</h3>
-<p>{{t .Repo}}, <time datetime="{{.At}}">{{when .At}}</time></p>
+<h3>{{if .CI}}CI of the request: {{t .CI}}{{else if .Try}}{{t .Try}}, because this failed{{else if .Refused}}Refused{{else}}Accepted{{end}}</h3>
+<p>{{with .Repo}}{{t .}}, {{end}}<time datetime="{{.At}}">{{when .At}}</time></p>
+{{if .Same}}<p>The change is the same as before, so the checks that it passed were not repeated.</p>{{end}}
 {{if .Refused}}<p class="why">{{t .Refused}}</p>{{end}}
 {{if .Files}}<p>Changed: {{range .Files}}<code>{{t .}}</code> {{end}}</p>{{end}}
 {{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li class="{{t .Result}}"><b>{{t .Name}}</b>: {{t .Result}}. {{t .Summary}}{{if .Log}}<details><summary>Output</summary><pre tabindex="0">{{t .Log}}</pre></details>{{end}}</li>{{end}}</ul>{{end}}
