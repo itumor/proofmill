@@ -452,3 +452,17 @@ func TestOpenedTwiceIsOneRequest(t *testing.T) {
 		t.Errorf("%d requests, %+v", len(s.Units), s.Units[0])
 	}
 }
+
+func TestPractisedRevertNamesWhatIsMissing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "auto")
+	w.open("code", good, safe)
+	recs, _ := w.log.Records()
+	err := Revert(recs, w.record, "J-1", true)
+	if err == nil || errors.Is(err, ErrNoUnit) || !strings.Contains(err.Error(), "not merged") {
+		t.Fatalf("a revert practised on an open request: %v", err)
+	}
+	if err := Revert(recs, w.record, "J-9", true); !errors.Is(err, ErrNoUnit) {
+		t.Fatalf("a revert practised on an unknown job: %v", err)
+	}
+}

@@ -476,7 +476,7 @@
               "description": "Settings for the program of `routes[].engine`: `timeout_s`, `call_timeout_s`, `env`, and what the program itself knows."
             }
           },
-          "description": "Runs each job in a container of its own. Off only with the start flag `--unsafe`."
+          "description": "Runs each job in a container of its own. Off only with the start flag `--unsafe`, and then no job runs, because no other place to run a job exists yet."
         },
         "request": {
           "type": "object",
@@ -775,7 +775,7 @@
               "description": "File with people, roles, approval rules and login, relative to this file. Without it the builtin rules apply and nobody can log in."
             }
           },
-          "description": "Decides who may start, approve and merge. Off only with the start flag `--unsafe`."
+          "description": "Decides who may start and approve, and what may merge alone. Off only with the start flag `--unsafe`."
         },
         "audit": {
           "type": "object",

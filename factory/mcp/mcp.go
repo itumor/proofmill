@@ -24,7 +24,10 @@ import (
 )
 
 func init() {
-	command.All["mcp"] = command.Command{Help: "serve jobs to an MCP client on stdin and stdout, with the rights of --role", Run: func(ctx context.Context, e command.Env, _ []string) error {
+	command.All["mcp"] = command.Command{Help: "serve jobs to an MCP client on stdin and stdout, with the rights of --role", Run: func(ctx context.Context, e command.Env, args []string) error {
+		if err := command.None(args); err != nil {
+			return err
+		}
 		return Serve(ctx, e, os.Stdin, os.Stdout)
 	}}
 }

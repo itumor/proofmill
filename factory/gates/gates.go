@@ -67,21 +67,31 @@ func (g *gates) Approved(_ context.Context, t contract.Ticket, p contract.Plan) 
 		return d, err
 	}
 	want := policy.Want(t, p)
-	_, answer := policy.Answer(recs, want.Hash())
+	hash := want.Hash()
+	ask := func(reason string) {
+		d = ports.Decision{Wait: true, Reason: reason, Policy: g.policy.ID}
+		err = g.env.Record("approval.wanted", t.Key, want.Detail())
+	}
+	_, answer := policy.Answer(recs, hash)
 	switch {
 	case answer == nil:
 		d.Wait, d.Reason = true, "waiting for a person to approve the plan"
-		// It may have been asked before another edit of the ticket, which was taken back.
-		if !slices.ContainsFunc(policy.Open(recs), func(w policy.Wanted) bool { return w.Hash() == want.Hash() }) {
-			err = g.env.Record("approval.wanted", t.Key, want.Detail())
+		// A question that another plan has replaced is not on the page any more, so it is asked anew.
+		if !slices.ContainsFunc(policy.Open(recs), func(w policy.Wanted) bool { return w.Hash() == hash }) {
+			ask(d.Reason)
 		}
 	case !answer.Approve:
 		d.Reason = "the plan was rejected by " + answer.By
 	default:
-		who, _ := g.policy.LoginOf(answer.By)
+		who, ok := g.policy.LoginOf(answer.By)
 		d = g.policy.MayApprove(want, who.ID, who.Role)
+		if !ok {
+			d.Reason = "the policy file gives this person no role"
+		}
 		if d.Allow {
 			d.Reason = "the plan was approved by " + answer.By
+		} else { // the policy has changed since, and somebody else can still decide
+			ask(fmt.Sprintf("the approval of %s does not count any more (%s), so the plan waits for another person", answer.By, d.Reason))
 		}
 	}
 	return d, err
@@ -100,7 +110,25 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 	return d, err
 }
 
-func sweep(ctx context.Context, e command.Env, _ []string) error {
+// may refuses a command that the role of its caller does not allow.
+func may(e command.Env, action string) error {
+	p, err := policy.Load(e.Config)
+	if err != nil {
+		return err
+	}
+	if d := p.Authorize(ports.AuthRequest{Actor: e.Actor, Role: e.Role, Action: action}); !d.Allow {
+		return errors.New("refused: " + d.Reason)
+	}
+	return nil
+}
+
+func sweep(ctx context.Context, e command.Env, args []string) error {
+	if err := command.None(args); err != nil {
+		return err
+	}
+	if err := may(e, "start"); err != nil {
+		return err
+	}
 	did, err := Sweep(ctx, e)
 	for _, l := range did {
 		fmt.Println(l)
@@ -152,6 +180,9 @@ func reverted(_ context.Context, e command.Env, args []string) error {
 	}
 	if fs.NArg() != 1 {
 		return errors.New("reverted needs one job, for example: reverted --practised T-1")
+	}
+	if err := may(e, "cancel"); err != nil {
+		return err
 	}
 	log, err := audit.Open(audit.File(e.Data))
 	if err != nil {

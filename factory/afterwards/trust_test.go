@@ -7,6 +7,7 @@ import (
 	"github.com/sortie-ai/sortie/factory/audit"
 	"github.com/sortie-ai/sortie/factory/command"
 	"github.com/sortie-ai/sortie/factory/config"
+	_ "github.com/sortie-ai/sortie/factory/gates"
 	"github.com/sortie-ai/sortie/factory/gates/autonomy"
 	"github.com/sortie-ai/sortie/factory/ports"
 )
@@ -47,5 +48,26 @@ func TestARevertTakesTrustBack(t *testing.T) {
 		if n != want {
 			t.Errorf("%s: %d records, want %d", level, n, want)
 		}
+	}
+}
+
+// "gate.start" begins a run of a job. A look at a finished job must not make it look like a
+// running one in the panel and in the traces.
+func TestTheRightToRevertIsNoStartOfTheJob(t *testing.T) {
+	e := command.Env{Actor: "test", Role: "operator", Data: t.TempDir(), Config: &config.Config{Dir: t.TempDir(),
+		Features: map[string]config.Feature{"gates": {On: true}, "audit": {On: true}}, Routes: make([]config.Route, 1)}}
+	s, err := Open(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Allowed(s.RouteEnv(0), "T-1"); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := s.log.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := recs[len(recs)-1]; last.Action != "gate.follow_up" || last.Job != "T-1" {
+		t.Errorf("%+v", last)
 	}
 }

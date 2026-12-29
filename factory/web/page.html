@@ -115,6 +115,7 @@
 <p class="lead">{{t .Title}}</p>
 <pre tabindex="0">{{t .Text}}</pre>
 <dl>
+{{if web .URL}}<dt>In the tracker</dt><dd><a href="{{.URL}}">{{t .URL}}</a></dd>{{end}}
 <dt>Requested by</dt><dd>{{t .Requester}}</dd>
 {{if .EditorsUnknown}}<dt>Text changed by</dt><dd>unknown: this tracker does not say who changed a ticket. Approve only text that you did not write.</dd>{{else if .Editors}}<dt>Text changed by</dt><dd>{{range .Editors}}{{t .}} {{end}}</dd>{{end}}
 </dl></div>
@@ -131,7 +132,7 @@
 <button name="answer" value="approve">Approve {{t .Job}}</button> <button name="answer" value="reject" class="quiet">Reject {{t .Job}}</button></form>
 {{else}}<p>You cannot approve this plan: {{t .Can.Reason}}.</p>{{end}}
 </section>
-{{else}}<p>Plans of protected classes, such as network access or production data, appear here before anything is built.</p>{{end}}
+{{else}}<p>{{if .Every}}Every plan appears here before anything is built.{{else if .Classes}}Plans of these classes appear here before anything is built: {{t .Classes}}. All others are built without a question.{{else}}The policy file names no class in plan_approval, so no plan waits for a person.{{end}}</p>{{end}}
 {{template "bottom"}}{{end}}
 
 {{define "money"}}<td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}</td>{{end}}
@@ -145,6 +146,7 @@
 {{if .Label}}<text class="top" x="{{.X}}" y="{{.Y}}" dx="8" dy="-6">{{usd .USD}}</text>{{end}}{{if .Name}}<text class="day" x="{{.X}}" y="210" dx="8">{{.Day}}</text>{{end}}</g>
 {{end}}{{if .LimitY}}<line class="limit" x1="48" x2="750" y1="{{.LimitY}}" y2="{{.LimitY}}"/><text class="tick" x="750" y="{{.LimitY}}" dy="-5">limit of the day, {{usd $.PerDay}}</text>{{end}}
 </svg></div>{{end}}
+<p>The tables count everything since {{.Since}}, and the chart shows the last 30 days.</p>
 <div class="two">
 <div><table><caption>By model</caption>
 <thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
@@ -171,11 +173,11 @@
 <td>{{if .Protected}}{{else if .Trust.Practised}}yes{{else}}not yet{{end}}</td>
 <td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>yes</b>{{else}}no, a person merges{{end}}</td></tr>
 {{end}}</tbody></table>{{end}}
-<p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}.</p>
+<p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}. So does a change that fits no class.</p>
 {{if .Units}}<table><caption>Requests that were followed</caption>
-<thead><tr><th scope="col">Job</th><th scope="col">Class</th><th scope="col">The factory alone would</th><th scope="col">What happened</th></tr></thead>
+<thead><tr><th scope="col">Job</th><th scope="col">Class</th><th scope="col">The factory alone</th><th scope="col">What happened</th></tr></thead>
 <tbody>{{range .Units}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td>{{t .Class}}</td>
-<td>{{if not .Would}}not decided yet{{else if is .Would}}merge{{else}}leave it to a person{{end}}</td>
+<td>{{if eq .Level "propose"}}always leaves it to a person{{else if not .Would}}not decided yet{{else if is .Would}}would merge{{else}}would leave it to a person{{end}}</td>
 <td>{{if .Merged}}merged{{if .Ours}} by the factory{{end}}{{else if .Done}}closed without a merge{{else if .Failed}}the forge refuses the merge{{else}}open{{end}}</td></tr>
 {{end}}</tbody></table>
 {{if .More}}<p><a href="/autonomy?page={{.More}}">Older requests</a></p>{{end}}{{end}}
@@ -206,3 +208,21 @@
 <table><caption>Limits</caption><thead><tr><th scope="col">Limit</th><th scope="col" class="n">Value</th></tr></thead><tbody>{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Value}}</td></tr>{{end}}</tbody></table></div>
 </div>
 {{template "bottom"}}{{end}}
+
+{{define "say"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{t .Text}} - Proofmill</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="main">
+<h1>{{t .Text}}</h1>
+<p><a href="/">Go to the panel</a></p>
+{{if .NoRole}}<form method="post" action="/logout"><button>Log out</button></form>{{end}}
+</main>
+</body>
+</html>
+{{end}}

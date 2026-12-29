@@ -75,7 +75,7 @@ Keeps two jobs out of the same files, also after a crash. Off means that jobs ru
 
 ### sandbox
 
-Runs each job in a container of its own. Off only with the start flag `--unsafe`.
+Runs each job in a container of its own. Off only with the start flag `--unsafe`, and then no job runs, because no other place to run a job exists yet.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
@@ -157,7 +157,7 @@ Gives lessons that a person has merged to later jobs.
 
 ### gates
 
-Decides who may start, approve and merge. Off only with the start flag `--unsafe`.
+Decides who may start and approve, and what may merge alone. Off only with the start flag `--unsafe`.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|

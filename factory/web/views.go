@@ -119,7 +119,7 @@ func (s *server) job(v *visit) {
 	list := rows(v.recs)
 	i := slices.IndexFunc(list, func(j *row) bool { return j.Job == key })
 	if i < 0 {
-		http.Error(v.w, "No such job.", http.StatusNotFound)
+		s.say(v.w, http.StatusNotFound, "No such job.")
 		return
 	}
 	var lines []line
@@ -130,7 +130,7 @@ func (s *server) job(v *visit) {
 	}
 	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done) })
 	s.show(v, "job", "Job "+key, map[string]any{"Job": list[i], "Lines": lines, "Stations": stations,
-		"MayRevert": known && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
+		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow})
 }
 
 func (s *server) approvals(v *visit) {
@@ -147,7 +147,7 @@ func (s *server) approvals(v *visit) {
 	if len(items) > 0 {
 		title = count(len(items), "plan waits for approval", "plans wait for approval")
 	}
-	s.show(v, "approvals", title, map[string]any{"Items": items, "Ask": true})
+	s.show(v, "approvals", title, map[string]any{"Items": items, "Ask": true, "Every": v.policy.NeedsPerson("all"), "Classes": strings.Join(v.policy.PlanApproval, ", ")})
 }
 
 // chart is a bar for each day, with the geometry worked out here because the pages allow no style
@@ -235,7 +235,7 @@ func (s *server) cost(v *visit) {
 			list = append(list, byDay[day])
 		}
 		byDay[day].add(d.Usage)
-		named(&models, d.Role+", "+d.Model).add(d.Usage)
+		named(&models, who(d)).add(d.Usage)
 	}
 	slices.Reverse(list)
 	var jobs []*spend
@@ -250,9 +250,13 @@ func (s *server) cost(v *visit) {
 		today = &spend{}
 	}
 	jobs, more := page(v, jobs)
+	since := ""
+	if len(list) > 0 {
+		since = list[len(list)-1].Name
+	}
 	s.show(v, "cost", fmt.Sprintf("%.2f of %.2f US dollars used today", today.USD, c.Limit("usd_per_day")), map[string]any{
 		"Chart": costChart(byDay, now, c.Limit("usd_per_day")), "Days": list, "Models": models, "Jobs": jobs, "More": more,
-		"PerRun": c.Limit("usd_per_run"), "PerDay": c.Limit("usd_per_day")})
+		"Since": since, "PerRun": c.Limit("usd_per_run"), "PerDay": c.Limit("usd_per_day")})
 }
 
 // routeName says in words what a route connects.
@@ -294,7 +298,7 @@ func (s *server) autonomy(v *visit) {
 		}
 		slices.Sort(names)
 		for _, n := range slices.Compact(names) {
-			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}]})
+			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), n == "" || n == "unclassified" || slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}]})
 		}
 		routes = append(routes, x)
 	}

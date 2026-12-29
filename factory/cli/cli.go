@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -390,7 +389,7 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 }
 
 // stored looks for what would stop a run in the data folder. It changes nothing there.
-func stored(data string) (problems []string) {
+func stored(c *config.Config, data string) (problems []string) {
 	if _, err := layout(data); err != nil {
 		problems = append(problems, fmt.Sprintf("No run can start: %v.", err))
 	}
@@ -402,6 +401,13 @@ func stored(data string) (problems []string) {
 		problems = append(problems, fmt.Sprintf("The audit log cannot be read: %v.", err))
 	} else if problem != "" {
 		problems = append(problems, fmt.Sprintf("No run can start: record %d of the audit log was %s.", bad, problem))
+	} else if g := c.Feature("gates"); g.On && slices.Contains(g.Names(), "builtin") && c.Feature("audit").On {
+		// A run compares the policy file with the one in the log, so what it would refuse is a problem now.
+		if _, err := policy.Load(c); err == nil { // Problems names a file that cannot be read
+			if _, err := policy.Current(c, file, func(string, string, any) error { return nil }); err != nil {
+				problems = append(problems, err.Error()+".")
+			}
+		}
 	}
 	return problems
 }
@@ -433,8 +439,6 @@ func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandb
 	return out
 }
 
-var errOff = errors.New("the feature is off")
-
 // problems is everything that would stop a job, except what only a run can show.
 func problems(ctx context.Context, c *config.Config, data string, offline bool) []string {
 	out := c.Problems()
@@ -449,9 +453,9 @@ func problems(ctx context.Context, c *config.Config, data string, offline bool) 
 		}
 	}
 	if len(out) > 0 {
-		return append(out, stored(data)...) // the rest needs a config that is sound
+		return append(out, stored(c, data)...) // the rest needs a config that is sound
 	}
-	out = stored(data)
+	out = stored(c, data)
 	out = append(out, reviewer(c)...)
 	if !offline {
 		out = append(out, live(ctx, c)...)
@@ -491,12 +495,16 @@ func live(ctx context.Context, c *config.Config) []string {
 			continue // Problems already names it
 		}
 		env := ports.Env{Config: c, Route: r}
-		if m, ok, err := ports.One[ports.Models](env, "model_choice"); err != nil || !ok {
-			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, cmp.Or(err, errOff)))
+		if m, ok, err := ports.One[ports.Models](env, "model_choice"); err != nil {
+			out = append(out, fmt.Sprintf("Route %d has no model choice: %v.", i+1, err))
+		} else if !ok {
+			out = append(out, fmt.Sprintf("Route %d: feature model_choice is off, and no job runs without it.", i+1))
 		} else if w, err := m.Worker("writer"); err != nil {
 			out = append(out, fmt.Sprintf("Route %d has no writer: %v.", i+1, err))
-		} else if s, ok, err := ports.One[ports.Sandbox](env, "sandbox"); err != nil || !ok {
-			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, cmp.Or(err, errOff)))
+		} else if s, ok, err := ports.One[ports.Sandbox](env, "sandbox"); err != nil {
+			out = append(out, fmt.Sprintf("Route %d has no sandbox: %v.", i+1, err))
+		} else if !ok {
+			out = append(out, fmt.Sprintf("Route %d: feature sandbox is off, and no job runs without it.", i+1))
 		} else if err := s.Ready(ctx, w.Image); err != nil {
 			out = append(out, err.Error())
 		} else {

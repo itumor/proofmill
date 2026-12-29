@@ -40,7 +40,10 @@ func export(_ context.Context, e command.Env, args []string) error {
 	return nil
 }
 
-func otlp(ctx context.Context, e command.Env, _ []string) error {
+func otlp(ctx context.Context, e command.Env, args []string) error {
+	if err := command.None(args); err != nil {
+		return err
+	}
 	endpoint, _ := e.Config.Feature("audit").Settings["otlp"].(string)
 	if endpoint == "" {
 		return errors.New("features.audit.otlp has no address, for example http://127.0.0.1:4318")

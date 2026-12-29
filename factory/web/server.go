@@ -63,16 +63,18 @@ type server struct {
 	provider *oidc.Provider
 
 	// ponytail: sessions live in memory, so a restart logs everybody out.
-	mu       sync.Mutex
-	sessions map[string]session
-	key      []byte // signs unfinished logins
-	running  bool
-	lastRun  string
+	answering sync.Mutex
+	mu        sync.Mutex
+	sessions  map[string]session
+	key       []byte // signs unfinished logins
+	running   bool
+	lastRun   string
 }
 
 type session struct {
 	id      string // value of the login claim
 	issuer  string
+	claim   string
 	expires time.Time
 }
 
@@ -90,6 +92,11 @@ func newServer(ctx context.Context, e command.Env, public string) (*server, erro
 	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && policy.Loopback(u.Hostname()))) {
 		return nil, errors.New("--url must be an https address, or http on this machine")
 	}
+	if strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.User != nil {
+		return nil, errors.New("--url must end after the host, because the panel answers only at the root of a host")
+	}
+	// The way a browser writes the host.
+	u.Host = strings.TrimSuffix(strings.ToLower(u.Host), map[string]string{"https": ":443", "http": ":80"}[u.Scheme])
 	log, err := audit.Open(audit.File(e.Data))
 	if err != nil {
 		return nil, err
@@ -105,7 +112,7 @@ func newServer(ctx context.Context, e command.Env, public string) (*server, erro
 	if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "is": func(b *bool) bool { return b != nil && *b }, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(embedded, "page.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(embedded, "page.html")
 	return s, err
 }
 
@@ -186,6 +193,15 @@ func (s *server) fail(w http.ResponseWriter, err error) {
 	http.Error(w, "The factory cannot answer now. Its log says why.", http.StatusInternalServerError)
 }
 
+// say answers with one sentence and a way on.
+func (s *server) say(w http.ResponseWriter, status int, text string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	s.pages.ExecuteTemplate(w, "say", map[string]any{"Text": text, "NoRole": text == noRole})
+}
+
+const noRole = "The policy file gives you no role."
+
 // as lets a handler run when the person may do action. Refusals of changes are recorded.
 func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -195,21 +211,21 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 			return
 		}
 		ses, ok := s.session(r)
-		if !ok || ses.issuer != p.Login.Issuer { // the policy file may name another provider since
+		if !ok || ses.issuer != p.Login.Issuer || ses.claim != p.Login.Claim { // the policy file may name another provider or claim since
 			if r.Method == "GET" {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 			} else {
-				http.Error(w, "log in first", http.StatusUnauthorized)
+				s.say(w, http.StatusUnauthorized, "Log in first.")
 			}
 			return
 		}
 		who, ok := p.LoginOf(ses.id)
 		if !ok {
-			http.Error(w, "The policy file gives you no role.", http.StatusForbidden)
+			s.say(w, http.StatusForbidden, noRole)
 			return
 		}
 		if job := r.PostFormValue("job"); job != "" && !validJob.MatchString(job) { // before anything is recorded
-			http.Error(w, "This is no name of a job.", http.StatusBadRequest)
+			s.say(w, http.StatusBadRequest, "This is no name of a job.")
 			return
 		}
 		v := &visit{w: w, r: r, policy: p, who: who}
@@ -269,14 +285,14 @@ func (s *server) decided(v *visit, q ports.AuthRequest, d ports.Decision) bool {
 		}
 	}
 	if !d.Allow {
-		http.Error(v.w, "Not allowed: "+clean(d.Reason)+".", http.StatusForbidden)
+		s.say(v.w, http.StatusForbidden, "Not allowed: "+clean(d.Reason)+".")
 	}
 	return d.Allow
 }
 
 func (s *server) startRun(v *visit) {
 	if s.start == nil {
-		http.Error(v.w, "This panel cannot start jobs. Use the run command.", http.StatusNotImplemented)
+		s.say(v.w, http.StatusNotImplemented, "This panel cannot start jobs. Use the run command.")
 		return
 	}
 	s.mu.Lock()
@@ -284,7 +300,7 @@ func (s *server) startRun(v *visit) {
 	s.running = true
 	s.mu.Unlock()
 	if busy {
-		http.Error(v.w, "A run is active already.", http.StatusConflict)
+		s.say(v.w, http.StatusConflict, "A run is active already.")
 		return
 	}
 	go func() {
@@ -302,13 +318,21 @@ func (s *server) startRun(v *visit) {
 func (s *server) answer(v *visit) {
 	hash, answer := v.r.PostFormValue("hash"), v.r.PostFormValue("answer")
 	if answer != "approve" && answer != "reject" {
-		http.Error(v.w, "answer must be approve or reject", http.StatusBadRequest)
+		s.say(v.w, http.StatusBadRequest, "answer must be approve or reject")
 		return
 	}
-	open := policy.Open(v.recs)
+	// One answer after the other, and each sees the one before.
+	s.answering.Lock()
+	defer s.answering.Unlock()
+	recs, err := s.log.Records()
+	if err != nil {
+		s.fail(v.w, err)
+		return
+	}
+	open := policy.Open(recs)
 	i := slices.IndexFunc(open, func(w policy.Wanted) bool { return w.Hash() == hash })
 	if i < 0 {
-		http.Error(v.w, "This plan does not wait for an answer any more.", http.StatusConflict)
+		s.say(v.w, http.StatusConflict, "This plan does not wait for an answer any more.")
 		return
 	}
 	w := open[i]
@@ -329,7 +353,7 @@ func (s *server) reverted(v *visit) {
 		return err
 	}, v.r.PostFormValue("job"), false)
 	if err != nil {
-		http.Error(v.w, clean(err), http.StatusConflict)
+		s.say(v.w, http.StatusConflict, clean(err))
 		return
 	}
 	http.Redirect(v.w, v.r, "/job?key="+url.QueryEscape(v.r.PostFormValue("job")), http.StatusSeeOther)
@@ -346,6 +370,9 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	every := fs.Duration("every", time.Minute, "how often to look at open requests")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("panel does not know %q", fs.Arg(0))
 	}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil {

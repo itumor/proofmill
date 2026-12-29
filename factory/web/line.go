@@ -189,7 +189,8 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		j.State, j.Reason = "running", ""
 		j.set(atApproval, verdict(d.Allow), d.Reason)
 	case "approval.wanted":
-		j.set(atApproval, "waiting", "A person has to approve the plan")
+		j.State, j.Reason = "waiting", "A person has to approve the plan" // also when an earlier approval does not count any more
+		j.set(atApproval, "waiting", j.Reason)
 	case "approval.answer":
 		var a policy.Answered
 		read(&a)
@@ -252,7 +253,7 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		var s audit.Spend
 		read(&s)
 		j.Spend.add(s.Usage)
-		named(&j.Models, s.Role+", "+s.Model).add(s.Usage)
+		named(&j.Models, who(s)).add(s.Usage)
 	default:
 		if !ended {
 			return strings.HasPrefix(r.Action, "autonomy.") || r.Action == "limit"
@@ -300,6 +301,14 @@ func files(names []string) string {
 		return "1 file changed"
 	}
 	return fmt.Sprintf("%d files changed", len(names))
+}
+
+// who names what used money. A program that writes plans, for example, does not say which model it asked.
+func who(s audit.Spend) string {
+	if s.Model == "" {
+		return s.Role + " (model not named)"
+	}
+	return s.Role + ", " + s.Model
 }
 
 func named(list *[]*spend, name string) *spend {

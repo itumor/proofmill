@@ -337,8 +337,12 @@ var ErrNoUnit = errors.New("no such request was opened at level shadow or auto")
 // Revert records that the merged change of a job was taken back. practised says that it was a
 // planned exercise; anything else puts the class of the job back to shadow.
 func Revert(recs []audit.Record, record Record, job string, practised bool) error {
-	if !slices.ContainsFunc(Replay(recs, false).Units, func(u *Unit) bool { return u.Job == job && (u.Merged || !practised) }) {
+	units := slices.DeleteFunc(Replay(recs, false).Units, func(u *Unit) bool { return u.Job != job })
+	if len(units) == 0 {
 		return fmt.Errorf("job %s: %w", job, ErrNoUnit)
+	}
+	if practised && !slices.ContainsFunc(units, func(u *Unit) bool { return u.Merged }) {
+		return fmt.Errorf("job %s: the log shows its request as not merged. Merge it, run the factory once and try again", job)
 	}
 	return record("autonomy.revert", job, revert{Practised: practised})
 }

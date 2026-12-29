@@ -98,10 +98,10 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	refuse := func(why string) {
 		// The reason goes to the log only: it may contain text of the caller.
 		s.log.Append("panel", "login.refused", "", map[string]string{"reason": why})
-		http.Error(w, "The login failed. Go back to the panel and try again.", http.StatusForbidden)
+		s.say(w, http.StatusForbidden, "The login failed. Go back to the panel and try again.")
 	}
 	if !ok || subtle.ConstantTimeCompare([]byte(l.State), []byte(r.FormValue("state"))) != 1 {
-		http.Error(w, "This login was not started here, or it is too old.", http.StatusForbidden)
+		s.say(w, http.StatusForbidden, "This login was not started here, or it is too old.")
 		return
 	}
 	p, err := s.policy()
@@ -119,7 +119,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	tok, err := c.Exchange(ctx, r.FormValue("code"), oauth2.VerifierOption(l.Verifier))
 	if err != nil {
 		// Not recorded: anybody can send a wrong code, and the log only grows.
-		http.Error(w, "The provider did not accept this login. Try again.", http.StatusForbidden)
+		s.say(w, http.StatusForbidden, "The provider did not accept this login. Try again.")
 		return
 	}
 	raw, _ := tok.Extra("id_token").(string)
@@ -144,7 +144,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[sid] = session{id, p.Login.Issuer, time.Now().Add(sessionAge)}
+	s.sessions[sid] = session{id, p.Login.Issuer, p.Login.Claim, time.Now().Add(sessionAge)}
 	s.mu.Unlock()
 	http.SetCookie(w, s.cookie("session", sid, sessionAge))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -155,6 +155,5 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	delete(s.sessions, s.read(r, "session"))
 	s.mu.Unlock()
 	http.SetCookie(w, s.cookie("session", "", -time.Second))
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Write([]byte("You are logged out.\n"))
+	s.say(w, http.StatusOK, "You are logged out.")
 }

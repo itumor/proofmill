@@ -71,46 +71,63 @@ type Answered struct {
 	By      string `json:"by"`
 }
 
-// Answer looks for the question and for the first answer to it. The first answer is final.
+// Answer looks for the question and for the first answer to it. A rejection is final. An approval
+// ends when the same question is asked again, because the policy did not accept it any more.
 func Answer(recs []audit.Record, hash string) (asked bool, answer *Answered) {
 	for _, r := range recs {
+		if r.Action != "approval.wanted" && r.Action != "approval.answer" {
+			continue
+		}
 		var a Answered
 		if json.Unmarshal(r.Detail, &a) != nil || a.Hash != hash {
 			continue
 		}
-		switch r.Action {
-		case "approval.wanted":
+		if r.Action == "approval.wanted" {
 			asked = true
-		case "approval.answer":
-			if asked && answer == nil {
-				answer = &a
+			if answer != nil && answer.Approve {
+				answer = nil
 			}
+		} else if asked && answer == nil {
+			answer = &a
 		}
 	}
 	return asked, answer
 }
 
-// Open returns the plans without an answer, oldest first. A plan for the same ticket and repo that
-// was asked about later takes the place of an earlier one, whose approval would do nothing.
+// replaces reports whether the factory asks w instead of old: the ticket has another text now, or
+// its plan is another one for the same repo. Two routes with the same ticket ask about other repos.
+func (w Wanted) replaces(old Wanted) bool {
+	return w.Job == old.Job && w.URL == old.URL && (w.TextHash != old.TextHash || slices.ContainsFunc(w.Plan.Changes, func(c contract.Change) bool {
+		return slices.ContainsFunc(old.Plan.Changes, func(o contract.Change) bool { return o.Repo == c.Repo })
+	}))
+}
+
+// Open returns the plans that wait for an answer, oldest first.
 func Open(recs []audit.Record) []Wanted {
-	var out []Wanted
+	type question struct {
+		Wanted
+		hash string
+	}
+	var open []question
 	for _, r := range recs {
-		var w wantedDetail
-		if r.Action != "approval.wanted" || json.Unmarshal(r.Detail, &w) != nil {
-			continue
+		switch r.Action {
+		case "approval.wanted":
+			var w wantedDetail
+			// The hash is computed again, so the page shows what the approval is for.
+			if json.Unmarshal(r.Detail, &w) == nil && w.Wanted.Hash() == w.Hash {
+				open = slices.DeleteFunc(open, func(q question) bool { return q.hash == w.Hash || w.replaces(q.Wanted) })
+				open = append(open, question{w.Wanted, w.Hash})
+			}
+		case "approval.answer":
+			var a Answered
+			if json.Unmarshal(r.Detail, &a) == nil {
+				open = slices.DeleteFunc(open, func(q question) bool { return q.hash == a.Hash })
+			}
 		}
-		// The hash is computed again, so the page shows what the approval is for.
-		if w.Wanted.Hash() != w.Hash {
-			continue
-		}
-		out = slices.DeleteFunc(out, func(old Wanted) bool {
-			return old.Job == w.Job && old.URL == w.URL && slices.ContainsFunc(old.Plan.Changes, func(c contract.Change) bool {
-				return slices.ContainsFunc(w.Plan.Changes, func(d contract.Change) bool { return c.Repo == d.Repo })
-			})
-		})
-		if _, a := Answer(recs, w.Hash); a == nil {
-			out = append(out, w.Wanted)
-		}
+	}
+	var out []Wanted
+	for _, q := range open {
+		out = append(out, q.Wanted)
 	}
 	return out
 }
