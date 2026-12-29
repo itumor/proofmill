@@ -1,5 +1,6 @@
 // Package policy reads the policy file: who has which role, how people log in, and which plans
-// need a person. Without a file the built-in role table applies and nobody can log in.
+// need a person. Without a file the built-in role table applies, and only the admin of the panel can
+// log in, with a password.
 package policy
 
 import (

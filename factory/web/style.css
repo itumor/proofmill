@@ -209,6 +209,10 @@ h3 a { font-weight: 400; margin-left: .75rem; }
 .laid p { margin: 0; max-width: 44rem; }
 .narrow fieldset { margin-bottom: 1.5rem; }
 
+.door { max-width: 28rem; }
+.door .brand { margin: 0; }
+.door fieldset { margin-bottom: 1rem; padding-top: 1.25rem; }
+
 /* What became of the tickets. */
 .need { background: var(--sheet); border-left: 8px solid var(--amber); margin-bottom: 1.5rem; padding: .75rem 1.25rem; }
 .need h2 { margin: 0 0 .5rem; }

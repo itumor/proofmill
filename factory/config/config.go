@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -133,6 +134,20 @@ type Model struct {
 	Key      string `json:"key"`
 }
 
+// Panel holds the settings of the web panel.
+type Panel struct {
+	Login Login `json:"login"`
+}
+
+// Login is the one login of a panel without a login server.
+type Login struct {
+	User     string `json:"user"`
+	Password string `json:"password"` // a reference, never the secret itself
+}
+
+// Name is the user name of the login.
+func (l Login) Name() string { return cmp.Or(l.User, "admin") }
+
 type Config struct {
 	Connections    map[string]Connection `json:"connections"`
 	Routes         []Route               `json:"routes"`
@@ -140,6 +155,7 @@ type Config struct {
 	Models         map[string]Model      `json:"models"`
 	Limits         Limits                `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
+	Panel          Panel                 `json:"panel"`
 	// AllowAutoMode says whether a project may merge without earning it first. Without it a file may do
 	// so for its own projects, and a file that extends a company file may not.
 	AllowAutoMode *bool              `json:"allow_auto_mode"`

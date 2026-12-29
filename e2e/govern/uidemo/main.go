@@ -62,16 +62,17 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8470", "address on this machine")
 	as := flag.String("as", "paula@example.com", "who logs in: vera (viewer), otto (operator) or paula (approver) or ada (admin, who may change the setup), each @example.com")
 	from := flag.String("log", "", "show a copy of this audit.jsonl instead of sample jobs")
+	password := flag.Bool("password", false, "show the login with a user name and a password; the terminal prints the password")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *listen, *as, *from); err != nil && ctx.Err() == nil {
+	if err := run(ctx, *listen, *as, *from, *password); err != nil && ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "uidemo:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, listen, as, from string) error {
+func run(ctx context.Context, listen, as, from string, password bool) error {
 	if host, _, err := net.SplitHostPort(listen); err != nil || !policy.Loopback(host) {
 		return fmt.Errorf("--listen must be an address of this machine only")
 	}
@@ -84,7 +85,11 @@ func run(ctx context.Context, listen, as, from string) error {
 	defer login.Close()
 	login.As(as, nil, nil)
 	write := func(name, text string) error { return os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600) }
-	if err := write("policy.yaml", "version: 1\nlogin: { issuer: '"+login.URL+"', client_id: "+op.Client+" }\n"+people); err != nil {
+	server := "login: { issuer: '" + login.URL + "', client_id: " + op.Client + " }\n"
+	if password {
+		server = ""
+	}
+	if err := write("policy.yaml", "version: 1\n"+server+people); err != nil {
 		return err
 	}
 	if err := write("factory.yaml", setup); err != nil {

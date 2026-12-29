@@ -7,6 +7,7 @@ This describes the parts that Govern built.
 | Way in | Who are you? | Boundary |
 |---|---|---|
 | Web panel | the login at your OpenID Connect provider | yes: the role comes from the policy file, on every request |
+| Web panel without a login server | a user name and a password | yes, for one person: whoever has the password is admin |
 | Command line, `--role` | whatever the caller types | **no**: it only prevents mistakes |
 
 Whoever has a shell as the user of the factory can read its secrets and write its files. So protect
@@ -61,20 +62,80 @@ plan_approval: [dependency]     # classes whose plan waits for a person, or [all
 that works once and makes you admin for eight hours. It listens on this machine only. Without a
 `factory.yaml` it starts with [the page that writes one](#the-first-start).
 
-**For a team:**
+**For one admin who comes back tomorrow:** `proofmill panel`. Without a login server in the policy file it
+asks for [a user name and a password](#log-in-with-a-password).
+
+**For a team:** name a login server in the policy file, so that everybody has a role of their own.
 
 `panel` listens on `127.0.0.1:8470`. For other machines put a proxy with TLS in front and name its
 address: `panel --listen 0.0.0.0:8470 --url https://factory.example.com`. Register `<url>/callback`
-at the provider. `--url` ends after the host: the panel cannot stand under a path. The panel does not
-start without a login in the policy file.
+at the provider. `--url` ends after the host: the panel cannot stand under a path.
 
-A login lasts eight hours. It ends earlier when the person logs out, when the panel starts again, and
+A login lasts eight hours. It ends earlier when the person logs out, when the panel starts again,
+when the password changes, and
 when the policy file names another provider or claim. A person who is taken out of the policy file is
 refused on the next click.
 
 **On Kubernetes** the chart starts the panel when you [ask for it](../run/README.md#self-host).
 
-See it first with sample jobs, without a factory or a login: `make ui-demo`, then open
+### Log in with a password
+
+There is one user, `admin`, with the rights that `--local` gives. The rules of the policy file hold for them
+too: when the file lists people, `admin` must be one of them to approve a plan, and nobody approves a job of their own.
+
+**The first login.** The first start of `proofmill panel` makes a password and prints it once in the terminal.
+There is no password that is the same for everybody, because this program is public. The data folder keeps
+only a hash of it, in `panel-login.json`. Where a system collects what programs print, such as a cluster or
+systemd, the password ends up there too: set another one, or name one in the settings.
+
+**Change it.** This asks twice and does not show what you type:
+
+```bash
+proofmill --data ./data panel password
+```
+
+A script sends one line instead: `proofmill --data ./data panel password < file`. The password needs at least
+12 characters and never stands in the command itself, where other users of the machine can read it.
+
+**Or name it in the settings,** as every other secret, by a variable, a file or a command:
+
+```yaml
+panel:
+  login: { user: admin, password: "env:PROOFMILL_PANEL_PASSWORD" }
+```
+
+Then you change it at that place, and `panel password` says so. A file or a command is read again within half a
+minute. A variable needs a new start. A password that cannot be read, or that has fewer than 12 characters,
+lets nobody in. When you take the setting away, the hash in the data folder counts again, so set a new password then.
+
+**A new password or a new user name ends every open login** within a minute.
+
+**Lost it?** Run `panel password` on the machine of the factory, or change it where the settings name it.
+Nothing else is lost.
+
+**Wrong tries** have to wait: after five from one address, or twenty in all, the next one takes some seconds.
+They are never locked out for good. A browser that logged in before with this password has tries of its own, so
+somebody who guesses does not stop you there. The log has a record for each login (`login`), for each new password
+(`login.password`), and one for a series of wrong tries with their number (`login.refused`), at most every ten minutes.
+It never holds what somebody typed.
+
+**Go over to a login server:** name it in the policy file, with a higher `version`. The password stops at once,
+also in a panel that runs, and the panel has to start again to use the server. To go back, take `login` out of the
+policy file, raise `version` again and start the panel. `proofmill doctor` says which login counts.
+
+**What it does not protect against:**
+
+- Somebody who has the password. There is no second factor, no list of devices, and one name in the log for
+  everybody who shares it. As admin they can also turn on [auto mode](../guides/auto-mode.md), and then changes
+  reach the main branch without a person. Use a login server for more than one person.
+- Somebody who can read the data folder, the settings or the memory of the panel. They can do more than log in.
+- A connection without TLS. The panel refuses an address on other machines that is not `https://`, but it
+  cannot see whether your proxy really uses TLS.
+- An attacker who guesses without a pause while you use a new browser: behind a proxy both of you share one
+  address and wait for the same tries. Use a browser that logged in before, block the attacker at the proxy, or
+  start `proofmill panel --local --listen 127.0.0.1:8471` on the machine of the factory.
+
+See the panel first with sample jobs, without a factory or a login: `make ui-demo`, then open
 `http://127.0.0.1:8470`.
 
 | Page | What it shows |
