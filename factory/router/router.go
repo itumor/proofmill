@@ -968,6 +968,15 @@ type box struct {
 	// branch, and it is not known which: a push may fail or be cut off.
 	Old   map[string][]string
 	Tries int `json:",omitempty"` // how many tries the job used, so that a restart gives no new ones
+	// Origin is the one of Ticket, whose JSON is what the writer reads and does not hold it.
+	Origin *contract.Origin `json:",omitempty"`
+}
+
+func (b *box) UnmarshalJSON(raw []byte) error {
+	type plain box
+	err := json.Unmarshal(raw, (*plain)(b))
+	b.Ticket.Origin = b.Origin
+	return err
 }
 
 type boxUnit struct {
@@ -1109,7 +1118,7 @@ func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
 
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Title: j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))}
+	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {

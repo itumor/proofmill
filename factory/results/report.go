@@ -195,7 +195,7 @@ func Share(n, all int) string {
 var Ways = []struct{ How, Text string }{
 	{First, "at the first try"},
 	{Repaired, "after the writer repaired its change"},
-	{Recovered, "after Auto-recover tried a step again"},
+	{Recovered, "after a step was tried again"},
 	{Restarted, "after a stop, in a later run"},
 	{Red, "with checks that stayed red"},
 }

@@ -465,3 +465,45 @@ func TestAReviewAloneIsNoCheck(t *testing.T) {
 		t.Error("merged without any check of the factory:", w.held())
 	}
 }
+
+// during runs then before its first answer about a request.
+type during struct {
+	*fake
+	then func()
+}
+
+func (d *during) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
+	if f := d.then; f != nil {
+		d.then = nil
+		f()
+	}
+	return d.fake.State(ctx, repo, id)
+}
+
+// The same commit is opened again with a check that did not pass, while a sweep is under way.
+func TestTheNewestEvidenceCounts(t *testing.T) {
+	t.Parallel()
+	for _, worse := range []bool{false, true} {
+		w := atOnce(t)
+		id := w.ready(safe)
+		w.quiet = time.Hour // the first sweep only learns the checks
+		w.sweep()
+		f := &during{fake: w.forge}
+		if worse {
+			f.then = func() {
+				ev := append(slices.Clone(reviewedWell), contract.Evidence{Name: "scan", Result: "skipped"})
+				o := ports.Opened{Job: "J-" + id, Repo: "team/app", Request: ports.Request{ID: id, Head: "h1"}, Evidence: ev}
+				if _, err := Open(w.record, RouteID(w.conf, w.route), "", "code", "auto_now", w.prot, o, []byte(safe), nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		s := Sweeper{Read: w.log.Records, Record: w.record, Forge: f, Config: w.conf, Route: w.route, Protected: w.prot, Now: w.now}
+		if _, err := s.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if merged := slices.Contains(w.forge.merged, id); merged == worse {
+			t.Errorf("a check did not pass: %t, merged: %t, held %q", worse, merged, w.held())
+		}
+	}
+}

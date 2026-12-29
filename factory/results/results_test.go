@@ -65,6 +65,9 @@ func TestEveryResult(t *testing.T) {
 	solves := *cfg
 	solves.Routes = []config.Route{route("Shop", "a/app")}
 	solves.Routes[0].ResolveConflicts = true
+	alone := *cfg
+	alone.Routes = []config.Route{route("Shop", "a/app")}
+	alone.Routes[0].Autonomy = "auto_now"
 	done := []string{start, plan, allowed, written, passed, opened}
 	with := func(more ...string) []string { return append(slices.Clone(done), more...) }
 	for name, c := range map[string]struct {
@@ -81,6 +84,9 @@ func TestEveryResult(t *testing.T) {
 		"no request wanted":     {[]string{start, plan, `job.checked {}`}, cfg, late, Waiting, "switched off"},
 		"no room":               {[]string{start, `job.waiting {"result":{"reason":"limit open_requests is 1"}}`}, cfg, late, Waiting, "close some open requests"},
 		"request open":          {done, cfg, late, Waiting, "merge or close it"},
+		"it merges by itself":   {with(`autonomy.opened {"level":"auto_now"}`), &alone, late, Waiting, "The factory merges it"},
+		"a protected class":     {with(`autonomy.opened {"level":"propose"}`), &alone, late, Waiting, "merge or close it"},
+		"switched back":         {with(`autonomy.opened {"level":"auto_now"}`), cfg, late, Waiting, "merge or close it"},
 		"request conflict":      {with(`request.state {"url":"` + url + `","state":"open","conflict":true}`), cfg, late, Waiting, "Solve it, or close"},
 		"the factory solves it": {with(`request.state {"url":"` + url + `","state":"open","conflict":true}`), &solves, late, Waiting, "in its next round"},
 		"it gave up":            {with(`conflict.found {"url":"`+url+`"}`, `conflict.kept {"url":"`+url+`"}`, `request.state {"url":"`+url+`","state":"open","conflict":true}`), &solves, late, Waiting, "Solve it, or close"},
