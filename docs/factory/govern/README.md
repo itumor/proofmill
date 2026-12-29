@@ -94,7 +94,8 @@ next run takes it up. On the Cost page the chart shows 30 days and the tables co
 
 "Merge" shows what the forge said last about the request: open, with its checks, a conflict and
 approvals; merged, when and by whom; or closed without a merge. The page of the job links each request,
-says how old the answer is, and shows what happened to the ticket. The panel asks every five minutes
+says how old the answer is, and shows what happened to the ticket. When the factory
+[solves a conflict](../run/README.md#merge-conflicts), that page lists the files, each try and the end. The panel asks every five minutes
 when it has the tokens of the forge, once for each request and never for a visitor. **Check now** asks
 at once. It needs the right to start a job, and the log keeps the click as `panel.start` with the name
 of the job. Without a token, or when the forge does not answer, the page says so and shows the last

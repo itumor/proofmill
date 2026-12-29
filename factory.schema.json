@@ -264,7 +264,7 @@
           "resolve_conflicts": {
             "type": "boolean",
             "default": false,
-            "description": "Solve the merge conflicts of open requests that the factory made. Every check runs again afterwards."
+            "description": "Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`."
           },
           "auto_mode": {
             "type": "boolean",

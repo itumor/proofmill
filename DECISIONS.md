@@ -186,3 +186,14 @@ How a role reaches its model was already a provider of the feature `model_choice
 - **The stop is a file in the data folder,** read directly before each start and each merge. So it holds for every process that shares the folder and stays after a restart. A file that cannot be read counts as a stop. `stop` works with a broken `factory.yaml` and with a broken log, because that is when somebody needs it.
 - **Turning off counts at once, turning on from the next job.** A merge asks the newest settings. When they cannot be read, nothing merges.
 - **No service is installed.** The guide has examples for launchd and systemd. What starts with a machine is the choice of its owner.
+
+## A merge conflict is solved like a new change on the newest base
+The result of a merge is judged as one patch: everything that the request changes, on top of the newest base. So the rules for files, class, secrets and size, every check and the review need no second form, and a merge cannot bring in anything that a plan would not allow. Only the commit that goes to the forge has two parents.
+
+- **Whose commits are on the branch is decided by one hash.** The last commit of the branch is the one that the factory pushed, or somebody else was there. Names and addresses in commits are not asked, because everybody can write them. The hash comes from git and not from the API, which can lag behind.
+- **The writer gets the files in conflict and nothing else.** A writer with the whole repo would solve more than was asked. When a check fails on the result, the usual repair follows, with the files of the plan.
+- **Longer conflict marks.** They have 23 characters instead of 7, so that a line below a heading is no mark, and one that stays behind is always found.
+- **A solution by git alone is a try too.** All checks and the CI run for it, which costs money and time. Otherwise a base that moves every hour would keep a job busy for ever.
+- **A conflict that a person gets does not make the job fail.** The request is open and its change was proven, so the job stays `opened` with a reason. The factory leaves this conflict alone for good, or it would ask the writer again in each round.
+- **What is kept is small.** A delivered job leaves one file with its plan, patch and commits, not the clone. The commits come from the forge when they are needed. The price: requests of an older version have no such file, and their conflicts stay with a person.
+- **A new commit of the factory starts the merge decision anew.** What the level `shadow` or `auto` decided, and what the forge refused, counted for the old commit.
