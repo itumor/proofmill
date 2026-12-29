@@ -2018,6 +2018,8 @@ func contractIdentityArm1Violations(fset *token.FileSet, file *ast.File, tokens 
 			if err != nil {
 				return true
 			}
+			// The address of this module ends in the name of a kind, and is not one.
+			value = strings.ReplaceAll(value, strings.TrimSuffix(contractInternalPrefix, "internal/"), "")
 			report(v.Pos(), "string literal", v.Value, contractIdentityWordsFromLiteral(value))
 		case *ast.Ident:
 			report(v.Pos(), "identifier", v.Name, contractIdentityWordsFromIdent(v.Name))
@@ -4335,6 +4337,38 @@ import (
 			src: `package fixture
 
 const backend = "gemini"
+`,
+			wantCount:  1,
+			wantSubstr: `names agent identity token "gemini"`,
+		},
+		{
+			name:       "the address of this module in a string literal is accepted",
+			dirName:    "fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
+			src: `package fixture
+
+const program = "github.com/itumor/proofmill/cmd/sortie"
+`,
+			wantCount: 0,
+		},
+		{
+			name:       "the factory's kind in a string literal is rejected",
+			dirName:    "fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
+			src: `package fixture
+
+const backend = "proofmill"
+`,
+			wantCount:  1,
+			wantSubstr: `names agent identity token "proofmill"`,
+		},
+		{
+			name:       "a foreign runtime behind the address of this module is rejected",
+			dirName:    "fixture",
+			importPath: "github.com/itumor/proofmill/internal/agent/fixture",
+			src: `package fixture
+
+const backend = "github.com/itumor/proofmill/internal/agent/gemini"
 `,
 			wantCount:  1,
 			wantSubstr: `names agent identity token "gemini"`,
