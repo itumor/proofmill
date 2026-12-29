@@ -131,7 +131,12 @@ func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, p
 	done, err := revert(ctx, f, j, why)
 	detail := map[string]any{"reverts": done, "reason": why, "practised": practised}
 	if err != nil {
-		detail["error"] = err.Error()
+		var known []string
+		for _, q := range j.requests {
+			_, _, secrets := f.Remote(q.repo)
+			known = append(known, secrets...)
+		}
+		detail["error"] = patch.Hide(err.Error(), known)
 	}
 	err = errors.Join(err, s.Record("revert", j.key, detail))
 	if slices.ContainsFunc(done, func(r Reverted) bool { return r.URL != "" }) {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -77,12 +78,13 @@ type Unit struct {
 	Opened
 	Job      string
 	Seq      int
-	Ready    bool  // the job ended, so all its requests are known
-	Would    *bool // the shadow decision
-	decided  int   // its record number
-	Ours     bool  // the factory merged it, or tried to
-	refusals int   // how often the forge refused the merge
-	Done     bool  // merged or closed
+	Ready    bool   // the job ended, so all its requests are known
+	Would    *bool  // the shadow decision
+	decided  int    // its record number
+	Ours     bool   // the factory merged it, or tried to
+	last     string // the commit of its last try
+	refusals int    // how often the forge refused the merge
+	Done     bool   // merged or closed
 	Merged   bool
 	Siblings int // requests of the same job, this one included
 
@@ -202,11 +204,15 @@ func Replay(recs []audit.Record, test bool) State {
 			if json.Unmarshal(r.Detail, &u.Opened) != nil || (u.Test && !test) {
 				continue
 			}
-			// A run that was killed right after this record writes it again when it starts anew. With
-			// another head the factory changed its own request, and what was decided before is void.
-			if i := slices.IndexFunc(s.Units, func(o *Unit) bool { return o.Job == u.Job && o.Key == u.Key && o.Repo == u.Repo && o.ID == u.ID }); i >= 0 {
-				if o := s.Units[i]; o.Head != u.Head && !o.Done {
-					o.Opened, o.Would, o.decided, o.Ours, o.refusals = u.Opened, nil, 0, false, 0
+			// A run that was killed right after this record writes it again when it starts anew. When
+			// anything in it differs, such as the commit, the writer or a check, it is still one request,
+			// and what was decided before is void.
+			if i := slices.IndexFunc(s.Units, func(o *Unit) bool {
+				return o.Job == u.Job && o.ID == u.ID && o.on(u.Server, connection(u.Route), u.Repo)
+			}); i >= 0 {
+				if o := s.Units[i]; !o.Done && !reflect.DeepEqual(o.Opened, u.Opened) {
+					u.Seq, u.Ready, u.Siblings, u.last = o.Seq, o.Ready, o.Siblings, o.last
+					s.Units[i] = u
 				}
 				continue
 			}
@@ -252,37 +258,50 @@ func Replay(recs []audit.Record, test bool) State {
 		if json.Unmarshal(r.Detail, &e) != nil {
 			continue
 		}
-		i := slices.IndexFunc(s.Units, func(u *Unit) bool { return u.Job == r.Job && u.Route == e.Route && u.Repo == e.Repo && u.ID == e.ID })
+		i := slices.IndexFunc(s.Units, func(u *Unit) bool {
+			same := u.Route == e.Route || (kind == "outcome" || kind == "main") && connection(u.Route) == connection(e.Route)
+			return same && u.Job == r.Job && u.Repo == e.Repo && u.ID == e.ID
+		})
 		if i < 0 {
 			continue
 		}
 		u := s.Units[i]
 		at, _ := time.Parse(time.RFC3339Nano, r.At)
+		// A look can write down what it found about a commit after the factory has replaced that commit.
+		judged := e.Head == u.Head
 		switch kind {
 		case "held":
 			u.Held = e.Why
 		case "checks":
-			if e.Head == u.Head {
+			if judged {
 				u.Checks, u.Since = append(u.Checks, e.Checks...), at
 			}
 		case "main":
 			u.Main = e.CI
 		case "decision":
-			if u.Would == nil && !u.Done {
+			if judged && u.Would == nil && !u.Done {
 				u.Would, u.decided = &e.Would, r.Seq
 			}
 		case "merging":
-			u.Ours = true
+			u.Ours, u.last = u.Ours || judged, e.Head
 		case "merge_failed":
-			u.refusals++
+			if judged {
+				u.refusals++
+			}
 		case "outcome":
 			if !u.Done {
 				u.Done, u.Merged, u.At = true, e.Merged, at
-				s.count(u, e.Merged && e.Head == u.Head)
+				u.Ours = u.Ours || e.Merged && e.Head == u.last // the forge took a commit after all that was replaced since
+				s.count(u, e.Merged && judged)
 			}
 		}
 	}
 	return s
+}
+
+// find returns the place of a request that an older state knows, or -1 when it was opened anew since.
+func (s State) find(u *Unit) int {
+	return slices.IndexFunc(s.Units, func(o *Unit) bool { return o.Seq == u.Seq && o.Head == u.Head && o.Key == u.Key })
 }
 
 // count compares a shadow decision with what the person did. same: merged without a change.
@@ -472,7 +491,7 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 		return line, err
 	}
 	now := Replay(recs, s.Test)
-	i := slices.IndexFunc(now.Units, func(o *Unit) bool { return o.Seq == u.Seq })
+	i := now.find(u)
 	if i < 0 || now.Units[i].Done || now.Units[i].Siblings != 1 || now.Units[i].Would == nil || !*now.Units[i].Would || !now.Trust[u.Key].Unlocked() ||
 		s.Route.MayMerge() == 2 && now.Locked(s.Config, s.Route) != nil { // a project that merges at once goes back as a whole
 		return line, nil

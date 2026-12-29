@@ -177,6 +177,7 @@
           "type": "string"
         },
         "conflict": { "type": "boolean", "description": "true: the request cannot merge, because the base branch has other changes in the same place." },
+        "base": { "type": "string", "description": "The branch that the request merges into now. Without it nobody sees that a person moved the request, and the factory may bring the old base into it when it solves a conflict." },
         "merged_at": { "type": "string", "format": "date-time" },
         "merged_by": { "type": "string", "description": "The login of the person who merged. No e-mail address." }
       }

@@ -295,7 +295,7 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 	}
 	j.res.State = state
 	if err != nil {
-		j.res.Reason = err.Error()
+		j.res.Reason = patch.Hide(err.Error(), j.known()) // a git server can repeat what it was sent
 	}
 	r.mu.Lock()
 	r.results = append(r.results, j.res)
@@ -337,9 +337,11 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 // known are the secrets of this factory, so that no step and no transcript shows one. The sandbox
 // gets none of them, so this only finds what went wrong.
 func (r *Router) known() (out []string) {
-	for _, repo := range r.route.To.Repos {
-		_, _, secrets := r.forge.Remote(repo)
-		out = append(out, secrets...)
+	if r.forge != nil {
+		for _, repo := range r.route.To.Repos {
+			_, _, secrets := r.forge.Remote(repo)
+			out = append(out, secrets...)
+		}
 	}
 	refs := []string{r.cfg.Tracker(r.route).Token}
 	for _, m := range r.cfg.Models {
@@ -399,6 +401,7 @@ type job struct {
 	done    bool           // the finished work is not needed any more
 	stale   *box           // finished work for an earlier text of the ticket
 	tries   int            // how often a step was tried again, all steps together
+	box     *box           // the finished work, once it is on disk
 	mending bool           // its requests are open since an earlier run, and one of them has a conflict
 }
 
@@ -1154,6 +1157,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 
 // deliver pushes every repo and opens the requests in merge order. It skips what an earlier run did.
 func (j *job) deliver(ctx context.Context, b *box) (string, error) {
+	j.box = b
 	dir := j.ledger.Outbox(j.ticket.Key)
 	later := len(j.units) == 0 // a later run delivers what an earlier one finished
 	leased := !later           // the writer may run again
@@ -1215,7 +1219,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 		} else if over[i] {
 			continue
 		}
-		if err := j.landed(ctx, b, i); errors.Is(err, errForeign) {
+		if err := j.landed(ctx, b, i, id); errors.Is(err, errForeign) || errors.Is(err, errMoved) {
 			err = j.giveUp(b, i, *b.Units[i].Merge, err.Error())
 			if err != nil {
 				return "failed", err
@@ -1250,7 +1254,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 				}
 				break
 			}
-			if mine, err = j.clash(ctx, b, i, mine, url, hold); err != nil {
+			if mine, err = j.clash(ctx, b, i, mine, id, url, hold); err != nil {
 				return "failed", err
 			}
 		}

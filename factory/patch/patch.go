@@ -121,6 +121,22 @@ func FindSecret(b []byte, known []string) string {
 	return ""
 }
 
+// Hide makes a text fit for a log. It takes the known secrets out, and nothing of the text stays when it
+// holds one that only its form gives away.
+func Hide(text string, known []string) string {
+	known = slices.Clone(known)
+	slices.SortFunc(known, func(a, b string) int { return len(b) - len(a) }) // one can be a part of another
+	for _, k := range known {
+		if k != "" {
+			text = strings.ReplaceAll(text, k, "[secret]")
+		}
+	}
+	if kind := FindSecret([]byte(text), nil); kind != "" {
+		return "[text withheld: it contains a " + kind + "]"
+	}
+	return text
+}
+
 // inScope accepts an exact path, a folder written with a trailing slash, or a path.Match pattern.
 func inScope(file string, scope []string) bool {
 	for _, s := range scope {

@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/internal/domain"
 )
 
@@ -90,6 +92,10 @@ var mark = strings.Repeat("<", markSize) + " this change\n"
 
 func TestAConflictDuringARun(t *testing.T) {
 	const both = "ours\ntheirs\n"
+	heading := func(n int) string { return "Heading\n" + strings.Repeat("=", n) + "\n" }
+	says := func(attribute string) func(*plant) { // what the repo says about x
+		return func(p *plant) { p.push(t, "main", ".gitattributes", "x "+attribute+"\n") }
+	}
 	for name, c := range map[string]struct {
 		p       plant
 		prepare func(*plant)
@@ -147,7 +153,28 @@ func TestAConflictDuringARun(t *testing.T) {
 		"the forge is not done with its own comparison": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) {
 			p.clash, p.then = func() bool { return true }, func() {}
 		}, runs: 1, file: "ours\n"},
-		"switched off": {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) { p.solves = false }, runs: 1, file: "ours\n"},
+		// Git keeps one side of these and leaves no mark, so the writer would not know of the other one.
+		"no text for git: -merge":       {p: plant{writes: []string{"ours\n"}}, prepare: says("-merge"), seen: "found kept", runs: 1, tries: 1, file: "ours\n", reason: "keeps only one"},
+		"no text for git: binary":       {p: plant{writes: []string{"ours\n"}}, prepare: says("binary"), seen: "found kept", runs: 1, tries: 1, file: "ours\n", reason: "keeps only one"},
+		"no text for git: merge=binary": {p: plant{writes: []string{"ours\n"}}, prepare: says("merge=binary"), seen: "found kept", runs: 1, tries: 1, file: "ours\n", reason: "keeps only one"},
+		"control: merge=union":          {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) { says("merge=union")(p); p.clash = p.behind }, seen: "found solved", runs: 1, tries: 1, file: both},
+		"control: another mark size":    {p: plant{writes: []string{"ours\n", both}}, prepare: says("conflict-marker-size=7"), seen: "found solved", runs: 2, tries: 1, file: both},
+		"a heading as long as a mark": {p: plant{writes: []string{"ours\n" + heading(23), both + heading(23)}}, prepare: func(p *plant) {
+			p.then = func() { p.push(t, "main", "x", "theirs\n"+heading(23)) }
+		}, seen: "found solved", runs: 2, tries: 1, file: both + heading(23)},
+		"control: a heading, and a mark stays": {p: plant{writes: []string{"ours\n" + heading(23), both + heading(23) + strings.Repeat("=", 24) + "\n", both + heading(23)}}, prepare: func(p *plant) {
+			p.then = func() { p.push(t, "main", "x", "theirs\n"+heading(23)) }
+		}, seen: "found solved", runs: 3, tries: 2, file: both + heading(23)},
+		"another target": {p: plant{writes: []string{"ours\n", both}, target: "release"}, seen: "kept", runs: 1, file: "ours\n", reason: "another target branch"},
+		"another target while the writer works": {p: plant{writes: []string{"ours\n", both}, target: "main"}, prepare: func(p *plant) {
+			p.talk = func(context.Context) {
+				if len(p.fed) == 2 {
+					p.target = "release"
+				}
+			}
+		}, seen: "found kept", runs: 2, tries: 1, file: "ours\n", reason: "another target branch"},
+		"control: the same target": {p: plant{writes: []string{"ours\n", both}, target: "main"}, seen: "found solved", runs: 2, tries: 1, file: both},
+		"switched off":             {p: plant{writes: []string{"ours\n"}}, prepare: func(p *plant) { p.solves = false }, runs: 1, file: "ours\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -380,6 +407,125 @@ func TestAConflictOfAnOpenRequest(t *testing.T) {
 		p.killAt = 0
 		if got := p.mend(t.Context(), t); len(got) != 1 || got[0].State != "opened" || p.tries(t)[1].Try != 2 || p.file(t, "x") != "ours\ntheirs" {
 			t.Errorf("%+v, %+v", got, p.tries(t))
+		}
+	})
+	t.Run("the writer breaks", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n")
+		p.build, p.exit = step{n: 1000, err: errors.New("breaks")}, 1
+		var last []Result
+		for range 5 {
+			if got := p.mend(t.Context(), t); len(got) > 0 {
+				last = got
+			}
+		}
+		if seen, _ := p.conflicts(t); len(p.fed) != 4 || len(p.tries(t)) != 3 || seen[len(seen)-1] != "kept" || !strings.Contains(last[0].Reason, "no try is left") {
+			t.Errorf("%d runs, %+v, %q, %+v", len(p.fed), p.tries(t), seen, last)
+		}
+	})
+	t.Run("the writer breaks once", func(t *testing.T) { // the control
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n")
+		p.build, p.exit, p.writes = step{n: 1, err: errors.New("breaks")}, 1, []string{"", "ours\ntheirs\n"}
+		if got := p.mend(t.Context(), t); len(got) != 1 || got[0].State != "opened" || got[0].Reason != "" || p.file(t, "x") != "ours\ntheirs" {
+			t.Errorf("%+v", got)
+		}
+	})
+	t.Run("killed in each repair", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n")
+		p.refused = "it does not build"
+		for range 5 {
+			ctx, cancel := context.WithCancel(t.Context())
+			p.kill, p.killAt = cancel, len(p.fed)+3 // one run solves, the next one repairs
+			p.mend(ctx, t)
+			cancel()
+		}
+		if seen, _ := p.conflicts(t); len(p.fed) > 5 || len(p.tries(t)) != 3 || seen[len(seen)-1] != "kept" {
+			t.Errorf("%d runs, %+v, %q", len(p.fed), p.tries(t), seen)
+		}
+	})
+	t.Run("the base has nothing new", func(t *testing.T) {
+		t.Parallel()
+		p := clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n"}, then: func() {}})
+		p.run(t.Context(), t)
+		p.clash = func() bool { return true } // whatever the forge says
+		for range 3 {
+			if got := p.mend(t.Context(), t); len(got) != 0 {
+				t.Errorf("there is nothing to solve: %+v", got)
+			}
+		}
+		p.push(t, "main", "x", "theirs\n")
+		if got := p.mend(t.Context(), t); len(got) != 1 || p.file(t, "x") != "ours\ntheirs" {
+			t.Errorf("control: now there is: %+v", got)
+		}
+		if got := p.mend(t.Context(), t); len(got) != 0 {
+			t.Errorf("solved, and it runs again: %+v", got)
+		}
+	})
+	t.Run("another target", func(t *testing.T) {
+		t.Parallel()
+		p := open(t, "ours\ntheirs\n")
+		before := p.head()
+		p.target = "release"
+		got := p.mend(t.Context(), t)
+		if seen, _ := p.conflicts(t); len(got) != 1 || !strings.Contains(got[0].Reason, "another target branch") || strings.Join(seen, " ") != "kept" || p.head() != before || len(p.fed) != 1 {
+			t.Errorf("%+v, %q", got, seen)
+		}
+		if got := p.mend(t.Context(), t); len(got) != 0 {
+			t.Errorf("a person goes on, and the factory does too: %+v", got)
+		}
+	})
+	t.Run("another target before the push", func(t *testing.T) {
+		t.Parallel()
+		for _, target := range []string{"release", "main"} { // the second one is the control
+			p := open(t, "ours\ntheirs\n")
+			before := p.head()
+			hook := filepath.Join(p.repo, "hooks", "pre-receive")
+			if err := errors.Join(os.MkdirAll(filepath.Dir(hook), 0o700), os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			if got := p.mend(t.Context(), t); len(got) != 1 || got[0].State != "failed" {
+				t.Fatalf("control: the forge takes no push: %+v", got)
+			}
+			os.Remove(hook)
+			p.target = target
+			p.mend(t.Context(), t)
+			if pushed := p.head() != before; pushed != (target == "main") || len(p.fed) != 2 {
+				t.Errorf("into %s: pushed %v, %d runs", target, pushed, len(p.fed))
+			}
+		}
+	})
+	t.Run("killed, then closed", func(t *testing.T) {
+		t.Parallel()
+		for _, newer := range []bool{false, true} { // the second one is the control
+			p := open(t, "ours\ntheirs\n")
+			ctx, cancel := context.WithCancel(t.Context())
+			p.kill, p.killAt = cancel, 2
+			p.mend(ctx, t)
+			left := func() []string {
+				all, _ := filepath.Glob(filepath.Join(p.dir, "route", "tickets", "*.outbox*"))
+				return all
+			}
+			if len(left()) != 1 {
+				t.Fatalf("control: the kill leaves no work: %q", left())
+			}
+			if newer { // a newer text of the ticket was worked on since, and its request is not open yet
+				file := filepath.Join(left()[0], "job.json")
+				var b box
+				if raw, err := os.ReadFile(file); err != nil || json.Unmarshal(raw, &b) != nil {
+					t.Fatal(err)
+				}
+				b.Print = "newer"
+				if err := ledger.Replace(file, b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.killAt, p.closed = 0, true
+			p.mend(t.Context(), t)
+			if (len(left()) == 1) != newer {
+				t.Errorf("newer work %v: %q", newer, left())
+			}
 		}
 	})
 	t.Run("another policy", func(t *testing.T) {

@@ -318,7 +318,7 @@ func TestAutonomyPage(t *testing.T) {
 		job, id := fmt.Sprintf("J-%d", i), fmt.Sprint(i)
 		p.s.log.Append("x", "autonomy.opened", job, autonomy.Opened{Key: key, Level: "shadow", Repo: "team/app", ID: id, Head: "h", Green: true})
 		p.s.log.Append("x", "job.opened", job, nil)
-		p.s.log.Append("x", "autonomy.decision", job, map[string]any{"route": key.Route, "repo": "team/app", "id": id, "would_merge": would})
+		p.s.log.Append("x", "autonomy.decision", job, map[string]any{"route": key.Route, "repo": "team/app", "id": id, "head": "h", "would_merge": would})
 	}
 	vera, _, _ := p.login("vera@example.com", nil, nil)
 	_, page := p.get(vera, "/autonomy")

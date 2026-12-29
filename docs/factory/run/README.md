@@ -117,23 +117,30 @@ within a few minutes.
 1. The newest base comes into the branch of the request with a merge commit. The factory never rebases and never
    pushes with force.
 2. Git tries alone. When it cannot, the writer gets the files in conflict and nothing else of the repo. An answer
-   with a conflict mark, or without a file that both sides have, is refused.
+   with a conflict mark, or without a file that both sides have, is refused. The marks have a length that no line of
+   the repo has, so a line below a heading is never taken for one.
 3. Every check and the review run on the result as on a new change: the whole change of the request on the
    newest base. It has to stay inside the files and the risk class of the plan.
 4. Only then the merge commit is pushed, and the CI of the request has to pass again.
 
 Each attempt is one try of the job, also when git solves it alone, and what the writer costs counts for
-`usd_per_day` and for `usd_per_run` of that run. With `recover: 0` no conflict is solved.
+`usd_per_day` and for `usd_per_run` of that run. With `recover: 0` no conflict is solved. A try stays used when the
+writer breaks, a check refuses the result or the factory is killed.
 
 Turning the switch off counts at once, also for a job that waits for its CI. An attempt that has begun goes on to
 its end. After `stop` no open request is taken up any more, and `stop --now` ends an attempt under way.
 
-**A person goes on** when somebody else pushed to the branch, no try is left, the policy does not allow the plan any
-more, a file in conflict is no text, or the base moved files of the change to another place. The request stays as it
+**A person goes on** when somebody else pushed to the branch or gave the request another target branch, no try is left,
+the policy does not allow the plan any more, a file in conflict is no text, or the base moved files of the change to
+another place. A file is also no text when `.gitattributes` says so with `binary`, `-merge` or `merge=binary`: git then
+keeps one side without a mark, and the other one would be lost. The request stays as it
 was, the job ends as `opened` with the reason, and the factory does not touch this conflict again.
 
 The records are `conflict.found` with the files, `conflict.solved` with the merge commit and who solved it, and
 `conflict.kept` with the reason. The page of the job shows them with each try.
+
+While the factory can still solve a conflict, the page Results says to wait for the next round. When the forge tells of
+a conflict but the base has nothing new, no job starts.
 
 It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
 person.

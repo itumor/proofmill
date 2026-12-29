@@ -2,9 +2,11 @@ package autonomy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -334,7 +336,7 @@ func TestReplayedTestData(t *testing.T) {
 			job, id := fmt.Sprint("TEST-", i), fmt.Sprint("t", i)
 			w.record("autonomy.opened", job, Opened{Key: key, Level: "shadow", Repo: "r", ID: id, Head: "h", Green: true, Test: true})
 			w.record("job.opened", job, nil)
-			w.record("autonomy.decision", job, event{Route: key.Route, Repo: "r", ID: id, Would: true})
+			w.record("autonomy.decision", job, event{Route: key.Route, Repo: "r", ID: id, Head: "h", Would: true})
 			w.record("autonomy.outcome", job, event{Route: key.Route, Repo: "r", ID: id, Merged: true, Head: "h"})
 		}
 		w.record("autonomy.revert", "TEST-0", revert{Practised: true, Test: c.test})
@@ -527,6 +529,146 @@ func TestANewCommitOfTheFactoryCounts(t *testing.T) {
 	w.sweep()
 	if !w.merges(id) {
 		t.Error("the new commit passed everything, and it is not merged")
+	}
+}
+
+// late is a forge whose answer about the old commit arrives after the factory opened the request again.
+type late struct {
+	*fake
+	then func()
+}
+
+func (l *late) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
+	st, err := l.fake.State(ctx, repo, id)
+	if then := l.then; then != nil {
+		l.then = nil
+		then()
+	}
+	return st, err
+}
+
+// again is what the router reports after it changed its own request.
+func (w *world) again(id, head string, ev []contract.Evidence) {
+	w.t.Helper()
+	w.forge.state[id].Head = head
+	o := ports.Opened{Job: "J-" + id, Repo: "team/app", Request: ports.Request{ID: id, Head: head}, Evidence: ev}
+	if _, err := Open(w.record, RouteID(w.conf, w.route), "", "code", "auto", w.prot, o, []byte(safe), nil); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// What was decided about the old commit says nothing about the new one, whenever it reaches the log.
+func TestAnOldDecisionDoesNotMergeANewCommit(t *testing.T) {
+	bad := append(slices.Clone(good), contract.Evidence{Name: "review", Result: "skipped"})
+	for name, c := range map[string]struct {
+		late   bool
+		ev     []contract.Evidence
+		merged bool
+	}{
+		"before the look":              {false, bad, false},
+		"during the look":              {true, bad, false},
+		"control: before, all is good": {false, good, true},
+		"control: during, all is good": {true, good, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, "auto")
+			w.agree(Needed)
+			w.practise()
+			id := w.open("code", good, safe)
+			f := &late{fake: w.forge, then: func() { w.again(id, "new", c.ev) }}
+			if !c.late {
+				f.then()
+				f.then = nil
+			}
+			for range 3 {
+				s := Sweeper{Read: w.log.Records, Record: w.record, Forge: f, Config: w.conf, Route: w.route, Protected: w.prot}
+				if _, err := s.Sweep(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if merged := len(w.forge.merged) != 0; merged != c.merged {
+				t.Errorf("merged: %v", merged)
+			}
+		})
+	}
+}
+
+// Records about an old commit, each after the new one was opened.
+func TestRecordsOfAnOldCommit(t *testing.T) {
+	const route = `["r"]`
+	replay := func(recs ...[2]any) *Unit {
+		var all []audit.Record
+		for i, r := range recs {
+			b, _ := json.Marshal(r[1])
+			all = append(all, audit.Record{Seq: i + 1, Job: "J", Action: "autonomy." + r[0].(string), Detail: b, At: "2026-01-01T00:00:00Z"})
+		}
+		u := Replay(all, false).Units
+		if len(u) != 1 {
+			t.Fatalf("%d requests and not one", len(u))
+		}
+		return u[0]
+	}
+	open := func(head string) [2]any {
+		return [2]any{"opened", Opened{Key: Key{route, "code"}, Level: "auto_now", Repo: "a/b", ID: "1", Head: head, Green: true, Review: "of " + head, Origin: &contract.Origin{Text: head}}}
+	}
+	about := func(kind, head string) [2]any {
+		return [2]any{kind, event{Route: route, Repo: "a/b", ID: "1", Head: head, Would: true, Merged: true, Checks: []string{"ci"}, Why: "w"}}
+	}
+	for _, head := range []string{"old", "new"} {
+		counts := head == "new" // the control
+		u := replay(open("old"), open("new"), about("decision", head), about("checks", head), about("merging", head), about("merge_failed", head), about("merge_failed", head), about("merge_failed", head))
+		if (u.Would != nil) != counts || (len(u.Checks) == 1) != counts || u.Since.IsZero() == counts || u.Ours != counts || u.Failed() != counts {
+			t.Errorf("records about %s: %+v", head, u)
+		}
+	}
+	u := replay(open("old"), about("decision", "old"), about("checks", "old"), about("held", "old"), about("merging", "old"), about("merge_failed", "old"), open("new"))
+	if u.Head != "new" || u.Review != "of new" || u.Origin.Text != "new" || u.Would != nil || u.Checks != nil || !u.Since.IsZero() || u.Held != "" || u.Ours || u.refusals != 0 {
+		t.Errorf("the new commit does not start anew: %+v", u)
+	}
+	// The same commit was judged again after a restart, and this time a check failed.
+	worse := open("old")
+	bad := worse[1].(Opened)
+	bad.Green, bad.Why = false, "unit test: failed"
+	if u := replay(open("old"), about("decision", "old"), [2]any{"opened", bad}); u.Green || u.Would != nil {
+		t.Errorf("the first judgement counts, and not the last one: %+v", u)
+	}
+	if u := replay(open("old"), about("decision", "old"), worse); u.Would == nil {
+		t.Error("control: the same record twice changes nothing")
+	}
+	// The forge merged the old commit, and its answer came late. The main branch still has to be watched.
+	if u := replay(open("old"), about("merging", "old"), open("new"), about("outcome", "old")); !u.Ours || !u.Merged {
+		t.Errorf("a merge of the factory is taken for one of a person: %+v", u)
+	}
+	if u := replay(open("old"), open("new"), about("outcome", "new")); u.Ours || !u.Merged {
+		t.Errorf("control: a merge of a person is taken for one of the factory: %+v", u)
+	}
+}
+
+// The project gets another writer while a request is open. The request stays one.
+func TestAnotherModelDuringARequest(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		w := newWorld(t, "auto")
+		w.agree(Needed)
+		w.practise()
+		id := w.open("code", good, safe)
+		if change {
+			w.conf.Models = map[string]config.Model{"writer": {Model: "newer"}}
+			w.agree(Needed) // it has to earn its own trust
+			recs, _ := w.log.Records()
+			if err := Revert(recs, w.record, "J-"+fmt.Sprint(w.n), true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.again(id, "new", good)
+		recs, _ := w.log.Records()
+		for _, u := range Replay(recs, false).Units {
+			if u.Job == "J-"+id && (u.Siblings != 1 || u.Head != "new" || u.Route != RouteID(w.conf, w.route)) {
+				t.Errorf("another model %v: %+v", change, u)
+			}
+		}
+		if w.sweep(); !w.merges(id) {
+			t.Errorf("another model %v: it does not merge alone", change)
+		}
 	}
 }
 

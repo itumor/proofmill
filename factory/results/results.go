@@ -115,9 +115,10 @@ type Job struct {
 	recovered     bool
 	restarted     bool
 	red           bool
-	guess         float64 // the part of USD that is an estimate
-	lost          float64 // booked for the last worker, which did not say what it used
-	tried         string  // the cause of the last new try of this run
+	guess         float64         // the part of USD that is an estimate
+	lost          float64         // booked for the last worker, which did not say what it used
+	kept          map[string]bool // the requests whose conflict the factory leaves to a person
+	tried         string          // the cause of the last new try of this run
 }
 
 type followed struct {
@@ -146,7 +147,7 @@ func Of(recs []audit.Record, c *config.Config, now time.Time) []*Job {
 			if r.Job == "" || strings.Contains(r.Job, ":") || !begins && !spends {        // such as the replay of a lesson
 				continue
 			}
-			j = &Job{Key: r.Job, state: "running", at: atStart, seen: map[string]followed{}, outcomes: map[string]bool{}}
+			j = &Job{Key: r.Job, state: "running", at: atStart, seen: map[string]followed{}, outcomes: map[string]bool{}, kept: map[string]bool{}}
 			jobs[r.Job] = j
 			out = append(out, j)
 		}
@@ -238,6 +239,11 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		} else { // the writer goes on with the log of the failure
 			j.repaired, j.at = true, atBuild
 		}
+	case "conflict.found", "conflict.kept":
+		var n struct{ URL string }
+		read(&n)
+		j.kept[n.URL] = r.Action == "conflict.kept"
+		return false // it says nothing about where the job is
 	case "ci":
 		var n struct{ CI string }
 		read(&n)
@@ -389,7 +395,7 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.Next = j.Cause.Next
 	default:
 		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
-		j.waits()
+		j.waits(c)
 	}
 }
 
@@ -486,7 +492,7 @@ func (j *Job) landed(c *config.Config, forge string, now time.Time) {
 }
 
 // waits says what a person has to do.
-func (j *Job) waits() {
+func (j *Job) waits(c *config.Config) {
 	switch j.state {
 	case "approved":
 		j.Next = "The plan is approved. Start a run, which goes on with it."
@@ -508,6 +514,8 @@ func (j *Job) waits() {
 			}
 			j.Link = u
 			switch {
+			case f.Conflict && !j.kept[u] && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.Conflicts() }):
+				j.Next = "The request has a conflict with the target branch. The factory tries to solve it in its next round, so wait for that."
 			case f.Conflict:
 				j.Next = "The request has a conflict with the target branch. Solve it, or close the request."
 			case f.CI == "failed":

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -40,15 +41,43 @@ type Conflict struct {
 // is none.
 const markSize = 23
 
-var (
-	marks = regexp.MustCompile(fmt.Sprintf(`(?m)^(<{%d}|>{%[1]d}|\|{%[1]d}|={%[1]d})( |\r?$)`, markSize))
-	usual = regexp.MustCompile(`(?m)^(<{7}|>{7}|\|{7})( |\r?$)`) // a writer may shorten a mark to the size it knows
-)
+var usual = regexp.MustCompile(`(?m)^(<{7}|>{7}|\|{7})( |\r?$)`) // a writer may shorten a mark to the size it knows
+
+// unused returns a size for the marks of git that no line of these commits has, so that every mark of
+// that size is from git.
+func unused(ctx context.Context, clone string, commits ...string) (int, error) {
+	raw, err := patch.Git(ctx, clone, nil, nil, append([]string{"grep", "-a", "-h", "-o", "-E", fmt.Sprintf(`^(<{%d,}|>{%[1]d,}|={%[1]d,}|[|]{%[1]d,})`, markSize)}, commits...)...)
+	var none *exec.ExitError
+	if err != nil && !(errors.As(err, &none) && none.ExitCode() == 1) {
+		return 0, err
+	}
+	taken := map[int]bool{}
+	for line := range strings.Lines(string(raw)) {
+		taken[len(strings.TrimSpace(line))] = true
+	}
+	size := markSize
+	for taken[size] {
+		size++
+	}
+	return size, nil
+}
+
+// marked reports whether a text has a mark of git of this size.
+func marked(text []byte, size int) bool {
+	for line := range bytes.Lines(text) {
+		for _, c := range "<>|=" {
+			if rest, ok := bytes.CutPrefix(line, []byte(strings.Repeat(string(c), size))); ok && (len(bytes.TrimSpace(rest)) == 0 || rest[0] == ' ') {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // clash brings the newest base into the branch of a request that is in conflict with it. mine is nil
 // when an earlier run opened the request. When it cannot, a person goes on: the unit is marked as kept
 // and the request stays as it was. An error ends the job, and a later run goes on.
-func (j *job) clash(ctx context.Context, b *box, i int, mine *unit, url string, hold func() error) (*unit, error) {
+func (j *job) clash(ctx context.Context, b *box, i int, mine *unit, id, url string, hold func() error) (*unit, error) {
 	c := Conflict{Repo: b.Units[i].Repo, URL: url, Head: b.Units[i].Commit}
 	if mine == nil {
 		var state string
@@ -60,11 +89,16 @@ func (j *job) clash(ctx context.Context, b *box, i int, mine *unit, url string, 
 			return nil, j.giveUp(b, i, c, err.Error())
 		}
 	}
+	if err := j.stays(ctx, mine.repo, mine.base, id); errors.Is(err, errMoved) {
+		return mine, j.giveUp(b, i, c, err.Error())
+	} else if err != nil {
+		return nil, err
+	}
 	if err := hold(); err != nil {
 		return nil, err
 	}
 	old, before := b.Units[i], *mine
-	why, err := j.unite(ctx, b, i, mine, &c)
+	why, err := j.unite(ctx, b, i, mine, id, &c)
 	if why != "" && err == nil {
 		b.Units[i], *mine = old, before
 		err = j.giveUp(b, i, c, why)
@@ -85,16 +119,34 @@ func (j *job) giveUp(b *box, i int, c Conflict, why string) error {
 	return j.store(b)
 }
 
-var errForeign = errors.New("somebody else pushed to the branch or removed it")
+var (
+	errForeign = errors.New("somebody else pushed to the branch or removed it")
+	errMoved   = errors.New("somebody moved the request to another target branch")
+)
+
+// stays returns errMoved when the request merges into another branch than the one its work was made for.
+// The base of that work does not belong there. A forge that does not name the target gets no answer here.
+func (j *job) stays(ctx context.Context, repo, base, id string) error {
+	return j.attempt(ctx, "request", func() error {
+		s, err := j.forge.State(ctx, repo, id)
+		switch {
+		case s.State == "":
+			return err
+		case s.Base != "" && s.Base != base:
+			return ports.Final(errMoved)
+		}
+		return nil // the CI does not matter here
+	})
+}
 
 // unite does the work of clash in the clone of u. why says why a person has to go on.
-func (j *job) unite(ctx context.Context, b *box, i int, u *unit, c *Conflict) (why string, err error) {
+func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *Conflict) (why string, err error) {
 	git := func(args ...string) (string, error) {
 		out, err := patch.Git(ctx, u.clone, nil, nil, args...)
 		return strings.TrimSpace(string(out)), err
 	}
 	// The head is the factory's own commit, so everything below it is too, or comes from the base.
-	if there, err := j.tip(ctx, u.repo); err != nil {
+	if there, err := j.tip(ctx, u.repo, j.branch()); err != nil {
 		return "", err
 	} else if there != u.pushed {
 		return errForeign.Error(), nil
@@ -121,8 +173,12 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, c *Conflict) (w
 	if err := j.clear(ctx, u, u.pushed); err != nil {
 		return "", err
 	}
+	size, err := unused(ctx, u.clone, u.pushed, c.Base)
+	if err != nil {
+		return "", err
+	}
 	attributes := filepath.Join(u.clone, ".git", "info", "attributes")
-	if err := errors.Join(os.MkdirAll(filepath.Dir(attributes), 0o700), os.WriteFile(attributes, fmt.Appendf(nil, "* conflict-marker-size=%d\n", markSize), 0o600)); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Dir(attributes), 0o700), os.WriteFile(attributes, fmt.Appendf(nil, "* conflict-marker-size=%d\n", size), 0o600)); err != nil {
 		return "", err
 	}
 	_, bad := patch.Git(ctx, u.clone, []string{"GITHEAD_" + u.pushed + "=this change", "GITHEAD_" + c.Base + "=the newest " + u.base}, nil,
@@ -147,9 +203,6 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, c *Conflict) (w
 		return "no try is left" + j.used(), nil
 	}
 	c.Try = j.tries
-	if err := j.store(b); err != nil { // before the writer runs, or a job that is killed each time would never end
-		return "", err
-	}
 
 	was, err := names(ctx, u.clone, from, u.pushed)
 	if err != nil {
@@ -167,7 +220,7 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, c *Conflict) (w
 	c.By = "git"
 	if len(sides) > 0 {
 		c.By = "writer"
-		if why, err := j.solve(ctx, b, u, c.Files, sides); why != "" || err != nil {
+		if why, err := j.solve(ctx, u, size, c.Files, sides); why != "" || err != nil {
 			return why, err
 		}
 	}
@@ -208,8 +261,10 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, c *Conflict) (w
 	if err := j.keep(ctx, b, i, u); err != nil {
 		return "", err
 	}
-	if err := j.landed(ctx, b, i); err != nil {
-		if there, unknown := j.tip(ctx, u.repo); unknown == nil && there != c.Head && there != c.Commit {
+	if err := j.landed(ctx, b, i, id); errors.Is(err, errMoved) {
+		return err.Error(), nil
+	} else if err != nil {
+		if there, unknown := j.tip(ctx, u.repo, j.branch()); unknown == nil && there != c.Head && there != c.Commit {
 			return errForeign.Error(), nil
 		}
 		return "", err
@@ -227,30 +282,38 @@ func (j *job) clear(ctx context.Context, u *unit, commit string) error {
 	return nil
 }
 
-// tip is the last commit on the branch of the job, read with git, because the API of a forge can show
-// an older one. It is empty when the branch is gone.
-func (j *job) tip(ctx context.Context, repo string) (tip string, err error) {
-	url, env, _ := j.forge.Remote(repo)
-	err = j.attempt(ctx, "request", func() error {
-		out, err := patch.Git(ctx, j.ledger.Outbox(j.ticket.Key), env, nil, "ls-remote", url, "refs/heads/"+j.branch())
-		tip, _, _ = strings.Cut(string(out), "\t")
+// tip is the last commit on a branch, read with git, because the API of a forge can show an older one.
+// It is empty when the branch is gone.
+func (j *job) tip(ctx context.Context, repo, branch string) (tip string, err error) {
+	err = j.attempt(ctx, "request", func() (err error) {
+		tip, err = j.remote(ctx, repo, branch)
 		return err
 	})
 	return tip, err
 }
 
+func (r *Router) remote(ctx context.Context, repo, branch string) (string, error) {
+	url, env, _ := r.forge.Remote(repo)
+	out, err := patch.Git(ctx, os.TempDir(), env, nil, "ls-remote", url, "refs/heads/"+branch)
+	tip, _, _ := strings.Cut(string(out), "\t")
+	return tip, err
+}
+
 // landed pushes a merge commit that is stored, unless it is on the branch already, and records it.
 // So a run that was cut off anywhere is finished by the next one.
-func (j *job) landed(ctx context.Context, b *box, i int) error {
+func (j *job) landed(ctx context.Context, b *box, i int, id string) error {
 	u := &b.Units[i]
 	if u.Merge == nil {
 		return nil
 	}
-	there, err := j.tip(ctx, u.Repo)
+	there, err := j.tip(ctx, u.Repo, j.branch())
 	if err != nil {
 		return err
 	}
 	if there == u.Merge.Head {
+		if err := j.stays(ctx, u.Repo, u.Base, id); err != nil {
+			return err
+		}
 		url, env, _ := j.forge.Remote(u.Repo)
 		git := filepath.Join(j.ledger.Outbox(j.ticket.Key), u.Git)
 		if err := j.attempt(ctx, "request", func() error {
@@ -297,7 +360,7 @@ func names(ctx context.Context, clone string, what ...string) (list []string, er
 
 // solve gives the files in conflict to the writer, and nothing else of the repo. The answer is staged
 // in the clone. why says why a person has to go on.
-func (j *job) solve(ctx context.Context, b *box, u *unit, files []string, sides map[string][2]bool) (why string, err error) {
+func (j *job) solve(ctx context.Context, u *unit, size int, files []string, sides map[string][2]bool) (why string, err error) {
 	w, err := j.worker()
 	if err != nil {
 		return "", err
@@ -308,7 +371,7 @@ func (j *job) solve(ctx context.Context, b *box, u *unit, files []string, sides 
 	}
 	defer clone.Close()
 	source := filepath.Join(j.tmp, fmt.Sprintf("conflict-%s-%d", filepath.Base(u.clone), j.tries))
-	line := func(c string) string { return strings.Repeat(c, markSize) }
+	line := func(c string) string { return strings.Repeat(c, size) }
 	task := fmt.Sprintf("The newest %s changed the same places as this change. This folder holds only the files in conflict, as git left them. "+
 		"The lines after %q are from this change, the lines between %q and %q are from the newest %[1]s. "+
 		"Write each file so that it keeps what both sides want, and remove every line with such a mark. Make no other file. "+
@@ -325,6 +388,9 @@ func (j *job) solve(ctx context.Context, b *box, u *unit, files []string, sides 
 		}
 		if bytes.IndexByte(text, 0) >= 0 {
 			return f + " is not a text file", nil
+		}
+		if sides[f] == [2]bool{true, true} && !marked(text, size) { // the writer would not know that there is another side
+			return "both sides changed " + f + ", and git keeps only one of them, because the repo says that it is no text", nil
 		}
 		to := filepath.Join(source, f)
 		if err := errors.Join(os.MkdirAll(filepath.Dir(to), 0o700), os.WriteFile(to, text, info.Mode().Perm())); err != nil {
@@ -343,7 +409,7 @@ func (j *job) solve(ctx context.Context, b *box, u *unit, files []string, sides 
 		if err != nil {
 			return "", err
 		}
-		problem, err := j.take(ctx, u, clone, result, files, sides)
+		problem, err := j.take(ctx, u, size, clone, result, files, sides)
 		if err != nil || problem == "" {
 			return "", err
 		}
@@ -352,16 +418,13 @@ func (j *job) solve(ctx context.Context, b *box, u *unit, files []string, sides 
 		} else if !ok {
 			return problem + j.used(), nil
 		}
-		if err := j.store(b); err != nil {
-			return "", err
-		}
 		feedback = "The last answer was refused: " + problem + "\n\n" + task
 	}
 }
 
 // take stages the files in conflict as the writer left them. Whatever else it made is left out.
 // problem says what is wrong with them.
-func (j *job) take(ctx context.Context, u *unit, clone *os.Root, result string, files []string, sides map[string][2]bool) (problem string, err error) {
+func (j *job) take(ctx context.Context, u *unit, size int, clone *os.Root, result string, files []string, sides map[string][2]bool) (problem string, err error) {
 	from, err := os.OpenRoot(result)
 	if err != nil {
 		return "", err
@@ -387,7 +450,7 @@ func (j *job) take(ctx context.Context, u *unit, clone *os.Root, result string, 
 		if err != nil {
 			return "", err
 		}
-		if marks.Match(texts[f]) || len(usual.FindAll(texts[f], -1)) > len(usual.FindAll(given, -1)) { // a text about git may hold some
+		if marked(texts[f], size) || len(usual.FindAll(texts[f], -1)) > len(usual.FindAll(given, -1)) { // a text about git may hold some
 			return "the writer left a conflict mark in " + f, nil
 		}
 	}
@@ -457,7 +520,7 @@ func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) e
 			clash = clash || r.route.Conflicts() && s.State == "open" && s.Conflict && !u.Kept && r.clashes(ctx, u, key)
 		}
 		if over {
-			errs = append(errs, os.Remove(file))
+			errs = append(errs, r.forget(b), os.Remove(file))
 			continue
 		}
 		if !clash && !(r.route.Conflicts() && r.begun(key)) {
@@ -473,14 +536,42 @@ func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) e
 	return errors.Join(errs...)
 }
 
-// clashes asks the forge itself, because the last look may be some minutes old.
+// forget removes what a killed run left of a job whose requests are over. Work for a newer text of the
+// ticket stays.
+func (r *Router) forget(b *box) error {
+	dir := r.ledger.Outbox(b.Ticket.Key)
+	for _, d := range []string{dir, dir + ".new"} {
+		var left box
+		raw, err := os.ReadFile(filepath.Join(d, "job.json"))
+		if err == nil {
+			err = json.Unmarshal(raw, &left)
+		}
+		if err == nil && left.Print != b.Print {
+			continue
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := os.RemoveAll(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// clashes asks the forge itself, because the last look may be some minutes old. A forge can tell of a
+// conflict although the base has nothing new, and then there is nothing to solve.
 func (r *Router) clashes(ctx context.Context, u boxUnit, key string) bool {
 	q, err := r.forge.Find(ctx, u.Repo, u.Base, (&job{ticket: contract.Ticket{Key: key}}).branch())
 	if err != nil {
 		return false // the look tells about a forge that does not answer
 	}
-	s, _ := r.forge.State(ctx, u.Repo, q.ID)
-	return s.State == "open" && s.Conflict
+	if s, _ := r.forge.State(ctx, u.Repo, q.ID); s.State != "open" || !s.Conflict {
+		return false
+	} else if s.Base != "" && s.Base != u.Base {
+		return true // a person has to know that the factory leaves it alone
+	}
+	base, err := r.remote(ctx, u.Repo, u.Base)
+	return err == nil && base != u.From
 }
 
 // begun reports whether finished work of a ticket is not delivered yet.

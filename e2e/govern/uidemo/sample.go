@@ -119,7 +119,7 @@ func sample(file string, c *config.Config) error {
 		id := fmt.Sprint(20 + i)
 		h.add(time.Second, "autonomy.opened", job, m{"route": route, "class": class, "level": "shadow", "repo": "shop/checkout", "id": id, "head": "h", "green": true})
 		h.opened(job, 20+i)
-		h.add(time.Second, "autonomy.decision", job, m{"route": route, "repo": "shop/checkout", "id": id, "would_merge": true})
+		h.add(time.Second, "autonomy.decision", job, m{"route": route, "repo": "shop/checkout", "id": id, "head": "h", "would_merge": true})
 		if class == "docs" && i > 14 { // the factory merges what has earned it
 			h.add(time.Second, "autonomy.merging", job, m{"route": route, "repo": "shop/checkout", "id": id, "head": "h"})
 		}

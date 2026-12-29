@@ -73,6 +73,11 @@ func (j *job) again(ctx context.Context, step, repo, cause string) (bool, error)
 		return false, nil
 	}
 	j.tries++
+	if j.box != nil { // before the step, or a job that breaks or is killed each time would never end
+		if err := j.store(j.box); err != nil {
+			return false, err
+		}
+	}
 	detail := map[string]any{"step": step, "try": j.tries, "limit": limit, "cause": j.withheld(cause)}
 	if repo != "" {
 		detail["repo"] = repo
@@ -100,14 +105,7 @@ func (j *job) used() string {
 
 // withheld makes a cause fit for the log: one short line without a secret.
 func (j *job) withheld(cause string) string {
-	var known []string
-	if j.forge != nil {
-		for _, repo := range j.route.To.Repos {
-			_, _, secrets := j.forge.Remote(repo)
-			known = append(known, secrets...)
-		}
-	}
-	if kind := patch.FindSecret([]byte(cause), known); kind != "" {
+	if kind := patch.FindSecret([]byte(cause), j.known()); kind != "" {
 		return "[text withheld: it contains a " + kind + "]"
 	}
 	cause = oneLine(Visible(cause))
