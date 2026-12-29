@@ -62,7 +62,9 @@ func (j *job) followed(t *testing.T) string {
 			out = append(out, r.Action)
 		}
 	}
-	return strings.Join(out, ", ")
+	// Gitea finds out after a moment whether a request can be merged. A look before that is one record more
+	// of the same state.
+	return strings.Join(slices.Compact(out), ", ")
 }
 
 func (j *job) follows(t *testing.T, want string) {
