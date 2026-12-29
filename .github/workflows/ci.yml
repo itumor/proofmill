@@ -2,6 +2,7 @@ name: CI
 on:
   pull_request:
   push: { branches: [main] }
+  workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
 jobs:
@@ -18,6 +19,13 @@ jobs:
       - uses: actions/setup-go@v6
         with: { go-version-file: go.mod }
       - run: go vet ./cmd/sortie ./factory/... ./e2e/...
+      # The factory never pulls an image itself, so the tests need them here first, as a user does.
+      - if: startsWith(matrix.part, './e2e')
+        run: |
+          set -o pipefail
+          { echo alpine:3.25; echo gitea/gitea:1.24-rootless; echo ghcr.io/dexidp/dex:v2.44.0
+            sed -n 's/^[a-z]*: //p' packs/images.yaml | grep -v '^proofmill/'; } | xargs -n1 -P4 docker pull -q
+          echo "PROOFMILL_DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - run: go test -count=1 -timeout 30m ${{ matrix.part }}
   contracts:
     runs-on: ubuntu-24.04

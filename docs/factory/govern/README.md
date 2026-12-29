@@ -57,6 +57,11 @@ plan_approval: [dependency]     # classes whose plan waits for a person, or [all
 
 ## Web panel
 
+**For you alone on one machine:** `proofmill panel --local`. It needs no login server and prints a link
+that works once and makes you admin for eight hours. It listens on this machine only.
+
+**For a team:**
+
 `panel` listens on `127.0.0.1:8470`. For other machines put a proxy with TLS in front and name its
 address: `panel --listen 0.0.0.0:8470 --url https://factory.example.com`. Register `<url>/callback`
 at the provider. `--url` ends after the host: the panel cannot stand under a path. The panel does not
@@ -77,7 +82,7 @@ See it first with sample jobs, without a factory or a login: `make ui-demo`, the
 | Autonomy | how far each class of change is from merging alone |
 | Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
-| Setup | routes, features, models and limits, without secrets |
+| Setup | projects, connections, features, models and limits, without secrets. An admin adds, changes and removes projects and connections here |
 
 An open page follows the log every five seconds. The Approvals page never changes by itself: it says
 that there is news, so that no other plan slides under the button. Everything works without
@@ -85,6 +90,32 @@ JavaScript too, after a reload. A job whose run was stopped from outside shows a
 next run takes it up. On the Cost page the chart shows 30 days and the tables count the whole log.
 "Merge" stays with the sign of a person at the levels observe and
 propose, because the factory does not follow a request there.
+
+### Set up projects
+
+A project says where tasks come from, which checks run, and which repos the code goes to. It is one
+entry of `routes` in `factory.yaml`, and the panel writes that file. So you can use the page, an editor,
+or both. Comments stay; blank lines and line breaks may move.
+
+1. **Setup, Add a connection:** a tracker or a forge with its address and the **name** of the variable
+   that holds the token, such as `PROOFMILL_GITHUB_TOKEN`. The panel never asks for the token itself.
+2. **Setup, Add a project:** the tracker, the place of the tasks, the labels, the checks, the forge and
+   the repos. Several projects can share one connection.
+3. Read the review and save. The next run works with it; nothing has to start again, except when a
+   variable is new.
+
+Each save is in the log as `config.changed`, and the file before it lies in `settings/` of the data
+folder. To go back, copy it over `factory.yaml`.
+
+What the page does not do, on purpose:
+
+- **Raise the level** above `propose`, or set an engine or a program: whoever may write a command there
+  could run anything. Do that in the file. A project that the file puts above `propose` can only change
+  its name here, or go down to a lower level.
+- **Send a secret somewhere else.** It takes only variables that start with `PROOFMILL_`, refuses the key
+  of a model or of a feature, and refuses a token that another connection sends to another server.
+  An admin can still move a connection with its token to a new address; the review says so and the log keeps it.
+- **Change a file that `extends` another one,** or a private certificate (`ca_file`). Use the file.
 
 ## Autonomy
 

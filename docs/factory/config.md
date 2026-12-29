@@ -28,8 +28,10 @@ Which tickets go to which repos.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
+| `name` | text |  | What people call this project. Only the panel shows it. |
 | `from` | entries | **required** | Where the tickets of this route come from. |
 | `from.connection` | text | **required** | Name of a connection to a tracker. |
+| `from.path` | text |  | Where the tickets of this route are, instead of the `path` of the connection. So one connection serves several projects. Not for `file`. |
 | `from.query` | text |  | An additional filter in the tracker's own language: JQL for Jira, search terms for GitHub, URL parameters for GitLab, an `IssueFilter` as JSON for Linear. |
 | `from.labels` | list of text |  | A ticket needs all of these labels. On GitHub, GitLab and Gitea the first one means "to do". |
 | `to` | entries | **required** | Where the requests of this route go. |

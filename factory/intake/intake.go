@@ -31,7 +31,7 @@ func init() {
 }
 
 func newIntake(e ports.Env) (ports.Intake, error) {
-	conn := e.Config.Connections[e.Route.From.Connection]
+	conn := e.Config.Tracker(e.Route)
 	switch conn.Type {
 	case "file":
 		return newFiles(e, conn)

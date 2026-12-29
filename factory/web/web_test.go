@@ -54,7 +54,7 @@ func newPanel(t *testing.T) *panel {
 		"gates": {On: true, Settings: map[string]any{"on": true, "policy": "policy.yaml"}}, "audit": {On: true}, "sandbox": {On: true}}}
 	p.Server = httptest.NewUnstartedServer(nil)
 	var err error
-	if p.s, err = newServer(t.Context(), command.Env{Config: c, Data: p.dir}, "http://"+p.Listener.Addr().String()); err != nil {
+	if p.s, err = newServer(t.Context(), command.Env{Config: c, Data: p.dir}, "http://"+p.Listener.Addr().String(), false); err != nil {
 		t.Fatal(err)
 	}
 	p.s.start = func(_ context.Context, actor, role string) error { p.started <- actor + " " + role; return nil }

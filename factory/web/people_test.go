@@ -122,7 +122,7 @@ func TestURLAsABrowserSendsIt(t *testing.T) {
 		"https://factory.example.com": "factory.example.com", "https://Factory.Example.com/": "factory.example.com",
 		"https://factory.example.com:443": "factory.example.com", "http://127.0.0.1:80": "127.0.0.1",
 		"https://factory.example.com:8443": "factory.example.com:8443", "http://[::1]:80": "[::1]"} {
-		s, err := newServer(t.Context(), p.s.env, public)
+		s, err := newServer(t.Context(), p.s.env, public, false)
 		if err != nil {
 			t.Errorf("%s: %v", public, err)
 			continue
@@ -136,7 +136,7 @@ func TestURLAsABrowserSendsIt(t *testing.T) {
 		}
 	}
 	for _, public := range []string{"https://factory.example.com/panel", "https://factory.example.com?a=b", "https://ada@factory.example.com", "factory.example.com"} {
-		if _, err := newServer(t.Context(), p.s.env, public); err == nil {
+		if _, err := newServer(t.Context(), p.s.env, public, false); err == nil {
 			t.Errorf("--url %s is accepted, although the panel answers at the root of a host only", public)
 		}
 	}

@@ -140,3 +140,8 @@ GitLab's list of requests can show an old commit for minutes. The factory uses a
 
 ## D27. The source is public, and nothing else
 The owner decided to publish the source at `github.com/itumor/proofmill`, with the whole history: it keeps the credit of Sortie's authors, and later merges from Sortie stay possible. The Go module has that path now, so `go install` cannot fetch Sortie by mistake. A release, its key and an image are a later decision.
+
+## D28. The panel writes factory.yaml
+A project can be set up in the panel, and `factory.yaml` stays the one place that holds it. A second store would have to be kept equal with the file. Before a save, the new text goes through the same checks as at the start, and everything besides the one project must be equal to before; a file for which that fails is changed by hand. The page can do less than the file: no level above `propose`, no program, no variable outside `PROOFMILL_`, no secret that another server, a model or a feature uses. Otherwise the right to set up a project would be the right to run commands and to read every secret.
+
+A project may name its own place of the tickets (`from.path`), so that one connection serves many projects. `--local` lets one person in without a login server, by a link that works once: whoever reads that terminal can change the files anyway.

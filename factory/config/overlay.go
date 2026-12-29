@@ -407,7 +407,7 @@ func absolute(v any, dir, here, key string) any {
 	case map[string]any:
 		kind, _ := v["type"].(string)
 		for k := range v {
-			if k == "path" && kind != "" && kind != "file" {
+			if k == "path" && (kind != "" && kind != "file" || v["connection"] != nil) {
 				continue // the project of a tracker, not a folder
 			}
 			v[k] = absolute(v[k], dir, here, k)

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -22,7 +23,10 @@ import (
 
 func (s *server) show(v *visit, page, title string, data map[string]any) {
 	data["Title"], data["Page"], data["Who"] = title, page, v.who
-	data["Unsafe"] = policy.Warning(s.env.Config)
+	data["Unsafe"] = policy.Warning(s.config())
+	s.mu.Lock()
+	data["Broken"] = s.broken
+	s.mu.Unlock()
 	data["Waiting"] = len(policy.Open(v.recs))
 	var b bytes.Buffer
 	if err := s.pages.ExecuteTemplate(&b, page, data); err != nil {
@@ -244,7 +248,7 @@ func (s *server) cost(v *visit) {
 			jobs = append(jobs, &j.Spend)
 		}
 	}
-	now, c := time.Now().UTC(), s.env.Config
+	now, c := time.Now().UTC(), s.config()
 	today := byDay[now.Format(time.DateOnly)]
 	if today == nil {
 		today = &spend{}
@@ -261,11 +265,14 @@ func (s *server) cost(v *visit) {
 
 // routeName says in words what a route connects.
 func routeName(r config.Route) string {
+	if r.Name != "" {
+		return r.Name
+	}
 	return fmt.Sprintf("%s to %s", r.From.Connection, strings.Join(r.To.Repos, ", "))
 }
 
 func (s *server) autonomy(v *visit) {
-	c, state := s.env.Config, autonomy.Replay(v.recs, false)
+	c, state := s.config(), autonomy.Replay(v.recs, false)
 	type class struct {
 		Name, Level string
 		Protected   bool
@@ -333,28 +340,33 @@ func (s *server) records(v *visit) {
 // setup shows how the factory is built. Only named fields leave the config, never a whole block:
 // a block may hold a secret.
 func (s *server) setup(v *visit) {
-	c := s.env.Config
-	type end struct{ Name, Type, Host string }
-	at := func(name string) end {
-		conn := c.Connections[name]
-		e := end{Name: name, Type: conn.Type}
-		if u, err := url.Parse(conn.URL); err == nil { // the address may hold a password
-			e.Host = u.Host
-		}
-		return e
+	c := s.config()
+	type end struct{ Name, Type, Host, Place string }
+	at := func(name string, conn config.Connection) end {
+		return end{name, conn.Type, conn.Home(), conn.Path}
 	}
 	type route struct {
+		N                    int
+		Name                 string
 		From, To             end
 		Labels, Repos, Packs []string
 		Engine, Level        string
 	}
 	var routes []route
-	for _, r := range c.Routes {
-		engine := r.Engine
-		if engine == "" {
-			engine = "builtin"
-		}
-		routes = append(routes, route{at(r.From.Connection), at(r.To.Connection), r.From.Labels, r.To.Repos, r.Pack, engine, r.Level("code", c.Protected())})
+	for i, r := range c.Routes {
+		to := at(r.To.Connection, c.Connections[r.To.Connection])
+		routes = append(routes, route{i, routeName(r), at(r.From.Connection, c.Tracker(r)), to, r.From.Labels, r.Project().Repos, r.Pack, cmp.Or(r.Engine, "builtin"), r.Level("code", c.Protected())})
+	}
+	type connection struct {
+		end
+		Token   string
+		Missing bool
+		File    bool
+	}
+	var connections []connection
+	for _, name := range slices.Sorted(maps.Keys(c.Connections)) {
+		conn := c.Connections[name]
+		connections = append(connections, connection{at(name, conn), variable(conn.Token), unset(conn.Token), conn.Type == "file"})
 	}
 	type feature struct {
 		Name, By string
@@ -371,7 +383,7 @@ func (s *server) setup(v *visit) {
 		models = append(models, model{role, m.Harness, m.Provider, m.Model})
 	}
 	slices.SortFunc(models, func(a, b model) int { return strings.Compare(a.Role, b.Role) })
-	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Features": features, "Models": models,
+	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "Features": features, "Models": models,
 		"Limits": []struct {
 			Name, Value string
 		}{{"Jobs at the same time", fmt.Sprint(c.Limit("parallel"))}, {"Open requests", fmt.Sprint(c.Limit("open_requests"))}, {"Repair rounds", fmt.Sprint(c.Limit("repair_rounds"))},

@@ -69,6 +69,12 @@ type server struct {
 	key       []byte // signs unfinished logins
 	running   bool
 	lastRun   string
+	revision  string // of the settings file that env.Config comes from
+	broken    bool   // the settings file has a mistake, and env.Config is the last good one
+
+	saving sync.Mutex // one change of the settings after the other
+	enter  string     // the unused word of the link, only with --local
+	local  bool
 }
 
 type session struct {
@@ -84,8 +90,8 @@ func random() string {
 	return hex.EncodeToString(b)
 }
 
-func newServer(ctx context.Context, e command.Env, public string) (*server, error) {
-	if !e.Config.Feature("gates").On || !e.Config.Feature("audit").On {
+func newServer(ctx context.Context, e command.Env, public string, local bool) (*server, error) {
+	if !guarded(e.Config) {
 		return nil, errors.New("the panel needs the features gates and audit")
 	}
 	u, err := url.Parse(public)
@@ -101,24 +107,67 @@ func newServer(ctx context.Context, e command.Env, public string) (*server, erro
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, life: ctx, sessions: map[string]session{}, key: []byte(random())}
+	s := &server{env: e, log: log, public: u, start: Start, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	if e.File != "" {
+		s.revision, _ = config.Revision(e.File)
+	}
 	p, err := s.policy()
 	if err != nil {
 		return nil, err
 	}
-	if p.Login.Issuer == "" {
-		return nil, errors.New("the panel needs a policy file with a login (features.gates.policy)")
-	}
-	if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
+	if local {
+		s.enter = random()
+	} else if p.Login.Issuer == "" {
+		return nil, errors.New("the panel needs a policy file with a login (features.gates.policy). To use it alone on this machine, start it with --local")
+	} else if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
 	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "usd": func(v float64) string { return fmt.Sprintf("%.2f", v) }}).ParseFS(embedded, "page.html")
 	return s, err
 }
 
+func guarded(c *config.Config) bool { return c.Feature("gates").On && c.Feature("audit").On }
+
+// current is the environment with the newest good settings.
+func (s *server) current() command.Env {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.env
+}
+
+func (s *server) config() *config.Config { return s.current().Config }
+
+// reload takes over a changed settings file, so that the pages show what the next run will do.
+// ponytail: it looks at the file itself; a changed base of an overlay needs a restart.
+func (s *server) reload() {
+	e := s.current()
+	if e.Load == nil || e.File == "" {
+		return
+	}
+	rev, err := config.Revision(e.File)
+	s.mu.Lock()
+	same := err == nil && rev == s.revision
+	s.mu.Unlock()
+	if same {
+		return
+	}
+	c, err2 := e.Load()
+	if err = errors.Join(err, err2); err == nil && !guarded(c) {
+		err = errors.New("the panel needs the features gates and audit")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.revision, s.broken = rev, err != nil
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "panel: the settings file:", err)
+		return
+	}
+	s.env.Config = c
+}
+
 // policy reads the file again for each request, so that a removed person is out at once.
 func (s *server) policy() (*policy.File, error) {
-	return policy.Current(s.env.Config, audit.File(s.env.Data), func(action, job string, detail any) error {
+	return policy.Current(s.config(), audit.File(s.env.Data), func(action, job string, detail any) error {
 		_, err := s.log.Append("panel", action, job, detail)
 		return err
 	})
@@ -139,6 +188,7 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.login)
 	mux.HandleFunc("GET /callback", s.callback)
+	mux.HandleFunc("GET /enter", s.enterOnce)
 	for name, kind := range map[string]string{"style.css": "text/css", "live.js": "text/javascript"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", kind+"; charset=utf-8")
@@ -153,6 +203,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /autonomy", s.as("read", s.autonomy))
 	mux.HandleFunc("GET /log", s.as("read", s.records))
 	mux.HandleFunc("GET /setup", s.as("read", s.setup))
+	mux.HandleFunc("GET /setup/project", s.as("read", s.projectForm))
+	mux.HandleFunc("GET /setup/connection", s.as("read", s.connectionForm))
+	mux.HandleFunc("POST /setup/project", s.as("read", s.projectChange)) // only the save is recorded, and it asks for configure
+	mux.HandleFunc("POST /setup/connection", s.as("read", s.connectionChange))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
@@ -205,13 +259,14 @@ const noRole = "The policy file gives you no role."
 // as lets a handler run when the person may do action. Refusals of changes are recorded.
 func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		s.reload()
 		p, err := s.policy()
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
 		ses, ok := s.session(r)
-		if !ok || ses.issuer != p.Login.Issuer || ses.claim != p.Login.Claim { // the policy file may name another provider or claim since
+		if !ok || !s.local && (ses.issuer != p.Login.Issuer || ses.claim != p.Login.Claim) { // the policy file may name another provider or claim since
 			if r.Method == "GET" {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 			} else {
@@ -220,6 +275,9 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 			return
 		}
 		who, ok := p.LoginOf(ses.id)
+		if s.local {
+			who, ok = policy.Person{ID: ses.id, Role: "admin"}, true
+		}
 		if !ok {
 			s.say(w, http.StatusForbidden, noRole)
 			return
@@ -256,7 +314,7 @@ func (s *server) tag(v *visit) string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{size, s.running, s.lastRun, v.policy.ID, v.who.ID, v.who.Role, time.Now().UTC().Format(time.DateOnly)}))
+	h := sha256.Sum256(fmt.Appendf(nil, "%q", []any{size, s.running, s.lastRun, s.revision, s.broken, v.policy.ID, v.who.ID, v.who.Role, time.Now().UTC().Format(time.DateOnly)}))
 	return `"` + hex.EncodeToString(h[:16]) + `"`
 }
 
@@ -270,8 +328,8 @@ func (s *server) allowed(v *visit, q ports.AuthRequest) bool {
 
 // decided asks the company's own gate too, records the decision and tells the person.
 func (s *server) decided(v *visit, q ports.AuthRequest, d ports.Decision) bool {
-	if d.Allow && q.Action != "read" && slices.ContainsFunc(s.env.Config.Feature("gates").Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
-		g, ok, err := ports.One[ports.Gates](ports.Env{Config: s.env.Config}, "gates")
+	if d.Allow && q.Action != "read" && slices.ContainsFunc(s.config().Feature("gates").Names(), func(n string) bool { return strings.HasPrefix(n, "exec:") }) {
+		g, ok, err := ports.One[ports.Gates](ports.Env{Config: s.config()}, "gates")
 		if err != nil || !ok {
 			s.fail(v.w, errors.Join(errors.New("the external gate does not start"), err))
 			return false
@@ -360,13 +418,14 @@ func (s *server) reverted(v *visit) {
 }
 
 func init() {
-	command.All["panel"] = command.Command{Help: "web panel: --listen 127.0.0.1:8470 --url https://factory.example.com", Run: run}
+	command.All["panel"] = command.Command{Help: "web panel: --local for you alone on this machine, or --listen 127.0.0.1:8470 --url https://factory.example.com", Run: run}
 }
 
 func run(ctx context.Context, e command.Env, args []string) error {
 	fs := flag.NewFlagSet("panel", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:8470", "address to listen on")
 	public := fs.String("url", "", "address in the browser, when a TLS proxy stands in front")
+	local := fs.Bool("local", false, "for you alone on this machine: no login server, the program prints a link that works once")
 	every := fs.Duration("every", time.Minute, "how often to look at open requests")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -377,6 +436,9 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil {
 		return err
+	}
+	if *local && (*public != "" || !policy.Loopback(host)) {
+		return errors.New("--local is only for this machine, so it takes no --url and listens on 127.0.0.1")
 	}
 	if *public == "" {
 		*public = "http://" + *listen
@@ -390,7 +452,7 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	if err := os.MkdirAll(e.Data, 0o700); err != nil {
 		return err
 	}
-	s, err := newServer(ctx, e, *public)
+	s, err := newServer(ctx, e, *public, *local)
 	if err != nil {
 		return err
 	}
@@ -402,7 +464,11 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	stop := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stop()
-	fmt.Fprintln(os.Stderr, "panel:", *public)
+	if *local {
+		fmt.Fprintf(os.Stderr, "panel: open %s/enter?word=%s\nThe link works once and lets you do everything. Start the panel again for a new one.\n", *public, s.enter)
+	} else {
+		fmt.Fprintln(os.Stderr, "panel:", *public)
+	}
 	if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -411,10 +477,12 @@ func run(ctx context.Context, e command.Env, args []string) error {
 
 // background follows open requests and sends finished runs to OpenTelemetry.
 func (s *server) background(ctx context.Context, every time.Duration) {
-	endpoint, _ := s.env.Config.Feature("audit").Settings["otlp"].(string)
 	for {
-		if Sweep != nil && slices.ContainsFunc(s.env.Config.Routes, watched) {
-			if _, err := Sweep(ctx, s.env); err != nil {
+		s.reload()
+		e := s.current()
+		endpoint, _ := e.Config.Feature("audit").Settings["otlp"].(string)
+		if Sweep != nil && slices.ContainsFunc(e.Config.Routes, watched) {
+			if _, err := Sweep(ctx, e); err != nil {
 				fmt.Fprintln(os.Stderr, "panel: autonomy:", err)
 			}
 		}
