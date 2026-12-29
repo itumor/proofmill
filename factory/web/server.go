@@ -44,7 +44,7 @@ import (
 // from here. Without it the panel shows no start button.
 var Start func(ctx context.Context, actor, role string) error
 
-//go:embed page.html results.html style.css live.js
+//go:embed page.html first.html results.html style.css live.js
 var embedded embed.FS
 
 const (
@@ -76,6 +76,7 @@ type server struct {
 	checking  map[string]bool // who waits for the check of a project
 	revision  string          // of the settings file that env.Config comes from
 	broken    bool            // the settings file has a mistake, and env.Config is the last good one
+	first     bool            // there is no settings file yet, and this panel writes it
 
 	saving sync.Mutex // one change of the settings after the other
 	enter  string     // the unused word of the link, only with --local
@@ -113,6 +114,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 		return nil, err
 	}
 	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, doctor: Doctor, checking: map[string]bool{}, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	s.first = local && e.File != "" && config.Missing(e.File)
 	s.reload()
 	p, err := s.policy()
 	if err != nil {
@@ -125,7 +127,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	} else if s.provider, err = oidc.NewProvider(ctx, p.Login.Issuer); err != nil {
 		return nil, err
 	}
-	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "clock": clock, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "stamp": func(t time.Time) string { return t.UTC().Format(time.RFC3339) }, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).Funcs(resultFuncs).ParseFS(embedded, "page.html", "results.html")
+	s.pages, err = template.New("").Funcs(template.FuncMap{"t": clean, "when": when, "clock": clock, "short": short, "web": func(s string) bool { return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") }, "is": func(b *bool) bool { return b != nil && *b }, "number": number, "stamp": func(t time.Time) string { return t.UTC().Format(time.RFC3339) }, "usd": money, "endless": func(v float64) bool { return math.IsInf(v, 1) }}).Funcs(resultFuncs).ParseFS(embedded, "page.html", "first.html", "results.html")
 	return s, err
 }
 
@@ -147,6 +149,12 @@ func (s *server) reload() {
 	if e.Load == nil || e.File == "" {
 		return
 	}
+	if s.fresh() && config.Missing(e.File) {
+		s.mu.Lock()
+		s.broken = false // a file with a mistake may have come and gone
+		s.mu.Unlock()
+		return
+	}
 	rev, err := config.Revision(e.File, s.changes())
 	s.mu.Lock()
 	same := err == nil && rev == s.revision
@@ -165,7 +173,7 @@ func (s *server) reload() {
 		fmt.Fprintln(os.Stderr, "panel: the settings file:", err)
 		return
 	}
-	s.env.Config = c
+	s.env.Config, s.first = c, false
 }
 
 // policy reads the file again for each request, so that a removed person is out at once.
@@ -207,6 +215,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /autonomy", s.as("read", s.autonomy))
 	mux.HandleFunc("GET /log", s.as("read", s.records))
 	mux.HandleFunc("GET /setup", s.as("read", s.setup))
+	mux.HandleFunc("GET "+firstPage, s.as("read", s.firstStart))
+	mux.HandleFunc("POST "+firstPage, s.as("read", s.firstStart))
 	mux.HandleFunc("GET /setup/project", s.as("read", s.projectForm))
 	mux.HandleFunc("GET /setup/connection", s.as("read", s.connectionForm))
 	mux.HandleFunc("POST /setup/project", s.as("read", s.projectChange)) // only the save is recorded, and it asks for configure
@@ -301,6 +311,10 @@ func (s *server) as(action string, next func(*visit)) http.HandlerFunc {
 		}
 		if job := r.PostFormValue("job"); job != "" && !validJob.MatchString(job) { // before anything is recorded
 			s.say(w, http.StatusBadRequest, "This is no name of a job.")
+			return
+		}
+		if s.fresh() && r.URL.Path != firstPage { // nothing else has anything to show
+			http.Redirect(w, r, firstPage, http.StatusSeeOther)
 			return
 		}
 		v := &visit{w: w, r: r, policy: p, who: who}
@@ -497,6 +511,9 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	if *every <= 0 {
 		return errors.New("--every must be positive")
 	}
+	if err := settle(&e, *local); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(e.Data, 0o700); err != nil {
 		return err
 	}
@@ -512,6 +529,9 @@ func run(ctx context.Context, e command.Env, args []string) error {
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	stop := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stop()
+	if s.fresh() {
+		fmt.Fprintf(os.Stderr, "panel: there is no %s yet, and the first page writes it\n", s.where())
+	}
 	if *local {
 		fmt.Fprintf(os.Stderr, "panel: open %s/enter?word=%s\nThe link works once and lets you do everything. Start the panel again for a new one.\n", *public, s.enter)
 	} else {
@@ -528,6 +548,14 @@ func (s *server) background(ctx context.Context, every time.Duration) {
 	told := ""
 	for {
 		s.reload()
+		if s.fresh() { // no request to follow, and nobody said how long transcripts stay
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(every):
+				continue
+			}
+		}
 		e := s.current()
 		s.mu.Lock()
 		broken := s.broken // then nobody knows for how many days they should stay
