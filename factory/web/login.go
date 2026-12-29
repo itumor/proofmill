@@ -9,7 +9,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -23,6 +26,47 @@ import (
 type login struct {
 	State, Nonce, Verifier string
 	Expires                int64
+	Return                 string // the page to show after it
+}
+
+// full reports whether the provider was asked. Before that the cookie only carries Return from the
+// refused page to /login, and it must never pass for a login.
+func (l login) full() bool { return l.State != "" && l.Nonce != "" && l.Verifier != "" }
+
+// maxReturn keeps the sealed cookie below the 4096 bytes that every browser accepts.
+const maxReturn = 2048
+
+// inside returns page when it is a path of the panel itself that fits in the cookie, and else "/".
+// Browsers read a backslash as a slash and drop control characters, so neither may be in it.
+func inside(page string) string {
+	u, err := url.Parse(page)
+	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(page, "/") || strings.HasPrefix(page, "//") ||
+		strings.Contains(page, `\`) || strings.ContainsFunc(page, unicode.IsControl) {
+		return "/"
+	}
+	if b, err := json.Marshal(page); err != nil || len(b) > maxReturn { // the size in the cookie: JSON writes & as six bytes
+		return "/"
+	}
+	return page
+}
+
+// background reports whether a script sent the request and not a person who opens a page. Browsers
+// that do not send Sec-Fetch-Mode still ask for text/html only when they open one.
+func background(r *http.Request) bool {
+	if mode := r.Header.Get("Sec-Fetch-Mode"); mode != "" {
+		return mode != "navigate"
+	}
+	return r.Header.Get("Accept") == "*/*"
+}
+
+// toLogin sends a visitor to the login, which ends on the page that was asked for. The script of an
+// open page asks too, every few seconds, and must not replace the cookie of a login under way.
+func (s *server) toLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.local && !background(r) {
+		l := login{Return: inside(r.URL.RequestURI()), Expires: time.Now().Add(askedAge).Unix()}
+		http.SetCookie(w, s.cookie("login", s.seal(l), askedAge))
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 func (s *server) mac(b []byte) []byte {
@@ -92,7 +136,11 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	l := login{random(), random(), oauth2.GenerateVerifier(), time.Now().Add(loginAge).Unix()}
+	l := login{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(loginAge).Unix(), Return: "/"}
+	// The page of an older login that was not finished does not count: this may be a direct visit.
+	if asked, ok := s.unseal(s.read(r, "login")); ok && !asked.full() {
+		l.Return = inside(asked.Return)
+	}
 	http.SetCookie(w, s.cookie("login", s.seal(l), loginAge))
 	http.Redirect(w, r, c.AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier)), http.StatusSeeOther)
 }
@@ -131,7 +179,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		s.log.Append("panel", "login.refused", "", map[string]string{"reason": why})
 		s.say(w, http.StatusForbidden, "The login failed. Go back to the panel and try again.")
 	}
-	if !ok || subtle.ConstantTimeCompare([]byte(l.State), []byte(r.FormValue("state"))) != 1 {
+	if !ok || !l.full() || subtle.ConstantTimeCompare([]byte(l.State), []byte(r.FormValue("state"))) != 1 {
 		s.say(w, http.StatusForbidden, "This login was not started here, or it is too old.")
 		return
 	}
@@ -169,7 +217,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.remember(w, session{id, p.Login.Issuer, p.Login.Claim, time.Now().Add(sessionAge)})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, inside(l.Return), http.StatusSeeOther)
 }
 
 func (s *server) remember(w http.ResponseWriter, one session) {

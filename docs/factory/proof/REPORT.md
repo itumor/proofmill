@@ -83,8 +83,6 @@ Starting a run is not in the sample panel; `govern` TestPanel does it against a 
 Found and fixed there: the cost chart stood at the right of a wide screen beside an empty half; after an
 answer the page did not confirm it, now it shows the job; the sample data contradicted itself twice.
 
-Limit: a login always ends on Jobs, not on the page that was asked for.
-
 ## Not proven
 
 | What | What it needs |
