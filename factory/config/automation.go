@@ -186,25 +186,24 @@ func (a Automation) check(old Automation) error {
 // changes file.
 func EditAutomation(file, revision string, i int, a Automation, changes ...string) (*Draft, error) {
 	// ours is the place of the route in this file: the routes of a company file stand before it.
-	ours := func(old *Config, own int) (int, error) {
+	ours := func(old *Config) (int, error) {
 		if i < 0 || i >= len(old.Routes) {
 			return 0, errors.New("the file has no such project")
 		}
-		n := i - (len(old.Routes) - own)
-		if n < 0 {
-			return 0, errors.New("this project stands in the company file, so it can only change there")
+		if old.FromBase(i) {
+			return 0, ErrBase
 		}
-		return n, a.check(old.Routes[i].Automation())
+		return i - old.based, a.check(old.Routes[i].Automation())
 	}
 	var d *Draft
 	var err error
 	if len(changes) > 0 && (exists(changes[0]) || !writable(file)) {
 		d, err = change(file, revision, changes[0], func(old *Config, top map[string]any) (delta, error) {
-			routes, _ := top["routes"].([]any)
-			n, err := ours(old, len(routes))
+			n, err := ours(old)
 			if err != nil {
 				return nil, err
 			}
+			routes, _ := top["routes"].([]any)
 			names, err := folders(routes)
 			if err != nil {
 				return nil, err
@@ -223,13 +222,13 @@ func EditAutomation(file, revision string, i int, a Automation, changes ...strin
 		})
 	} else {
 		d, err = draft(file, revision, changes, func(top *yaml.Node, old *Config) error {
-			routes := child(top, "routes")
-			if routes == nil || routes.Kind != yaml.SequenceNode {
-				return errByHand
-			}
-			n, err := ours(old, len(routes.Content))
+			n, err := ours(old)
 			if err != nil {
 				return err
+			}
+			routes := child(top, "routes")
+			if routes == nil || routes.Kind != yaml.SequenceNode || n >= len(routes.Content) {
+				return errByHand
 			}
 			block := a.block()
 			for _, name := range switches {

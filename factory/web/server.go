@@ -150,7 +150,6 @@ func (s *server) current() command.Env {
 func (s *server) config() *config.Config { return s.current().Config }
 
 // reload takes over a changed settings file, so that the pages show what the next run will do.
-// ponytail: it looks at the file itself; a changed base of an overlay needs a restart.
 func (s *server) reload() {
 	e := s.current()
 	if e.Load == nil || e.File == "" {

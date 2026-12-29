@@ -200,7 +200,8 @@ to see your own settings.
 
 A project says where tasks come from, which checks run, and which repos the code goes to. It is one
 entry of `routes` in `factory.yaml`, and the panel writes that file. So you can use the page, an editor,
-or both. Comments stay; blank lines and line breaks may move.
+or both. Only the lines of what you change are new, and the rest of the file stays as you wrote it. In a file
+with an unusual form, such as a dash alone on its line, comments stay but blank lines and line breaks may move.
 
 1. **Setup, Add a connection:** a tracker or a forge with its address and the **name** of the variable
    that holds the token, such as `PROOFMILL_GITHUB_TOKEN`. The panel never asks for the token itself.
@@ -232,8 +233,13 @@ What the page does not do, on purpose:
 - **Send a secret somewhere else.** It takes only variables that start with `PROOFMILL_`, refuses the key
   of a model or of a feature, and refuses a token that another connection sends to another server.
   An admin can still move a connection with its token to a new address; the review says so and the log keeps it.
-- **Change projects and connections of a file that `extends` another one,** or a private certificate
-  (`ca_file`). Use the file.
+- **Change a project of the base.** In a file that `extends` another one, the page shows the projects of
+  both. Those of the base say "from the base" and can only change there; the page Automation shows their
+  switches and changes none. Those of your own file can change, and you can add and remove them, under [the rules for such a file](../../../examples/overlay-company/README.md):
+  a repo of the base, for example, cannot get a second project. When the base changes while a page is open,
+  that page is old and saves nothing.
+- **Change connections of a file that `extends` another one,** or a private certificate (`ca_file`). Use
+  the file.
 
 ### Set models, the way to reach them, and limits
 
