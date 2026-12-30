@@ -426,13 +426,15 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 	}
 	plan := m.plan
 	plan.AcceptanceChecks = plan.ChecksOf(m.repo)
+	var before []contract.Evidence // of the checks that saw the same code, as the reviewer of a job gets it
 	ask := func(check ports.Check) ([]contract.Evidence, error) {
 		diff, err := git(ctx, c.clone, nil, nil, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD")
 		if err != nil {
 			return nil, err
 		}
 		ev, used, err := check.Check(ctx, ports.CheckIn{Job: name, Ticket: m.ticket, Plan: plan, Repo: m.repo, Clone: c.clone, Patch: diff,
-			Packs: d.env.Route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: d.box, Models: d.models})
+			Packs: d.env.Route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: d.box, Models: d.models, Before: before})
+		before = append(before, ev...)
 		out.usage = out.usage.Add(used)
 		stopped := audit.Limit(ctx) // it says more than "context canceled"
 		if over := audit.Settle(ctx, used); stopped != nil || err == nil {
@@ -450,6 +452,7 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 		}
 	}
 
+	before = nil
 	s := d.choose(sites)
 	out.Mistake = s.Mistake
 	if err := c.plant(ctx, s); err != nil {
@@ -500,6 +503,7 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 // bars reports whether a piece of evidence holds a change back.
 func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result != "skipped" }
 
+// brokenBuild is narrower than unbuilt: a linter also prints a file with line and column, and that is a catch.
 var brokenBuild = regexp.MustCompile(`(?m)^FAIL\s+\S+ \[(build|setup) failed\]$`)
 
 // pointed reports whether a serious finding of the review names the place of the mistake. An external
