@@ -52,6 +52,7 @@ const usage = `usage: proofmill [flags] <command>
   detect             print the ticket that each entry of --findings would make; writes nothing
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash
+  restore DIR        with --check: verify the backup folder DIR and list what a restore would copy; it writes nothing
   tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket
   bench compare --threshold PERCENT BEFORE AFTER
                      compare two saved outputs of go test -bench -benchmem
@@ -84,6 +85,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
 	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
 	queue := fs.Bool("queue", false, "autonomy: only print the open requests of each repo in their order and why each one waits; merges nothing")
+	check := fs.Bool("check", false, "restore: only check the backup and list its files; restoring itself is not in this version")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, usage)
 		for _, name := range slices.Sorted(maps.Keys(command.All)) {
@@ -94,16 +96,16 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
-	cmd, what, drafts := fs.Arg(0), "", ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks", "cleanup"}, cmd) {
+	cmd, what, path := fs.Arg(0), "", ""
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks", "cleanup", "restore"}, cmd) {
 		rest := fs.Args()[1:]
 		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
 		}
-		if cmd == "tasks" { // flags may stand before and behind the file
+		if cmd == "tasks" || cmd == "restore" { // flags may stand before and behind the file or folder
 			fs.Parse(rest)
 			if rest = fs.Args(); len(rest) > 0 {
-				drafts, rest = rest[0], rest[1:]
+				path, rest = rest[0], rest[1:]
 			}
 		}
 		if fs.Parse(rest); fs.NArg() > 0 {
@@ -201,6 +203,14 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return err
 		}
 		return detect(c, *findings)
+	case "restore":
+		if !*check {
+			return errors.New("restore only works with --check in this version, and nothing was changed")
+		}
+		if path == "" {
+			return errors.New("restore --check needs the backup folder")
+		}
+		return checkBackup(path, *data)
 	case "audit":
 		if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
 			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
@@ -239,14 +249,14 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return cleanup(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again})
 	case "tasks":
 		if what == "check" {
-			if drafts == "" {
+			if path == "" {
 				return errors.New("tasks check needs a file with an objective and its tasks")
 			}
 			c, err := load()
 			if err != nil {
 				return err
 			}
-			return checkTasks(c, drafts)
+			return checkTasks(c, path)
 		}
 	case "bench":
 		if what == "compare" {
