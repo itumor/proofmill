@@ -1,8 +1,43 @@
-"""Checks contracts/*.json and factory.schema.json, with controls that must be rejected.
+"""Checks contracts/*.json, factory.schema.json and the paths that a doc names, with controls that must be rejected.
 
-Run: python3 contracts/check.py   (needs jsonschema and pyyaml)
+Run: python3 contracts/check.py             (needs jsonschema and pyyaml)
+     python3 contracts/check.py docs-refs   (only the paths in the doc; needs nothing else)
 """
-import copy, json, pathlib, re
+import copy, json, pathlib, re, sys
+
+here = pathlib.Path(__file__).resolve().parent
+refs_doc = "docs/factory/judge/README.md"
+refs_text = (here.parent / refs_doc).read_text(encoding="utf-8")
+
+def missing_refs(doc, text):
+    """Returns a line `doc: path` for each repo path in the inline code of text that does not exist.
+
+    A path whose first part is not at the root of this repo is an example from another repo and does not count.
+    """
+    root = here.parent
+    top = {p.name for p in root.iterdir()}
+    missing, fenced = [], False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        for ref in re.findall(r"`([^`]+)`", line):
+            if "/" not in ref or ref.startswith("/") or re.search(r"[\s*{}<>~]", ref):
+                continue
+            if ref.split("/")[0] in top and not (root / ref).exists() and f"{doc}: {ref}" not in missing:
+                missing.append(f"{doc}: {ref}")
+    return missing
+
+missing = missing_refs(refs_doc, refs_text)
+if missing:
+    print(*missing, sep="\n")
+    sys.exit(1)
+if sys.argv[1:] == ["docs-refs"]:
+    print(f"ok: every repo path in {refs_doc} exists")
+    sys.exit()
+
 import reference
 import yaml
 from jsonschema import Draft202012Validator as V
@@ -12,7 +47,6 @@ class Yaml12(yaml.SafeLoader):
 Yaml12.yaml_implicit_resolvers = {c: [(tag, rx) for tag, rx in r if tag != "tag:yaml.org,2002:bool"] for c, r in yaml.SafeLoader.yaml_implicit_resolvers.items()}
 Yaml12.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile("^(true|false)$"), list("tf"))
 
-here = pathlib.Path(__file__).resolve().parent
 load = lambda p: json.loads(p.read_text())
 contracts = {p.stem: load(p) for p in here.glob("*.json")}
 ports = {k: v for k, v in contracts.items() if k != "envelope"}
@@ -70,5 +104,6 @@ assert ok(side("sandbox", "start.in"), run)
 assert ok(side("sandbox", "start.in"), {**run, "limits": {**run["limits"], "usd": "none"}})
 assert not ok(side("sandbox", "start.in"), {**run, "limits": {**run["limits"], "usd": "all"}}), "accepted: an amount that is no number"
 assert not ok(side("sandbox", "start.in"), {**run, "env": {"GITHUB_TOKEN": "x"}}), "accepted: credential in sandbox input"
+assert missing_refs(refs_doc, refs_text + "\n`factory/no-such-file.go`\n") == [f"{refs_doc}: factory/no-such-file.go"], "accepted: a doc that names a missing path"
 assert reference.target.read_text() == reference.text(), "docs/factory/config.md is out of date: run python3 contracts/reference.py"
-print(f"ok: {len(ports)} ports, {len(rejected) + 4} controls rejected")
+print(f"ok: {len(ports)} ports, {len(rejected) + 5} controls rejected")
