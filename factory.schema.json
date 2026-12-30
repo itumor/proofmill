@@ -1062,6 +1062,20 @@
             }
           },
           "description": "Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. The flag `--write`, which will write the tickets only when `on` is `true`, is planned and not in this version."
+        },
+        "after_labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "on"
+          ],
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "description": "Whether the feature works."
+            }
+          },
+          "description": "Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or has a merged request. Without this block it is off, and such labels are ignored."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."

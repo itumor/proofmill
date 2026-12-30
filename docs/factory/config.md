@@ -225,6 +225,14 @@ Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON lis
 | `on` | `true` or `false` | `false` | Whether detected tickets may be written. This version only prints them, so it changes nothing yet. |
 | `sources` | list of text |  | The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is. |
 
+### after_labels
+
+Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or has a merged request. Without this block it is off, and such labels are ignored.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+
 ## models
 
 The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job.
