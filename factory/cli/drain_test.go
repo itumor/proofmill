@@ -13,6 +13,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/internal/waittest"
 )
 
@@ -226,5 +227,27 @@ func TestADrainOfAStoppedFactory(t *testing.T) {
 	})
 	if control.Stopped(x.data) == nil {
 		t.Error("the drain took the stop back")
+	}
+}
+
+// A drain that ends the trial of the breaker says nothing about the factory, so the wait does not get longer.
+func TestADrainedTrialIsCancelled(t *testing.T) {
+	d := &desk{t: t, data: t.TempDir()}
+	guard := &control.Guard{Breaker: control.BreakerOf(map[string]any{"failed_jobs": 2.0}), Log: d.log(), Data: d.data, Who: "test"}
+	g := &gate{Router: &router.Router{Drain: func() error { return &control.Drain{} }}, may: guard.May, breaker: guard}
+	d.fails()
+	if guard.May() == nil {
+		t.Fatal("control: no pause")
+	}
+	waited(t, d.data)
+	if !g.enterFor(t.Context(), "A") {
+		t.Fatal(g.closed())
+	}
+	if _, err := d.log().Append("test", "job.waiting", "A", map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	g.leaveFor(t.Context(), "A")
+	if detail := d.logged("breaker.trial.ended", ""); !strings.Contains(detail, `"state":"cancelled"`) || !strings.Contains(detail, `"wait_minutes":15`) {
+		t.Error(detail)
 	}
 }

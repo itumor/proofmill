@@ -89,7 +89,8 @@ func (g *gate) leaveFor(ctx context.Context, ticket string) {
 	}
 	g.trial = nil
 	key, state, err := t.State(t.mine)
-	if state == "failed" && ctx.Err() != nil || err != nil {
+	drained := g.Router != nil && g.Drain != nil && g.Drain() != nil
+	if state == "failed" && ctx.Err() != nil || state == "waiting" && drained || err != nil {
 		state = "cancelled" // somebody ended it, or nobody knows, so it says nothing about the factory
 	}
 	if err := errors.Join(err, t.End(key, state)); err != nil {
