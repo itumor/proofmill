@@ -33,4 +33,6 @@ They run as separate programs in containers without network, pinned by digest in
 
 Everything else in `go.mod` came with Sortie, unchanged: fsnotify, the MCP Go SDK, the Prometheus client, `golang.org/x/{crypto,mod,sys}`, `modernc.org/sqlite` and what they need.
 
+`docs/factory/design/look.sh` takes pictures of the panel with Playwright (Apache-2.0), which whoever works on the look installs in a folder of their own. It is not in `go.mod`, in the program or in an image.
+
 Nothing removed.
