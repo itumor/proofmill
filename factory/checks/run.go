@@ -61,6 +61,7 @@ type outcome struct {
 	exit, passed int
 	names        string // the passed tests
 	step         int    // the step of a check that ended it
+	again        bool   // whether this is a second run, because the first one was killed
 	log          string
 	out          map[string][]byte
 }
@@ -206,14 +207,56 @@ func (r *runner) before(key string, run func() (outcome, error)) (outcome, error
 	return o, err
 }
 
-// pair runs a command in the base and in the change at the same time.
+// pair runs a command in the base and in the change at the same time. One that was killed runs once
+// more when both have ended, so that it is alone among the checks of the job.
 func (r *runner) pair(ctx context.Context, in ports.CheckIn, key, base, tree string, c shell) (was, now outcome, err error) {
+	inBase := func() (outcome, error) {
+		return r.before(key, func() (outcome, error) { return r.run(ctx, in, base, c) })
+	}
+	inTree := func() (outcome, error) { return r.run(ctx, in, tree, c) }
 	var wg sync.WaitGroup
 	var errBase, errNow error
-	wg.Go(func() { was, errBase = r.before(key, func() (outcome, error) { return r.run(ctx, in, base, c) }) })
-	wg.Go(func() { now, errNow = r.run(ctx, in, tree, c) })
+	wg.Go(func() { was, errBase = inBase() })
+	wg.Go(func() { now, errNow = inTree() })
 	wg.Wait()
-	return was, now, errors.Join(errBase, errNow)
+	if err := errors.Join(errBase, errNow); err != nil {
+		return was, now, err
+	}
+	if was, err = second(was, inBase); err != nil {
+		return was, now, err
+	}
+	now, err = second(now, inTree)
+	return was, now, err
+}
+
+// second gives a command that was killed one more run, because the machine may only have been busy.
+func second(first outcome, run func() (outcome, error)) (outcome, error) {
+	if first.exit != killed {
+		return first, nil
+	}
+	o, err := run()
+	o.again = true
+	return o, err
+}
+
+// rerun says in a summary that a command needed a second run, and how that ended.
+func (o outcome) rerun() string {
+	switch {
+	case !o.again:
+		return ""
+	case o.exit == killed:
+		return ", memory or time ran out twice"
+	}
+	return ", it needed a second run because memory or time ran out in the first one"
+}
+
+// reruns says it for the command in the change and in the base.
+func reruns(was, now outcome) string {
+	s := now.rerun()
+	if was.again {
+		s += "; before the change" + strings.TrimPrefix(was.rerun(), ",")
+	}
+	return s
 }
 
 func copyPack(to string, pack fs.FS) error {

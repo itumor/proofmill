@@ -116,7 +116,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			default:
 				e.Summary = fmt.Sprintf("%d tests passed, before the change %d", o.passed, was.passed)
 			}
-			e.Summary = clean(e.Summary + note)
+			e.Summary = clean(e.Summary + reruns(was, o) + note)
 			if out = append(out, e); e.Result == "failed" {
 				return out, contract.Usage{}, nil
 			}
@@ -124,7 +124,11 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 				continue
 			}
 			first := o
-			if o, err = r.run(ctx, in, withNew, cmd); err != nil {
+			inNew := func() (outcome, error) { return r.run(ctx, in, withNew, cmd) }
+			if o, err = inNew(); err == nil {
+				o, err = second(o, inNew)
+			}
+			if err != nil {
 				return out, contract.Usage{}, err
 			}
 			e = contract.Evidence{Name: p.Name + ": " + k.Name + " with the new tests", Result: "passed", Summary: fmt.Sprintf("exit code %d", o.exit), Log: o.log}
@@ -143,6 +147,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			} else if k.Passed != "" && o.passed == first.passed && hasTest(added, k.Files) {
 				e.Result, e.Summary = "skipped", "the new test files bring no test that passes"
 			}
+			e.Summary += o.rerun()
 			if out = append(out, e); e.Result == "failed" {
 				return out, contract.Usage{}, nil
 			}
@@ -186,7 +191,7 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 		if err != nil {
 			return out, false, err
 		}
-		e := contract.Evidence{Name: s.name(k.Name), Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s", o.exit, was.exit, s.note)), Log: o.log}
+		e := contract.Evidence{Name: s.name(k.Name), Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s%s", o.exit, was.exit, reruns(was, o), s.note)), Log: o.log}
 		if o.exit != 0 {
 			e.Result = "failed"
 			return append(out, e), false, nil
@@ -217,10 +222,10 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 				}
 			}
 			if can && tried > 1 {
-				e.Result, e.Summary = "skipped", "says nothing about the change: it passes before it, and with nonsense in every file"
+				e.Result, e.Summary = "skipped", "says nothing about the change: it passes before it, and with nonsense in every file"+reruns(was, o)
 			} else if !can {
 				real--
-				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"
+				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"+reruns(was, o)
 			}
 			if k.Regression && e.Result == "skipped" { // it does not show that the behaviour is unchanged
 				e.Result, e.Summary = "failed", "a regression check must not be skipped: "+e.Summary

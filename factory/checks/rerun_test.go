@@ -1,0 +1,218 @@
+package checks
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/packs"
+)
+
+// busy is a sandbox that ends each run in a tree with the next exit code of its list, and then with
+// the last one. The tree is "base", "new" with all of the change, or "original" without its new tests.
+type busy struct {
+	ports.Sandbox
+	exits map[string][]int
+	takes map[string]time.Duration // how long each run in a tree takes
+
+	mu     sync.Mutex
+	active int
+	ran    map[string]int
+	limits []contract.Limits
+	shared []string // the trees of second runs that were not alone
+}
+
+func (b *busy) Run(_ context.Context, r ports.Run) (ports.Outcome, error) {
+	tree := "original"
+	if _, err := os.Stat(filepath.Join(r.Source, "done.txt")); err != nil {
+		tree = "base"
+	} else if _, err := os.Stat(filepath.Join(r.Source, "new_test.sh")); err == nil {
+		tree = "new"
+	}
+	b.mu.Lock()
+	if b.ran == nil {
+		b.ran = map[string]int{}
+	}
+	n := b.ran[tree]
+	b.ran[tree]++
+	b.limits = append(b.limits, r.Limits)
+	if n > 0 && b.active > 0 {
+		b.shared = append(b.shared, tree)
+	}
+	b.active++
+	b.mu.Unlock()
+	time.Sleep(b.takes[tree]) // only in a bubble of synctest
+	b.mu.Lock()
+	b.active--
+	b.mu.Unlock()
+	list := b.exits[tree]
+	return ports.Outcome{ExitCode: list[min(n, len(list)-1)], Log: fmt.Sprintf("run %d in %s", n+1, tree)}, nil
+}
+
+// planned judges a change with one acceptance check, and packed with one test of a pack.
+func planned(t *testing.T, b *busy) contract.Evidence {
+	t.Helper()
+	return line(t, evidence(t, b, nil, contract.Plan{AcceptanceChecks: []contract.Check{{Name: "one", Command: "one"}}}), "plan: one")
+}
+
+func packed(t *testing.T, b *busy) []contract.Evidence {
+	t.Helper()
+	return evidence(t, b, []packs.Pack{{Name: "p", Tests: []packs.Test{{Name: "one", Run: "one"}}}}, contract.Plan{})
+}
+
+func evidence(t *testing.T, b *busy, list []packs.Pack, plan contract.Plan) []contract.Evidence {
+	t.Helper()
+	clone := patched(t, map[string]string{"a.txt": "a\n"}, map[string]string{"done.txt": "done\n", "new_test.sh": "true\n"})
+	r := tests{runner: &runner{packs: list, limits: contract.Limits{CPU: 2, MemoryMB: 300, TimeoutS: 60}, base: map[string]outcome{}}}
+	in := ports.CheckIn{Clone: clone, Image: "i", Sandbox: b, Plan: plan, Apart: len(list) > 0}
+	out, _, err := r.Check(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range b.limits {
+		if l != r.limits {
+			t.Errorf("a run had the limits %+v, want %+v", l, r.limits)
+		}
+	}
+	if len(b.shared) > 0 {
+		t.Errorf("second runs beside another one: %q", b.shared)
+	}
+	return out
+}
+
+// wants compares one line of evidence, and how often the command ran in a tree.
+func wants(t *testing.T, e contract.Evidence, result, says string, b *busy, tree string, runs int) {
+	t.Helper()
+	if e.Result != result || !strings.Contains(e.Summary, says) {
+		t.Errorf("%+v, want %s with %q", e, result, says)
+	}
+	if b.ran[tree] != runs {
+		t.Errorf("%d runs in %s, want %d", b.ran[tree], tree, runs)
+	}
+}
+
+const (
+	helped = "it needed a second run because memory or time ran out"
+	twice  = "memory or time ran out twice"
+)
+
+func TestKilledOnceRunsAgain(t *testing.T) {
+	t.Run("plan", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {1}, "new": {killed, 0}}}
+		e := planned(t, b)
+		wants(t, e, "passed", "exit code 0, before the change 1, "+helped, b, "new", 2)
+		wants(t, e, "passed", "", b, "base", 1)
+		if e.Log != "run 2 in new" {
+			t.Errorf("the log is not that of the second run: %q", e.Log)
+		}
+	})
+	t.Run("base", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {killed, 1}, "new": {0}}}
+		e := planned(t, b)
+		wants(t, e, "passed", "exit code 0, before the change 1; before the change "+helped, b, "base", 2)
+		wants(t, e, "passed", "", b, "new", 1)
+	})
+	t.Run("pack", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {0}, "original": {killed, 0}, "new": {0}}}
+		out := packed(t, b)
+		wants(t, line(t, out, "p: one"), "passed", helped, b, "original", 2)
+		if e := line(t, out, "p: one with the new tests"); e.Summary != "exit code 0" {
+			t.Errorf("%+v", e)
+		}
+	})
+	t.Run("new tests", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {0}, "original": {0}, "new": {killed, 0}}}
+		wants(t, line(t, packed(t, b), "p: one with the new tests"), "passed", helped, b, "new", 2)
+	})
+	// Whichever tree is slower, no second run begins before both first runs have ended.
+	for _, slow := range []string{"base", "new"} {
+		t.Run("alone, slow "+slow, func(t *testing.T) {
+			base, now := t.TempDir(), t.TempDir()
+			for _, f := range []string{"done.txt", "new_test.sh"} {
+				if err := os.WriteFile(filepath.Join(now, f), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			synctest.Test(t, func(t *testing.T) {
+				b := &busy{exits: map[string][]int{"base": {killed, 1}, "new": {killed, 0}}, takes: map[string]time.Duration{"base": time.Minute, "new": time.Minute}}
+				b.takes[slow] = time.Hour
+				r := &runner{base: map[string]outcome{}}
+				was, o, err := r.pair(t.Context(), ports.CheckIn{Image: "i", Sandbox: b}, "key", base, now, shell{run: "one"})
+				if err != nil || was.exit != 1 || o.exit != 0 || !was.again || !o.again {
+					t.Errorf("%+v %+v %v", was, o, err)
+				}
+				if len(b.shared) > 0 || b.ran["base"] != 2 || b.ran["new"] != 2 {
+					t.Errorf("not alone: %q, runs: %v", b.shared, b.ran)
+				}
+				if kept, ok := r.base["key"]; !ok || kept.exit != 1 || kept.again {
+					t.Errorf("kept for other jobs: %v %+v", ok, kept)
+				}
+			})
+		})
+	}
+}
+
+func TestKilledTwiceFails(t *testing.T) {
+	// A third run would pass.
+	list := []int{killed, killed, 0}
+	t.Run("plan", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {1}, "new": list}}
+		wants(t, planned(t, b), "failed", "exit code 137, before the change 1, "+twice, b, "new", 2)
+	})
+	t.Run("pack", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {0}, "original": list, "new": {0}}}
+		wants(t, line(t, packed(t, b), "p: one"), "failed", "exit code 137, "+twice, b, "original", 2)
+	})
+	t.Run("new tests", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {0}, "original": {0}, "new": list}}
+		wants(t, line(t, packed(t, b), "p: one with the new tests"), "failed", "exit code 137, "+twice, b, "new", 2)
+	})
+	t.Run("base is not kept", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": list}}
+		r := &runner{base: map[string]outcome{}}
+		tree := t.TempDir()
+		in := ports.CheckIn{Image: "i", Sandbox: b}
+		run := func() (outcome, error) { return r.run(t.Context(), in, tree, shell{run: "one"}) }
+		o, err := r.before("key", run)
+		if err == nil {
+			o, err = second(o, func() (outcome, error) { return r.before("key", run) })
+		}
+		if err != nil || o.exit != killed || b.ran["base"] != 2 || len(r.base) != 0 {
+			t.Errorf("%+v %v, runs: %v, kept: %v", o, err, b.ran, r.base)
+		}
+	})
+}
+
+func TestFailedRunsOnce(t *testing.T) {
+	list := []int{1, 0} // a second run would pass
+	t.Run("plan", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": list, "new": list}}
+		e := planned(t, b)
+		wants(t, e, "failed", "exit code 1, before the change 1", b, "new", 1)
+		wants(t, e, "failed", "", b, "base", 1)
+		if strings.Contains(e.Summary, "ran out") {
+			t.Errorf("%+v", e)
+		}
+	})
+	t.Run("pack", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {0}, "original": list, "new": {0}}}
+		out := packed(t, b)
+		wants(t, line(t, out, "p: one"), "failed", "exit code 1", b, "original", 1)
+		if slices.ContainsFunc(out, func(e contract.Evidence) bool { return strings.Contains(e.Summary, "ran out") }) {
+			t.Errorf("%+v", out)
+		}
+	})
+	t.Run("new tests", func(t *testing.T) {
+		b := &busy{exits: map[string][]int{"base": {0}, "original": {0}, "new": list}}
+		wants(t, line(t, packed(t, b), "p: one with the new tests"), "failed", "exit code 1", b, "new", 1)
+	})
+}
