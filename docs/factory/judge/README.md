@@ -130,9 +130,43 @@ checks:
 
 Put scripts for checks below `.proofmill/`, where a worker cannot change them.
 
-Patterns: `*.js` is a file name anywhere, `docs/` a folder anywhere, `/docs/` only at the root.
+Patterns: `*.js` is a file name anywhere, `docs/` a folder anywhere, `/docs/` only at the root. `when` looks at all files of the repo, before and after the change, and not only at the changed ones.
 
 A step fails with an exit code other than 0. If the first step fails in the base as well, the check is `skipped`; exit code 4 means that the check itself is broken, and that always fails. A finding is a line in `.proofmill-run/out/findings`, without a line number; only lines that the base does not produce count. Begin it with `file: ` if it belongs to a file, so that a renamed file keeps its old findings. What a check could not look at goes to `out/skipped`. Beside `out/` there are `base/` (output of the base), `pack/`, `change.diff`, `added.txt` (new lines), `files0` (changed files, each with a NUL at its end) and `approved.json` (the plan). Steps after the first see only `.proofmill-run`.
+
+## Journeys in the browser
+
+A journey walks through the static pages of a repo that uses the pack `node`. It is a file `.proofmill/browser/*.json` on the default branch, beside the scripts `.proofmill/browser/*.py`:
+
+```json
+{
+  "name": "login",
+  "files": ["login.html", "login.js"],
+  "start": "/login.html",
+  "steps": [
+    { "fill": "#name", "with": "Ada" },
+    { "click": "text=Sign in" },
+    { "expect text": "Welcome" },
+    { "go to": "/index.html" }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | small letters, digits and hyphens; it stands in every finding |
+| `files` | whole paths from the root of the repo, without a pattern. The journey runs only when the change touches or removes one of them. That can be a script or a style sheet alone: the check `node: browser` runs for every change of a repo that has an HTML file |
+| `start` | the first page, a path on the served site. The site is `dist/`, `public/` or `build/` if one of them has an HTML file at its top, else the root of the repo |
+| `go to` | opens another path of the site. Another host is refused |
+| `click` | clicks the one element that a [selector of Playwright](https://playwright.dev/python/docs/locators) finds |
+| `fill` | types the text in `with` into the field that the selector finds |
+| `expect text` | waits until the page shows the text. Upper and lower case count, and hidden text does not |
+
+- `click`, `fill` and `expect text` wait up to five seconds. The first step that fails ends the journey and is a finding with the page: `journey login: step 3 expect text "Welcome": not found (/login.html)`. As with every finding, it does not count when the base has the same one.
+- A start page that cannot be opened, and a file that is not a valid journey, make the check `skipped` with the reason. An unknown field or step kind is not valid.
+- A person writes and merges every journey. The text of a model is never one: a journey in a change counts only after the merge.
+- A journey that passes proves only the steps that it lists.
+- No application server is started, so pages behind a backend or a login on a server cannot be walked through.
 
 ## Packs
 
@@ -141,7 +175,7 @@ A pack is a folder: `pack.yaml` (same form, plus `name` and `when`), `prompts/{p
 | Pack | Tests | Deeper checks |
 |---|---|---|
 | go | `go test` in every module of the repo | `go vet` in every module, gosec without its rules for file names and permissions (G301, G302, G304, G306) |
-| node | `node --test` | syntax of JavaScript and TypeScript, every HTML page in Chromium, `.proofmill/browser/*.py` |
+| node | `node --test` | syntax of JavaScript and TypeScript, every HTML page in Chromium, `.proofmill/browser/*.py`, [journeys](#journeys-in-the-browser) in `.proofmill/browser/*.json` |
 | python | unittest, or pytest if the image has it, for every `test*.py` and `*_test.py` of the repo; `src/` and the folder that holds `tests/` can be imported | bandit on changed files, in tests only severity high |
 | terraform | `tofu validate` | `tofu plan` against the plan of the base, policy; once more with each `*.tfvars` beside the root or in a folder below it |
 | helm | `helm lint --strict` | rendered manifests against those of the base, policy; also with each file in `ci/`, each other YAML file beside `Chart.yaml`, and each file in `values/`, `env/`, `envs/` and `environments/` of the chart, or of the repo when it has one chart. A changed file with `values` in its name, or in a folder of environments, that no chart takes makes it `skipped` |
