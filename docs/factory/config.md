@@ -75,6 +75,7 @@ Turns a ticket into a plan with a scope, a risk class and checks. A plan in the 
 | `model` | text | `planner` | The role below `models` that writes plans. |
 | `coverage` | entries |  | Whether each line of the checklist in the ticket needs a check. |
 | `coverage.on` | `true` or `false` | `false` | Whether a plan is refused when a `- [ ]` line of the ticket holds the name of no check. The reason is `not covered: <line>`. |
+| `graph` | `true` or `false` | `false` | Give the planner `graph.json`, which says which Go packages of the repos import which, also from one repo to another. It reads every Go file of the repos, and it may be incomplete. |
 
 ### scheduler
 

@@ -53,6 +53,20 @@ features:
 
 A plan that leaves a line open is refused, and the reason names the first such line: `not covered: <line>`. A person corrects the plan in the ticket; the model gets the reason and may try once more. Lines that are ticked (`- [x]`) and boxes without a text do not count. Only the name is compared: whether the command proves the line is for the person who approves the plan.
 
+## The import graph for the planner
+
+With `features.plan.graph: true` the model that writes the plan also gets the file `graph.json`, so that it sees which packages depend on the code that a change touches. It is off by default, because it reads every Go file of all repos of the route. A plan that a person wrote needs no graph, and none is made.
+
+| Part | What it holds |
+|---|---|
+| `note` | that the graph may be incomplete, and why |
+| `nodes` | one entry of the kind `package` for each folder with Go files, with its repo, its path and its import path. A Go file or a `go.mod` that cannot be read is an entry of the kind `unknown` with the error |
+| `edges` | one entry for each import of a package. `cross_repo: true` marks an import of a package in another repo of the route, found through the module paths in `go.mod`. `test_only: true` marks an import that only tests need |
+
+- The file lies in the temporary folder of the planner, beside the copies of the repos and never in one of them. It is deleted with that folder after the planner's run.
+- It misses calls by reflection, generated code that is not in the repo, configuration, other languages, and the folders that Go leaves out, such as `vendor` and `testdata`. Only the imports are read, so an error further down in a file is not noticed. Symbolic links are not followed.
+- It informs the planner. It decides nothing, and a file that cannot be read stops no plan. The reviewer does not get it.
+
 ## Evidence that says "skipped"
 
 `skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, new test files that bring no test that passes, and a [scenario](#scenarios) while the setting is off. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
@@ -72,6 +86,7 @@ features:
 
 - `plan` cannot be off. The others can.
 - `features.clarify` stops a ticket with an [open term](#open-terms) before a model is called.
+- `plan: { on: true, graph: true }` gives the planner the [import graph](#the-import-graph-for-the-planner) of the repos.
 - Without a model for the review, the review is `skipped`. If `review_agent` or the reviewer's model is written in `factory.yaml`, the job fails instead, and `proofmill doctor` says so before.
 - `provider: conftest` runs only the repo's rules in `.proofmill/policy`.
 - The factory never pulls images. Get them once, in the folder of your `factory.yaml`:
