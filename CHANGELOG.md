@@ -108,6 +108,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - External providers for all 13 ports, `kit` to check them, an MCP server and private overlays.
 - `tasks check FILE` reads an objective with draft tasks, refuses a cycle, a repo outside the route and a wait against its `order`, and prints the tasks in their order. It writes no ticket and calls no model.
 - `proofmill decision check FILE` checks a decision record, a proposal for the design of a larger change: its fields, that its status is `proposed`, and that the files it relies on exist. A person merges every change of a JSON file in a folder `decisions` below `docs`, because its risk class is `factory_policy`.
+- `proofmill twins check DIR` lists the recorded answers of other services in `.proofmill/twins/` of a repo, and refuses a file with a host that is not declared, an unknown field or something like a token. No job uses these stand-ins yet.
 - `bench compare --threshold PERCENT BEFORE AFTER` compares two saved outputs of `go test -bench -benchmem`. It prints time, bytes and allocations of each benchmark on both sides, marks those that grew by more than the threshold, and then exits with 1. No job runs it.
 - `cleanup` lists the branches that the factory pushed and whose request was closed without a merge. A branch with a commit by somebody else is shown as kept, with the reason. It takes the branches from the audit log only and deletes nothing.
 - One binary, one image, a Compose file and a Helm chart.
