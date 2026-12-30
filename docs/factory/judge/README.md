@@ -49,6 +49,19 @@ Impact: `example.com/app/web`, unknown (may be incomplete)
 
 It names the Go packages of the same repo that import a changed package directly. `unknown` means that a changed file is not Go, or that the scan could not read everything, so the change may reach further. `no importer found` means that only Go files changed and no package of the repo imports theirs. The line is information: it changes no risk class and stops no merge, and the reviewing model does not see it. Dynamic dispatch, plugins, wiring in configuration and other repos are missed, so still read the class and the diff.
 
+### Migration numbers in `doctor`
+
+`proofmill doctor` looks at the numbers of migration files below the current folder, so call it in a checkout of the repo that has them. It names a problem before a job starts:
+
+```text
+migration gap: 0002 is missing in db/migrations
+migration duplicate: 0002 is used by 0002_orders.sql, 0002_users.sql in db/migrations
+```
+
+It reads the names of files in and below each folder `migrations` or `migrate`, such as `0001_init.sql` or `V1__init.sql`, and says nothing when the numbers run in order. A folder may begin with any number. A number that is a date or a time, such as `20261230101500_users.rb`, has gaps by nature, so only a duplicate is named. A name with more parts after a date, such as `2026_12_30_101500_users.php`, is not looked at, and in a version such as `V2_1__users.sql` only the first part can have a gap. Tools that keep each migration in a folder of its own (Prisma), or that use another folder name (`alembic/versions`, `db/migration`), are not covered.
+
+Hidden folders, links to folders, folders of others and of builds (`node_modules`, `vendor`, `site-packages`, `testdata`, `target`, `build`, `dist`) and the data folder are left out. The search ends after five seconds, and a line then says that not every folder was looked at. The lines are information and no `PROBLEM:`, because some tools allow both. The factory generates no migration, runs none and connects to no database, and the risk class of a migration stays the same.
+
 ### List the upgrades: `upgrades`
 
 `proofmill upgrades` lists what the `go.mod` files in the current folder and below require. It starts no job, writes no file, runs nothing from the repo and needs no `factory.yaml`. Without a flag it uses no network.
