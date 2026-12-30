@@ -5,7 +5,7 @@ What happens to a change before anybody sees it, and how to add your own rules.
 ## The order
 
 1. **Plan.** A person writes it in the ticket, or the model with the role `planner` does. It names files, risk class, acceptance checks and the expected result.
-2. **Tests.** The acceptance checks, then the tests of the packs, then the repo's own tests.
+2. **Tests.** The acceptance checks, then the tests of the packs, then the repo's own tests, then its [scenarios](#scenarios).
 3. **Deeper checks.** Risk class of the patch, policy, infrastructure plan, manifests, browser, security scan.
 4. **Review.** Another model reads the ticket and the diff, and nothing else.
 
@@ -47,7 +47,7 @@ A plan that leaves a line open is refused, and the reason names the first such l
 
 ## Evidence that says "skipped"
 
-`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, and new test files that bring no test that passes. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
+`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, new test files that bring no test that passes, and a [scenario](#scenarios) while the setting is off. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
 
 ## Settings
 
@@ -57,7 +57,7 @@ routes:
 features:
   plan:          { on: true, model: planner }     # role in models; only used when the ticket has no plan
   clarify:       { on: true }                     # off by default
-  tests:         { on: true }
+  tests:         { on: true }                     # scenarios: true runs the scenarios of the repo too
   review_agent:  { on: true, model: reviewer }    # must not be the writer's model
   deeper_checks: { on: true, provider: builtin, images: { opentofu: registry.example.com/tofu-with-providers:1 } }
 ```
@@ -85,6 +85,7 @@ docker build --target browser -t proofmill/browser:1.66.1 packs/images
 - The packs. They are in the program or in the folder beside `factory.yaml`.
 - `.proofmill/` in the repo. It is always read from the base commit. A change of it is class `factory_policy` and counts from the next job on.
 - Existing test files and the settings of test tools. They are put back before judging. The request names them as `changed tests: skipped`, because a person has to read those edits.
+- The [scenarios](#scenarios) that the repo lists, when they are on. A change that edits, moves or deletes one is refused.
 - The tests that pass. A test that passed before the change must still pass, also when others failed before. A test that skips itself did not pass. New test files must not keep one of them from running, and in Go a failed test counts also when a `TestMain` ends with 0.
 
 New tests run in a second pass, so they cannot replace the old ones. A test file that only moved is judged at its old place. A test that contradicts an existing one cannot pass: change such a test yourself, or remove it first.
@@ -167,6 +168,47 @@ A journey walks through the static pages of a repo that uses the pack `node`. It
 - A person writes and merges every journey. The text of a model is never one: a journey in a change counts only after the merge.
 - A journey that passes proves only the steps that it lists.
 - No application server is started, so pages behind a backend or a login on a server cannot be walked through.
+
+## Scenarios
+
+A scenario is a shell script that a person writes to say what the program must do, whatever a ticket or a plan asks for. List the files in `.proofmill/checks.yaml` on the default branch:
+
+```yaml
+scenarios:
+  - .proofmill/scenarios/login.sh
+```
+
+Turn them on in `factory.yaml`. They are off by default:
+
+```yaml
+features:
+  tests: { on: true, scenarios: true }
+```
+
+After the tests of the packs and of the repo, each file runs with `sh` in the root of the patched repo, in a fresh sandbox and in the image of the writer. The evidence has one line for each file, `scenario: .proofmill/scenarios/login.sh`:
+
+| Result | When |
+|---|---|
+| `passed` | The script ended with 0. |
+| `failed` | It ended with another exit code, also when it does so without the change. Or the change edits, moves or deletes the file, or the base has no regular file with this name; then nothing else runs. |
+| `skipped` | "scenarios are off in the settings": `scenarios: true` is missing. A setting that is off proves nothing, so a person has to look. |
+
+The other scenarios still run after one that fails. When a plan check or a test fails before them, no scenario runs and there is no line.
+
+What a worker cannot change:
+
+- The list. It is read from the base commit, so a change of it counts from the next job on.
+- A listed file, wherever it is in the repo. With the setting on, a change that touches it is `failed`.
+- A file that a scenario uses is protected only below `.proofmill/`, or when `restore` or `config` names it. Keep helpers there.
+
+What scenarios do not do:
+
+- They are not hidden yet. A worker can still read them, because its copy of the repo has them. Leaving them out of that copy is a later job.
+- The factory never adds the source of a scenario to the evidence, but the log has what the script prints. Do not use `set -x` or `cat` a scenario, and remember that some shells print the line of a syntax error.
+- A scenario proves only what it tests. The factory does not show that the scenarios cover the ticket.
+- Only a person writes and merges a scenario. The text of a model never adds one.
+
+A path is relative to the root of the repo and names one file, without patterns. It does not begin with `-`, and no path is there twice. A pack cannot have `scenarios`.
 
 ## Packs
 
