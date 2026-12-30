@@ -103,8 +103,9 @@ func (s *server) queue(v *visit) {
 	}
 	data := map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
 		"Any": len(all) > 0, "State": s.state(v), "Sum": summed(v.recs, all), "Front": group == "" && q == "" && v.r.FormValue("page") == ""}
-	if group == "" && q == "" {
-		s.need(v, data)
+	s.need(v, data)
+	if group != "" || q != "" {
+		delete(data, "Need") // the list is for the whole factory, and a search asks for something else
 	}
 	s.show(v, "queue", title, data)
 }
@@ -306,6 +307,7 @@ func (s *server) autonomy(v *visit) {
 		Name, Level string
 		Protected   bool
 		Trust       autonomy.Trust
+		Off         *autonomy.Off // why the project does not merge at once now
 	}
 	type route struct {
 		Name, id string
@@ -334,7 +336,7 @@ func (s *server) autonomy(v *visit) {
 		}
 		slices.Sort(names)
 		for _, n := range slices.Compact(names) {
-			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), n == "" || n == "unclassified" || slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}]})
+			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), n == "" || n == "unclassified" || slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}], state.Locked(c, r)})
 		}
 		routes = append(routes, x)
 	}

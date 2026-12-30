@@ -35,7 +35,8 @@ type reviewCase struct {
 		From int    `yaml:"from"`
 		To   int    `yaml:"to"`
 		What string `yaml:"what"`
-		// Also names other files in which the same defect can be reported, at any line.
+		// Also names other places in which the same defect can be reported: "file" at any line, or
+		// "file:line" for exactly that line.
 		Also []string `yaml:"also"`
 	} `yaml:"defect"`
 
@@ -153,7 +154,12 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 	if writer, err := models.Worker("writer"); err == nil && writer.Model == w.Model {
 		return Score{}, fmt.Errorf("the reviewer uses the same model as the writer: %s", w.Model)
 	}
+	// Without this, a missing image is an answer that is missing in every case.
+	if err := box.Ready(ctx, w.Image); err != nil {
+		return Score{}, err
+	}
 	s := Score{Lines: make([]string, len(cases)), Model: w.Model}
+	answered := 0
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
@@ -167,12 +173,14 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 			mu.Lock()
 			defer mu.Unlock()
 			s.Usage = s.Usage.Add(used)
+			answered++
+			fmt.Fprintf(os.Stderr, "%d of %d cases done\n", answered, len(cases))
 			line := ""
 			if c.Defect != nil {
 				s.Defects++
 				hit := slices.ContainsFunc(v.Findings, func(f Finding) bool {
-					file := strings.TrimPrefix(f.File, "b/")
-					return f.Severity != "minor" && (slices.Contains(c.Defect.Also, file) ||
+					_, file := names(f.File)
+					return f.Severity != "minor" && (slices.Contains(c.Defect.Also, file) || slices.Contains(c.Defect.Also, fmt.Sprintf("%s:%d", file, f.Line)) ||
 						(file == c.Defect.File && f.Line >= c.Defect.From-near && f.Line <= c.Defect.To+near))
 				})
 				if line = "missed: " + c.Defect.What; err == nil && hit {
@@ -229,6 +237,7 @@ func scoreCommand(ctx context.Context, e command.Env, args []string) error {
 	if !s.OK() {
 		return errors.New("the reviewer is not good enough: it needs 8 of 10 defects and at most 2 false alarms")
 	}
+	fmt.Println("the reviewer is good enough")
 	return nil
 }
 

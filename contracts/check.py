@@ -49,7 +49,7 @@ Yaml12.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile("^(true|false)
 
 load = lambda p: json.loads(p.read_text())
 contracts = {p.stem: load(p) for p in here.glob("*.json")}
-ports = {k: v for k, v in contracts.items() if k != "envelope"}
+ports = {k: v for k, v in contracts.items() if k not in ("envelope", "decision")}  # these two are no port
 config = load(here.parent / "factory.schema.json")
 example = yaml.load((here.parent / "examples/factory.example.yaml").read_text(), Loader=Yaml12)
 

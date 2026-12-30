@@ -962,8 +962,9 @@ func (j *job) has(ctx context.Context) (bool, error) {
 // over asks the forge whether a request is merged, closed or gone.
 func (r *Router) over(ctx context.Context, q ledger.Request) (bool, error) {
 	s, err := r.forge.State(ctx, q.Repo, q.ID)
-	if errors.Is(err, ports.ErrNotFound) {
-		return true, nil
+	if errors.Is(err, ports.ErrNotFound) { // a token that lost its access hears the same, and then the repo is out of sight too
+		_, err := r.forge.Base(ctx, q.Repo)
+		return err == nil, err
 	}
 	if s.State != "" { // the CI does not matter here, and the token may not be allowed to read it
 		err = nil
@@ -1397,6 +1398,9 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	if u.files, err = patch.Apply(ctx, u.clone, u.patch, u.scope, append(slices.Clone(u.secrets), j.known()...)); err != nil {
 		var secret patch.SecretError
 		u.leak = errors.As(err, &secret) && secret.Own
+		if !strings.HasPrefix(err.Error(), "refused: ") { // git failed, and the patch is not to blame
+			return "", err
+		}
 		return err.Error(), nil
 	}
 	text, err := patch.Text(ctx, u.clone)

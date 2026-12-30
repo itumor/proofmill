@@ -112,10 +112,8 @@ func Speaks(u *Unit, st ports.RequestState) string {
 		return "not every check of the factory passed: " + u.Why
 	case u.Review == "":
 		return "no second model reviewed the change"
-	case st.Conflict:
-		return "it conflicts with the main branch"
-	case len(st.Against) > 0:
-		return strings.Join(st.Against, ", ") + " asked for changes"
+	case objection(st) != "":
+		return objection(st)
 	case st.CI == "none":
 		return "no CI has said anything about this commit"
 	case st.CI == "pending":
@@ -127,6 +125,17 @@ func Speaks(u *Unit, st ports.RequestState) string {
 	}
 	if gone := missing(u.Checks, st.Checks); len(gone) > 0 {
 		return "a check is gone that was there before: " + strings.Join(gone, ", ")
+	}
+	return ""
+}
+
+// objection returns why nobody may merge this request without a person at any level, or "".
+func objection(st ports.RequestState) string {
+	switch {
+	case st.Conflict:
+		return "it conflicts with the main branch"
+	case len(st.Against) > 0:
+		return strings.Join(st.Against, ", ") + " asked for changes"
 	}
 	return ""
 }

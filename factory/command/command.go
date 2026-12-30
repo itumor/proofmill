@@ -22,6 +22,8 @@ type Env struct {
 type Command struct {
 	Help string
 	Run  func(ctx context.Context, e Env, args []string) error
+
+	NoConfig bool // no settings file is read, and Config is empty
 }
 
 // All holds every added subcommand by name. Fill it in an init function.

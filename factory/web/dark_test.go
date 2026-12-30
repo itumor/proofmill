@@ -145,7 +145,7 @@ func TestLeavingTheDarkForAutoModeNeedsATick(t *testing.T) {
 	}
 	if _, text := p.get(admin, at); !strings.Contains(text, "No admin has turned it on yet.") || !strings.Contains(text, "7 of 20") {
 		t.Error("the page does not say why")
-	} else if !strings.Contains(text, "Dark is not on, so these count now") {
+	} else if !strings.Contains(text, "Dark is not on, so these count now, and a person merges.") {
 		t.Error("the page says that the dark covers the single switches")
 	}
 	if code, _ := p.post(admin, at, p.flip("save", "auto_mode", "on")); code != 422 || p.route().MayMerge() != 0 {

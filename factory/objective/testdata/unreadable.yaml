@@ -1,0 +1,7 @@
+key: SHOP-3
+title: Rotate the keys
+author: eve
+body: |
+  proofmill-plan:
+    scope: rotate
+    goal: safe keys

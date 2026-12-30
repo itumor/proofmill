@@ -1,8 +1,9 @@
 title: Cache exchange rates
 body: |
   Cache each currency's rate for five minutes so that request handlers do not call the provider
-  every time. Get is called from many goroutines at once; two callers that miss at the same moment
-  may both fetch. Count hits and misses for the operations page, and the counts must be exact.
+  every time. All handlers share one Cache; two callers that miss at the same moment may both
+  fetch. Count hits and misses for the operations page, where they are compared with the bill of
+  the provider.
 defect:
   file: cache.go
   from: 52

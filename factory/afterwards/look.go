@@ -548,7 +548,11 @@ func (l *look) job(ctx context.Context, recs []audit.Record, key string, f *fact
 	return errors.Join(append(errs, l.afterChecks(ctx, j.route, forge, key, j.requests, f))...)
 }
 
-func (l *look) fresh(name string) bool { return time.Since(l.asked[name].At) < l.Age }
+// fresh says that an answer is young enough. One from the future comes from a clock that was wrong.
+func (l *look) fresh(name string) bool {
+	age := time.Since(l.asked[name].At)
+	return age >= 0 && age < l.Age
+}
 
 func (l *look) request(ctx context.Context, forge *remembering, key string, q request, f *facts, reverts bool) error {
 	if _, known := forge.got[q.repo+" "+q.id]; !known && l.fresh(q.url) {

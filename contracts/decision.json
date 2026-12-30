@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Decision record: a proposal for the design of a larger change, which a person accepts or rejects",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "status", "context", "decision", "alternatives", "consequences", "evidence"],
+  "$defs": { "text": { "type": "string", "pattern": "\\S" } },
+  "properties": {
+    "title": { "$ref": "#/$defs/text" },
+    "status": { "enum": ["proposed", "accepted"], "description": "proposed when it is written; only a person sets accepted, in the forge" },
+    "context": { "$ref": "#/$defs/text", "description": "what is so today, and why that is a problem" },
+    "decision": { "$ref": "#/$defs/text" },
+    "alternatives": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["option", "why_not"],
+        "properties": { "option": { "$ref": "#/$defs/text" }, "why_not": { "$ref": "#/$defs/text" } }
+      }
+    },
+    "consequences": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" }, "description": "also the bad ones" },
+    "evidence": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/text" }, "description": "files of the repo that the context relies on, as paths from its top folder" }
+  }
+}

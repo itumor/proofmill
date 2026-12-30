@@ -52,7 +52,15 @@ func upgrade(data string) error {
 			return fmt.Errorf("nothing was changed, because the data folder could not be copied: %w", err)
 		}
 	}
-	return os.WriteFile(filepath.Join(data, "format"), []byte(strconv.Itoa(format)+"\n"), 0o600)
+	file, text := filepath.Join(data, "format"), strconv.Itoa(format)+"\n"
+	if raw, err := os.ReadFile(file); err == nil && string(raw) == text {
+		return nil
+	}
+	// In one step, because no release starts with half a file.
+	if err := os.WriteFile(file+".new", []byte(text), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(file+".new", file)
 }
 
 func backup(data, name string) error {

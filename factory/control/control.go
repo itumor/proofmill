@@ -64,7 +64,20 @@ func Stop(data, by string, now bool) error {
 	if was := Stopped(data); was != nil && !was.At.IsZero() {
 		o.By, o.At, o.Now = was.By, was.At, was.Now || now
 	}
-	return replace(orderFile(data), o)
+	err := replace(orderFile(data), o)
+	if err == nil {
+		return nil
+	}
+	// A full disk still takes an empty file, and that is an order too, see Stopped.
+	f, bad := os.OpenFile(orderFile(data), os.O_CREATE|os.O_WRONLY, 0o600)
+	if bad != nil {
+		return err
+	}
+	f.Close()
+	if s := Stopped(data); now && (s == nil || !s.Now) {
+		return fmt.Errorf("no new job starts, but the running jobs go on to their end: %w", err)
+	}
+	return nil
 }
 
 // Start takes the order back.

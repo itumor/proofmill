@@ -175,15 +175,20 @@ func unquote(name string) string {
 // outside reports whether a finding names a file that is not in the diff. A finding without the name
 // of a file is not outside. A repo can have a folder a/ or b/, so the name counts as it is, too.
 func outside(file string, changed map[string]bool) bool {
-	file = strings.TrimPrefix(unquote(strings.TrimSpace(file)), "./")
-	short := file
+	file, short := names(file)
+	return short != "" && file != "/dev/null" && !changed[file] && !changed[short]
+}
+
+// names reads the file name of a finding, which can look as in the diff: once as it is and once
+// without the a/ or b/ of a diff.
+func names(file string) (full, short string) {
+	full = strings.TrimPrefix(unquote(strings.TrimSpace(file)), "./")
 	for _, side := range []string{"a/", "b/"} {
-		if name, ok := strings.CutPrefix(file, side); ok {
-			short = name
-			break
+		if name, ok := strings.CutPrefix(full, side); ok {
+			return full, name
 		}
 	}
-	return short != "" && file != "/dev/null" && !changed[file] && !changed[short]
+	return full, full
 }
 
 func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v verdict, used contract.Usage, err error) {

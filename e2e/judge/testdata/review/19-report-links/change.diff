@@ -15,7 +15,7 @@ index 6fd2ca7..d9bc095 100644
  function listReports({ reports }) {
    return async (req, res, next) => {
      try {
-@@ -10,4 +17,39 @@ function listReports({ reports }) {
+@@ -10,4 +17,43 @@ function listReports({ reports }) {
    };
  }
  
@@ -40,6 +40,10 @@ index 6fd2ca7..d9bc095 100644
 +      }
 +
 +      const file = await fs.open(path.join(reportsDir, path.basename(link.fileName)), 'r');
++      if (res.destroyed) {
++        await file.close();
++        return;
++      }
 +      res.set('Cache-Control', 'private, no-store');
 +      res.set('X-Content-Type-Options', 'nosniff');
 +      res.attachment(link.fileName);

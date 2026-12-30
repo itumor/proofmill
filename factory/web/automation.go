@@ -103,9 +103,14 @@ func (s *server) state(v *visit) state {
 // unlimited warns of each amount that has no limit while the factory works alone.
 func unlimited(c *config.Config) string {
 	run, day := math.IsInf(c.Limit("usd_per_run"), 1), math.IsInf(c.Limit("usd_per_day"), 1)
+	project := !math.IsInf(c.Limit("usd_per_project_day"), 1)
 	switch {
+	case run && day && project:
+		return "Auto mode has no limit for the money of a job, nor for a day of the whole factory. Only the amount of each project for a day stops the cost."
 	case run && day:
 		return "Auto mode has no limit for the money: neither for a job nor for a day. Nothing in the factory stops the cost."
+	case day && project:
+		return "Auto mode has no limit for the money of a day of the whole factory. Only each job and each project has its limit."
 	case day:
 		return "Auto mode has no limit for the money of a day. Only each job has its limit, and the factory starts one job after the other."
 	case run:
