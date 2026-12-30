@@ -52,6 +52,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - The first page of the panel shows whether the factory runs, the money of today, what merged without a person, what waits for one and what failed for good.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
 - `results` and the page Results say what became of every ticket: merged and still good, broken, waiting or stopped, with the time, the cost, the cause and the next step. `run` and the first page of the panel name the jobs that need a person.
+- `proofmill roadmap [--days 30]` prints a roadmap in Markdown from the audit log, with the sections Next, In progress and Shipped: each job with its key, its title when the log has one, and the links of its merged requests. It writes no file and changes no ticket.
 - After a merge the factory follows the checks of the merged commit on the target branch, without any setting. The page of the job shows a broken result with its log, and a person can draft the revert there. `after_merge: { on: false }` turns it off.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
 - Roles, OIDC login, a versioned policy file, approvals, and `autonomy` with the levels observe, propose, shadow and auto.

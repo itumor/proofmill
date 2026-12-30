@@ -109,6 +109,7 @@ type Job struct {
 	ended         bool
 	repos         []string // of the plan
 	class         string   // the risk class of the plan
+	title         string   // of the ticket, when the log has it: text of others
 	seen          map[string]followed
 	outcomes      map[string]bool // of older logs, by request: merged or not
 	merges        time.Time       // the last one that an older log knows
@@ -198,9 +199,13 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		j.at = atRequest
 	case "plan":
 		var p struct {
-			Plan contract.Plan `json:"plan"`
+			Plan   contract.Plan `json:"plan"`
+			Ticket struct {
+				Title string `json:"title"`
+			} `json:"ticket"`
 		}
 		read(&p)
+		j.title = cmp.Or(p.Ticket.Title, j.title)
 		j.repos, j.class = nil, p.Plan.RiskClass
 		for _, c := range p.Plan.Changes {
 			j.repos = append(j.repos, c.Repo)

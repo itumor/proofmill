@@ -102,6 +102,29 @@ settings changed can lose its older tickets to "unknown project".
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
 
+## Print a roadmap
+
+`proofmill roadmap` prints the jobs of the factory as a roadmap in Markdown. Like `results` it reads only
+the audit log. It writes no file and changes no ticket, so send its output where you want it:
+
+```
+proofmill roadmap                        the tickets that began in the last 30 days
+proofmill roadmap --days 90 > ROADMAP.md
+```
+
+| Section | Which jobs |
+|---|---|
+| Next | those that wait for a person: a plan to approve, a request to merge, or something else that holds them back |
+| In progress | those that a run works on |
+| Shipped | those that are merged, also when nobody checked the target branch or the merge broke something |
+
+- Each line has the key of the job, the title of the ticket and the links of its merged requests. The title is
+  missing when the log has none, such as before the job has a plan.
+- Jobs that were reverted, closed without a merge or stopped are left out. `proofmill results` counts them.
+- Tickets that the factory has not begun are not in the log, so they are not here either.
+- The job with the newest record comes first in its section. That is no priority: a person decides the order of
+  the roadmap. No date is printed, because the log does not promise one.
+
 ## Look at the target branch after a merge
 
 This needs no settings and no timer. When `run` or the panel looks at the requests, it also asks the forge
