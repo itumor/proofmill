@@ -259,6 +259,15 @@ Thresholds of a breaker for the whole factory, counted over all routes from the 
 | `failed_jobs` | whole number, 1 or more | `5` | The breaker trips at so many failed jobs in the window. A job that fails more than once counts once. |
 | `broken_mains` | whole number, 1 or more | `2` | The breaker trips at so many main branches in the window that broke after a merge of the factory. The same job and repo count once. |
 
+### incidents
+
+The alerts that fire now. `proofmill incidents` asks one source once and prints the time and the name of each alert. A source that gives no usable answer is printed as unknown. The command only reads: it writes no audit record, creates no ticket and pages nobody. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | `false` | Whether `proofmill incidents` asks the source. |
+| `source` | text | **required** | The `http` or `https` address that answers a GET with a JSON list of the firing alerts, in the form of Alertmanager, such as `https://alerts.example.com/api/v2/alerts`. It is asked without a token, and a user name or password in the address is refused. |
+
 ## models
 
 The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A plan may name a profile from `model_choice.profiles`, and then the job uses the role of that profile in place of the writer. Without a name it uses `writer`. A profile adds no provider, key, price or image: its role must stand here. A run that is under way takes a new model for its next job.
