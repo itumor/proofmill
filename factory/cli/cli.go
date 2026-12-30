@@ -552,6 +552,8 @@ func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
 		}
 	}
 	switch {
+	case atOnce && state.Early(c, u):
+		return "it was open before an admin turned the dark on, so a person merges it"
 	case atOnce && u.Held != "":
 		return u.Held
 	case !u.Green:

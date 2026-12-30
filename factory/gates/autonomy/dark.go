@@ -24,6 +24,7 @@ var OpenConditions = func(c *config.Config, i int, recs []audit.Record, now time
 type Darkness struct {
 	Project string   `json:"project"` // config.Folder, so that another repo or label asks an admin again
 	Name    string   `json:"name,omitempty"`
+	Servers []string `json:"servers,omitempty"` // of its two connections, which keep their name when they get another address
 	On      bool     `json:"-"`
 	Known   bool     `json:"-"` // an admin turned it on at some time
 	Why     string   `json:"why"`
@@ -34,6 +35,16 @@ const (
 	darkOn  = "dark.on"
 	darkOff = "dark.off"
 )
+
+// allowed says whether d lets route i run without people. A connection that points at another server asks an
+// admin again.
+func (d Darkness) allowed(c *config.Config, i int) bool {
+	return d.On && slices.Equal(d.Servers, servers(c, c.Routes[i]))
+}
+
+func servers(c *config.Config, r config.Route) []string {
+	return []string{c.Connections[r.From.Connection].Home(), c.Connections[r.To.Connection].Home()}
+}
 
 // darkness returns the last word of the log about each project.
 func darkness(recs []audit.Record) map[string]Darkness {
@@ -55,7 +66,7 @@ func darkness(recs []audit.Record) map[string]Darkness {
 func Darken(c *config.Config, recs []audit.Record, now time.Time) {
 	last := darkness(recs)
 	for i, r := range c.Routes {
-		c.Routes[i].Dark = r.WantsDark() && last[c.Folder(i)].On && c.Feature("gates").On && c.Feature("audit").On && len(OpenConditions(c, i, recs, now)) == 0
+		c.Routes[i].Dark = r.WantsDark() && last[c.Folder(i)].allowed(c, i) && c.Feature("gates").On && c.Feature("audit").On && len(OpenConditions(c, i, recs, now)) == 0
 	}
 }
 
@@ -71,6 +82,8 @@ func WhyLight(c *config.Config, i int, recs []audit.Record, now time.Time) (why 
 		return "no admin has turned it on yet", open
 	case !d.On:
 		return cmp.Or(d.Why, "it was turned off"), open
+	case !d.allowed(c, i):
+		return elsewhere, open
 	case len(open) > 0:
 		return ended(open), open
 	case !c.Feature("gates").On || !c.Feature("audit").On:
@@ -78,6 +91,8 @@ func WhyLight(c *config.Config, i int, recs []audit.Record, now time.Time) (why 
 	}
 	return "", nil
 }
+
+const elsewhere = "a connection of the project has another address now"
 
 func ended(open []string) string {
 	return "a condition is not met any more: " + strings.Join(open, " ")
@@ -102,7 +117,9 @@ func Fall(c *config.Config, recs []audit.Record, record Record, now time.Time) (
 		if asks[id] = r.WantsDark(); !asks[id] || !last[id].On {
 			continue
 		}
-		if open := OpenConditions(c, i, recs, now); len(open) > 0 {
+		if !last[id].allowed(c, i) {
+			off(Darkness{Project: id, Name: name(r), Why: elsewhere})
+		} else if open := OpenConditions(c, i, recs, now); len(open) > 0 {
 			off(Darkness{Project: id, Name: name(r), Why: ended(open), Open: open})
 		}
 	}
@@ -122,11 +139,24 @@ func GoDark(c *config.Config, i int, recs []audit.Record, record Record, now tim
 		return nil, errors.New("the settings of the project do not say mode: dark")
 	case !c.Feature("gates").On || !c.Feature("audit").On:
 		return nil, errors.New("a dark project needs the features gates and audit")
+	case c.AllowAutoMode != nil && !*c.AllowAutoMode:
+		return nil, errors.New("allow_auto_mode is false, so no project runs without people")
 	}
 	if open = OpenConditions(c, i, recs, now); len(open) > 0 {
 		return open, nil
 	}
-	return nil, record(darkOn, "", Darkness{Project: c.Folder(i), Name: name(c.Routes[i]), Why: "an admin turned it on, and every condition is met"})
+	return nil, record(darkOn, "", Darkness{Project: c.Folder(i), Name: name(c.Routes[i]), Servers: servers(c, c.Routes[i]), Why: "an admin turned it on, and every condition is met"})
+}
+
+// Early says whether u was open already when an admin turned the dark on for its project. Nobody looked at it
+// as one that merges alone, and it can be from a night that ended badly, so a person merges it.
+func (s State) Early(c *config.Config, u *Unit) bool {
+	for i, r := range c.Routes {
+		if r.WantsDark() && RouteID(c, r) == u.Route && u.Seq < s.dark[c.Folder(i)] {
+			return true
+		}
+	}
+	return false
 }
 
 // name is what the panel and the command results call a project.

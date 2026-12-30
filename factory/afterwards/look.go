@@ -235,7 +235,7 @@ func settled(e command.Env) (*config.Config, bool) {
 // trusting reports whether a route has a level at which a machine may have a say.
 func trusting(r config.Route) bool {
 	b, _ := json.Marshal(r.Autonomy)
-	return strings.Contains(string(b), `"shadow"`) || r.MayMerge() > 0
+	return strings.Contains(string(b), `"shadow"`) || r.MayMerge() > 0 || r.WantsDark()
 }
 
 // ErrBusy says that another process looked at the requests for too long.
@@ -333,6 +333,13 @@ func (l *look) forge(route int) (*remembering, error) {
 			now, ok := settled(l.Env)
 			if err := control.Check(l.Data); err != nil { // the last question before the merge
 				return err
+			}
+			if ok && l.Config.Routes[route].Dark && !now.Routes[route].Dark { // write it down, or a better number brings it back
+				s := l.Session
+				s.Config = now
+				if err := s.fall(); err != nil {
+					return err
+				}
 			}
 			if !ok || !now.Routes[route].SameSwitches(l.Config.Routes[route]) || len(now.ExtraProtected) != len(l.Config.ExtraProtected) {
 				return errors.New("the settings changed a moment ago")

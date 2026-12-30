@@ -157,6 +157,7 @@ type State struct {
 	Trust map[Key]Trust
 	Off   []Off // projects that do not merge at once any more, because a merge went wrong
 
+	dark    map[string]int    // by project: the record with which an admin turned the dark on
 	repairs map[string]string // jobs whose ticket the factory wrote to repair a target branch, with its repo
 }
 
@@ -275,10 +276,16 @@ func (s State) watched(u *Unit) bool {
 
 // Replay computes the state. Records marked as test data count only when test is true.
 func Replay(recs []audit.Record, test bool) State {
-	s := State{Trust: map[Key]Trust{}, repairs: map[string]string{}}
+	s := State{Trust: map[Key]Trust{}, repairs: map[string]string{}, dark: map[string]int{}}
 	tickets := map[string]string{} // by address: the repo that it repairs
 	for _, r := range recs {
 		switch r.Action {
+		case darkOn:
+			var d Darkness
+			if json.Unmarshal(r.Detail, &d) == nil {
+				s.dark[d.Project] = r.Seq
+			}
+			continue
 		case "main.ticket":
 			var d struct{ Repo, URL string }
 			if json.Unmarshal(r.Detail, &d) == nil && d.URL != "" {
@@ -538,13 +545,14 @@ func (s Sweeper) Sweep(ctx context.Context) ([]string, error) {
 	}
 	var did []string
 	var errs []error
-	for _, u := range Replay(recs, s.Test).Units {
+	all := Replay(recs, s.Test)
+	for _, u := range all.Units {
 		// A merge of another route in the same repo without a known end holds this one back, so ask for it too.
 		unclear := s.Route.MayMerge() == 2 && u.Ours && s.Here(u)
 		if u.Route != RouteID(s.Config, s.Route) && !unclear || u.Done || !u.Ready {
 			continue
 		}
-		line, err := s.one(ctx, u)
+		line, err := s.one(ctx, u, all.Early(s.Config, u))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s in %s: %w", u.Job, u.Repo, err)) // the others still get their turn
 		}
@@ -555,7 +563,7 @@ func (s Sweeper) Sweep(ctx context.Context) ([]string, error) {
 	return did, errors.Join(errs...)
 }
 
-func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
+func (s Sweeper) one(ctx context.Context, u *Unit, early bool) (string, error) {
 	st, err := s.Forge.State(ctx, u.Repo, u.ID)
 	if err != nil {
 		return "", err
@@ -572,7 +580,7 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	if u.Route != RouteID(s.Config, s.Route) {
 		return "", nil // only its own route may merge it
 	}
-	if u.Level == "auto_now" && !s.Watch && s.Route.Level(u.Class, s.Protected) == "auto_now" {
+	if u.Level == "auto_now" && !s.Watch && !early && s.Route.Level(u.Class, s.Protected) == "auto_now" {
 		return s.now(ctx, u, st)
 	}
 	if u.Level == "propose" || st.Head != u.Head {

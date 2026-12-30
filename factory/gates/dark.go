@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -34,6 +35,9 @@ func darkOn(_ context.Context, e command.Env, args []string) error {
 		return err
 	}
 	open, err := autonomy.GoDark(e.Config, i, recs, func(action, job string, detail any) error {
+		if err := os.MkdirAll(e.Data, 0o700); err != nil { // before the first run there is none
+			return err
+		}
 		_, err := log.Append(e.Actor, action, job, detail)
 		return err
 	}, time.Now())
@@ -41,7 +45,7 @@ func darkOn(_ context.Context, e command.Env, args []string) error {
 		return err
 	}
 	if len(open) > 0 {
-		return fmt.Errorf("%s stays with a person who merges, because %d conditions are open:\n  %s", args[0], len(open), strings.Join(open, "\n  "))
+		return fmt.Errorf("%s stays with a person who merges, because these conditions are open:\n  %s", args[0], strings.Join(open, "\n  "))
 	}
 	fmt.Println(args[0] + " runs without people from the next job on. Protected classes still wait for a person.")
 	return nil

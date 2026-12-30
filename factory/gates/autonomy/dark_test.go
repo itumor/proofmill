@@ -161,7 +161,8 @@ func TestWhatADarkProjectMerges(t *testing.T) {
 	conditions(t, &open)
 	n := newNight(t)
 	n.admin()
-	n.route = n.load().Routes[0]
+	n.conf = n.load()
+	n.route = n.conf.Routes[0]
 	if id := n.ready(safe); !n.merges(id) {
 		t.Fatal("control: an ordinary change waits:", n.held())
 	}
@@ -171,8 +172,57 @@ func TestWhatADarkProjectMerges(t *testing.T) {
 	id := n.ready(safe) // open when the dark ends
 	open = []string{"A number is below its target."}
 	n.look()
-	n.route = n.load().Routes[0]
+	n.conf = n.load()
+	n.route = n.conf.Routes[0]
 	if n.merges(id) {
 		t.Error("it merged after the dark had ended")
+	}
+
+	open = nil
+	n.admin()
+	n.conf = n.load()
+	n.route = n.conf.Routes[0]
+	recs, _ := n.log.Records()
+	state := Replay(recs, false)
+	if n.merges(id) || !state.Early(n.load(), state.Units[len(state.Units)-1]) {
+		t.Error("a request from before merged when an admin turned the dark on again")
+	}
+	n.must("autonomy.main", "J-1", event{Route: RouteID(n.conf, n.world.route), Repo: "team/app", ID: "1", CI: "passed"})
+	if id := n.ready(safe); !n.merges(id) {
+		t.Error("the next one waits:", n.held())
+	}
+}
+
+// A connection keeps its name when somebody gives it another address, and then it is another server.
+func TestAnotherServerAsksAnAdminAgain(t *testing.T) {
+	var open []string
+	conditions(t, &open)
+	n := newNight(t)
+	at := func(server string) {
+		n.file.Connections = map[string]config.Connection{"forge": {Type: "gitea", URL: "https://" + server}}
+	}
+	at("one.example.com")
+	if n.admin(); !n.dark() {
+		t.Fatal("control: it is dark")
+	}
+	at("two.example.com")
+	if why, _ := WhyLight(n.load(), 0, func() []audit.Record { r, _ := n.log.Records(); return r }(), time.Now()); n.dark() || why != elsewhere {
+		t.Error("the permission went along to another server:", why)
+	}
+	if did := n.look(); len(did) != 1 {
+		t.Error(did)
+	}
+	if at("one.example.com"); n.dark() {
+		t.Error("it came back with the old address")
+	}
+}
+
+func TestNoDarkWhereAutoModeIsForbidden(t *testing.T) {
+	var open []string
+	conditions(t, &open)
+	n := newNight(t)
+	n.file.AllowAutoMode = new(bool)
+	if _, err := GoDark(n.load(), 0, nil, n.record, time.Now()); err == nil {
+		t.Error("the log says that a project is dark that may not be")
 	}
 }

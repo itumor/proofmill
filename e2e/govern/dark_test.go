@@ -83,7 +83,10 @@ func TestADarkProjectOnGitea(t *testing.T) {
 			}
 		}
 	}
-	l.watch(func() bool { green(); return l.issue(n) == "closed" })
+	l.watch(func() bool {
+		green()
+		return l.issue(n) == "closed" && l.last(guarded, "autonomy.opened") != "" && passed[l.request(guarded).Head.SHA]
+	})
 	if p := l.request(n); !p.Merged || l.last(n, "autonomy.merging") == "" || l.last(n, "ticket.closed") == "" {
 		t.Errorf("the ticket is closed, and the factory did not merge its request: %+v", p)
 	}
@@ -92,7 +95,7 @@ func TestADarkProjectOnGitea(t *testing.T) {
 	}
 
 	// A number falls while a request is open. It stays with a person, also when the number is good again and
-	// the program starts anew, until an admin decides.
+	// the program starts anew. An admin can turn the dark on again, for the requests that come after that.
 	next := l.write(l.server, l.text("b.py", ""))
 	l.opened(next)
 	l.open(low)
@@ -109,5 +112,10 @@ func TestADarkProjectOnGitea(t *testing.T) {
 		return time.Since(began) > 75*time.Second
 	})
 	l.factory("--role", "admin", "dark-on", "Night")
-	l.merges(next)
+	if out := l.factory("autonomy", "--queue"); !strings.Contains(out, "open before an admin turned the dark on") {
+		t.Error("the request from before does not stay with a person: ", out)
+	}
+	if l.last(0, "dark.off") == "" || l.request(next).Merged || l.request(guarded).Merged {
+		t.Error("something merged that a person decides on")
+	}
 }

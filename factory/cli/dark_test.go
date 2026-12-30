@@ -21,9 +21,6 @@ func TestTheDarkOnTheCommandLine(t *testing.T) {
 	autonomy.OpenConditions = func(*config.Config, int, []audit.Record, time.Time) []string { return open }
 	t.Cleanup(func() { autonomy.OpenConditions = old })
 	file, data := configured(t, strings.Replace(sound, "  - from:", "  - name: Shop\n    mode: dark\n    auto_mode: true\n    from:", 1)), filepath.Join(t.TempDir(), "data")
-	if err := os.Mkdir(data, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	command := func(args ...string) error {
 		return run(t.Context(), append([]string{"--config", file, "--data", data}, args...), nil)
 	}

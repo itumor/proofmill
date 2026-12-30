@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/packs"
 )
@@ -285,6 +286,13 @@ func (s *server) save(v *visit, d *config.Draft, detail map[string]any, after ..
 		s.fail(v.w, err)
 		return
 	}
+	after = append([]func() error{func() error { // every change can end the dark of a project, also one that is taken back later
+		recs, err := s.log.Records()
+		if err == nil {
+			_, err = autonomy.Fall(d.New, recs, s.recorder(v), time.Now())
+		}
+		return err
+	}}, after...)
 	for _, f := range after {
 		if err := f(); err != nil {
 			s.fail(v.w, err)

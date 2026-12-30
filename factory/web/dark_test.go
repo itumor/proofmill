@@ -116,6 +116,16 @@ func TestDarkFromThePage(t *testing.T) {
 		t.Error("an admin:", code)
 	}
 
+	// Each saved change looks at the conditions, so a number that was low for a moment is not forgotten.
+	open = []string{low}
+	if code, _ := p.post(admin, at, p.flip("save", "mode", "dark", "recover", "2", "sure", "on")); code != 200 || p.count("dark.off") != 2 {
+		t.Error("a change while a condition is open:", code, p.count("dark.off"))
+	}
+	open = nil
+	if p.s.reload(); p.route().Dark {
+		t.Error("it came back after a change")
+	}
+
 	// Off needs no tick, and the permission goes with the setting.
 	if code, _ := p.post(admin, at, p.flip("save")); code != 200 || p.route().WantsDark() || p.route().MayMerge() != 0 || p.count("dark.off") != 2 {
 		t.Error("off:", code, p.count("dark.off"))
@@ -135,6 +145,8 @@ func TestLeavingTheDarkForAutoModeNeedsATick(t *testing.T) {
 	}
 	if _, text := p.get(admin, at); !strings.Contains(text, "No admin has turned it on yet.") || !strings.Contains(text, "7 of 20") {
 		t.Error("the page does not say why")
+	} else if !strings.Contains(text, "Dark is not on, so these count now") {
+		t.Error("the page says that the dark covers the single switches")
 	}
 	if code, _ := p.post(admin, at, p.flip("save", "auto_mode", "on")); code != 422 || p.route().MayMerge() != 0 {
 		t.Error("from a person who merges to auto mode without the tick:", code)

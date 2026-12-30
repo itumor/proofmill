@@ -41,7 +41,7 @@ As long as no admin has turned it on, or a condition is open, a project with `mo
 merges, also when `auto_mode: true` or `autonomy: auto_now` stands beside it. `proofmill doctor` lists it as a problem
 and says why, and so do the page Automation and the first page of the panel.
 
-Requests that are open when you turn it on stay with a person.
+Requests that are open when you turn it on stay with a person. That is so each time an admin turns it on again.
 
 ## What it turns on
 
@@ -78,6 +78,8 @@ When one is not met any more:
 
 The permission ends too when somebody takes `mode: dark` out of the file, and when the project gets another repo, label
 or connection. Putting the old line back does not bring it back.
+The factory sees a change by hand when it looks the next time: with `run`, `run --watch` or `autonomy`. A line that you
+take out and put back before that changes nothing.
 
 A broken main branch is not the end of the dark. Then merging stops until the branch is green again, as in
 [auto mode](auto-mode.md#after-a-merge-that-broke-the-main-branch).

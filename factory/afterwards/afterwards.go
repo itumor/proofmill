@@ -172,7 +172,9 @@ func (s Session) broken(ctx context.Context, env ports.Env, f ports.Forge, j job
 // of the job name the failure, so that a second look at the same one changes nothing.
 func (s Session) off(j job, cause, why string) error {
 	r := s.Config.Routes[j.route]
-	if !slices.ContainsFunc(s.Config.Routes, func(o config.Route) bool { return o.MayMerge() == 2 && autonomy.Shared(s.Config, o, r) }) {
+	if !slices.ContainsFunc(s.Config.Routes, func(o config.Route) bool {
+		return (o.MayMerge() == 2 || o.WantsDark()) && autonomy.Shared(s.Config, o, r)
+	}) {
 		return nil
 	}
 	for _, q := range j.requests {

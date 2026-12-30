@@ -324,14 +324,8 @@ func (s *server) automationChange(v *visit) {
 			s.save(v, d, map[string]any{"settings": "automation", "project": routeName(now), "was": was, "is": a}, func() error {
 				if dark {
 					return s.goDark(v, d.New, n)
-				} else if !old.WantsDark() || now.WantsDark() {
-					return nil
 				}
-				recs, err := s.log.Records()
-				if err == nil {
-					_, err = autonomy.Fall(d.New, recs, s.recorder(v), time.Now())
-				}
-				return err
+				return nil
 			})
 			return
 		}
