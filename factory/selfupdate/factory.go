@@ -30,10 +30,20 @@ var (
 	silence = 10 * time.Minute // a round that is so late does not come any more
 )
 
+// watching returns what the running factory says about itself, or nil. Watching alone can return the file of a
+// killed factory, while a panel looks at the lock in the same moment. So the process has to be there too.
+func watching(data string) *control.Watch {
+	w := control.Watching(data)
+	if w == nil || w.PID < 2 || errors.Is(syscall.Kill(w.PID, 0), syscall.ESRCH) {
+		return nil
+	}
+	return w
+}
+
 // quiet reports whether the factory followed the order to stop and no job works any more. Then ending
 // the process loses nothing.
 func quiet(data string) bool {
-	w := control.Watching(data)
+	w := watching(data)
 	return w == nil || !w.Working && w.Next.IsZero()
 }
 
@@ -41,13 +51,13 @@ func quiet(data string) bool {
 // process, and between two rounds the time of the next one must not be long over.
 // ponytail: a round that hangs in the middle looks alive, until watch.json says when its loop last ran.
 func alive(data string) bool {
-	w := control.Watching(data)
+	w := watching(data)
 	return w != nil && (w.Working || w.Next.IsZero() || time.Since(w.Next) < silence)
 }
 
 // failing reports whether the last round of the factory failed.
 func failing(data string) bool {
-	w := control.Watching(data)
+	w := watching(data)
 	return w != nil && w.Failures > 0
 }
 
@@ -62,7 +72,7 @@ func (u *updater) running() (pids []int, err error) {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
 	command := strings.Join(append([]string{u.Program}, u.Args...), " ")
-	w := control.Watching(u.Data)
+	w := watching(u.Data)
 	for line := range strings.Lines(string(out)) {
 		number, args, _ := strings.Cut(strings.TrimSpace(line), " ")
 		pid, err := strconv.Atoi(number)

@@ -210,7 +210,7 @@ func (u *updater) choose(ctx context.Context) error {
 	case time.Since(u.s.Began) < day:
 		fmt.Println("there was an update in the last 24 hours")
 		return nil
-	case control.Watching(u.Data) == nil || control.Stopped(u.Data) != nil:
+	case watching(u.Data) == nil || control.Stopped(u.Data) != nil:
 		fmt.Println("the factory does not work, and only a person starts it")
 		return nil
 	}

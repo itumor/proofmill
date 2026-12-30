@@ -207,6 +207,9 @@ func started(t *testing.T, next string) *scene {
 		if err := u.end(context.Background()); err != nil {
 			t.Error(err)
 		}
+		if b, _ := os.ReadFile(filepath.Join(s.dir, "factory.log")); t.Failed() {
+			t.Logf("the factories said: %s", b)
+		}
 	})
 	s.write("leases.json", "from before")
 	if err := u.start(t.Context()); err != nil {
@@ -268,10 +271,18 @@ func (s *scene) updater() *updater {
 	return u
 }
 
+// process is an updater of its own, as in real life. In one process a program that another test starts would
+// inherit the locks for a moment.
+func (s *scene) process(dies string) *exec.Cmd {
+	c := exec.CommandContext(waittest.Context(s), os.Args[0])
+	c.Env = append(os.Environ(), "UPDATER_DIR="+s.dir, "UPDATER_DIES="+dies)
+	return c
+}
+
 func (s *scene) update() {
 	s.Helper()
-	if err := update(waittest.Context(s), s.dir); err != nil {
-		s.Fatal(err)
+	if out, err := s.process("").CombinedOutput(); err != nil {
+		s.Fatalf("%v\n%s", err, out)
 	}
 }
 
@@ -557,7 +568,7 @@ func TestAStopOfAPersonStays(t *testing.T) {
 	s.dies("ordered")
 	s.person(halt)
 	over := make(chan error, 1)
-	go func() { over <- update(waittest.Context(t), s.dir) }()
+	go func() { over <- s.process("").Run() }()
 	waittest.Until(t, func() error { // the trial has passed, so only the stop keeps the watch open
 		if b, _ := os.ReadFile(filepath.Join(s.dir, "state.json")); !strings.Contains(string(b), `"tried": true`) {
 			return errors.New("the trial has not passed yet")
@@ -642,9 +653,7 @@ func TestJobsThatDoNotEndPutTheUpdateOff(t *testing.T) {
 // dies runs an updater that is killed at a point, and fails when it never gets there.
 func (s *scene) dies(point string) {
 	s.Helper()
-	c := exec.CommandContext(waittest.Context(s), os.Args[0])
-	c.Env = append(os.Environ(), "UPDATER_DIR="+s.dir, "UPDATER_DIES="+point)
-	out, err := c.CombinedOutput()
+	out, err := s.process(point).CombinedOutput()
 	if e := (*exec.ExitError)(nil); !errors.As(err, &e) || e.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		s.Fatalf("the updater did not get to %q: %v\n%s", point, err, out)
 	}
@@ -719,5 +728,30 @@ func TestTheGuide(t *testing.T) {
 	}
 	if u, err := load(dir); err != nil || u.On || u.WatchMinutes != 30 {
 		t.Errorf("%+v, %v", u, err)
+	}
+}
+
+// A panel that looks at the lock must not make the file of a killed factory look like a sign of life.
+func TestAnOldFileIsNoSignOfLife(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	gone := exec.CommandContext(t.Context(), "true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(control.Watch{PID: gone.Process.Pid, Working: true})
+	if err := os.WriteFile(filepath.Join(data, "watch.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	panel, err := flock(filepath.Join(data, "watch.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer panel.Close()
+	if control.Watching(data) == nil {
+		t.Fatal("this test proves nothing any more")
+	}
+	if alive(data) || !quiet(data) {
+		t.Error("a killed factory looks alive")
 	}
 }
