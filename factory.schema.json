@@ -686,6 +686,11 @@
               "minLength": 1,
               "default": "reviewer",
               "description": "The role below `models` that reviews. It must use another model than the writer."
+            },
+            "unverified": {
+              "type": "boolean",
+              "default": false,
+              "description": "Mark a finding on a file that is not in the diff as \"unverified\" in the log. When no serious finding is on a file of the diff, but one is unverified, or when a review that would pass has an unverified finding, the review is `skipped`, so a person has to decide. Only the provider `builtin` can do it."
             }
           },
           "description": "A second model reviews the change. It sees the ticket and the diff."

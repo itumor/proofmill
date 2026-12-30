@@ -140,6 +140,7 @@ A second model reviews the change. It sees the ticket and the diff.
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `model` | text | `reviewer` | The role below `models` that reviews. It must use another model than the writer. |
+| `unverified` | `true` or `false` | `false` | Mark a finding on a file that is not in the diff as "unverified" in the log. When no serious finding is on a file of the diff, but one is unverified, or when a review that would pass has an unverified finding, the review is `skipped`, so a person has to decide. Only the provider `builtin` can do it. |
 
 ### deeper_checks
 
