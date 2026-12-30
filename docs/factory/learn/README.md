@@ -227,6 +227,43 @@ a branch that exists. As soon as a draft is open, the class of the job loses its
 For a planned exercise, use `proofmill undo --practised <job>`, which counts as the practised revert
 instead.
 
+## Approve recovery steps in a runbook
+
+Runbooks are off unless a person adds one. A runbook is a file in your policy repo. It lists what may be done
+when a release is broken, for each kind of signal, and who approved it:
+
+```yaml
+- name: shop does not answer
+  kind: http                # pipeline, http, argocd or terraform_state, as in targets
+  approver: Dana Reyes
+  steps: [restart_service, previous_release, notify_person]
+```
+
+```
+proofmill runbook <file>           check the file and print the steps of all kinds
+proofmill runbook <file> http      the same, for one kind
+```
+
+The command only reads the file. It runs no step, and no other part of the factory reads a runbook. Like most
+commands it needs a `factory.yaml` that can be read.
+
+| Step | What it means |
+|---|---|
+| `rerun_pipeline` | run the failed pipeline once more |
+| `restart_service` | restart the service, with the same release |
+| `pause_rollout` | stop the rollout where it is |
+| `previous_release` | put the release before this one back |
+| `draft_revert` | draft a request that reverts the merge |
+| `notify_person` | tell the person on call |
+
+One bad entry refuses the whole file, and the error names the entry and the reason: an approver that is missing
+or blank, a field that is not in the example, two entries with one name, or any other step. So a runbook cannot
+hold a shell command, delete data, force push, destroy or drop anything, and it cannot change the policy, the
+checks or the sandbox.
+
+The approver is a name in the file, and the factory does not check who wrote it. Protect the policy repo, so that
+a second person reviews each change.
+
 ## Memory
 
 ```yaml
