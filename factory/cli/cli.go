@@ -793,14 +793,15 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
 		close(worked)
-		await(ctx, mended, ticked)
+		moved := moves(log, who)
+		await(ctx, mended, ticked, longestQuiet(c), moved)
 		last, broke := make(chan struct{}), any(nil)
 		go func() {
 			defer close(last)
 			defer func() { broke = recover() }()
 			mend() // another request may have been merged in the meantime
 		}()
-		await(ctx, last, ticked)
+		await(ctx, last, ticked, longestQuiet(c), moved)
 		if broke != nil {
 			panic(broke) // turn catches it, but only from here
 		}

@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
 )
 
@@ -46,17 +50,51 @@ func sign(ctx context.Context) {
 	}
 }
 
-// await waits for the end of jobs beside the tickets, which can take as long as a ticket. It gives signs of life
-// meanwhile, but not for an orchestrator that did not start.
-func await(ctx context.Context, done <-chan struct{}, started bool) {
-	for {
+// await waits for the end of jobs beside the tickets, which can take as long as a ticket. Meanwhile it gives signs of
+// life, but only while the jobs move: when moved saw nothing for longer than quiet, they hang, and the signs end. It
+// also gives none for an orchestrator that did not start.
+func await(ctx context.Context, done <-chan struct{}, started bool, quiet time.Duration, moved func() bool) {
+	for last := time.Now(); ; {
 		select {
 		case <-done:
 			return
 		case <-time.After(glance):
 		}
-		if started {
+		if moved() {
+			last = time.Now()
+		}
+		if started && time.Since(last) <= quiet {
 			sign(ctx)
 		}
+	}
+}
+
+// longestQuiet is how long a job that works can go without a record in the log. One step is a worker, a check, or a
+// wait of at most an hour for the CI or the forge. It is twice that, because some checks run one after the other.
+func longestQuiet(c *config.Config) time.Duration {
+	return 2 * max(time.Hour, time.Duration(max(c.Limit("worker_minutes"), c.Limit("check_minutes")))*time.Minute)
+}
+
+// moves returns a function that says whether a job of who wrote to the log since the last call. What the panel, the
+// settings or the test of a lesson write does not count, because it goes on when the jobs hang.
+func moves(log *audit.Log, who string) func() bool {
+	seen, _ := log.Checkpoint()
+	return func() bool {
+		now, _ := log.Checkpoint()
+		if now == seen {
+			return false
+		}
+		before := seen
+		recs, err := log.Records()
+		if err != nil {
+			return false // the next look tries again
+		}
+		seen = now
+		if len(recs) == 0 {
+			return true // without the feature audit, the log is in memory and only this run writes to it
+		}
+		return slices.ContainsFunc(recs, func(r audit.Record) bool {
+			return r.Seq > before && r.Seq <= now && r.Actor == who && r.Job != "" && !strings.HasPrefix(r.Job, "learn:")
+		})
 	}
 }

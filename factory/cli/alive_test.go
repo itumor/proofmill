@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/internal/waittest"
 )
@@ -264,32 +266,77 @@ func TestAliveRefusesAMissingRun(t *testing.T) {
 }
 
 // After the end of the orchestrator a run can wait for a job beside the tickets, and that takes as long as a ticket.
+// The wait gives signs while the job writes to the log, and not for ever when it hangs.
 func TestTheWaitForOtherJobsGivesSigns(t *testing.T) {
-	often(t)
-	old := glance
-	glance = time.Millisecond
-	t.Cleanup(func() { glance = old })
-	for _, started := range []bool{true, false} {
-		signs, done, over := make(chan struct{}), make(chan struct{}), make(chan struct{})
-		ctx := signing(t.Context(), func() error {
-			select {
-			case signs <- struct{}{}:
-			case <-done:
+	const quiet = time.Hour
+	for _, tt := range []struct {
+		name, actor, job string // of the records that come every half hour
+		started, alive   bool   // after three hours
+	}{
+		{"the job works", "otto", "A", true, true},
+		{"the orchestrator did not start", "otto", "A", false, false},
+		{"the job hangs", "", "", true, false},
+		{"only the panel writes", "panel", "A", true, false},
+		{"only the settings change", "otto", "", true, false},
+		{"only a lesson is tested", "otto", "learn:A", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := t.TempDir()
+			log, err := audit.Open(audit.File(data))
+			if err != nil {
+				t.Fatal(err)
 			}
-			return nil
+			synctest.Test(t, func(t *testing.T) {
+				ctx := signing(t.Context(), func() error { return control.Sign(data) })
+				done, over := make(chan struct{}), make(chan struct{})
+				go func() {
+					defer close(over)
+					await(ctx, done, tt.started, quiet, moves(log, "otto"))
+				}()
+				for i := range 6 {
+					time.Sleep(quiet / 2)
+					synctest.Wait()
+					if _, err := control.Alive(data); i == 0 && (err == nil) != tt.started {
+						t.Error("after half an hour:", err)
+					}
+					if tt.actor != "" {
+						if _, err := log.Append(tt.actor, "round", tt.job, nil); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if _, err := control.Alive(data); (err == nil) != tt.alive {
+					t.Error("after three hours:", err)
+				}
+				close(done)
+				<-over
+			})
 		})
-		go func() {
-			defer close(over)
-			await(ctx, done, started)
-		}()
-		if started {
-			waittest.Receive(t, signs, "a sign")
-			waittest.Receive(t, signs, "another sign")
-		} else {
-			waittest.Never(t, signs, 30*glance, "a sign for an orchestrator that did not start")
+	}
+}
+
+func TestMovesWithoutAudit(t *testing.T) {
+	log := audit.Discard()
+	moved := moves(log, "otto")
+	if moved() {
+		t.Error("nothing was written")
+	}
+	if _, err := log.Append("otto", "round", "A", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !moved() || moved() {
+		t.Error("one record is not one move")
+	}
+}
+
+// The wait must not give up on a job that only uses the time that the settings allow.
+func TestLongestQuietKeepsToTheLimits(t *testing.T) {
+	for minutes, want := range map[float64]time.Duration{10: 2 * time.Hour, 480: 16 * time.Hour} {
+		for _, name := range []string{"worker_minutes", "check_minutes"} {
+			if got := longestQuiet(&config.Config{Limits: config.Limits{name: minutes}}); got != want {
+				t.Errorf("%s %v: %s, want %s", name, minutes, got, want)
+			}
 		}
-		close(done)
-		waittest.Receive(t, over, "the end of the wait")
 	}
 }
 
