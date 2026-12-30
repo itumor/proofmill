@@ -78,12 +78,12 @@ func (l *running) newest() *config.Config {
 	reason := broken
 	if err == nil {
 		with := l.c.Follow(c)
-		if with == l.c && maps.Equal(c.Models, l.c.Models) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
+		if with == l.c && c.SameModels(l.c) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
 			l.said = ""
 			return l.c
 		}
 		next := *with
-		next.Models, next.Limits, next.Features = c.Models, c.Limits, l.c.WithWays(c)
+		next.Models, next.Further, next.Limits, next.Features = c.Models, c.Further, c.Limits, l.c.WithWays(c)
 		if err = usable(&next, l.c); err == nil {
 			// A change that is not in the log must not count.
 			if _, err = l.log.Append(l.who, "config.used", "", shown(&next)); err == nil {
@@ -123,7 +123,7 @@ func shown(c *config.Config) map[string]any {
 		}
 	}
 	for role, m := range c.Models {
-		models[role] = m.Harness + " " + m.Provider + "/" + m.Model
+		models[role] = strings.Join(append([]string{m.Harness + " " + m.Provider + "/" + m.Model}, c.Further[role]...), ", then ")
 	}
 	automation := map[string]config.Automation{}
 	for i, r := range c.Routes {
@@ -138,7 +138,7 @@ func usable(c, old *config.Config) error {
 	if p := c.Problems(); len(p) > 0 {
 		return errors.New(strings.TrimSuffix(p[0], "."))
 	}
-	if maps.Equal(c.Models, old.Models) && maps.Equal(c.Ways(), old.Ways()) || len(c.Routes) == 0 {
+	if c.SameModels(old) && maps.Equal(c.Ways(), old.Ways()) || len(c.Routes) == 0 {
 		return nil
 	}
 	m, ok, err := ports.One[ports.Models](ports.Env{Config: c, Route: c.Routes[0]}, "model_choice")

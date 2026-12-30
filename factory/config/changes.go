@@ -238,7 +238,7 @@ func EditModels(file, revision string, want map[string]Model, changes ...string)
 			if err := old.safeModel(role, was, m, want); err != nil {
 				return nil, fmt.Errorf("%s: %w", role, err)
 			}
-			models[role] = m.block()
+			models[role] = old.block(role, m)
 		}
 		for role := range old.Models {
 			if _, ok := want[role]; !ok {
@@ -388,7 +388,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 	}
 	for _, c := range []*Config{d.Old, d.New} {
 		for role := range c.Models {
-			if _, asked := models[role]; !asked && d.Old.Models[role] != d.New.Models[role] {
+			if _, asked := models[role]; !asked && (d.Old.Models[role] != d.New.Models[role] || !slices.Equal(d.Old.Further[role], d.New.Further[role])) {
 				return nil, errByHand
 			}
 		}
@@ -403,7 +403,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 		if v == nil && there {
 			return nil, fmt.Errorf("the company file sets the %s, so it cannot be empty here", role)
 		}
-		if there != (v != nil) || there && !equal(got.block(), v) {
+		if there != (v != nil) || there && !equal(d.New.block(role, got), v) {
 			return nil, errByHand
 		}
 	}
@@ -423,13 +423,17 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 	return d, nil
 }
 
-// block is m as the file has it, without empty settings.
-func (m Model) block() map[string]any {
+// block is m as the file has it for role, without empty settings. The panel does not change the further
+// models, so they are those of c.
+func (c *Config) block(role string, m Model) map[string]any {
 	out := map[string]any{}
 	for k, v := range map[string]string{"harness": m.Harness, "provider": m.Provider, "model": m.Model, "url": m.URL, "key": m.Key} {
 		if v != "" {
 			out[k] = v
 		}
+	}
+	if more := c.Further[role]; len(more) > 0 {
+		out["models"] = more
 	}
 	return out
 }

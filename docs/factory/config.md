@@ -209,6 +209,7 @@ How each role reaches its model: harness, model, access and price.
 | `prices.<name>.output` | number, 0 or more | **required** | Tokens that the model writes. |
 | `prices.<name>.cache_read` | number, 0 or more |  | Tokens read from the cache. Without it `input` counts. |
 | `prices.<name>.cache_write` | number, 0 or more |  | Tokens written to the cache. Without it `input` counts. |
+| `failover` | `true` or `false` | `false` | Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, or when no answer begins within 3 minutes, and never after 400, 401 or 403. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model. |
 
 ### clarify
 
@@ -244,6 +245,7 @@ The roles that a model has, and which one. The usual roles are `planner`, `write
 | `<name>.harness` | `claude-code`, `codex`, `opencode`, `stub` | **required** | The program that drives the model. |
 | `<name>.provider` | `anthropic`, `bedrock`, `vertex`, `openai`, `openai-compatible`, `stub` | **required** | Whose API the model server speaks. The harness must know it: Claude Code speaks anthropic, bedrock and vertex, Codex speaks openai and openai-compatible, OpenCode speaks all. |
 | `<name>.model` | text | **required** | Name of the model, as the server calls it. |
+| `<name>.models` | list of text |  | Further models in the order in which failover tries them after `model`, such as `[model-b]`. They belong to the same provider, `url` and `key`. Each needs a known price, and none may be a model of both the reviewer and a writer. `proofmill doctor` prints the chain of each role and names such mistakes. Only `model_choice.failover` puts the list to use. |
 | `<name>.url` | text |  | Address of the model server. Needed for `openai-compatible` with its `/v1`, for `bedrock` and for `vertex`; there it also holds the region. |
 | `<name>.key` | text |  | The key or login for the model server. The proxy adds it, and the worker never sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
 

@@ -281,6 +281,9 @@ func (s *server) modelsChange(v *visit) {
 		if was == is {
 			continue
 		}
+		if more := d.New.Further[role]; len(more) > 0 {
+			notes = append(notes, fmt.Sprintf("The %s keeps its further models: %s. They go to the same server with the same key, and only factory.yaml changes them.", role, strings.Join(more, ", ")))
+		}
 		if is.Key != "" && (is.Key != was.Key || is.Home() != was.Home()) {
 			notes = append(notes, fmt.Sprintf("The factory will send the key in %s to %s.", variable(is.Key), is.Home()))
 		}
@@ -351,7 +354,7 @@ func (s *server) review(v *visit, d *config.Draft, title, action string, notes [
 	for _, role := range names {
 		was, is := old.Models[role], d.New.Models[role]
 		title := strings.ToUpper(role[:1]) + role[1:]
-		rows = append(rows, diff{title + ", reached", wayTitle(old, role), wayTitle(d.New, role)}, diff{title + ", model", was.Model, is.Model}, diff{title + ", runs in", described(was), described(is)},
+		rows = append(rows, diff{title + ", reached", wayTitle(old, role), wayTitle(d.New, role)}, diff{title + ", model", was.Model, is.Model}, diff{title + ", further models", strings.Join(old.Further[role], ", "), strings.Join(d.New.Further[role], ", ")}, diff{title + ", runs in", described(was), described(is)},
 			diff{title + ", server", was.Home(), is.Home()}, diff{title + ", variable with the key", variable(was.Key), variable(is.Key)})
 		if was.Home() == is.Home() && was.URL != is.URL {
 			rows = append(rows, diff{title + ", address", "another path on this server", cmp.Or(is.URL, "the usual one")})
@@ -406,7 +409,11 @@ func tuned(c *config.Config) map[string]any {
 		limits[r.Name] = c.Limit(r.Name)
 	}
 	for role, m := range c.Models {
-		models[role] = map[string]string{"harness": m.Harness, "provider": m.Provider, "model": m.Model, "server": m.Home(), "key": variable(m.Key)}
+		said := map[string]string{"harness": m.Harness, "provider": m.Provider, "model": m.Model, "server": m.Home(), "key": variable(m.Key)}
+		if more := c.Further[role]; len(more) > 0 {
+			said["further"] = strings.Join(more, ", ")
+		}
+		models[role] = said
 	}
 	automation := map[string]config.Automation{}
 	for _, r := range c.Routes {

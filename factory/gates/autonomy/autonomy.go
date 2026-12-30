@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -52,8 +53,30 @@ func RouteID(c *config.Config, r config.Route) string {
 		}
 		parts = append(parts, "profiles", profiles)
 	}
+	if chains := further(c); len(chains) > 0 { // each of them may write, so another chain starts again
+		parts = append(parts, "failover", chains)
+	}
 	b, _ := json.Marshal(parts)
 	return string(b)
+}
+
+// further returns the models that failover may put in the place of a writer, by role.
+func further(c *config.Config) map[string][]string {
+	if !c.Failover() {
+		return nil
+	}
+	roles := append([]string{"writer"}, slices.Collect(maps.Values(c.Labels()))...)
+	for _, name := range c.Profiles() {
+		role, _ := c.ProfileRole(name)
+		roles = append(roles, role)
+	}
+	out := map[string][]string{}
+	for _, role := range roles {
+		if more := c.Further[role]; len(more) > 0 {
+			out[role] = more
+		}
+	}
+	return out
 }
 
 // The details of the records that this package reads and writes.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/itumor/proofmill/factory/contract"
@@ -26,7 +28,14 @@ type Upstream struct {
 	Model    string          `json:"model"`
 	Key      string          `json:"key,omitempty"`
 	Price    Price           `json:"price"`
-	LimitUSD contract.Amount `json:"limit_usd"` // 0: nothing may be spent, so only a model without a price works
+	LimitUSD contract.Amount `json:"limit_usd"`      // 0: nothing may be spent, so only a model without a price works
+	Next     []Entry         `json:"next,omitempty"` // tried in this order when the model before is not available
+}
+
+// Entry is a further model of the same server, with the same key.
+type Entry struct {
+	Model string `json:"model"`
+	Price Price  `json:"price"`
 }
 
 // Event is one line from the proxy to the router.
@@ -52,6 +61,8 @@ type Model struct {
 	now    func() time.Time
 
 	patience time.Duration // how long a free call goes on without its worker
+	wait     time.Duration // how long an answer may take to begin when there is a next model
+	next     []*Model      // the further models; they only shape requests, and everything else is done here
 
 	slots   chan struct{} // open calls
 	reading sync.Mutex    // one body at a time is taken apart, because that needs much memory
@@ -72,7 +83,7 @@ func NewModel(up Upstream, report func(Event)) (*Model, error) {
 	if err != nil || base.Host == "" || base.Scheme != "http" && base.Scheme != "https" || base.User != nil {
 		return nil, fmt.Errorf("model server %s needs a url such as https://models.example.com/v1, without a name or a password in it", up.Provider)
 	}
-	m := &Model{up: up, base: base, report: report, now: time.Now, patience: 30 * time.Second, slots: make(chan struct{}, 8), client: &http.Client{
+	m := &Model{up: up, base: base, report: report, now: time.Now, patience: 30 * time.Second, wait: 3 * time.Minute, slots: make(chan struct{}, 8), client: &http.Client{
 		Timeout:       30 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // the key stays with the configured host
 	}}
@@ -98,6 +109,11 @@ func NewModel(up Upstream, report func(Event)) (*Model, error) {
 		m.google = &google{key: up.Key, client: m.client}
 	default:
 		return nil, fmt.Errorf("no model server %q", up.Provider)
+	}
+	for _, e := range up.Next {
+		one := up
+		one.Model, one.Price, one.Next = e.Model, e.Price, nil
+		m.next = append(m.next, &Model{up: one})
 	}
 	return m, nil
 }
@@ -199,17 +215,65 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The worker may hang up, but what the model server does is still paid for, so the call goes on. A
-	// call that costs nothing ends soon after the worker: a model of one's own may answer one at a time.
-	// Not at once, because a client that only closed its sending side looks the same and still listens.
-	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
-	defer cancel()
-	if asked == 0 {
-		defer context.AfterFunc(r.Context(), func() { time.AfterFunc(m.patience, cancel) })()
+	var ctx context.Context
+	var resp *http.Response
+	var sent bool
+	now := m // the model that has the call
+	for next := m.next; ; next = next[1:] {
+		// The worker may hang up, but what the model server does is still paid for, so the call goes on. A
+		// call that costs nothing ends soon after the worker: a model of one's own may answer one at a time.
+		// Not at once, because a client that only closed its sending side looks the same and still listens.
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(context.WithoutCancel(r.Context()))
+		defer cancel(nil)
+		if asked == 0 {
+			defer context.AfterFunc(r.Context(), func() { time.AfterFunc(m.patience, func() { cancel(nil) }) })()
+		}
+		begun := func() bool { return true }
+		if len(next) > 0 {
+			begun = time.AfterFunc(m.wait, func() { cancel(errSlow) }).Stop
+		}
+		resp, sent, err = m.call(ctx, path, r.Header, body)
+		if !begun() && err == nil { // it came at the last moment, and its body is cut off
+			resp.Body.Close()
+			resp, err = nil, errSlow
+		}
+		if len(next) == 0 || !unavailable(resp, err) || r.Context().Err() != nil {
+			break
+		}
+		// Nothing went to the worker yet. This call is over, so its money is settled before the next one
+		// is reserved. When that one cannot start, the worker gets the answer of this one.
+		if err != nil && sent && asked > 0 { // the server may have done the work
+			m.settle(asked, asked)
+			m.report(Event{Type: "usage", USD: asked})
+		} else {
+			m.settle(asked, 0)
+		}
+		asked = 0
+		to, again, usd, bad := m.reshape(next[0], r.URL.Path, body, plain)
+		if bad != nil {
+			break
+		}
+		if free {
+			usd = 0
+		}
+		if usd > 0 && m.may != nil && !m.may() {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			m.deny(w, http.StatusForbidden, "the job is over")
+			return
+		}
+		if !m.reserve(usd) {
+			break
+		}
+		if resp != nil {
+			resp.Body.Close()
+		}
+		now, path, body, asked = next[0], to, again, usd
 	}
-	resp, sent, err := m.call(ctx, path, r.Header, body)
 	if err != nil {
-		if ctx.Err() == nil {
+		if ctx.Err() == nil || errors.Is(err, errSlow) {
 			m.report(Event{Type: "refused", Text: err.Error()})
 		}
 		if sent && asked > 0 { // the server may have done the work
@@ -265,12 +329,24 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.settle(asked, 0)
 		return
 	}
-	usd := m.up.Price.cost(tokens)
+	usd := now.up.Price.cost(tokens)
 	if found = found && complete; !found {
 		usd = max(usd, asked) // nobody knows what it cost, so the highest possible price counts
 	}
 	m.settle(asked, usd)
 	m.report(Event{Type: "usage", InputTokens: tokens.Input + tokens.CacheRead + tokens.CacheWrite + tokens.CacheWriteLong, OutputTokens: tokens.Output, USD: usd, Measured: found})
+}
+
+// errSlow says that the time for an answer ran out.
+var errSlow = errors.New("the model server does not answer")
+
+// unavailable reports whether another model may do better: after a timeout and when the server is
+// broken or overloaded. A refusal of the request or the key is not such a case.
+func unavailable(resp *http.Response, err error) bool {
+	if err != nil {
+		return errors.Is(err, errSlow)
+	}
+	return slices.Contains([]int{500, 502, 503, 504, 529}, resp.StatusCode)
 }
 
 // reason returns the message in the error of a model server, for example that the text is too long.
@@ -337,9 +413,13 @@ func (m *Model) call(ctx context.Context, path string, from http.Header, body []
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent = true }}))
+	var wrote atomic.Bool // the transport may still write after a timeout
+	req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }}))
 	if resp, err = m.client.Do(req); err != nil {
-		return nil, sent, errors.New("the model server does not answer") // the error text holds the address
+		if late, ok := errors.AsType[net.Error](err); ok && late.Timeout() || context.Cause(ctx) == errSlow {
+			return nil, wrote.Load(), errSlow
+		}
+		return nil, wrote.Load(), errors.New("the model server does not answer") // the error text holds the address
 	}
 	return resp, true, nil
 }
