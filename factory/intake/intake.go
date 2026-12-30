@@ -49,7 +49,8 @@ type planText struct {
 	RiskClass        string            `yaml:"risk_class" json:"risk_class"`
 	AcceptanceChecks []contract.Check  `yaml:"acceptance_checks" json:"acceptance_checks"`
 	ExpectedResult   string            `yaml:"expected_result" json:"expected_result"`
-	Profile          string            `yaml:"profile" json:"profile"` // empty: the writer
+	Profile          string            `yaml:"profile" json:"profile"`     // empty: the writer
+	Behaviour        string            `yaml:"behaviour" json:"behaviour"` // unchanged, or empty
 }
 
 // plan checks nothing that the router checks: unknown and repeated repos are refused there.
@@ -65,7 +66,7 @@ func (p *planText) plan(repos []string) (*contract.Plan, error) {
 		changes = []contract.Change{{Repo: repos[0], Files: p.Files}}
 	}
 	return &contract.Plan{Scope: p.Scope, Changes: changes, RiskClass: p.RiskClass,
-		AcceptanceChecks: p.AcceptanceChecks, ExpectedResult: p.ExpectedResult, Profile: p.Profile}, nil
+		AcceptanceChecks: p.AcceptanceChecks, ExpectedResult: p.ExpectedResult, Profile: p.Profile, Behaviour: p.Behaviour}, nil
 }
 
 // planKey starts the plan in the text of a ticket. The plan is every indented line after it, so it
@@ -76,7 +77,7 @@ var (
 	// The start can stand behind the start of a block in Jira or Markdown.
 	anyPlan = regexp.MustCompile("^\\s*(\\{\\w+[^}]*\\}|```+\\w*)?\\s*[\"']?proofmill-plan[\"']?\\s*:")
 	// lostLine is a line that belongs to the plan above it but is not indented with spaces.
-	lostLine = regexp.MustCompile(`^(- *(name|repo|command|files|\{)|(scope|files|changes|risk_class|acceptance_checks|expected_result|profile) *:|[\x{85}\x{a0}\x{2000}-\x{200b}\x{202f}\x{3000}])`)
+	lostLine = regexp.MustCompile(`^(- *(name|repo|command|regression|files|\{)|(scope|files|changes|risk_class|acceptance_checks|expected_result|profile|behaviour) *:|[\x{85}\x{a0}\x{2000}-\x{200b}\x{202f}\x{3000}])`)
 	// hidden is text that ends inside something that a tracker does not show: a comment in HTML, an
 	// attribute of a tag, or the title of a link definition.
 	hidden   = regexp.MustCompile(`(?s)<!--([^-]|-[^-]|--[^>])*-?-?$|<[a-zA-Z/][^<>]*=\s*["'][^<>]*$|(^|\n) {0,3}\[[^\]]+\]:\s*\S+\s*["'(]([^\n]|\n[^\n])*\n?$`)

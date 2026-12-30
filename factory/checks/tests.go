@@ -180,7 +180,8 @@ type state struct {
 	broken        func(text string) (string, error) // makes a folder in which nothing works
 }
 
-// accept runs the acceptance checks of the plan in in, up to the first one that fails. ok says that
+// accept runs the acceptance checks of the plan in in, up to the first one that fails. A regression
+// check also fails when it does not pass before the change, and when it would be skipped. ok says that
 // none failed and that at least one of them can fail.
 func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []contract.Evidence, ok bool, err error) {
 	real := 0
@@ -193,6 +194,10 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 		e := contract.Evidence{Name: s.name(k.Name), Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s%s", o.exit, was.exit, reruns(was, o), s.note)), Log: o.log}
 		if o.exit != 0 {
 			e.Result = "failed"
+			return append(out, e), false, nil
+		}
+		if k.Regression && was.exit != 0 {
+			e.Result, e.Summary = "failed", clean(fmt.Sprintf("a regression check has to pass before the change too: exit code %d, before the change %d%s", o.exit, was.exit, s.note))
 			return append(out, e), false, nil
 		}
 		if real++; was.exit == 0 {
@@ -221,6 +226,10 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 			} else if !can {
 				real--
 				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"+reruns(was, o)
+			}
+			if k.Regression && e.Result == "skipped" { // it does not show that the behaviour is unchanged
+				e.Result, e.Summary = "failed", "a regression check must not be skipped: "+e.Summary
+				return append(out, e), false, nil
 			}
 		}
 		out = append(out, e)

@@ -1182,7 +1182,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 		return
 	}
 
-	if !o.once.pollNeeded() {
+	if again := o.once.lookAgain(o.state); !again && !o.once.pollNeeded() {
 		o.notifyObservers()
 		return
 	}

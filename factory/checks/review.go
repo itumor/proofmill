@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -80,10 +81,17 @@ func (r review) Check(ctx context.Context, in ports.CheckIn) ([]contract.Evidenc
 	}
 	e := contract.Evidence{Name: "review", Result: "passed", Summary: fmt.Sprintf("%s: %s, %d findings", w.Model, v.Verdict, len(v.Findings))}
 	var log strings.Builder
+	items := make([]Finding, 0, len(v.Findings))
 	for _, f := range v.Findings {
+		items = append(items, Finding{File: clean(f.File), Line: f.Line, Severity: clean(f.Severity), Problem: clean(f.Problem)})
 		fmt.Fprintf(&log, "%s %s:%d: %s\n", f.Severity, f.File, f.Line, strings.Join(strings.Fields(f.Problem), " "))
 	}
 	e.Log = clean(log.String())
+	list, err := json.Marshal(items)
+	if err != nil {
+		return nil, used, fmt.Errorf("the findings of the review: %w", err)
+	}
+	e.Findings = string(list)
 	if v.Verdict == "reject" || v.serious() > 0 {
 		e.Result = "failed"
 	}

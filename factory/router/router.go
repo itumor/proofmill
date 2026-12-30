@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -449,6 +450,7 @@ type job struct {
 	ruled   bool           // a rule allowed the plan, so no person looked at it
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
+	leaked  bool           // one of these plans held a secret, so the next one that does ends the job
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
 	apart   bool           // the acceptance checks wait until every repo is written
 	update  *update        // of a bot, which the change has to contain
@@ -474,6 +476,7 @@ type unit struct {
 	pushed            string // the last commit for the branch
 	good              string // the sum of the last patch that passed every check, and what they said
 	proof             []contract.Evidence
+	findings          string // what the review that refused the last patch found, as JSON
 	leak              bool   // the last patch holds a credential of this factory
 	by                string // what refused the last patch, and how often in a row
 	times             int
@@ -515,7 +518,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.RepeatStop, route.Bots = false, false, false, false, nil // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.RepeatStop, route.Bots, route.KeepBoth = false, false, false, false, nil, nil // none makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
@@ -624,7 +627,12 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		if state != replan {
 			return state, err
 		}
-		if err := j.discard(err.Error()); err != nil {
+		if leak := (planSecret{}); errors.As(err, &leak) {
+			err = j.withhold(leak)
+		} else {
+			err = j.discard(err.Error())
+		}
+		if err != nil {
 			return "failed", err
 		}
 	}
@@ -765,13 +773,33 @@ func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result !=
 func (u *unit) add(list []contract.Evidence, secrets []string) string {
 	for _, e := range list {
 		if kind := patch.FindSecret([]byte(e.Log+"\n"+e.Summary), secrets); kind != "" {
-			e.Log, e.Summary = "", "[text withheld: it contains a "+kind+"]"
+			e.Log, e.Summary, e.Findings = "", "[text withheld: it contains a "+kind+"]", ""
+		}
+		if patch.FindSecret([]byte(plain(e.Findings)), secrets) != "" {
+			e.Findings = "" // the log stays, because it was looked at above
 		}
 		if u.evidence = append(u.evidence, e); bars(e) {
 			return fmt.Sprintf("refused: check %q failed with %s", e.Name, e.Summary)
 		}
 	}
 	return ""
+}
+
+// plain returns the texts in a JSON value, one below the other, because the escapes of JSON can hide a
+// secret. What is no JSON comes back as it is.
+func plain(raw string) string {
+	var b strings.Builder
+	for d := json.NewDecoder(strings.NewReader(raw)); ; {
+		t, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return b.String()
+		} else if err != nil {
+			return raw
+		}
+		if s, ok := t.(string); ok {
+			b.WriteString(s + "\n")
+		}
+	}
 }
 
 // checkIn is what a check of one repo gets.
@@ -1107,6 +1135,10 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	if j.update != nil {
 		p = j.update.widen(p)
 	}
+	// Before anything repeats a part of the plan: the log, the ledger, a person or an error below.
+	if state, err := j.clean(ctx, p, given == nil && j.kept == nil); state != "" {
+		return state, err
+	}
 	if err := contract.ValidatePlan(p); err != nil {
 		return "refused", err
 	}
@@ -1222,13 +1254,14 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 	if u.tree == "" {
 		u.tree = u.clone
 	}
+	u.findings = "" // those of an earlier call are not about this feedback
 	for ; ; u.round++ {
 		if !u.given {
 			if u.tree, err = j.build(ctx, u, w, "build", u.tree, feedback); err != nil {
 				return "failed", err
 			}
 		}
-		u.given = false
+		u.given, u.findings = false, ""
 		why, err := j.judge(ctx, u, w)
 		if err != nil {
 			return "failed", err
@@ -1267,6 +1300,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 		for _, e := range u.evidence {
 			if e.Result == "failed" {
 				feedback += "\n\n" + e.Name + ": " + e.Summary + "\n" + e.Log
+				u.findings = e.Findings
 			}
 		}
 		if by := blocker(why); by == u.by {
@@ -1328,7 +1362,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 			return "", err
 		}
 		heard, ended := trace.Listen(ctx, j.profile)
-		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Guide: j.guide,
+		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Findings: u.findings, Guide: j.guide,
 			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, ModelRole: role, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {
@@ -1564,22 +1598,32 @@ func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
 	return err
 }
 
+func (j *job) title() string {
+	return j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))
+}
+
+// text is what the request of u says about p.
+func (j *job) text(p contract.Plan, u *unit, seq int, hash string) string {
+	text := body(j.ticket, p, u, seq, hash)
+	if j.update != nil {
+		text = j.update.note() + text
+	}
+	if j.res.Warning != "" {
+		text = "**" + j.res.Warning + "**\n\n" + text
+	}
+	return text
+}
+
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))}
+	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title()}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
 		return "failed", err
 	}
 	for i, u := range j.units {
-		text := body(j.ticket, j.plan, u, seq, hash)
-		if j.update != nil {
-			text = j.update.note() + text
-		}
-		if j.res.Warning != "" {
-			text = "**" + j.res.Warning + "**\n\n" + text
-		}
+		text := j.text(j.plan, u, seq, hash)
 		if kind := patch.FindSecret([]byte(b.Title+"\n"+text), u.secrets); kind != "" {
 			return "refused", fmt.Errorf("refused: the ticket or plan contains a %s", kind)
 		}

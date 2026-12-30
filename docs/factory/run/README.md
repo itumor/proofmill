@@ -125,6 +125,7 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | A check, or a file outside the plan | The writer gets the output and repairs the change, without a pause. |
 | The change adds something that looks like a secret | The writer gets the file, the line and the kind, never the value, and takes it out. |
 | The same check refuses the change twice in a row | The planner makes a new plan, see [A new plan](#a-new-plan). |
+| The plan holds something that looks like a secret | The planner makes a new plan before any writer starts, see [A secret in the plan](#a-secret-in-the-plan). |
 | The writer makes the same refused patch again, and the project has `repeat_stop` | The job ends, see [Stop a repeated patch](#stop-a-repeated-patch). |
 | The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
@@ -175,6 +176,18 @@ ticket, the old plan and the reasons, and makes a new one. The work for the old 
 - The new plan goes through the same approval as the first one. A stricter risk class waits for a person.
 - A plan that a person wrote or approved is never replaced.
 - Each new plan is a record `replan`, and the page of the job shows it.
+
+### A secret in the plan
+
+The request shows the plan, so a plan with something that looks like a password or a token is refused. The factory
+looks for that directly after the planner, before the plan is stored or shown and before a writer starts.
+
+- The planner makes one new plan. It reads the kind and the place, such as
+  `password or token in the command of acceptance check 2`, and neither the value nor the old plan.
+- It counts like every other new plan: for the limit of two, as a try of the job, and as a record `replan`.
+- The job ends as `refused` with `refused: the ticket or plan contains a <kind>` when the new plan has the same problem, when
+  a person wrote or approved the plan, when the ticket itself holds the text, or when no try is left.
+- The value is in no reason and no record. The text of the request is searched once more before it is opened.
 
 ### Stop a repeated patch
 
@@ -253,13 +266,15 @@ routes:
     resolve_conflicts: true
 ```
 
+`keep_both` names files in which both sides are kept without a model, see [Keep both sides](#keep-both-sides).
+
 The factory looks while the job waits for the CI of its request, and at the open requests at the start and the
 end of each run and every five minutes between. It solves one conflict at a time beside the tickets, and that takes
 one of the places of `limits.parallel`. When it could not work on a conflict, the next run tries again.
 
 1. The newest base comes into the branch of the request with a merge commit. The factory never rebases and never
    pushes with force.
-2. Git tries alone. When it cannot, the writer gets the files in conflict and nothing else of the repo. An answer
+2. Git tries alone. When it cannot, and [`keep_both`](#keep-both-sides) does not settle it, the writer gets the files in conflict and nothing else of the repo. An answer
    with a conflict mark, or without a file that both sides have, is refused. The marks have a length that no line of
    the repo has, so a line below a heading is never taken for one.
 3. Every check and the review run on the result as on a new change: the whole change of the request on the
@@ -287,6 +302,35 @@ a conflict but the base has nothing new, no job starts.
 
 It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
 person.
+
+### Keep both sides
+
+Two requests that each add a line to the changelog need no writer to get along. `keep_both` in a route names such
+files. It is empty by default, and it only counts when the project solves conflicts, with `resolve_conflicts` or
+`auto_mode`.
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    resolve_conflicts: true
+    keep_both: [CHANGELOG.md]
+```
+
+The result has the lines that the newest base added and after them the lines of the request. A block that both sides
+added alike is there once. The record `conflict.solved` says `by: git`. The attempt is one try of the job, and every
+check, the review and the CI run on the result, as for any other conflict.
+
+The writer solves the conflict as before, with all its files, when:
+
+- a file in conflict is not in the list, also when others are;
+- one side changed or removed a line that was there before;
+- a file is new on both sides, is gone on one side, or is no plain text;
+- an added block at the end of a file has no line end.
+
+Each entry is the exact path of a file from the root of the repo, such as `docs/CHANGELOG.md`, and not a pattern. An
+absolute path or one that leads outside the repo, and another spelling such as `./CHANGELOG.md`, is refused when the
+file is loaded. A change of the list makes no new work out of a finished ticket.
 
 ### Wait instead of a conflict
 
