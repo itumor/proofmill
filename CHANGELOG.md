@@ -62,6 +62,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - `detect --findings FILE` prints the ticket that each finding of a JSON list would make, with a key that is the same on every run, and writes nothing. A finding whose source is not in `features.detect.sources` is refused. `features.detect.on` is off by default; writing the tickets is not in this version.
 - External providers for all 13 ports, `kit` to check them, an MCP server and private overlays.
 - `tasks check FILE` reads an objective with draft tasks, refuses a cycle, a repo outside the route and a wait against its `order`, and prints the tasks in their order. It writes no ticket and calls no model.
+- `bench compare --threshold PERCENT BEFORE AFTER` compares two saved outputs of `go test -bench -benchmem`. It prints time, bytes and allocations of each benchmark on both sides, marks those that grew by more than the threshold, and then exits with 1. No job runs it.
 - One binary, one image, a Compose file and a Helm chart.
 - The chart takes the name of the image and its `version` as two values, and the Compose file takes `PROOFMILL_VERSION` as the tag of its default image. A full name in `image` or `PROOFMILL_IMAGE` works as before. The README has a draft of the way without a build; no release exists yet.
 - A quickstart without an account or a key, guides for GitHub, GitLab, Jira and closed networks, a signed release build that gives the same bytes twice, and a copy of the data folder before each change of its layout.
