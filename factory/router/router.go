@@ -962,8 +962,9 @@ func (j *job) has(ctx context.Context) (bool, error) {
 // over asks the forge whether a request is merged, closed or gone.
 func (r *Router) over(ctx context.Context, q ledger.Request) (bool, error) {
 	s, err := r.forge.State(ctx, q.Repo, q.ID)
-	if errors.Is(err, ports.ErrNotFound) {
-		return true, nil
+	if errors.Is(err, ports.ErrNotFound) { // a token that lost its access hears the same, and then the repo is out of sight too
+		_, err := r.forge.Base(ctx, q.Repo)
+		return err == nil, err
 	}
 	if s.State != "" { // the CI does not matter here, and the token may not be allowed to read it
 		err = nil
