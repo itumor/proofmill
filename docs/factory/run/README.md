@@ -123,6 +123,7 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | Planner, writer or reviewer ends with an error, a sandbox does not start | The step runs again. |
 | The model server, the tracker or the forge does not answer, breaks, or asks to slow down | The step runs again. |
 | The forge does so when the requests are open, such as during the CI | The job waits and uses no try, see [A forge that is away](#a-forge-that-is-away). |
+| The usage limit of a model is reached (status 429) | The job waits and uses no try, see [A usage limit of a model](#a-usage-limit-of-a-model). |
 | A check, or a file outside the plan | The writer gets the output and repairs the change, without a pause. |
 | The change adds something that looks like a secret | The writer gets the file, the line and the kind, never the value, and takes it out. |
 | The same check refuses the change twice in a row | The planner makes a new plan, see [A new plan](#a-new-plan). |
@@ -164,6 +165,22 @@ down. It asks again about once a minute and uses no try, so a red CI after an ou
   cause and end, and `forge.back`.
 - Before the requests are open, a forge that is away costs tries like any other failure. The run ends soon, and the next one
   opens them.
+
+### A usage limit of a model
+
+When the model server answers with status 429, all jobs of the factory stop asking that model until the limit ends. The
+time comes from `Retry-After` or from the reset headers of the provider. Without a usable time, the model is asked again
+every 15 minutes.
+
+- Waiting uses no try and writes no record `recover`. The job keeps its place and goes on at the same step. A writer starts anew, with an empty
+  result folder.
+- The wait is at least 10 seconds. What a run spent before the limit counts towards `usd_per_run` and `usd_per_day`.
+- With `features.model_choice.failover` on and a further model set, the jobs use that one instead. After a 429 with a time the call goes to it
+  at once. After one without a time the run ends, and the step runs again with the next model. A job waits only when every model of its chain has a limit.
+- This works with the provider `builtin`. A limit that arrives only as text, such as from an external program, uses tries as before.
+- The pause is in memory. After a restart the first call finds the limit again.
+- The panel does not show yet which model a job waits for. `proofmill results` shows a job that is silent for more than six hours as cut off,
+  also when it only waits.
 
 ### After a restart
 

@@ -450,6 +450,7 @@ type job struct {
 	tries   int            // how often a step was tried again, all steps together
 	public  bool           // all its requests were open when it began
 	away    time.Duration  // how long it waited for a forge that was away
+	runs    int            // of the writer, also those that a usage limit ended
 	box     *box           // the finished work, once it is on disk
 	saving  bool           // a writer ran, so the tries are on disk before there is finished work
 	mending bool           // its requests are open since an earlier run, and one of them has a conflict
@@ -1396,8 +1397,8 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 	err = j.retry(ctx, step, func() (last string, err error) {
 		told := u.covered(reached(feedback, steps))
 		steps = nil
-		// Every run of the writer in one repo takes a try, so each one gets an empty folder.
-		result = filepath.Join(j.tmp, fmt.Sprintf("result-%s-%s-%d", step, filepath.Base(u.clone), j.tries), "tree")
+		j.runs++ // not the tries: a wait for the model takes none, and each run needs an empty folder
+		result = filepath.Join(j.tmp, fmt.Sprintf("result-%s-%s-%d", step, filepath.Base(u.clone), j.runs), "tree")
 		if err := os.MkdirAll(result, 0o700); err != nil {
 			return "", err
 		}
