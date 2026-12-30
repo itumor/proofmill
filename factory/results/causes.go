@@ -38,8 +38,8 @@ var causes = map[string]*Cause{
 	"program":    {Trouble, "a program of your own failed", "Read the reason on the page of the job, and repair the program." + again},
 	"unread":     {Trouble, "the checks of the request could not be read", "Look at the request. The next run asks again."},
 	"half":       {Trouble, "only some of the requests exist", "Look at the requests of this ticket, and close or finish them."},
-	"ended":      {Trouble, "the run was ended before the job was done", "Start a run, which begins this ticket again."},
-	"cut off":    {Trouble, "the log ends in the middle of the job, so the factory was stopped", "Start a run, which begins this ticket again."},
+	"ended":      {Trouble, "the run was ended before the job was done, so the next run goes on with it", "Nothing, while the factory keeps running. Otherwise start a run."},
+	"cut off":    {Trouble, "the log ends in the middle of the job, so the next run goes on with it", "Nothing, while the factory keeps running. Otherwise start a run."},
 	"run money":  {Limit, "the money for one job was used up", "Raise the limit for one job under Setup, Limits, or make the ticket smaller." + again},
 	"day money":  {Limit, "the money for the day was used up", "Start a run tomorrow (the day ends at 00:00 UTC), or raise the limit of the day under Setup, Limits."},
 	"no price":   {Limit, "a model has no price, so the money cannot be counted", "Choose a model with a price, or set the limits on money to none." + again},
@@ -108,7 +108,7 @@ var rules = []struct {
 	{"unread", regexp.MustCompile(`but its CI cannot be read`)},
 	{"server", regexp.MustCompile(`(?i)connection (refused|reset)|no such host|timeout|\bEOF\b|deadline exceeded|\b(429|50[0234]) |returned error: 5\d\d|could ?n.t resolve|cannot resolve|could not resolve|rate limit|too many requests`)},
 	{"missing", regexp.MustCompile(`(?i)the forge has no repo|not found\b|^no ticket `)},
-	{"ended", regexp.MustCompile(`context canceled|the run was cancelled|signal: `)},
+	{"ended", regexp.MustCompile(`context canceled|the run was cancelled|signal: |signal received`)},
 	{"worker", regexp.MustCompile(`^the (worker|planner|reviewer) ended with exit code |^worker returned `)},
 }
 
