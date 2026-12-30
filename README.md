@@ -51,7 +51,13 @@ You should see two results, and at the end `1 of 2 runs did not reach a request`
 
 Open the address of the request. It holds the plan, the evidence and the number of its record in the log.
 
-**5. Check the log.** `audit checkpoint` prints a position. Give it to `audit verify` later, and any change before it is found.
+**5. See it in the panel.** The command prints a link that works once. The first page shows both tickets, how far each came, and what a person has to do now. Ctrl+C ends it. When port 8470 is in use, add `--listen 127.0.0.1:8471`.
+
+```bash
+bin/proofmill --config "$DEMO/factory.yaml" --data "$DEMO/data" panel --local
+```
+
+**6. Check the log.** `audit checkpoint` prints a position. Give it to `audit verify` later, and any change before it is found.
 
 ```bash
 bin/proofmill --data "$DEMO/data" audit checkpoint
@@ -63,7 +69,7 @@ bin/proofmill --data "$DEMO/data" $(bin/proofmill --data "$DEMO/data" audit chec
 
 The second command prints `valid`. In real use, store the position on another machine.
 
-**6. Clean up.**
+**7. Clean up.**
 
 ```bash
 sh examples/quickstart/stop.sh
@@ -122,7 +128,7 @@ sudo install -m 755 bin/proofmill /usr/local/bin/proofmill
 `proofmill version` says which one you have. Four words come back in every guide: the **router** is the part that takes tickets and starts jobs, a **harness** is the coding agent that drives a model (OpenCode, Codex, Claude Code), a **pack** is a set of checks for one language or tool, and **`doctor`** is the command that checks your settings.
 
 1. Pick the guide for your place: [GitHub](docs/factory/guides/github.md), [GitLab](docs/factory/guides/gitlab.md), [Jira](docs/factory/guides/jira.md), or [a network without internet](docs/factory/guides/air-gapped.md).
-2. Write `factory.yaml` by hand, or let `proofmill panel --local` [ask for the first project and write it](docs/factory/govern/README.md#the-first-start).
+2. Write `factory.yaml` by hand, or let `proofmill panel --local` [ask for the first project and write it](docs/factory/govern/README.md#the-first-start). In its form, choose OpenCode or Codex: `make -C deploy image harness` builds the images for them. Claude Code needs [an image of your own](docs/factory/run/README.md#models).
 3. Run it for good [on one machine or in Kubernetes](docs/factory/run/README.md#self-host).
 4. Give people the [web panel](docs/factory/govern/README.md#web-panel): all jobs, approvals, cost and the log. `make ui-demo` shows it with sample jobs.
 

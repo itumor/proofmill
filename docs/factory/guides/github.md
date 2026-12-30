@@ -20,7 +20,7 @@ This makes `proofmill:latest`, which holds the proxy of the workers, and the ima
 
 ## 3. Write factory.yaml
 
-`proofmill panel --local` can [write the first one for you](../govern/README.md#the-first-start), with one project and one model. Make a folder for `factory.yaml` and run every `proofmill` command in it; `./data` is made there. By hand, with a second model that reviews:
+`proofmill panel --local` can [write the first one for you](../govern/README.md#the-first-start), with one project and one model. Make a folder for `factory.yaml` and run every `proofmill` command in it; `./data` is made there. In the form, choose OpenCode or Codex under **Runs in**, because you have just built their images; Claude Code needs [an image of your own](../run/README.md#models). When `doctor` says that the price of the model is not known, add `features.model_choice.prices` as below. By hand, with a second model that reviews:
 
 ```yaml
 version: 1
