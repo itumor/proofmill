@@ -116,10 +116,11 @@ A check runs in the image of the writer (`model_choice.images`, or `sandbox.imag
 
 ### A check that was killed
 
-A check that ends with exit code 137 ran out of time or memory, and maybe the machine was only busy. The command of an acceptance check, or of a test of a pack or of the repo, then runs once more with the same limits, after the run beside it has ended, so that it is alone among the checks of the job. This holds for the run with the change, with the new tests and in the base.
+A check that ends with exit code 137 ran out of time or memory, and maybe the machine was only busy. The command of an acceptance check, or of a test of a pack or of the repo, then runs once more with the same limits, after the run beside it has ended, so that it is alone among the checks of the job. This holds for the run with the change, with the new tests and in the base, and for those in an empty folder and with nonsense in every file.
 
 - When the second run passes, the check passed, and its summary says that it needed a second run.
 - When it is killed again, the check fails, and its summary says that memory or time ran out twice.
+- When the run in the base is killed again, nobody knows whether the check failed there. The check then has to fail in an empty folder or with nonsense, like one that passes before the change. A killed run is no failure there either.
 - Any other exit code gets no second run, so a test that failed is never tried again. Scenarios and deeper checks run once.
 - A sandbox that ends before the command does, for example because Docker was away for a moment, is no result of a test. The step fails and is tried again. The same holds when the sandbox that counts the tests before the change is killed twice, because there is nothing to compare with.
 
