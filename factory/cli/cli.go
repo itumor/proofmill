@@ -941,7 +941,8 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	}
 	var free []string
 	for _, r := range config.Ranges {
-		if math.IsInf(c.Limit(r.Name), 1) {
+		// A limit that is off by default is nothing that somebody gave up.
+		if math.IsInf(c.Limit(r.Name), 1) && !math.IsInf((&config.Config{}).Limit(r.Name), 1) {
 			free = append(free, r.Text)
 		}
 	}

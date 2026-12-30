@@ -22,23 +22,41 @@ type Spend struct {
 	Usage contract.Usage `json:"usage"`
 }
 
+// ProjectSpend is how a "usage" record is written: a Spend with the name of the project whose job it was.
+// Work that belongs to no project has no name, and neither have the records of older versions.
+type ProjectSpend struct {
+	Spend
+	Project string `json:"project,omitempty"`
+}
+
 // spent is the money of one day (UTC), kept up to date with the log.
 type spent struct {
-	day   string
+	day      string
+	usd      float64
+	guess    bool // some of it is an estimate
+	projects map[string]amount
+}
+
+// amount is what one project used.
+type amount struct {
 	usd   float64
-	guess bool // some of it is an estimate
+	guess bool
 }
 
 func (s *spent) add(r Record) {
-	var d Spend
+	var d ProjectSpend
 	if r.Action != "usage" || json.Unmarshal(r.Detail, &d) != nil || len(r.At) < 10 {
 		return
 	}
 	if day := r.At[:10]; day != s.day {
-		s.day, s.usd, s.guess = day, 0, false
+		s.day, s.usd, s.guess, s.projects = day, 0, false, map[string]amount{}
 	}
 	s.usd += d.Usage.USD
 	s.guess = s.guess || d.Usage.Estimated
+	if d.Project != "" {
+		p := s.projects[d.Project]
+		s.projects[d.Project] = amount{p.usd + d.Usage.USD, p.guess || d.Usage.Estimated}
+	}
 }
 
 // Today returns the US dollars that all jobs used today (UTC), and whether some of it is an estimate.
@@ -49,6 +67,14 @@ func (l *Log) today() float64 {
 		return 0
 	}
 	return l.spent.usd
+}
+
+// projectToday is what the jobs of one project used today (UTC). The caller holds the lock.
+func (l *Log) projectToday(name string) amount {
+	if l.spent.day != time.Now().UTC().Format(time.DateOnly) {
+		return amount{}
+	}
+	return l.spent.projects[name]
 }
 
 type (
@@ -67,6 +93,8 @@ type meter struct {
 	log        *Log
 	actor, job string
 	run, day   float64
+	project    string  // empty: the run belongs to no project
+	projectDay float64 // for all runs of the project
 	cancel     context.CancelCauseFunc
 	mu         sync.Mutex
 	usd        float64        // of the whole run
@@ -80,14 +108,27 @@ type meter struct {
 // Infinity is no limit.
 // Call done when the run is over.
 func Watch(ctx context.Context, log *Log, actor, job string, run, day float64) (watched context.Context, done func()) {
+	return WatchProject(ctx, log, actor, job, "", run, day, math.Inf(1))
+}
+
+// WatchProject is Watch for a run that belongs to a project. The run also ends as soon as all runs of
+// this project cost more than projectDay on this day (UTC), and it does not start when they used that
+// up already. The usage is booked with the name of the project.
+func WatchProject(ctx context.Context, log *Log, actor, job, project string, run, day, projectDay float64) (watched context.Context, done func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
-	m := &meter{log: log, actor: actor, job: job, run: run, day: day, cancel: cancel}
+	m := &meter{log: log, actor: actor, job: job, run: run, day: day, project: project, projectDay: projectDay, cancel: cancel}
 	today, guess, err := log.refresh()
 	if err != nil {
 		m.halt(fmt.Errorf("%w: the use of this day cannot be read: %w", ErrLimit, err))
 	}
 	if today > 0 && today >= day {
 		m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)%s", ErrLimit, today, day, note(guess)))
+	}
+	log.mu.Lock()
+	mine := log.projectToday(project)
+	log.mu.Unlock()
+	if mine.usd > 0 && mine.usd >= projectDay {
+		m.halt(m.overProject(mine))
 	}
 	return context.WithValue(ctx, meterKey{}, m), func() { cancel(nil) }
 }
@@ -137,20 +178,28 @@ func (m *meter) book(role, model string, u contract.Usage, known bool) error {
 	m.usd += u.USD
 	m.guess = m.guess || u.Estimated
 	m.log.mu.Lock()
-	_, err := m.log.append(m.actor, "usage", m.job, Spend{role, model, u})
-	today, guess := m.log.today(), m.log.spent.guess
+	_, err := m.log.append(m.actor, "usage", m.job, ProjectSpend{Spend{role, model, u}, m.project})
+	today, guess, mine := m.log.today(), m.log.spent.guess, m.log.projectToday(m.project)
 	m.log.mu.Unlock()
 	switch {
 	case err != nil:
 		return m.halt(fmt.Errorf("%w: usage cannot be recorded: %w", ErrLimit, err))
-	case !known && !(math.IsInf(m.run, 1) && math.IsInf(m.day, 1)):
+	case !known && !(math.IsInf(m.run, 1) && math.IsInf(m.day, 1) && math.IsInf(m.projectDay, 1)):
 		return m.halt(fmt.Errorf("%w: a model call has no price, so the limits cannot be checked", ErrLimit))
 	case m.usd > m.run:
 		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)%s", ErrLimit, m.usd, m.run, note(m.guess)))
 	case today > m.day:
 		return m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)%s", ErrLimit, today, m.day, note(guess)))
+	case mine.usd > m.projectDay:
+		return m.halt(m.overProject(mine))
 	}
 	return m.stop
+}
+
+// overProject does not name the project: its name is free text, and people and programs read the cause
+// of a stop from this sentence.
+func (m *meter) overProject(used amount) error {
+	return fmt.Errorf("%w: this project used %.2f of %.2f US dollars today%s (usd_per_project_day)", ErrLimit, used.usd, m.projectDay, note(used.guess))
 }
 
 // note keeps a limit from sounding like a bill.

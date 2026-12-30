@@ -12,9 +12,15 @@ The ticket gets the status "done", one comment with links to the requests, and i
 GitLab and Gitea the labels for "to do" and "review" go away. This goes through the API of the tracker,
 for this one ticket. Words like "Closes #7" in a request still do nothing.
 
+When a run ends before it moved the ticket on, the ticket still has the label for "to do" at the merge.
+On GitHub, GitLab and Gitea it is closed too, if the log says that the job took it with that label and no
+later run of the job began. This waits until ten minutes after the end of the run. On Jira and Linear the
+log holds no status, so there it counts as moved.
+
 | The ticket stays as it is when | What happens next |
 |---|---|
 | a request of the job is still open | the next look asks again |
+| a run of the job has begun and has no end in the log | the next look asks again |
 | a request was closed without a merge | nothing. **Check now** in the panel asks again, for a request that was opened again |
 | the plan names a repo that has no request | nothing |
 | somebody changed its title or text, moved it, closed it, or opened it again after the merge | it is left alone for good; the log says why (`ticket.kept`) |
@@ -42,8 +48,8 @@ The panel still shows the state of the merge then. To take back one closing, ope
 the factory does not close it a second time.
 
 - **After an update** the first look also closes the tickets of older jobs whose requests are all merged,
-  if the ticket is still in "review" and nobody changed it. Set `close_ticket: false` before the update
-  if you do not want that.
+  if the ticket is still in "review", or has the label of the start as above, and nobody changed it.
+  Set `close_ticket: false` before the update if you do not want that.
 - Without the audit log (`features.audit`) nothing is followed and no ticket is closed.
 - `doctor` finds a status for "done" that the Jira project or the Linear team does not have. It does not
   see whether the workflow of Jira allows the step from "review" to it, or whether the token may write.
@@ -60,9 +66,26 @@ the audit log, so they need no network, and a log from an older version works to
 
 ```
 proofmill results                        the last 30 days, all projects
-proofmill results --days 7 --project Shop
+proofmill results --days 7 --project Shop   one project, and what it used today
 proofmill results --json                 the same numbers for a program, with every ticket
 ```
+
+The report begins with four numbers that say how well the factory works alone. Each one is `n of m`:
+
+| Number | What n and m are |
+|---|---|
+| a request at the first try | n: tickets that got a request and nothing had to be tried again. m: all tickets |
+| merged without a person | n: tickets of which the factory merged every request. m: all merged tickets, also those that broke something or were reverted |
+| checked after the merge | n: merged tickets for which the checks of the target branch gave a clear answer, good or broken, for every request. m: all merged tickets |
+| still good 7 days after the merge | n: those with the result "merged and good" today. m: merged tickets whose last merge is at least 7 days old |
+
+- Who merged comes from the records `autonomy.merging`, `autonomy.merge_failed` and `autonomy.outcome`. A log
+  without them, a merge that the forge refused, and a merge of another commit count as merged by a person.
+- A merge that nobody checked, that broke something or that was reverted is not still good. A merge whose time
+  the log does not know is left out of the last number.
+- When m is 0, the line says `not measured yet`. Without any ticket the four lines are left out.
+- In `--json` they are in `alone`, as `first_try`, `without_person`, `checked` and `still_good`, each with `n`
+  and `of`. An `of` of 0 means that nothing was measured. The panel does not show them.
 
 Every ticket counts once, in the days in which its first job began, and has exactly one result:
 
@@ -87,6 +110,7 @@ These eight add up to all tickets. The other numbers:
 | from request to merge | the median. It measures people more than the factory |
 | cost for each merged change | what the merged tickets cost, divided by their number. What failed is not in it |
 | cost of what stopped or was closed | money without a merged change |
+| used today | only with `--project`: the sum of the usage records of this day (UTC) that name the project, whenever its tickets began. `usd_per_project_day` counts the same records. In the JSON it is `today` |
 | model calls of the last days | one line for each role and model: the calls and their cost in US dollars, see below |
 | where the others stopped | the step, the cause, how often, the newest job, and one next step |
 

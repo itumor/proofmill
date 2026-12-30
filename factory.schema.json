@@ -1329,6 +1329,19 @@
           "default": 20,
           "description": "US dollars for all jobs of a day. `none` is no limit."
         },
+        "usd_per_project_day": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "const": "none"
+            }
+          ],
+          "default": "none",
+          "description": "US dollars for all jobs of one project on one day (UTC). The same amount holds for every project. A project that reaches it starts no new job until 00:00 UTC, and the other projects go on. `none` is no limit."
+        },
         "scale_parallel": {
           "type": "boolean",
           "default": false,

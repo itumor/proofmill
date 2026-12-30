@@ -2,16 +2,49 @@ package results
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/itumor/proofmill/factory/audit"
 )
 
 // Few is the number of tickets below which a percentage says nothing.
 const Few = 20
+
+// Part is n of so many tickets.
+type Part struct {
+	N  int `json:"n"`
+	Of int `json:"of"`
+}
+
+func (p *Part) add(yes bool) {
+	if p.Of++; yes {
+		p.N++
+	}
+}
+
+func (p Part) String() string {
+	if p.Of == 0 {
+		return "not measured yet"
+	}
+	return Share(p.N, p.Of)
+}
+
+// Alone says how well the factory works without a person.
+type Alone struct {
+	FirstTry      Part `json:"first_try"`      // of all tickets
+	WithoutPerson Part `json:"without_person"` // of the merged ones, like the next one
+	Checked       Part `json:"checked"`
+	StillGood     Part `json:"still_good"` // of those that were merged at least Proven ago
+}
+
+// Proven is how old a merge is before it can count as still good.
+const Proven = 7 * 24 * time.Hour
 
 // Report is the sum over the tickets that began in some days.
 type Report struct {
@@ -19,6 +52,8 @@ type Report struct {
 	Since    time.Time `json:"since"`
 	Project  string    `json:"project,omitempty"`
 	Projects []string  `json:"projects"` // that have a ticket in these days
+
+	Alone Alone `json:"alone"`
 
 	Tickets   int     `json:"tickets"`
 	Counts    []Count `json:"results"` // they add up to Tickets
@@ -37,7 +72,36 @@ type Report struct {
 	Stopped []Stop `json:"stopped"`      // they add up to the tickets that stopped
 	Roles   []Role `json:"roles"`        // by the time of each usage record, so also of older tickets; they can differ from Cost
 
+	Today *Day `json:"today,omitempty"` // what Project used today, whenever its tickets began
+
 	resumed []*Job // that went on after a kill, for Text; the JSON says it at each job
+}
+
+// Day is what one project used on one day (UTC). It counts what limits.usd_per_project_day counts.
+type Day struct {
+	Date      string  `json:"date"`
+	USD       float64 `json:"usd"`
+	Estimated bool    `json:"estimated,omitempty"`
+	Highest   bool    `json:"highest,omitempty"`
+
+	guess float64
+}
+
+// Spent adds up the usage records of today that name the project.
+func Spent(recs []audit.Record, now time.Time, project string) Day {
+	d := Day{Date: now.UTC().Format(time.DateOnly)}
+	for _, r := range recs {
+		var s audit.ProjectSpend
+		if r.Action != "usage" || !strings.HasPrefix(r.At, d.Date) || json.Unmarshal(r.Detail, &s) != nil || s.Project == "" || !strings.EqualFold(s.Project, project) {
+			continue
+		}
+		u := s.Usage
+		if d.USD += u.USD; u.Estimated {
+			d.Estimated, d.guess = true, d.guess+u.USD
+		}
+		d.Highest = d.Highest || u.USD > 0 && !u.Measured && !u.Estimated
+	}
+	return d
 }
 
 type Count struct {
@@ -189,6 +253,7 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 			continue
 		}
 		r.Tickets++
+		r.Alone.FirstTry.add(j.How == First)
 		n[j.Outcome]++
 		r.Cost.add(j)
 		if j.Resumed != "" {
@@ -204,6 +269,11 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 		switch {
 		case j.Outcome.Merged():
 			r.Merged++
+			r.Alone.WithoutPerson.add(j.alone())
+			r.Alone.Checked.add(j.checked())
+			if j.mergedFor(Proven, now) {
+				r.Alone.StillGood.add(j.Outcome == Good)
+			}
 			r.Landed.add(j)
 			if d := j.Merged.Sub(j.Requested); !j.Requested.IsZero() && !j.Merged.IsZero() {
 				landed = append(landed, max(d, 0)) // the clock of the forge may be behind
@@ -305,6 +375,10 @@ func (r Report) Text(w io.Writer) {
 		what = Plain(r.Project)
 	}
 	fmt.Fprintf(w, "Tickets that began in the last %d days, %s: %d\n%s\n", r.Days, what, r.Tickets, Is)
+	if d := r.Today; d != nil {
+		m := Money{USD: d.USD, Estimated: d.Estimated, Highest: d.Highest, guess: d.guess}
+		fmt.Fprintf(w, "Used today, %s (UTC): %s\n", d.Date, m.text(d.USD))
+	}
 	line := func(name, value string) { fmt.Fprintf(w, "  %-44s %s\n", name, value) }
 	perRole := func() {
 		if len(r.Roles) == 0 {
@@ -319,6 +393,11 @@ func (r Report) Text(w io.Writer) {
 		perRole()
 		return
 	}
+	fmt.Fprintln(w, "\nHow well the factory works alone")
+	line("a request at the first try", r.Alone.FirstTry.String())
+	line("merged without a person", r.Alone.WithoutPerson.String())
+	line("checked after the merge", r.Alone.Checked.String())
+	line("still good 7 days after the merge", r.Alone.StillGood.String())
 	fmt.Fprintln(w, "\nHow far they came")
 	line("got a request", Share(r.Requested, r.Tickets))
 	line("were merged", Share(r.Merged, r.Tickets))

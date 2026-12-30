@@ -292,6 +292,7 @@ What the factory may use. A run that is under way takes a new value for its next
 | `repair_rounds` | whole number, 0 or more | `3` | How often a job may try again after a failure, for every route without a number of its own in `recover`. |
 | `usd_per_run` | number, 0 or more or `none` | `5` | US dollars for one job. A job over it is stopped. `none` is no limit. |
 | `usd_per_day` | number, 0 or more or `none` | `20` | US dollars for all jobs of a day. `none` is no limit. |
+| `usd_per_project_day` | number, 0 or more or `none` | `none` | US dollars for all jobs of one project on one day (UTC). The same amount holds for every project. A project that reaches it starts no new job until 00:00 UTC, and the other projects go on. `none` is no limit. |
 | `scale_parallel` | `true` or `false` | `false` | Whether the daily budget lowers the number of jobs at the same time, see `parallel`. It needs `usd_per_job` and never raises a limit. A file that extends another one can turn it on, not off. |
 | `usd_per_job` | number |  | US dollars that one job is expected to cost, above 0. Only `scale_parallel` uses it, and without it the number stays at `parallel`. It stops no job: `usd_per_run` does. A file that extends another one cannot lower it. |
 | `worker_cpus` | number, 0.1 or more | `1` | CPUs of one worker with a model: the planner, the writer or the reviewer. |

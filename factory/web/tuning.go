@@ -47,6 +47,7 @@ func hints(c *config.Config) map[string]string {
 		"repair_rounds":        "How often a job may try again after a failure, in every project without a number of its own. There is always a limit, because a change that can never pass would go round for ever.",
 		"usd_per_run":          "A job over it is stopped.",
 		"usd_per_day":          "For all jobs of a day together.",
+		"usd_per_project_day":  "For all jobs of one project on one day (UTC). The same amount holds for every project. A project that reaches it starts no new job until 00:00 UTC, and the others go on.",
 		"worker_cpus":          "For the planner, the writer and the reviewer, each in its own container.",
 		"worker_memory_mb":     "A writer that compiles a big repo needs more than the default. Without enough memory the system kills it.",
 		"worker_minutes":       "After them the worker is stopped.",
@@ -148,14 +149,20 @@ func (s *server) limitsChange(v *visit) {
 // loosened warns of each limit that is gone after the change.
 func loosened(d *config.Draft) (notes []string) {
 	open := func(name string) bool { return math.IsInf(d.New.Limit(name), 1) && !math.IsInf(d.Old.Limit(name), 1) }
-	run, day := open("usd_per_run"), open("usd_per_day")
+	run, day, project := open("usd_per_run"), open("usd_per_day"), open("usd_per_project_day")
+	neither := math.IsInf(d.New.Limit("usd_per_run"), 1) && math.IsInf(d.New.Limit("usd_per_day"), 1)
 	switch {
-	case (run || day) && math.IsInf(d.New.Limit("usd_per_run"), 1) && math.IsInf(d.New.Limit("usd_per_day"), 1):
+	case (run || day) && neither && !math.IsInf(d.New.Limit("usd_per_project_day"), 1):
+		notes = append(notes, "Only the amount of each project for a day stops the cost now.")
+	case (run || day || project) && neither:
 		notes = append(notes, "Without both amounts nothing in the factory stops the cost. Set a limit at the provider of the model.")
 	case run:
 		notes = append(notes, "No amount stops a single job any more. One that goes wrong can use up the whole amount of the day.")
 	case day:
 		notes = append(notes, "No amount stops the factory for the day any more. Only each job has its limit.")
+	}
+	if project && !neither {
+		notes = append(notes, "No project has an amount of its own any more, so one project can use up the money of all.")
 	}
 	if open("open_requests") {
 		notes = append(notes, "The factory opens requests also when nobody merges them.")
