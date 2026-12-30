@@ -32,6 +32,8 @@ type yard struct {
 	writes []string // calls of the forge that change something
 	asked  int      // how often the reviewer was asked
 	landed map[string]ports.Landing
+
+	survivors string // what the reviewer was last told about mistakes that no check noticed
 }
 
 // ground is the yard of the test that runs. Providers are registered once for the whole program.
@@ -87,6 +89,8 @@ func (y *yard) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	y.mu.Lock()
 	y.asked++
 	y.mu.Unlock()
+	left, _ := os.ReadFile(filepath.Join(r.Source, "survivors.txt")) // it is there only when some survived
+	y.survivors = string(left)
 	diff, err := os.ReadFile(filepath.Join(r.Source, "change.diff"))
 	if err != nil {
 		return ports.Outcome{}, err
@@ -307,6 +311,20 @@ func TestDrillMissed(t *testing.T) {
 		if !strings.Contains(out, "result: nobody caught it\n") {
 			t.Errorf("%s: %s", name, out)
 		}
+	}
+}
+
+// The reviewer of a drill reads what the one of a job does: the mistakes that survived the checks, and
+// only those of the code with the planted mistake in it.
+func TestDrillShowsSurvivors(t *testing.T) {
+	y := newYard(t)
+	y.cfg.Features["tests"] = config.Feature{On: true, Settings: map[string]any{"mutants": true}}
+	y.merge(t, 1, "merge", weak, map[string]string{"big.go": big})
+	if _, recs, _ := y.drill(t, "Shop"); only(t, recs).Result != "missed" {
+		t.Error("the weak check caught the mistake")
+	}
+	if want := "big.go:4: n <= 10 -> n > 10: survived\n"; y.survivors != want {
+		t.Errorf("the reviewer got %q instead of %q", y.survivors, want)
 	}
 }
 
