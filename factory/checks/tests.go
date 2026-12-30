@@ -94,6 +94,9 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		for i, k := range p.Tests {
 			cmd := shell{image: k.Image, run: k.Run, passed: k.Passed, pack: p.FS}
 			was, o, err := r.pair(ctx, in, fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), base, without, cmd)
+			if err == nil && was.cut { // without a count the change could lose tests, and nobody would see it
+				err = fmt.Errorf("the sandbox of the tests before the change was killed twice, so there is nothing to compare with: %s", was.log)
+			}
 			if err != nil {
 				return out, contract.Usage{}, err
 			}
@@ -200,32 +203,43 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 			e.Result, e.Summary = "failed", clean(fmt.Sprintf("a regression check has to pass before the change too: exit code %d, before the change %d%s", o.exit, was.exit, s.note))
 			return append(out, e), false, nil
 		}
-		if real++; was.exit == 0 {
-			// It passed before, so ask whether it can fail at all: with nonsense in every file, and
-			// in an empty folder. A check that only the empty folder stops looks whether a file is
-			// there. That is no reason to refuse the change, but it says nothing about it.
+		if real++; was.exit == 0 || was.exit == killed {
+			// It passed before, or was killed and nobody knows. So ask whether it can fail at all: with
+			// nonsense in every file, and in an empty folder. A check that only the empty folder stops
+			// looks whether a file is there. That is no reason to refuse the change, but it says nothing
+			// about it. A run that is killed here is no failure of the check.
+			before := "it passes before it"
+			if was.exit == killed {
+				before = "memory or time ran out before it"
+			}
 			can, tried := false, 0
 			for _, text := range []string{nonsense, ""} {
 				tried++
-				none, err := r.before(s.id+"\x00"+text+"\x00"+in.Image+"\x00"+cmd.run, func() (outcome, error) {
-					tree, err := s.broken(text)
-					if err != nil {
-						return outcome{}, err
-					}
-					return r.run(ctx, in, tree, cmd)
-				})
+				probe := func() (outcome, error) {
+					return r.before(s.id+"\x00"+text+"\x00"+in.Image+"\x00"+cmd.run, func() (outcome, error) {
+						tree, err := s.broken(text)
+						if err != nil {
+							return outcome{}, err
+						}
+						return r.run(ctx, in, tree, cmd)
+					})
+				}
+				none, err := probe()
+				if err == nil {
+					none, err = second(none, probe)
+				}
 				if err != nil {
 					return out, false, err
 				}
-				if can = none.exit != 0; can {
+				if can = none.exit != 0 && none.exit != killed; can {
 					break
 				}
 			}
 			if can && tried > 1 {
-				e.Result, e.Summary = "skipped", "says nothing about the change: it passes before it, and with nonsense in every file"+reruns(was, o)
+				e.Result, e.Summary = "skipped", "says nothing about the change: "+before+", and it does not fail with nonsense in every file"+reruns(was, o)
 			} else if !can {
 				real--
-				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"+reruns(was, o)
+				e.Result, e.Summary = "skipped", "proves nothing: "+before+", and it does not fail in an empty folder and with nonsense in every file"+reruns(was, o)
 			}
 			if k.Regression && e.Result == "skipped" { // it does not show that the behaviour is unchanged
 				e.Result, e.Summary = "failed", "a regression check must not be skipped: "+e.Summary

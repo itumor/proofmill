@@ -1,6 +1,7 @@
-title: Award loyalty points
+title: Calculate loyalty points
 body: |
   Customers earn one point for every full 10.00 paid, counted per order after the percentage
   discount and then the voucher; a part of 10.00 earns nothing and is never rounded up. Gold
-  members get twice the points, doubled after the part is dropped. All amounts are integer cents,
-  and the percentage discount is rounded down to a whole cent.
+  members get twice the points, doubled after the part is dropped. All amounts are integer cents.
+  The discount is a whole percentage from 0 to 100, and its amount is rounded down to a whole
+  cent. The order lines were checked when the order was made.

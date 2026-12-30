@@ -174,3 +174,59 @@ func TestDeadLeaseExpires(t *testing.T) {
 		release()
 	})
 }
+
+// The disk is full when a job ends, often because of its own files. Its lease ends all the same, or the next job
+// for these files would wait for a job that is long over.
+func TestALeaseEndsOnAFullDisk(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	release, err := l.Acquire(t.Context(), "A", []string{"r:a.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil { // nothing new can be written, as on a full disk
+		t.Fatal(err)
+	}
+	release()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !free(l, "B", "r:a.go") || !free(l, "A", "r:a.go") {
+		t.Error("the lease of a job that is over still holds its files")
+	}
+}
+
+// The clock was a day ahead when a router was killed. Its lease lasts no longer than any other one.
+func TestADeadLeaseFromTheFutureEnds(t *testing.T) {
+	dir := t.TempDir()
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	for expires, want := range map[time.Duration]bool{24 * time.Hour: true, ttl / 2: false} {
+		if err := l.edit(func([]lease) []lease {
+			return []lease{{Job: "A", Areas: []string{"r:a.go"}, Owner: "router-gone", Expires: time.Now().Add(expires)}}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if free(l, "B", "r:a.go") != want {
+			t.Errorf("a lease of a dead router that ends in %s: free is %v", expires, !want)
+		}
+	}
+}
+
+// free says whether job gets the area without a wait.
+func free(l *Leases, job, area string) bool {
+	ctx, stop := context.WithCancel(context.Background())
+	stop() // Acquire looks once before it waits
+	release, err := l.Acquire(ctx, job, []string{area})
+	if err == nil {
+		release()
+	}
+	return err == nil
+}

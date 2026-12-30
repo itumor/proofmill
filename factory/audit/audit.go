@@ -161,18 +161,18 @@ func (l *Log) refresh() (usd float64, guess bool, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.path == "" {
-		return l.today(), l.spent.guess, nil
+		return l.today().usd, l.today().guess, nil
 	}
 	f, err := os.Open(l.path)
 	if errors.Is(err, fs.ErrNotExist) && l.size == 0 {
-		return l.today(), l.spent.guess, nil
+		return l.today().usd, l.today().guess, nil
 	}
 	if err != nil {
 		return 0, false, err
 	}
 	defer f.Close()
 	err = l.catchUp(f) // first, because it changes what today returns
-	return l.today(), l.spent.guess, err
+	return l.today().usd, l.today().guess, err
 }
 
 // Checkpoint returns the position to store outside this file.

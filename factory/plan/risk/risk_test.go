@@ -32,6 +32,8 @@ func TestOfPatch(t *testing.T) {
 		{"text", "README.md", "a", "how to DROP TABLE users", "docs"},
 		{"source", "main.go", "a", "b", "code"},
 		{"lock file", "web/package-lock.json", "a", "b", "dependency"},
+		{"go module", "go.mod", "require a.example/b v1.0.0", "require a.example/b v1.1.0", "dependency"},
+		{"go checksums", "sub/go.sum", "", "a.example/b v1.1.0 h1:x=", "dependency"},
 		{"requirements is not text", "requirements.txt", "", "flask==3", "dependency"},
 
 		{"drop table", "db/x.sql", "", "DROP  TABLE users;", "data_deletion"},

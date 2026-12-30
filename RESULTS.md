@@ -27,10 +27,10 @@ Yes, with a stub model on 2026-12-28. The stub knew the answers to seven issues,
 
 ## Review agent
 
-**UNPROVEN: not measured with a real model yet.** The measurement itself is proven with stub models only. It needs a model key, and a person runs it:
+**UNPROVEN: not measured with a real model yet.** The measurement itself is proven with stub models only. It needs a model key, and a person runs it in the root of the repo:
 
 ```bash
-proofmill review-score e2e/judge/testdata/review
+make review-score
 ```
 
 [Measure a reviewer](docs/factory/judge/README.md#measure-a-reviewer) explains the settings and every step. The target is at least 8 of 10 planted defects found, and at most 2 false alarms on 10 clean changes.

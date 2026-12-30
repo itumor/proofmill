@@ -337,6 +337,8 @@ func (k Kubernetes) reap(owner string) error {
 
 // Ready reports in one sentence why the sandbox cannot start, or nil.
 func (k Kubernetes) Ready(ctx context.Context, image string) error {
+	ctx, cancel := context.WithTimeout(ctx, readyLimit)
+	defer cancel()
 	if _, err := k.kubectl(ctx, nil, "auth", "can-i", "create", "pods/exec"); err != nil {
 		return errors.New("The cluster does not answer or does not let the factory start pods, so no sandbox can start.")
 	}

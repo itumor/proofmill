@@ -2,7 +2,7 @@ diff --git a/sender.go b/sender.go
 index 0db8dd0..5890b64 100644
 --- a/sender.go
 +++ b/sender.go
-@@ -16,31 +16,67 @@ func (e *StatusError) Error() string { return fmt.Sprintf("webhook: status %d",
+@@ -16,31 +16,71 @@ func (e *StatusError) Error() string { return fmt.Sprintf("webhook: status %d",
  
  // Sender posts webhook payloads.
  type Sender struct {
@@ -16,7 +16,11 @@ index 0db8dd0..5890b64 100644
  func New() *Sender {
  	return &Sender{
 -		Client: &http.Client{Timeout: 10 * time.Second},
-+		Client:     &http.Client{Timeout: 10 * time.Second},
++		Client: &http.Client{
++			Timeout: 10 * time.Second,
++			// A redirect is an answer like any other. Following it would turn the POST into a GET.
++			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
++		},
 +		MaxRetries: 3,
 +		Backoff:    500 * time.Millisecond,
  	}

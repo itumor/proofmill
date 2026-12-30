@@ -74,7 +74,7 @@ func (s shop) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	c.Dir = r.Source
 	out, err := c.CombinedOutput()
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
-		return ports.Outcome{ExitCode: exit.ExitCode(), Log: string(out)}, nil
+		return ports.Outcome{ExitCode: exit.ExitCode(), Log: string(out) + "\n" + r.Command[6] + " 0\n"}, nil // as the wrapper does
 	}
 	return ports.Outcome{Log: string(out)}, err
 }

@@ -29,9 +29,11 @@ type ProjectSpend struct {
 	Project string `json:"project,omitempty"`
 }
 
-// spent is the money of one day (UTC), kept up to date with the log.
-type spent struct {
-	day      string
+// spent is the money of each day (UTC), kept up to date with the log. It holds all days, because the clock of
+// a machine can jump back over midnight, and then an earlier day goes on.
+type spent map[string]daily
+
+type daily struct {
 	usd      float64
 	guess    bool // some of it is an estimate
 	projects map[string]amount
@@ -48,34 +50,30 @@ func (s *spent) add(r Record) {
 	if r.Action != "usage" || json.Unmarshal(r.Detail, &d) != nil || len(r.At) < 10 {
 		return
 	}
-	if day := r.At[:10]; day != s.day {
-		s.day, s.usd, s.guess, s.projects = day, 0, false, map[string]amount{}
+	if *s == nil {
+		*s = spent{}
 	}
-	s.usd += d.Usage.USD
-	s.guess = s.guess || d.Usage.Estimated
+	day := (*s)[r.At[:10]]
+	day.usd += d.Usage.USD
+	day.guess = day.guess || d.Usage.Estimated
 	if d.Project != "" {
-		p := s.projects[d.Project]
-		s.projects[d.Project] = amount{p.usd + d.Usage.USD, p.guess || d.Usage.Estimated}
+		if day.projects == nil {
+			day.projects = map[string]amount{}
+		}
+		p := day.projects[d.Project]
+		day.projects[d.Project] = amount{p.usd + d.Usage.USD, p.guess || d.Usage.Estimated}
 	}
+	(*s)[r.At[:10]] = day
 }
 
 // Today returns the US dollars that all jobs used today (UTC), and whether some of it is an estimate.
 func (l *Log) Today() (usd float64, guess bool, err error) { return l.refresh() }
 
-func (l *Log) today() float64 {
-	if l.spent.day != time.Now().UTC().Format(time.DateOnly) {
-		return 0
-	}
-	return l.spent.usd
-}
+// today is what all jobs used today (UTC). The caller holds the lock.
+func (l *Log) today() daily { return l.spent[time.Now().UTC().Format(time.DateOnly)] }
 
 // projectToday is what the jobs of one project used today (UTC). The caller holds the lock.
-func (l *Log) projectToday(name string) amount {
-	if l.spent.day != time.Now().UTC().Format(time.DateOnly) {
-		return amount{}
-	}
-	return l.spent.projects[name]
-}
+func (l *Log) projectToday(name string) amount { return l.today().projects[name] }
 
 type (
 	meterKey    struct{}
@@ -179,7 +177,8 @@ func (m *meter) book(role, model string, u contract.Usage, known bool) error {
 	m.guess = m.guess || u.Estimated
 	m.log.mu.Lock()
 	_, err := m.log.append(m.actor, "usage", m.job, ProjectSpend{Spend{role, model, u}, m.project})
-	today, guess, mine := m.log.today(), m.log.spent.guess, m.log.projectToday(m.project)
+	today := m.log.today()
+	mine := today.projects[m.project]
 	m.log.mu.Unlock()
 	switch {
 	case err != nil:
@@ -188,8 +187,8 @@ func (m *meter) book(role, model string, u contract.Usage, known bool) error {
 		return m.halt(fmt.Errorf("%w: a model call has no price, so the limits cannot be checked", ErrLimit))
 	case m.usd > m.run:
 		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)%s", ErrLimit, m.usd, m.run, note(m.guess)))
-	case today > m.day:
-		return m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)%s", ErrLimit, today, m.day, note(guess)))
+	case today.usd > m.day:
+		return m.halt(fmt.Errorf("%w: today's runs used %.2f of %.2f US dollars (usd_per_day)%s", ErrLimit, today.usd, m.day, note(today.guess)))
 	case mine.usd > m.projectDay:
 		return m.halt(m.overProject(mine))
 	}
