@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -78,6 +79,36 @@ func TestApply(t *testing.T) {
 			}
 			if err != nil && strings.Contains(err.Error(), own) {
 				t.Fatal("the message repeats the secret")
+			}
+		})
+	}
+}
+
+// A full disk stops git in the middle. That says nothing about the patch, so nobody may blame the writer for it.
+func TestAFullDiskIsNoRefusal(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	shim := "#!/bin/sh\ncase \" $* \" in *\" --check \"*) ;; *\" apply \"*) echo 'error: unable to write file a.go: No space left on device' >&2; exit 128 ;; esac\nexec " + git + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+new\n"
+	for name, c := range map[string]struct {
+		patch   string
+		refused bool
+	}{
+		"a good patch":              {good, false},
+		"control: one that is torn": {strings.Replace(good, "+1 @@", "+1,2 @@", 1), true},
+	} {
+		clone, _ := repo(t)
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+			_, err := Apply(t.Context(), clone, []byte(c.patch), []string{"new.txt"}, nil)
+			if err == nil || strings.HasPrefix(err.Error(), "refused: ") != c.refused {
+				t.Error(err)
 			}
 		})
 	}
