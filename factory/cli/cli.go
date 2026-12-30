@@ -33,6 +33,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/intake"
+	"github.com/itumor/proofmill/factory/model"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
@@ -904,6 +905,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	for _, line := range breakerLines(c, data) {
 		fmt.Println(line)
 	}
+	for _, line := range chainLines(c) {
+		fmt.Println(line)
+	}
 	problems := problems(ctx, c, data, offline)
 	login, wrong := web.LoginNote(c, data, offline)
 	if login != "" {
@@ -979,6 +983,21 @@ func breakerLines(c *config.Config, data string) (lines []string) {
 	return lines
 }
 
+// chainLines shows the models of each role in the order in which failover tries them.
+func chainLines(c *config.Config) (out []string) {
+	for _, role := range slices.Sorted(maps.Keys(c.Models)) {
+		line := "models of the " + role + ": " + c.Models[role].Provider + "/" + strings.Join(c.Chain(role), ", then ")
+		if len(c.Further[role]) > 0 && c.Way(role) != "builtin" {
+			line += " (only the first counts, because failover needs the provider builtin)"
+		}
+		out = append(out, line)
+	}
+	if len(c.Further) > 0 {
+		out = append(out, "failover: "+map[bool]string{true: "on", false: "off, so only the first model of each role works"}[c.Failover()])
+	}
+	return out
+}
+
 // stored looks for what would stop a run in the data folder. It changes nothing there.
 func stored(c *config.Config, data string) (problems []string) {
 	if _, err := layout(data); err != nil {
@@ -1038,6 +1057,7 @@ func problems(ctx context.Context, c *config.Config, data string, offline bool, 
 		_, err := fmt.Sscanf(p, "Route %d ", &n)
 		return err == nil && !wanted(only, n-1)
 	})
+	out = append(out, model.Unpriced(c)...)
 	for i, r := range c.Routes {
 		if !wanted(only, i) {
 			continue

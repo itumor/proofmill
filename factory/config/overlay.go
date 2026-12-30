@@ -97,6 +97,11 @@ func overlay(path string, doc any, homes map[string]string, below map[string]flo
 			s, _ := m[k].(string)
 			used = append(used, s)
 		}
+		further, _ := m["models"].([]any)
+		for _, name := range further {
+			s, _ := name.(string)
+			used = append(used, s)
+		}
 	}
 	out := maps.Clone(base)
 	for _, key := range slices.Sorted(maps.Keys(top)) {

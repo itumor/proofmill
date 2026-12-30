@@ -1066,6 +1066,11 @@
                 }
               },
               "description": "US dollars for one million tokens of a model. They win over the builtin table."
+            },
+            "failover": {
+              "type": "boolean",
+              "default": false,
+              "description": "Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, or when no answer begins within 3 minutes, and never after 400, 401 or 403. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model."
             }
           },
           "description": "How each role reaches its model: harness, model, access and price."
@@ -1217,6 +1222,14 @@
             "type": "string",
             "minLength": 1,
             "description": "Name of the model, as the server calls it."
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Further models in the order in which failover tries them after `model`, such as `[model-b]`. They belong to the same provider, `url` and `key`. Each needs a known price, and none may be a model of both the reviewer and a writer. `proofmill doctor` prints the chain of each role and names such mistakes. Only `model_choice.failover` puts the list to use."
           },
           "url": {
             "type": "string",

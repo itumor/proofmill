@@ -146,6 +146,18 @@ func (m *Model) prepare(raw []byte, path string) (body []byte, usd float64, err 
 	return body, (float64(most(body)+pictures*pictureTokens)*dearest + float64(out)*m.up.Price.Output) / 1e6, nil
 }
 
+// reshape turns a request that prepare made into the one for another model of the same server, with
+// the path and the highest price of that model. A second pass over the body leaves everything else as it is.
+func (m *Model) reshape(to *Model, path string, ready []byte, plain bool) (target string, body []byte, usd float64, err error) {
+	m.reading.Lock()
+	defer m.reading.Unlock()
+	if target, _ = to.target(path); plain {
+		target = to.vertex(ready)
+	}
+	body, usd, err = to.prepare(ready, target)
+	return target, body, usd, err
+}
+
 // limit leaves exactly one field with the highest number of output tokens in the request, the one
 // that the price is computed with. Servers differ in which of two fields they obey.
 func (m *Model) limit(v map[string]any, kind, field string) (int64, error) {
