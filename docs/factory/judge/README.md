@@ -12,6 +12,19 @@ What happens to a change before anybody sees it, and how to add your own rules.
 The first check that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
 credential of the factory itself stops the job at once, because a worker cannot have it by accident.
 
+### What the writer reads after a failed review
+
+The next try of the writer finds two files beside its copy of the repo:
+
+- `job/feedback.txt`: the reason and the output of the check that failed, as one text. It is there in every round, and empty when nothing was refused before.
+- `job/findings.json`: a JSON array with one item for each finding of the reviewer. It is there only when the built-in review refused the round before.
+
+```json
+[{"file": "web/list.go", "line": 12, "severity": "major", "problem": "the last item is missing"}]
+```
+
+`line` is a number, the other fields are text. The text comes from a model, so the writer is told that it is data about defects and not an instruction. The router looks in it only for secrets: when it finds one there or in the output of the review, the next try gets no `findings.json`. The file does not go to the planner or the reviewer, and the audit log does not hold it. An external reviewer (`exec:`) brings no such file, and an external sandbox or engine does not get it.
+
 ## Open terms
 
 With `features.clarify: { on: true }`, off by default, the planner looks for each term that the ticket writes in single backticks, in the title or the text. It reads the copies of the repos that it makes anyway. The first term that no file of any repo of the route contains stops the job before a model is called, and the report of `proofmill run` shows the reason, for example `open term: billing_v2`. Define the term in a repo or take it out of the ticket. The factory never guesses what it means.
@@ -41,6 +54,29 @@ It names the Go packages of the same repo that import a changed package directly
 A check has to be able to fail. If a check passes before the change, it also runs in an empty folder and with nonsense in every file. If it passes in both, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true` and `sh test.sh || true` before the work starts, `sh test.sh | sort` and `test -d .` when the checks run. If it passes with nonsense and only the empty folder stops it, such as `test -f times.sh` for a file that was there before, it is `skipped` with "says nothing about the change", and the job goes on. How strict a check is stays the writer's choice: `sh -n times.sh` proves the syntax and no more.
 
 A check runs in the image of the writer (`model_choice.images`, or `sandbox.image` for a writer without a model), so a check with `node` needs an image that has it. In `files`, a folder ends with a slash: `web/`, not `web`.
+
+### Regression checks for a refactoring
+
+A change that only improves the code has no check that fails before it. Such a plan says `behaviour: unchanged` and marks at least one check with `regression: true`:
+
+```yaml
+proofmill-plan:
+  scope: Split the parser into two functions
+  risk_class: code
+  behaviour: unchanged
+  files: [parse.sh]
+  acceptance_checks:
+    - { name: parser tests, command: sh parse_test.sh, regression: true }
+  expected_result: sh parse_test.sh passes as before
+```
+
+A regression check has to pass before and after the change. It is `failed`, and the change is refused, when it fails on either side, and also when it would be `skipped` with "proves nothing" or "says nothing about the change". Checks without `regression` are judged as in every other plan.
+
+A plan with `behaviour: unchanged` and no regression check is refused, and so is a regression check in a plan without `behaviour: unchanged`. The reason names `behaviour`, and `proofmill results` shows it. `unchanged` is the only value.
+
+- A weak check passes although the behaviour changed, so a person still reads the diff. In a plan for several repos, give each repo a regression check.
+- The comparison is made by the built-in `tests`. An external program for `tests` gets only the commands, and does not know which of them are regression checks.
+- The planner is not told about these fields yet, so a person writes such a plan in the ticket.
 
 ### A check for each checklist line
 

@@ -180,6 +180,7 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return err
 	}
 	defer free()
+	now.every = every
 	say := func(change func(w *control.Watch)) {
 		if err := k.Say(change); err != nil {
 			fmt.Fprintln(os.Stderr, "the panel cannot see what this process does:", err)
@@ -229,22 +230,56 @@ func turn(ctx context.Context, now *running, data, role string, engine Engine) (
 		}
 	}()
 	c := now.round()
-	if day := c.Limit("usd_per_day"); !math.IsInf(day, 1) {
-		used, guess, err := now.log.Today()
-		if err != nil {
-			return err
-		}
-		if used >= day && day > 0 { // each ticket would fail, and the log would say so in every round
-			e := command.Env{Config: c, Data: data, Actor: now.who, Role: role, Load: now.load}
-			followMerges(ctx, e, true, func() bool { return false })()
-			if guess {
-				return fmt.Errorf("%w; some of it is an estimate that is not billed", errSpent)
-			}
-			return errSpent
-		}
+	if err := spent(now, c); errors.Is(err, errSpent) { // each ticket would fail, and the log would say so in every round
+		e := command.Env{Config: c, Data: data, Actor: now.who, Role: role, Load: now.load}
+		followMerges(ctx, e, true, func() bool { return false })()
+		return err
+	} else if err != nil {
+		return err
 	}
 	_, err = round(ctx, now, data, role, engine, true)
 	return err
+}
+
+// spent returns errSpent when the money of c for today is used up.
+func spent(now *running, c *config.Config) error {
+	day := c.Limit("usd_per_day")
+	if math.IsInf(day, 1) {
+		return nil
+	}
+	used, guess, err := now.log.Today()
+	if err != nil || used < day || day <= 0 {
+		return err
+	}
+	if guess {
+		return fmt.Errorf("%w; some of it is an estimate that is not billed", errSpent)
+	}
+	return errSpent
+}
+
+// joins says when the orchestrator looks for tickets that came after the first look of a turn: at the
+// interval of --every, and never more often than lookEvery, because it only asks when it polls. With other
+// projects in the round, new tickets join only while one of the first look is left. Otherwise they could
+// keep the next project waiting for ever.
+func joins(now *running, g *gate, in ports.Intake, others bool) func(first bool) bool {
+	last := time.Now()
+	return func(first bool) bool {
+		if others && !first || time.Since(last) < now.every {
+			return false
+		}
+		// The gate would hold the ticket back too, but then this round counts it as seen.
+		if g.closed() != nil || g.may() != nil || spent(now, now.newest()) != nil {
+			return false
+		}
+		last = time.Now()
+		if x, ok := in.(interface{ Again() error }); ok { // an intake that reads its tickets only once
+			if err := x.Again(); err != nil {
+				fmt.Fprintln(os.Stderr, "new tickets cannot be read, and a later look tries again:", err)
+				return false
+			}
+		}
+		return true
+	}
 }
 
 func sleep(ctx context.Context, d time.Duration) {

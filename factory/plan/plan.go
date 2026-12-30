@@ -107,7 +107,8 @@ func uncovered(checks []contract.Check, body string) (line string, found bool) {
 }
 
 // verify finds what the schema cannot express: checks that cannot fail, a scope without a limit, a
-// profile that the settings do not have and, when the setting is on, a checklist line of the ticket
+// profile that the settings do not have, unchanged behaviour without a regression check or the other
+// way round and, when the setting is on, a checklist line of the ticket
 // without a check.
 func (pl planner) verify(p contract.Plan, body string) error {
 	if _, err := pl.env.Config.ProfileRole(p.Profile); err != nil {
@@ -120,6 +121,13 @@ func (pl planner) verify(p contract.Plan, body string) error {
 		if ignored.MatchString(c.Command) || !slices.ContainsFunc(parts.Split(c.Command, -1), func(s string) bool { return !nothing.MatchString(s) }) {
 			return fmt.Errorf("check %q proves nothing, because it cannot fail: %q", c.Name, c.Command)
 		}
+	}
+	regression := slices.IndexFunc(p.AcceptanceChecks, func(c contract.Check) bool { return c.Regression })
+	if p.Behaviour != "" && regression < 0 {
+		return fmt.Errorf("behaviour: %s needs at least one acceptance check with regression: true", p.Behaviour)
+	}
+	if p.Behaviour == "" && regression >= 0 {
+		return fmt.Errorf("check %q has regression: true, which needs behaviour: unchanged in the plan", p.AcceptanceChecks[regression].Name)
 	}
 	for _, c := range p.Changes {
 		for _, f := range c.Files {

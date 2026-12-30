@@ -281,6 +281,14 @@
             "default": false,
             "description": "Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`."
           },
+          "keep_both": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Files in which both sides of a merge conflict are kept, such as `CHANGELOG.md`, as exact paths from the root of the repo. When every conflict of a request is in such a file and both sides only added lines, git keeps the lines of the newest base and after them those of the request, and no writer runs. Any other conflict goes to the writer. It works together with `resolve_conflicts` or `auto_mode`, and is empty by default."
+          },
           "hold_overlap": {
             "type": "boolean",
             "default": false,

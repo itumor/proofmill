@@ -66,6 +66,8 @@ proofmill-plan:
 
 `files: [..]` instead of `changes` means the first repo of the route. A ticket file can hold the same plan in its text (`body`) or as a map with the name `plan`, not both.
 
+A refactoring adds `behaviour: unchanged` to the plan and `regression: true` to at least one check, which then has to pass before and after the change ([Regression checks](../judge/README.md#regression-checks-for-a-refactoring)).
+
 The first line stands alone at the left, every other line is indented with spaces. A ticket with two plans, a line of the plan that is indented with a tab, or one that stands at the left is refused, because half a plan would hide a check.
 
 **Author.** The author of a ticket is the account that created it, not the Jira reporter, because a reporter can be changed.
