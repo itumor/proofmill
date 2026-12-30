@@ -8,8 +8,8 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 )
 
-// Breaker holds the thresholds of the breaker for the whole factory. It only counts: nothing here
-// stops the factory.
+// Breaker holds the thresholds of the breaker for the whole factory. It only counts, and Guard pauses the
+// factory with it.
 type Breaker struct {
 	Minutes     int // the window that ends now
 	FailedJobs  int
@@ -48,9 +48,15 @@ func (r Reading) String() string {
 
 // Read counts over all routes what happened in the window before now. A job that failed twice is one
 // failed job, and a main branch that two watchers found broken after the same job is one broken main.
+// What happened before the end of the last pause does not count any more.
 func (b Breaker) Read(recs []audit.Record, now time.Time) ([]Reading, error) {
 	failed, broken := map[string]bool{}, map[[2]string]bool{}
 	for _, r := range recs {
+		if r.Action == "breaker.ended" {
+			clear(failed)
+			clear(broken)
+			continue
+		}
 		if r.Action != "job.failed" && r.Action != "autonomy.main" && r.Action != "after.broken" {
 			continue
 		}

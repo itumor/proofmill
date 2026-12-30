@@ -227,14 +227,8 @@ func (c *Config) chainProblems(add func(format string, a ...any)) {
 	}
 	reviewer, _ := f.Settings["model"].(string)
 	reviewer = cmp.Or(reviewer, "reviewer")
-	writers := append([]string{"writer"}, slices.Collect(maps.Values(c.Labels()))...)
-	for _, name := range c.Profiles() {
-		role, _ := c.profiles()[name].(string)
-		writers = append(writers, role)
-	}
-	slices.Sort(writers)
 	theirs := c.Chain(reviewer)
-	for _, writer := range slices.Compact(writers) {
+	for _, writer := range c.writers() {
 		ours := c.Chain(writer)
 		if len(ours) < 2 && len(theirs) < 2 || c.Models[writer].Provider != c.Models[reviewer].Provider {
 			continue
@@ -242,6 +236,49 @@ func (c *Config) chainProblems(add func(format string, a ...any)) {
 		for i, name := range theirs {
 			if slices.Contains(ours, name) && !slices.Contains(theirs[:i], name) {
 				add("The reviewer %q and the writer %q share the model %s/%s, and no model may review its own work.", reviewer, writer, c.Models[writer].Provider, name)
+			}
+		}
+	}
+}
+
+// writers returns every role that may write a change: the usual one, and those of labels and profiles.
+func (c *Config) writers() []string {
+	out := append([]string{"writer"}, slices.Collect(maps.Values(c.Labels()))...)
+	for _, name := range c.Profiles() {
+		role, _ := c.profiles()[name].(string)
+		out = append(out, role)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// TesterRole is the role in models that writes tests from the ticket.
+const TesterRole = "tester"
+
+// Tester says whether a model writes tests from the ticket before the writer starts.
+func (c *Config) Tester() bool {
+	f := c.Feature("model_choice")
+	return f.On && f.Settings["tester"] == true
+}
+
+// testerProblems finds a tester without a model, and one that would judge the work of its own model.
+func (c *Config) testerProblems(add func(format string, a ...any)) {
+	if !c.Tester() {
+		return
+	}
+	// A program of your own may know the role without an entry in models.
+	if _, set := c.Models[TesterRole]; !set && !strings.HasPrefix(c.Way(TesterRole), "exec:") {
+		add("Feature model_choice has tester: true, but the role %q is not in models.", TesterRole)
+	}
+	theirs := c.Chain(TesterRole)
+	for _, writer := range c.writers() {
+		if c.Models[writer].Provider != c.Models[TesterRole].Provider {
+			continue
+		}
+		ours := c.Chain(writer)
+		for i, name := range theirs {
+			if slices.Contains(ours, name) && !slices.Contains(theirs[:i], name) {
+				add("The tester and the writer %q share the model %s/%s, and no model may test its own work.", writer, c.Models[writer].Provider, name)
 			}
 		}
 	}
@@ -621,6 +658,7 @@ func (c *Config) Problems() []string {
 	c.wayProblems(add)
 	c.rolloutProblems(add)
 	c.chainProblems(add)
+	c.testerProblems(add)
 	table := c.Labels()
 	for _, label := range slices.Sorted(maps.Keys(table)) {
 		if _, ok := c.Models[table[label]]; !ok {

@@ -53,7 +53,8 @@ type Report struct {
 	Project  string    `json:"project,omitempty"`
 	Projects []string  `json:"projects"` // that have a ticket in these days
 
-	Alone Alone `json:"alone"`
+	Alone  Alone `json:"alone"`
+	Sample Part  `json:"sample"` // of the samples that a person judged: those that were wrong
 
 	Tickets   int     `json:"tickets"`
 	Counts    []Count `json:"results"` // they add up to Tickets
@@ -254,6 +255,9 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 		}
 		r.Tickets++
 		r.Alone.FirstTry.add(j.How == First)
+		if j.Sample != nil && j.Sample.Answer != "" {
+			r.Sample.add(j.Sample.Answer == "wrong")
+		}
 		n[j.Outcome]++
 		r.Cost.add(j)
 		if j.Resumed != "" {
@@ -398,6 +402,7 @@ func (r Report) Text(w io.Writer) {
 	line("merged without a person", r.Alone.WithoutPerson.String())
 	line("checked after the merge", r.Alone.Checked.String())
 	line("still good 7 days after the merge", r.Alone.StillGood.String())
+	line("judged samples that were wrong", r.Sample.String())
 	fmt.Fprintln(w, "\nHow far they came")
 	line("got a request", Share(r.Requested, r.Tickets))
 	line("were merged", Share(r.Merged, r.Tickets))

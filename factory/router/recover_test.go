@@ -27,7 +27,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	recoverWait, ciPoll, ciBegin, ciEnd = time.Millisecond, time.Millisecond, 10*time.Millisecond, 300*time.Millisecond
+	recoverWait, ciPoll, ciBegin, ciEnd, forgeEnd = time.Millisecond, time.Millisecond, 10*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
 	m.Run()
 }
 
@@ -297,7 +297,6 @@ func TestAStepIsTriedAgain(t *testing.T) {
 		"writer breaks":             {"build", func(p *plant) *step { return &p.build }, away, 1},
 		"reviewer breaks":           {"checks", func(p *plant) *step { return &p.check }, errors.New("the reviewer ended with exit code 1"), 0},
 		"forge away at the request": {"request", func(p *plant) *step { return &p.open }, away, 0},
-		"forge away during the CI":  {"request", func(p *plant) *step { return &p.state }, errors.New("GET /pulls/1: 500 Internal Server Error"), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

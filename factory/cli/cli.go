@@ -51,6 +51,7 @@ const usage = `usage: proofmill [flags] <command>
   stop               no job starts and nothing merges until start; --now ends running jobs too
   start              let a stopped factory work again
   detect             print the ticket that each entry of --findings would make; writes nothing
+  detect --write     write one ticket for a cause that stopped or repeated three jobs in 7 days, when features.detect.on is true
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash
   restore DIR        with --check: verify the backup folder DIR and list what a restore would copy; it writes nothing
@@ -86,6 +87,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
 	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
 	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
+	write := fs.Bool("write", false, "detect: write one ticket for a cause that comes back, at most one a day; not together with --findings")
 	queue := fs.Bool("queue", false, "autonomy: only print the open requests of each repo in their order and why each one waits; merges nothing")
 	check := fs.Bool("check", false, "restore: only check the backup and list its files; restoring itself is not in this version")
 	fs.Usage = func() {
@@ -204,7 +206,13 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if err != nil {
 			return err
 		}
-		return detect(c, *findings)
+		if !*write {
+			return detect(c, *findings)
+		}
+		if *findings != "" {
+			return errors.New("detect --write does not take --findings in this version, and nothing was written")
+		}
+		return writeOwn(ctx, c, *data, logFile, actor(), *role)
 	case "restore":
 		if !*check {
 			return errors.New("restore only works with --check in this version, and nothing was changed")
@@ -416,6 +424,46 @@ func detect(c *config.Config, file string) error {
 	return err
 }
 
+// writeOwn writes a ticket for a cause that comes back, or says why it does not.
+func writeOwn(ctx context.Context, c *config.Config, data, logFile, who, role string) error {
+	if !c.Feature("detect").On {
+		return errors.New("nothing was written, because features.detect.on is not true")
+	}
+	if err := control.Check(data); err != nil {
+		return err
+	}
+	if err := mayStart(c, who, role); err != nil {
+		return err
+	}
+	if p := c.Problems(); len(p) > 0 {
+		return fmt.Errorf("the config has problems, run doctor: %s", p[0])
+	}
+	if !c.Feature("audit").On {
+		return errors.New("detect --write needs the feature audit, whose log holds the causes and the limit of a day")
+	}
+	if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
+		return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
+	}
+	// Two of these at once could both find that today has no ticket. A run may work meanwhile.
+	lock, err := os.OpenFile(filepath.Join(data, "detect.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return fmt.Errorf("another detect --write works with the data folder %s", data)
+	}
+	log, err := audit.Open(logFile)
+	if err != nil {
+		return err
+	}
+	said, err := intake.WriteOwn(ctx, c, log, who, time.Now())
+	for _, l := range said {
+		fmt.Println(l)
+	}
+	return err
+}
+
 // mayStart asks the policy whether somebody with this role may start work.
 func mayStart(c *config.Config, who, role string) error {
 	p, err := policy.Load(c)
@@ -620,6 +668,16 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}
 	}()
 	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role, Load: now.load}, watch, func() bool { return total > 0 })()
+	// A pause ends the round below, before any route. followMerges has looked at the open requests of all routes
+	// by then, and merged where a project allows it, and the next round does so again. What a route would do
+	// besides, a merge conflict or the update of a bot, is a job of its own and waits like every new job.
+	var breaker *control.Guard
+	if f := c.Feature("breaker"); f.On {
+		breaker = &control.Guard{Breaker: control.BreakerOf(f.Settings), Log: log, Data: data, Who: who}
+		if err := errors.Join(breaker.Recover(), breaker.May()); err != nil {
+			return 0, err
+		}
+	}
 	bad, seen := 0, &sync.Map{}
 	first, _ := log.Checkpoint()
 	one := func(i int) error {
@@ -646,8 +704,11 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			if !now.newest().Routes[i].SameSwitches(route) {
 				return errSwitched
 			}
+			if breaker != nil {
+				return breaker.May()
+			}
 			return nil
-		}, places: func() int { return places(now.newest()) }}
+		}, places: func() int { return places(now.newest()) }, breaker: breaker}
 		r.Rest = g.rest
 		factoryjob.Active = g
 		orchestrator.First, orchestrator.Again = afterwards.Urgent, nil
@@ -685,8 +746,9 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			defer close(followed)
 			follow(turn, now, c, flow, g.extra)
 		}()
+		beside := func() { g.leaveFor(turn, "") }
 		mend := func() { // open requests first, because they are nearly done
-			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
+			if err := r.Mend(turn, func() (func(), bool) { return beside, g.enter(turn) }); err != nil && turn.Err() == nil {
 				fmt.Fprintln(os.Stderr, "merge conflicts:", err)
 			}
 		}
@@ -695,7 +757,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		go func() {
 			defer close(mended)
 			mend()
-			if err := r.Bots(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
+			if err := r.Bots(turn, func() (func(), bool) { return beside, g.enter(turn) }); err != nil && turn.Err() == nil {
 				fmt.Fprintln(os.Stderr, "requests of bots:", err)
 			}
 			for {
@@ -750,6 +812,9 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}
 		if o := (*control.Order)(nil); errors.As(err, &o) {
 			return total, err
+		}
+		if p := (*control.Pause)(nil); errors.As(err, &p) { // it holds for the other routes too
+			return total, errors.Join(append(problems, err)...)
 		}
 		if err != nil {
 			problems = append(problems, fmt.Errorf("route %d: %w", i+1, err))
@@ -977,7 +1042,7 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	return nil
 }
 
-// breakerLines says for each threshold of the breaker whether it would have tripped now. It changes
+// breakerLines says for each threshold of the breaker whether it would trip now, and tells of a pause. It changes
 // nothing in the data folder, and it is no problem when one would.
 func breakerLines(c *config.Config, data string) (lines []string) {
 	f := c.Feature("breaker")
@@ -992,8 +1057,15 @@ func breakerLines(c *config.Config, data string) (lines []string) {
 	for _, r := range all {
 		lines = append(lines, "breaker: "+r.String())
 	}
-	if f.On {
-		lines = append(lines, "note: features.breaker is on, but this version only reports. The breaker does not stop the factory yet.")
+	if !f.On {
+		return lines
+	}
+	if p, err := control.Paused(data); err != nil {
+		lines = append(lines, "note: "+err.Error())
+	} else if p != nil {
+		lines = append(lines, "note: "+p.Error()+".")
+	} else {
+		lines = append(lines, "note: features.breaker is on, and no pause is stored. The breaker does not stop the factory yet. It pauses new jobs when a run finds a threshold reached.")
 	}
 	return lines
 }
