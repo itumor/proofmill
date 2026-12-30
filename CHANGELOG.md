@@ -122,6 +122,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A clock that jumps no longer gives the factory a new `usd_per_day`: the money of each day stays counted when the clock comes back. An answer of a forge with a time in the future no longer counts as fresh.
 - The page Results no longer asks a person to merge a request that the factory merges by itself.
 - The panel no longer offers what a save refuses: a change of connections in a file that `extends` another one, and **Report as reverted** for a request that is not merged. On a phone, a long address in a warning no longer makes the page wider than the screen, and the link that changes a connection is in sight.
+- A full disk while the factory starts no longer empties the file `format` of the data folder, after which no version started any more. `stop` works on a full disk too; the order then has no name and lets running jobs end.
 - Kubernetes: a pod that did not start in time names the reason, such as too little memory, also when the time runs out while `kubectl` works. Before, the job said only `signal: killed`.
 - A worker that died, for example without memory, is no longer reported only as a money limit when the price that is booked for it reaches that limit. The reason names both.
 - Gitea: a cancelled run of Gitea Actions on the target branch does not count as a failure any more, so it drafts no revert.
