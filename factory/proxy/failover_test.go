@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -89,7 +90,7 @@ func TestFailoverAfter529(t *testing.T) {
 			t.Errorf("%d: asked %v", code, models())
 		}
 		const usd = (100*10 + 50*20) / 1e6 // at the price of the second
-		if e := events(); len(e) != 2 || e[0] != (Event{Type: "usage", Measured: true, Model: "first"}) || e[1].Type != "usage" || !e[1].Measured || !near(e[1].USD, usd) || e[1].Model != "second" {
+		if e := events(); len(e) != 2 || !reflect.DeepEqual(e[0], Event{Type: "usage", Measured: true, Model: "first"}) || e[1].Type != "usage" || !e[1].Measured || !near(e[1].USD, usd) || e[1].Model != "second" {
 			t.Errorf("%d: %+v", code, e)
 		}
 		if !near(m.spent, usd) || !near(m.reserved, 0) {

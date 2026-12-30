@@ -175,14 +175,13 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 			refused = e.Text
 		case "usage":
 			refused = "" // the model works again
-			add(contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
+			add(e.Model, contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
 		case "quota":
 			for _, l := range e.Quota {
 				if err := quota.Save(c.data, l); err != nil {
 					fmt.Fprintln(os.Stderr, "the limits of the provider are not kept:", err)
 				}
 			}
-			add(e.Model, contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
 		case "limit":
 			stop(errors.New(e.Text))
 		case "end":

@@ -47,9 +47,9 @@ type Event struct {
 	USD          float64 `json:"usd,omitempty"`
 	Measured     bool    `json:"measured,omitempty"`
 	Text         string  `json:"text,omitempty"`
+	Model        string  `json:"model,omitempty"` // of a usage: the model that had the call
 
 	Quota []quota.Limit `json:"quota,omitempty"` // what the model server said about its own limits
-	Model        string  `json:"model,omitempty"` // of a usage: the model that had the call
 }
 
 // Model is the worker's only way to a model. It sets the model, adds the credential, counts what
