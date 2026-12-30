@@ -75,6 +75,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A web panel that shows every job on its way from ticket to merge, live, with approvals, autonomy, cost, the log and the setup. `make ui-demo` shows it with sample jobs.
 - A login to the panel with a user name and a password, for one admin, when the policy file names no login server. The first start makes the password and prints it once, `panel password` sets another one, and `panel.login` in the settings can name one. Wrong tries have to wait, and a new password ends every open login. The chart runs the panel with it, without a policy file.
 - An audit log with a hash chain, a checkpoint outside, export, OpenTelemetry, and limits for each run and each day that stop a running job.
+- `limits.usd_per_project_day`, `none` by default, caps what the jobs of one project may use on one day (UTC). A project that reaches it starts no new job until 00:00 UTC, and other projects go on. Usage records name their project, and `results --project NAME` prints what it used today.
 - `detect --findings FILE` prints the ticket that each finding of a JSON list would make, with a key that is the same on every run, and writes nothing. A finding whose source is not in `features.detect.sources` is refused. `features.detect.on` is off by default; writing the tickets is not in this version.
 - `features.rollout`, off by default, lists the steps of traffic for a release, such as `steps: [{ share: 10 }, { share: 100 }]`. `doctor` prints each step and names a share that does not rise or a last step that is not 100%. It starts nothing in this version, also when it is on.
 - `overlap` lists the pairs of ticket files whose titles or plan files look alike, with a score and the words or files that match, and names each file that it refuses. It only reads and closes nothing. Trackers other than files are not compared yet.
@@ -90,6 +91,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- GitHub, GitLab and Gitea: a ticket whose request was merged before its label moved to "review" is closed now. Before, the factory took the old label for the work of a person and left the ticket open for good. A ticket with another status or a newer job stays open, and nothing is closed while a job runs.
 - "What needs a person now" no longer lists a request that the factory is about to merge, or whose conflict it solves by itself. When the factory says nothing about it for a day, the request is listed.
 - A switch that auto mode covers anyway no longer keeps a running round from starting new jobs when somebody changes it. `repair_main` also no longer makes a job throw its finished work away.
 - A job that ended only because the factory was stopped or restarted is no longer listed under "What needs a person now". The next run goes on with it. A finished request that waits because merging without a person is off now says so, and where an admin turns it on again.

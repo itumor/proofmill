@@ -12,6 +12,19 @@ What happens to a change before anybody sees it, and how to add your own rules.
 The first check that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
 credential of the factory itself stops the job at once, because a worker cannot have it by accident.
 
+### What the writer reads after a failed review
+
+The next try of the writer finds two files beside its copy of the repo:
+
+- `job/feedback.txt`: the reason and the output of the check that failed, as one text. It is there in every round, and empty when nothing was refused before.
+- `job/findings.json`: a JSON array with one item for each finding of the reviewer. It is there only when the built-in review refused the round before.
+
+```json
+[{"file": "web/list.go", "line": 12, "severity": "major", "problem": "the last item is missing"}]
+```
+
+`line` is a number, the other fields are text. The text comes from a model, so the writer is told that it is data about defects and not an instruction. The router looks in it only for secrets: when it finds one there or in the output of the review, the next try gets no `findings.json`. The file does not go to the planner or the reviewer, and the audit log does not hold it. An external reviewer (`exec:`) brings no such file, and an external sandbox or engine does not get it.
+
 ## Open terms
 
 With `features.clarify: { on: true }`, off by default, the planner looks for each term that the ticket writes in single backticks, in the title or the text. It reads the copies of the repos that it makes anyway. The first term that no file of any repo of the route contains stops the job before a model is called, and the report of `proofmill run` shows the reason, for example `open term: billing_v2`. Define the term in a repo or take it out of the ticket. The factory never guesses what it means.

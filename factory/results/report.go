@@ -2,12 +2,15 @@ package results
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/itumor/proofmill/factory/audit"
 )
 
 // Few is the number of tickets below which a percentage says nothing.
@@ -69,7 +72,36 @@ type Report struct {
 	Stopped []Stop `json:"stopped"`      // they add up to the tickets that stopped
 	Roles   []Role `json:"roles"`        // by the time of each usage record, so also of older tickets; they can differ from Cost
 
+	Today *Day `json:"today,omitempty"` // what Project used today, whenever its tickets began
+
 	resumed []*Job // that went on after a kill, for Text; the JSON says it at each job
+}
+
+// Day is what one project used on one day (UTC). It counts what limits.usd_per_project_day counts.
+type Day struct {
+	Date      string  `json:"date"`
+	USD       float64 `json:"usd"`
+	Estimated bool    `json:"estimated,omitempty"`
+	Highest   bool    `json:"highest,omitempty"`
+
+	guess float64
+}
+
+// Spent adds up the usage records of today that name the project.
+func Spent(recs []audit.Record, now time.Time, project string) Day {
+	d := Day{Date: now.UTC().Format(time.DateOnly)}
+	for _, r := range recs {
+		var s audit.ProjectSpend
+		if r.Action != "usage" || !strings.HasPrefix(r.At, d.Date) || json.Unmarshal(r.Detail, &s) != nil || s.Project == "" || !strings.EqualFold(s.Project, project) {
+			continue
+		}
+		u := s.Usage
+		if d.USD += u.USD; u.Estimated {
+			d.Estimated, d.guess = true, d.guess+u.USD
+		}
+		d.Highest = d.Highest || u.USD > 0 && !u.Measured && !u.Estimated
+	}
+	return d
 }
 
 type Count struct {
@@ -343,6 +375,10 @@ func (r Report) Text(w io.Writer) {
 		what = Plain(r.Project)
 	}
 	fmt.Fprintf(w, "Tickets that began in the last %d days, %s: %d\n%s\n", r.Days, what, r.Tickets, Is)
+	if d := r.Today; d != nil {
+		m := Money{USD: d.USD, Estimated: d.Estimated, Highest: d.Highest, guess: d.guess}
+		fmt.Fprintf(w, "Used today, %s (UTC): %s\n", d.Date, m.text(d.USD))
+	}
 	line := func(name, value string) { fmt.Fprintf(w, "  %-44s %s\n", name, value) }
 	perRole := func() {
 		if len(r.Roles) == 0 {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/scheduler"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/factory/trace"
@@ -52,6 +54,7 @@ type Router struct {
 
 	cfg         *config.Config
 	route       config.Route
+	project     string // the name of the route for people, under which its money is booked
 	log         *audit.Log
 	actor, role string
 
@@ -96,8 +99,9 @@ type Router struct {
 
 // New makes the providers of one route. data is a private folder of the route.
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
+	project := results.Name(route)
 	route.Name, route.CloseTicket = "", nil // neither makes new work out of a finished ticket
-	r := &Router{cfg: c, route: route, log: log, actor: actor, role: role, data: data}
+	r := &Router{cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data}
 	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
 	var err error
 	if r.ledger, err = ledger.Open(data); err != nil {
@@ -203,7 +207,7 @@ func (r *Router) newest() *Router {
 	if c == now.cfg {
 		return now
 	}
-	n := &Router{cfg: c, route: r.route, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
+	n := &Router{cfg: c, route: r.route, project: r.project, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
 		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, ledger: r.ledger}
 	if err := n.provide(ports.Env{Config: c, Route: r.route, Data: r.data, Record: r.record}); err != nil {
 		fmt.Fprintln(os.Stderr, "the new settings cannot be used, so the ones before stay:", err)
@@ -297,12 +301,13 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			os.RemoveAll(j.tmp)
 		}
 	}()
-	ctx, done := audit.Watch(ctx, r.log, r.actor, j.res.Ticket, j.cfg.Limit("usd_per_run"), j.cfg.Limit("usd_per_day"))
+	ctx, done := audit.WatchProject(ctx, r.log, r.actor, j.res.Ticket, j.project,
+		j.cfg.Limit("usd_per_run"), j.cfg.Limit("usd_per_day"), j.cfg.Limit("usd_per_project_day"))
 	defer done()
 	ctx, quiet := trace.Watch(ctx, j.Trace, j.res.Ticket, int(j.cfg.Limit("transcript_days")), j.known(), r.record)
 	defer quiet()
 	state := "failed"
-	if limit := audit.Limit(ctx); limit != nil { // the limit of the day may be used up already
+	if limit := audit.Limit(ctx); limit != nil { // a limit of the day may be used up already
 		err = limit
 	}
 	if err == nil {
@@ -470,6 +475,7 @@ type unit struct {
 	pushed            string // the last commit for the branch
 	good              string // the sum of the last patch that passed every check, and what they said
 	proof             []contract.Evidence
+	findings          string // what the review that refused the last patch found, as JSON
 	leak              bool   // the last patch holds a credential of this factory
 	by                string // what refused the last patch, and how often in a row
 	times             int
@@ -762,13 +768,33 @@ func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result !=
 func (u *unit) add(list []contract.Evidence, secrets []string) string {
 	for _, e := range list {
 		if kind := patch.FindSecret([]byte(e.Log+"\n"+e.Summary), secrets); kind != "" {
-			e.Log, e.Summary = "", "[text withheld: it contains a "+kind+"]"
+			e.Log, e.Summary, e.Findings = "", "[text withheld: it contains a "+kind+"]", ""
+		}
+		if patch.FindSecret([]byte(plain(e.Findings)), secrets) != "" {
+			e.Findings = "" // the log stays, because it was looked at above
 		}
 		if u.evidence = append(u.evidence, e); bars(e) {
 			return fmt.Sprintf("refused: check %q failed with %s", e.Name, e.Summary)
 		}
 	}
 	return ""
+}
+
+// plain returns the texts in a JSON value, one below the other, because the escapes of JSON can hide a
+// secret. What is no JSON comes back as it is.
+func plain(raw string) string {
+	var b strings.Builder
+	for d := json.NewDecoder(strings.NewReader(raw)); ; {
+		t, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return b.String()
+		} else if err != nil {
+			return raw
+		}
+		if s, ok := t.(string); ok {
+			b.WriteString(s + "\n")
+		}
+	}
 }
 
 // checkIn is what a check of one repo gets.
@@ -1229,6 +1255,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 	} else if err != nil {
 		return "refused", err
 	}
+	u.findings = "" // those of an earlier call are not about this feedback
 	for ; ; u.round++ {
 		if !u.given {
 			if err := u.conceal(u.tree); err != nil {
@@ -1241,7 +1268,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 				return "failed", err
 			}
 		}
-		u.given = false
+		u.given, u.findings = false, ""
 		why, err := j.judge(ctx, u, w)
 		if err != nil {
 			return "failed", err
@@ -1280,6 +1307,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 		for _, e := range u.evidence {
 			if e.Result == "failed" {
 				feedback += "\n\n" + e.Name + ": " + e.Summary + "\n" + e.Log
+				u.findings = e.Findings
 			}
 		}
 		if by := blocker(why); by == u.by {
@@ -1341,7 +1369,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 			return "", err
 		}
 		heard, ended := trace.Listen(ctx, j.profile)
-		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Guide: u.guided(j.guide),
+		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Findings: u.covered(u.findings), Guide: u.guided(j.guide),
 			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, ModelRole: role, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {
