@@ -2,10 +2,12 @@
 package plan
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -141,6 +143,15 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	if err := p.clone(ctx, dir, in.Repos); err != nil {
 		return out, used, err
 	}
+	if p.env.Config.Feature("clarify").On {
+		term, err := openTerm(ctx, filepath.Join(dir, "repos"), terms(in.Ticket.Title+"\n"+in.Ticket.Body))
+		if err != nil {
+			return out, used, err
+		}
+		if term != "" {
+			return out, used, ports.Final(fmt.Errorf("open term: %s", term))
+		}
+	}
 	if err := os.Mkdir(filepath.Join(dir, "lessons"), 0o700); err != nil {
 		return out, used, err
 	}
@@ -186,6 +197,82 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	class, _ := classOf(out)
 	out.RiskClass = risk.Stricter(out.RiskClass, class)
 	return out, used, nil
+}
+
+// ticks matches a run of backticks.
+var ticks = regexp.MustCompile("`+")
+
+// terms lists what text writes in single backticks, in order. Fenced blocks hold examples and not
+// terms, and a pair of longer runs may hold a backtick, so both are left out.
+func terms(text string) (out []string) {
+	fence := ""
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		mark := line[:len(line)-len(strings.TrimLeft(line, "`"))]
+		if mark == "" {
+			mark = line[:len(line)-len(strings.TrimLeft(line, "~"))]
+		}
+		if fence != "" {
+			if mark == line && strings.HasPrefix(mark, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if len(mark) >= 3 && (mark[0] == '~' || !strings.Contains(line[len(mark):], "`")) {
+			fence = mark
+			continue
+		}
+		runs := ticks.FindAllStringIndex(line, -1)
+		for i := 0; i < len(runs); i++ {
+			size := runs[i][1] - runs[i][0]
+			for j := i + 1; j < len(runs); j++ {
+				if runs[j][1]-runs[j][0] != size {
+					continue
+				}
+				if term := strings.TrimSpace(line[runs[i][1]:runs[j][0]]); size == 1 && term != "" {
+					out = append(out, term)
+				}
+				i = j
+				break
+			}
+		}
+	}
+	return out
+}
+
+// openTerm returns the first term that no file below dir contains, or nothing. It follows no link,
+// because a link in a repo can lead to a file of the host.
+func openTerm(ctx context.Context, dir string, open []string) (string, error) {
+	if len(open) == 0 {
+		return "", nil
+	}
+	err := filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return fs.SkipDir
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		b, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		open = slices.DeleteFunc(open, func(term string) bool { return bytes.Contains(b, []byte(term)) })
+		if len(open) == 0 {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil || len(open) == 0 {
+		return "", err
+	}
+	return open[0], nil
 }
 
 // clone fetches each repo. The sandbox leaves out .git, so no address or credential goes in.
