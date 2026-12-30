@@ -313,8 +313,8 @@ the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked"
 `autonomy` says that a person has to merge.
 
 The factory never merges: a protected class, a file that is not a document or program text, a job
-with several requests, a branch that somebody changed, a repo without CI, or a request without any
-passed check besides the patch check. It finds protected changes by patterns. That is a help and
+with several requests, a branch that somebody changed, a repo without CI, a request with a conflict or one for
+which somebody asked for changes, or a request without any passed check besides the patch check. It finds protected changes by patterns. That is a help and
 no proof: a deletion hidden in ordinary code is a matter for the review and the checks.
 
 Two changes look risky and are not, so they do not count as such:
