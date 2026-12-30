@@ -24,6 +24,9 @@ type busy struct {
 	exits map[string][]int
 	takes map[string]time.Duration // how long each run in a tree takes
 
+	wrapped bool              // only the command is killed, and not its whole container
+	counts  map[string]string // how many tests pass in a tree
+
 	mu     sync.Mutex
 	active int
 	ran    map[string]int
@@ -55,8 +58,18 @@ func (b *busy) Run(_ context.Context, r ports.Run) (ports.Outcome, error) {
 	b.active--
 	b.mu.Unlock()
 	list := b.exits[tree]
-	return ports.Outcome{ExitCode: list[min(n, len(list)-1)], Log: fmt.Sprintf("run %d in %s", n+1, tree)}, nil
+	o := ports.Outcome{ExitCode: list[min(n, len(list)-1)], Log: fmt.Sprintf("run %d in %s", n+1, tree)}
+	if o.ExitCode == gone { // what the docker command says when a container cannot start
+		return ports.Outcome{ExitCode: 1, Log: "Error response from daemon: failed to create task for container"}, nil
+	}
+	if o.ExitCode != killed || b.wrapped {
+		o.Log += "\n" + r.Command[6] + " " + b.counts[tree] + "\n" // the wrapper came to its end
+	}
+	return o, nil
 }
+
+// gone is the exit code of a run in which the command never began.
+const gone = -1
 
 // planned judges a change with one acceptance check, and packed with one test of a pack.
 func planned(t *testing.T, b *busy) contract.Evidence {
@@ -190,6 +203,39 @@ func TestKilledTwiceFails(t *testing.T) {
 			t.Errorf("%+v %v, runs: %v, kept: %v", o, err, b.ran, r.base)
 		}
 	})
+}
+
+// Docker is away for a moment, so a command never begins. That says nothing about the change: neither that it
+// fails, nor that fewer tests passed before it.
+func TestACommandThatNeverRanIsNoResult(t *testing.T) {
+	suite := []packs.Pack{{Name: "p", Tests: []packs.Test{{Name: "one", Run: "one", Passed: "ok"}}}}
+	for name, c := range map[string]struct {
+		exits  map[string][]int
+		counts map[string]string
+		packs  []packs.Pack
+		wrong  bool
+	}{
+		"the change":                    {map[string][]int{"base": {1}, "new": {gone}}, nil, nil, true},
+		"before the change":             {map[string][]int{"base": {gone}, "new": {0}}, nil, nil, true},
+		"both":                          {map[string][]int{"base": {gone}, "new": {gone}, "original": {gone}}, nil, suite, true},
+		"a suite before the change":     {map[string][]int{"base": {gone}, "new": {0}, "original": {0}}, map[string]string{"new": "3", "original": "3"}, suite, true},
+		"before the change, killed":     {map[string][]int{"base": {killed}, "new": {0}, "original": {0}}, map[string]string{"new": "3", "original": "3"}, suite, true},
+		"control: a command that fails": {map[string][]int{"base": {1}, "new": {1}}, nil, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &busy{exits: c.exits, counts: c.counts}
+			clone := patched(t, map[string]string{"a.txt": "a\n"}, map[string]string{"done.txt": "done\n", "new_test.sh": "true\n"})
+			r := tests{runner: &runner{packs: c.packs, base: map[string]outcome{}}}
+			plan := contract.Plan{AcceptanceChecks: []contract.Check{{Name: "one", Command: "one"}}}
+			out, _, err := r.Check(t.Context(), ports.CheckIn{Clone: clone, Image: "i", Sandbox: b, Plan: plan, Apart: len(c.packs) > 0})
+			if (err != nil) != c.wrong {
+				t.Errorf("%v, %+v", err, out)
+			}
+			if len(r.base) > 0 && c.wrong && c.exits["base"][0] != 1 {
+				t.Errorf("kept for other jobs: %+v", r.base)
+			}
+		})
+	}
 }
 
 func TestFailedRunsOnce(t *testing.T) {

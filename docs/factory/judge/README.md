@@ -62,6 +62,7 @@ A check that ends with exit code 137 ran out of time or memory, and maybe the ma
 - When the second run passes, the check passed, and its summary says that it needed a second run.
 - When it is killed again, the check fails, and its summary says that memory or time ran out twice.
 - Any other exit code gets no second run, so a test that failed is never tried again. Scenarios and deeper checks run once.
+- A sandbox that ends before the command does, for example because Docker was away for a moment, is no result of a test. The step fails and is tried again. The same holds when the sandbox that counts the tests before the change is killed twice, because there is nothing to compare with.
 
 ### Regression checks for a refactoring
 

@@ -35,7 +35,7 @@ func (h *here) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
 		return ports.Outcome{}, err
 	}
-	return ports.Outcome{ExitCode: cmd.ProcessState.ExitCode(), Log: string(out)}, nil
+	return ports.Outcome{ExitCode: cmd.ProcessState.ExitCode(), Log: string(out) + "\n" + r.Command[6] + " 0\n"}, nil // as the wrapper does
 }
 
 // repo is a base with a list of scenarios. The program says "no" in it.

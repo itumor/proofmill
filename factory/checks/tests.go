@@ -94,6 +94,9 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		for i, k := range p.Tests {
 			cmd := shell{image: k.Image, run: k.Run, passed: k.Passed, pack: p.FS}
 			was, o, err := r.pair(ctx, in, fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), base, without, cmd)
+			if err == nil && was.cut { // without a count the change could lose tests, and nobody would see it
+				err = fmt.Errorf("the sandbox of the tests before the change was killed twice, so there is nothing to compare with: %s", was.log)
+			}
 			if err != nil {
 				return out, contract.Usage{}, err
 			}
