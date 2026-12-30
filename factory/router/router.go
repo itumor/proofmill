@@ -511,7 +511,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts, route.HoldOverlap, route.RepeatStop, route.Bots = false, false, false, nil // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.RepeatStop, route.Bots = false, false, false, false, nil // none makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
