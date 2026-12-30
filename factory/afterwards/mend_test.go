@@ -68,6 +68,12 @@ const again = "POST /repos/acme/app/actions/runs/900/rerun-failed-jobs"
 // A check that fails once needs no ticket.
 func TestAFailedCheckRunsOnceMore(t *testing.T) {
 	x, commit := broke(t)
+	x.hub.Runs[commit] = "" // another check of the same run still works, and GitHub repeats only what has ended
+	x.watch()
+	if steps, _ := x.mended(jobName); steps != "" || x.calls(again) != 0 || len(x.repairs()) != 0 {
+		t.Fatalf("before the run ended: %q, %d repeats, %+v", steps, x.calls(again), x.repairs())
+	}
+	x.hub.Runs[commit] = "failure"
 	x.watch()
 	x.says(commit, check("test", "in_progress", ""))
 	x.watch()

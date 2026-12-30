@@ -78,6 +78,9 @@ var ErrNoTicket = errors.New("the factory cannot write a ticket here")
 // ErrNoRerun says that a forge cannot start the checks of a commit again.
 var ErrNoRerun = errors.New("the checks cannot be started again from here")
 
+// ErrRunning says that a forge starts the failed checks of a commit again only when the others have ended.
+var ErrRunning = errors.New("other checks of the commit still run")
+
 type Ended struct {
 	Ticket  contract.Ticket // as the job read it
 	Since   time.Time       // the last merge

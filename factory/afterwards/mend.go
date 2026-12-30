@@ -99,6 +99,9 @@ func (l *look) mend(ctx context.Context, forge ports.Forge, key string, q reques
 		if x, can := forge.(Rerunner); can {
 			err = x.Rerun(ctx, q.repo, tip)
 		}
+		if errors.Is(err, ports.ErrRunning) {
+			return nil // the next look asks again
+		}
 		if err != nil && !errors.Is(err, ports.ErrNoRerun) {
 			return err
 		}

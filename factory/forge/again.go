@@ -44,6 +44,11 @@ func (g github) rerun(ctx context.Context, repo, commit string) error {
 	}
 	n := 0
 	for _, r := range a.Runs {
+		if r.Conclusion == "" { // one of its jobs may have failed already, but GitHub repeats only a run that has ended
+			return ports.ErrRunning
+		}
+	}
+	for _, r := range a.Runs {
 		if r.Conclusion != "failure" && r.Conclusion != "timed_out" && r.Conclusion != "cancelled" {
 			continue
 		}
