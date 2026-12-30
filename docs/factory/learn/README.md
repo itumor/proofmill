@@ -12,9 +12,15 @@ The ticket gets the status "done", one comment with links to the requests, and i
 GitLab and Gitea the labels for "to do" and "review" go away. This goes through the API of the tracker,
 for this one ticket. Words like "Closes #7" in a request still do nothing.
 
+When a run ends before it moved the ticket on, the ticket still has the label for "to do" at the merge.
+On GitHub, GitLab and Gitea it is closed too, if the log says that the job took it with that label and no
+later run of the job began. This waits until ten minutes after the end of the run. On Jira and Linear the
+log holds no status, so there it counts as moved.
+
 | The ticket stays as it is when | What happens next |
 |---|---|
 | a request of the job is still open | the next look asks again |
+| a run of the job has begun and has no end in the log | the next look asks again |
 | a request was closed without a merge | nothing. **Check now** in the panel asks again, for a request that was opened again |
 | the plan names a repo that has no request | nothing |
 | somebody changed its title or text, moved it, closed it, or opened it again after the merge | it is left alone for good; the log says why (`ticket.kept`) |
@@ -42,8 +48,8 @@ The panel still shows the state of the merge then. To take back one closing, ope
 the factory does not close it a second time.
 
 - **After an update** the first look also closes the tickets of older jobs whose requests are all merged,
-  if the ticket is still in "review" and nobody changed it. Set `close_ticket: false` before the update
-  if you do not want that.
+  if the ticket is still in "review", or has the label of the start as above, and nobody changed it.
+  Set `close_ticket: false` before the update if you do not want that.
 - Without the audit log (`features.audit`) nothing is followed and no ticket is closed.
 - `doctor` finds a status for "done" that the Jira project or the Linear team does not have. It does not
   see whether the workflow of Jira allows the step from "review" to it, or whether the token may write.

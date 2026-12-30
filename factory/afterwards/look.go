@@ -361,6 +361,8 @@ type facts struct {
 	opened   bool
 	failed   string // the last refusal of the tracker
 	halted   bool   // the last run stopped, and the log knows no end of the ticket since
+	running  bool   // a run began, and the log knows no end of it
+	newer    bool   // a run began or ended after the one that ended with the requests
 }
 
 // stuck reports whether the job stopped without a request, so that only its ticket can say whether
@@ -421,6 +423,7 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 		case strings.HasPrefix(r.Action, "job."):
 			f.ended, _ = time.Parse(time.RFC3339Nano, r.At)
 			f.halted = r.Action == "job.failed" || r.Action == "job.refused"
+			f.running, f.newer = false, len(d.Result.Requests) == 0
 			if len(d.Result.Requests) == 0 {
 				continue
 			}
@@ -440,7 +443,9 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 					f.reverts = append(f.reverts, request{repo: x.Repo, id: path.Base(x.URL), url: x.URL})
 				}
 			}
-		case r.Action == "gate.start", r.Action == "ticket.gone":
+		case r.Action == "gate.start":
+			f.halted, f.running, f.newer = false, true, true
+		case r.Action == "ticket.gone":
 			f.halted = false
 		case r.Action == "ticket.closed":
 			f.closed, f.failed = true, ""
@@ -564,8 +569,19 @@ var settle = 10 * time.Minute
 // not answer, or refuses, is asked again by the next look.
 func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 	e := ports.Ended{Ticket: f.ticket}
+	settling := time.Since(f.ended) < settle // asked once, or a ticket could be kept because this ends half way
 	var links []string
 	if what == "close" {
+		recs, err := l.log.Records() // again, because a run may have begun while the forge was asked
+		if err != nil {
+			return err
+		}
+		_, all := gather(recs)
+		now := all[key]
+		if now == nil || now.running || !now.ended.Equal(f.ended) {
+			return nil // a run is at work or has just ended, so the next look decides
+		}
+		e.Newest = !now.newer && !settling // the orchestrator may be about to move the ticket
 		links = f.requests
 		for _, u := range links {
 			if at := f.state[u].MergedAt; at.After(e.Since) {
@@ -607,7 +623,7 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 		return err
 	}
 	if kept != "" {
-		if time.Since(f.ended) < settle {
+		if settling {
 			return nil
 		}
 		detail["reason"] = kept
