@@ -67,6 +67,8 @@ type Route struct {
 	Bots []string `json:"bots,omitempty"`
 	// ResolveConflicts lets the factory solve the merge conflicts of its own open requests.
 	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
+	// KeepBoth are files in which the lines that both sides of a conflict added are kept without the writer.
+	KeepBoth []string `json:"keep_both,omitempty"`
 	// HoldOverlap lets a job wait while an open request of another ticket changes a file of its plan.
 	HoldOverlap bool `json:"hold_overlap,omitempty"`
 	// RepeatStop ends a job when its writer makes a patch again that was refused before.
@@ -417,7 +419,7 @@ func (c *Config) Limit(name string) float64 {
 		return v
 	}
 	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20, "usd_per_project_day": math.Inf(1), "transcript_days": 14,
-		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "worker_quiet_minutes": 0, "check_cpus": 2, "check_memory_mb": 2048}[name]
+		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "worker_quiet_minutes": 0, "check_cpus": 2, "check_memory_mb": 2048, "check_minutes": 10}[name]
 }
 
 // MaxRecover is the highest number of tries that a project can set.
@@ -442,6 +444,18 @@ func recovers(doc any) error {
 		if v, set := r["recover"]; set {
 			if n, ok := number(v); !ok || n != math.Trunc(n) || n < 0 || n > MaxRecover {
 				return fmt.Errorf("factory.yaml: recover of route %d must be a whole number from 0 to %d", i+1, MaxRecover)
+			}
+		}
+	}
+	return nil
+}
+
+// inRepo checks that each file of keep_both is a path as git writes it. Any other spelling would never match.
+func (c *Config) inRepo() error {
+	for i, r := range c.Routes {
+		for _, f := range r.KeepBoth {
+			if !filepath.IsLocal(f) || filepath.ToSlash(filepath.Clean(f)) != f || f == "." || strings.Contains(f, "\\") {
+				return fmt.Errorf("factory.yaml: keep_both of route %d has %q, which must be the path of a file in the repo, from its root, such as CHANGELOG.md", i+1, f)
 			}
 		}
 	}
@@ -483,6 +497,9 @@ func Load(path string, changes ...string) (*Config, error) {
 	}
 	c := &Config{}
 	if err := json.Unmarshal(js, c); err != nil {
+		return nil, err
+	}
+	if err := c.inRepo(); err != nil {
 		return nil, err
 	}
 	if err := c.chains(js); err != nil {

@@ -22,7 +22,7 @@
 <header>
 <a class="brand" href="/">Proofmill</a>
 <nav id="pages" aria-label="Pages">
-<a href="/"{{if eq .Page "queue"}} aria-current="page"{{end}}>Jobs</a>
+<a href="/"{{if eq .Page "queue"}} aria-current="page"{{else if eq .Page "job"}} aria-current="location"{{end}}>Jobs</a>
 <a href="/approvals"{{if eq .Page "approvals"}} aria-current="page"{{end}}>Approvals{{if .Waiting}} <b class="lamp">{{.Waiting}}<span class="hidden"> waiting</span></b>{{end}}</a>
 <a href="/autonomy"{{if eq .Page "autonomy"}} aria-current="page"{{end}}>Autonomy</a>
 <a href="/cost"{{if eq .Page "cost"}} aria-current="page"{{end}}>Cost</a>
@@ -34,7 +34,7 @@
 </header>
 <p id="live" role="status"></p>
 <main id="main" tabindex="-1"{{if .Ask}} data-live="ask"{{else if .Off}} data-live="off"{{end}}>
-<h1>{{t .Title}}</h1>
+{{if and (eq .Page "queue") .Front}}{{template "need" .}}{{else}}<h1>{{t .Title}}</h1>{{end}}
 {{end}}
 
 {{define "bottom"}}</main>
@@ -77,16 +77,18 @@
 <form method="post" action="/setup/automation" class="fields narrow"><input type="hidden" name="n" value="{{.N}}"><input type="hidden" name="revision" value="{{.Revision}}">
 <fieldset{{if not .MayChange}} disabled{{end}}><legend>Auto mode</legend>
 <div class="group"><label><input type="checkbox" name="auto_mode" value="on"{{if .A.Auto}} checked{{end}}{{if .OffAuto}} disabled{{end}} aria-describedby="h-auto"> Do everything without a person</label>
-<small id="h-auto">{{if .NoAuto}}<b>Not in this version yet.</b> {{end}}It turns on every switch below, and the factory merges as soon as everything passes. When you turn it off, the switches count again as they stand here.</small></div>
+<small id="h-auto">{{if .NoAuto}}<b>Not in this version yet.</b> {{end}}Auto mode turns on the single switches and merges as soon as everything passes. Turn it off to use the individual settings.</small></div>
 <p><b>Always waits for a person:</b> {{t .Guarded}}.</p>
 </fieldset>
 <fieldset{{if not .MayChange}} disabled{{end}}><legend>Single switches</legend>
-{{if .A.Auto}}<p>Auto mode covers these now.</p>{{end}}
-<p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Tries}}" type="number" min="0" max="{{.MaxTries}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">How often a job tries again when a step or the CI fails, all steps together. 0 is off. Empty means {{.Default}}, the number for all projects.</small></p>
+<p class="override">Auto mode overrides the checkboxes and the merge choice below. A positive retry count still applies.</p>
+<div class="switches"><div>
+<p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Tries}}" type="number" min="0" max="{{.MaxTries}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">This limit covers all steps and CI failures together. Empty uses the shared default of {{.Default}}. Zero turns retries off unless Auto mode is on, when zero uses the shared default.</small></p>
 <div class="group"><label><input type="checkbox" name="resolve_conflicts" value="on"{{if .A.Conflicts}} checked{{end}}{{if .OffConflicts}} disabled{{end}} aria-describedby="h-conflicts"> Solve merge conflicts</label>
 <small id="h-conflicts">{{if .NoConflicts}}<b>Not in this version yet.</b> {{end}}When the main branch moves on, the factory brings its open request up to date, and every check runs again.</small></div>
 <div class="group"><label><input type="checkbox" name="repair_main" value="on"{{if .A.Repair}} checked{{end}} aria-describedby="h-repair"> Repair the main branch</label>
 <small id="h-repair">When the checks of the main branch fail after a merge of the factory, it runs them once more. When they fail again, it writes one ticket and repairs the branch. This works while the factory keeps running, with tickets on GitHub, GitLab or Gitea.</small></div>
+</div><div>
 <div class="group" role="radiogroup" aria-labelledby="l-merge"><span id="l-merge">Who merges</span>
 <label><input type="radio" name="merge" value="propose"{{if eq .A.Merge "propose"}} checked{{end}}> A person</label>
 <label><input type="radio" name="merge" value="auto"{{if eq .A.Merge "auto"}} checked{{end}} aria-describedby="h-merge"> The factory, after it has earned trust</label>
@@ -96,68 +98,81 @@
 {{if .NoNow}}<small id="h-now"><b>As soon as everything passes: not in this version yet.</b></small>{{else}}<small id="h-now">As soon as everything passes needs no trust first, so a mistake that no check finds reaches the main branch. It needs a review by a second model, a CI, and a ticket from somebody who may write to the repo.</small>{{end}}</div>
 <div class="group"><label><input type="checkbox" name="close_ticket" value="on"{{if .A.Close}} checked{{end}} aria-describedby="h-close"> Close the ticket after the merge</label>
 <small id="h-close">The ticket gets a comment and is closed when all its requests are merged, whoever merged them.</small></div>
+</div></div>
 </fieldset>
 <div class="bar">{{if .MayChange}}<button name="step" value="check">Review the change</button> {{end}}<a href="/setup">Back to the setup</a></div>
 </form>
 {{template "bottom"}}{{end}}
 
+{{define "rework"}}{{.}} {{if eq . 1}}rework{{else}}reworks{{end}}{{end}}
+
 {{define "queue"}}{{template "top" .}}
-<div class="bar">
+<div class="queue">
+{{template "state" .State}}
+{{with .Near}}<p class="missing">{{range $i, $l := .}}{{if $i}} {{end}}<b>{{t $l.Provider}}: {{$l.Percent}} % of the limit for {{t $l.Window}} is used</b>{{if not $l.Reset.IsZero}}, starts again <time datetime="{{stamp $l.Reset}}">{{when (stamp $l.Reset)}}</time>{{end}}.{{end}} <a href="/cost">All limits</a></p>{{end}}
+<div class="bar filters">
 <div class="tabs" role="group" aria-label="Which jobs">{{range .Tabs}}<a href="/?show={{.Group}}&amp;q={{$.Query}}"{{if eq .Group $.Group}} aria-current="true"{{end}}>{{.Name}} <span>{{.N}}</span></a>{{end}}</div>
 <form method="get" action="/" role="search"><input type="hidden" name="show" value="{{.Group}}"><label for="q">Find a job</label> <input id="q" type="search" name="q" value="{{.Query}}"></form>
 </div>
-{{template "state" .State}}
-{{template "need" .}}
-{{if .Front}}{{template "sum" .Sum}}{{end}}
 {{if .Jobs}}<table class="line">
 <thead><tr><th scope="col">Job</th>{{range .Heads}}<th scope="col" class="station{{if .Waits}} waits{{end}}"><span class="name">{{.Name}}</span><span class="load">{{if .Here}}<span class="here">{{.Here}} here</span>{{end}}{{if .Stopped}}<span class="off">{{.Stopped}} stopped</span>{{end}}</span></th>{{end}}<th scope="col">State</th></tr></thead>
-<tbody>{{range .Jobs}}{{$j := .}}<tr class="{{.Group}}"><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a><span class="scope">{{t .Title}}</span></th>
-{{range $i, $m := .Marks}}<td class="stop at-{{$m.State}}" title="{{t $m.Note}}">{{template "sign" $m}}<span class="hidden">{{$m.Text}}</span>{{if and (eq $i 3) $j.Rework}}<span class="again">{{if eq $j.Rework 1}}1 rework{{else}}{{$j.Rework}} reworks{{end}}</span>{{end}}</td>
-{{end}}<td class="state"><b>{{t .State}}</b>{{with .Where}} at {{.}}{{end}} <time datetime="{{.Last}}">{{when .Last}}</time>{{if .Reason}}<span class="why">{{t .Reason}}</span>{{end}}{{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}</td></tr>
+<tbody>{{range .Jobs}}{{$j := .}}
+{{$attention := index $.Why $j.Job}}
+{{if and (eq .State "merged" "closed") (not $attention)}}
+<tr class="done finished">
+<th scope="row" colspan="8"><div class="receipt">
+<a href="/job?key={{.Job}}">{{t .Job}}</a>
+<span class="scope">{{t .Title}}</span>
+{{with .Rework}}<span class="rework">{{template "rework" .}}</span>{{end}}
+{{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}
+</div></th>
+<td class="state"><b>{{t .State}}</b> <time datetime="{{.Last}}" title="{{when .Last}}">{{with when .Last}}{{slice . 0 10}}{{end}}</time></td>
+</tr>
+{{else}}
+<tr class="{{.Group}}{{if $attention}} needs-{{$attention}}{{end}}"><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a><span class="scope">{{t .Title}}</span></th>
+{{range $i, $m := .Marks}}
+{{if and (eq $i 6) (eq $attention "broke")}}<td class="stop at-failed" title="Broken after merge">{{template "sign" (sign "failed")}}<span class="hidden">Broken after merge</span></td>
+{{else}}<td class="stop at-{{$m.State}}" title="{{t $m.Note}}">{{template "sign" $m}}<span class="hidden">{{$m.Text}}</span>{{if and (eq $i 3) $j.Rework}}<span class="again">{{template "rework" $j.Rework}}</span>{{end}}</td>
+{{end}}{{end}}<td class="state"><b>{{t .State}}</b>{{with .Where}} at {{.}}{{end}}{{if eq $attention "broke"}} · {{template "sign" (sign "failed")}} <strong>Broken after merge</strong>{{else if and (eq $attention "waiting") (ne .Group "waiting")}} · <strong>Waiting for a person</strong>{{end}}
+<time datetime="{{.Last}}" title="{{when .Last}}">{{with when .Last}}{{slice . 5}}{{end}}</time>{{if .Reason}}<span class="why">{{t .Reason}}</span>{{end}}{{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}</td></tr>
+{{end}}
 {{end}}</tbody>
 </table>
 {{if .More}}<p><a href="/?show={{.Group}}&amp;q={{.Query}}&amp;page={{.More}}">Older jobs</a></p>{{end}}
 {{else if .Any}}<p>No job fits. <a href="/">Show all jobs</a></p>
 {{else}}<p>No job has started yet. Give a ticket the label of a project, then start the waiting tickets. <a href="/setup">See the projects</a></p>{{end}}
+{{if .Front}}{{with .Sum}}{{if or .Merged .Waiting .Failed}}<details id="history"><summary>Job history by outcome</summary>{{template "sum" .}}</details>{{end}}{{end}}{{end}}
+</div>
 {{template "bottom"}}{{end}}
 
 {{define "job"}}{{template "top" .}}
+<article class="job">
 <p class="lead">{{t .Job.Title}}</p>
-<ol class="track">{{range $i, $m := .Job.Marks}}<li class="at-{{$m.State}}">{{template "sign" $m}}<span class="name">{{index $.Stations $i}}</span><span class="hidden">: </span><span class="what">{{$m.Text}}</span>{{if $m.Note}}<span class="note">{{t $m.Note}}</span>{{end}}</li>
+{{$broken := and .Fate (eq .Fate.Outcome "broke")}}
+<section class="result {{.Job.Group}}{{with .Fate}} {{.Outcome}}{{end}}" aria-label="Result">
+<dl>
+<dt class="hidden">State</dt><dd>{{if $broken}}{{template "sign" (sign "failed")}} Broken after merge{{else}}{{t .Job.State}}{{with .Job.Where}} at {{.}}{{end}}{{end}}, <time datetime="{{.Job.Last}}">{{when .Job.Last}}</time></dd>
+{{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
+</dl>
+{{with .Fate}}{{if and (eq .Outcome "unchecked") .Note}}<p class="why">After the merge, {{t .Note}}.</p>{{end}}{{end}}
+{{if and (eq .Job.State "waiting") (eq .Job.Where "Approval") .Waiting}}<a href="/approvals">Review pending plans</a>{{end}}
+</section>
+<ol class="track">{{range $i, $m := .Job.Marks}}{{$failed := and (eq $i 6) $broken}}
+<li class="at-{{if $failed}}failed{{else}}{{$m.State}}{{end}}">{{if $failed}}{{template "sign" (sign "failed")}}{{else}}{{template "sign" $m}}{{end}}<span class="name">{{index $.Stations $i}}</span><span class="hidden">: </span><span class="what">{{if $failed}}Broken after merge{{else}}{{$m.Text}}{{end}}</span>{{if $m.Note}}<span class="note" tabindex="0">{{t $m.Note}}</span>{{end}}</li>
 {{end}}</ol>
+<div class="story">
+{{$outcome := or .Merges (after .Fate) (and .Fate .Fate.Next)}}
+{{if or .Live $outcome .Job.Conflicts .Job.Rounds}}
+<div>
 {{with .Live}}<section class="live" aria-labelledby="h-live"><h2 id="h-live">The {{t .Role}} works</h2>
 <p>Since {{clock .Since}}.{{if not .Steps}} No step is known: only the harness Claude Code tells what it does.{{end}}</p>
 {{if .Steps}}<ol>{{range .Steps}}<li><time>{{clock .At}}</time> <span>{{t .Text}}</span></li>{{end}}</ol>{{end}}</section>{{end}}
-<div class="two">
-<section aria-labelledby="h-plan"><h2 id="h-plan">Plan</h2>
-{{with .Job.Plan}}<dl>
-<dt>Expected result</dt><dd>{{t .ExpectedResult}}</dd>
-<dt>Class</dt><dd>{{t .RiskClass}}</dd>
-<dt>Files it may change</dt><dd><ul>{{range .Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: <code>{{t .}}</code></li>{{end}}{{end}}</ul></dd>
-<dt>Checks</dt><dd><ul>{{range .AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
-{{if $.Job.Lessons}}<dt>Lessons it was given</dt><dd><ul>{{range $.Job.Lessons}}<li><code>{{t .}}</code></li>{{end}}</ul></dd>{{end}}
-</dl>{{else}}<p>The job has no plan yet.</p>{{end}}
-</section>
-<section aria-labelledby="h-now"><h2 id="h-now">Result</h2>
-<dl>
-<dt>State</dt><dd>{{t .Job.State}}, <time datetime="{{.Job.Last}}">{{when .Job.Last}}</time></dd>
-{{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
+{{if $outcome}}<dl class="outcome">
+{{template "after" .}}
 {{if .Merges}}<dt>Requests</dt><dd><ul class="asked">{{range .Merges}}<li>{{template "sign" .Mark}}<div>{{if .Reverts}}Takes the change back: {{end}}<a class="long" href="{{.URL}}" rel="noreferrer">{{t (short .URL)}}</a>
 <b>{{t .Text}}.</b>{{if .Age}} <span class="age">Asked {{.Age}}.</span>{{end}}{{with .Problem}}<span class="why">No new answer: {{t .}}</span>{{end}}</div></li>
 {{end}}</ul>{{if .MayCheck}}<form method="post" action="/check"><input type="hidden" name="job" value="{{.Job.Job}}"><button>Check now</button></form>{{end}}</dd>{{end}}
-{{template "after" .}}
-{{with .Job.Ticket}}{{if .State}}<dt>Ticket</dt><dd>{{.Text}}{{with .Reason}}: {{t .}}{{end}}, <time datetime="{{.At}}">{{when .At}}</time></dd>{{end}}{{end}}
-{{with .TicketProblem}}<dt>Tracker</dt><dd>No new answer: {{t .}}</dd>{{end}}
-<dt>Started</dt><dd><time datetime="{{.Job.Began}}">{{when .Job.Began}}</time></dd>
-<dt>Cost</dt><dd>{{usd .Job.Spend.USD}} US dollars{{if .Job.Spend.NoPrice}}, plus calls without a price{{end}}{{with .Job.Spend.Guess}}, {{.}}{{end}}</dd>
-</dl>
-{{if .Job.Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th></tr></thead>
-<tbody>{{range .Job.Models}}<tr><th scope="row">{{t .Name}}{{with .Guess}} <small>{{.}}</small>{{end}}</th><td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td></tr>{{end}}</tbody></table>{{end}}
-{{if .MayRevert}}<form method="post" action="/reverted"><input type="hidden" name="job" value="{{.Job.Job}}">
-<p id="why">Use this when the merged change was taken back. Its change class then needs a person again.</p>
-<button aria-describedby="why">Report as reverted</button></form>{{end}}
-</section>
-</div>
+</dl>{{end}}
 {{if .Job.Conflicts}}<h2>Merge conflicts</h2>
 <ol class="rounds">{{range .Job.Conflicts}}<li>
 <h3>{{t .Title}}</h3>
@@ -175,49 +190,122 @@
 {{if .Refused}}<p class="why">{{t .Refused}}</p>{{end}}
 {{with .LastStep}}<p class="why">Last step before the failure: {{t .}}</p>{{end}}
 {{if .Files}}<p>Changed: {{range .Files}}<code>{{t .}}</code> {{end}}</p>{{end}}
-{{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li class="{{t .Result}}"><b>{{t .Name}}</b>: {{t .Result}}. {{t .Summary}}{{if .Log}}<details><summary>Output</summary><pre tabindex="0">{{t .Log}}</pre></details>{{end}}</li>{{end}}</ul>{{end}}
+{{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li class="{{t .Result}}"><b>{{t .Name}}</b>: {{t .Result}}. {{t .Summary}}{{if .Log}}<details{{if eq .Result "failed"}} open{{end}}><summary>Output</summary><pre tabindex="0">{{t .Log}}</pre></details>{{end}}</li>{{end}}</ul>{{end}}
 </li>
 {{end}}</ol>{{end}}
+</div>
+{{end}}
+<div>
+<section aria-labelledby="h-plan"><h2 id="h-plan">Plan</h2>
+{{with .Job.Plan}}<dl>
+<dt>What it does</dt><dd>{{t .Scope}}</dd>
+<dt>Expected result</dt><dd>{{t .ExpectedResult}}</dd>
+<dt>Class</dt><dd>{{t .RiskClass}}</dd>
+<dt>Files it may change</dt><dd><ul>{{range .Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: <code>{{t .}}</code></li>{{end}}{{end}}</ul></dd>
+<dt>Checks</dt><dd><ul>{{range .AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
+{{if $.Job.Lessons}}<dt>Lessons it was given</dt><dd><ul>{{range $.Job.Lessons}}<li><code>{{t .}}</code></li>{{end}}</ul></dd>{{end}}
+</dl>{{else}}<p>The job has no plan yet.</p>{{end}}
+</section>
+</div>
+</div>
+<section class="facts" aria-labelledby="h-details">
+<div><h2 id="h-details">Job details</h2>
+<dl>
+{{with .Job.Ticket}}{{if .State}}<dt>Ticket</dt><dd>{{.Text}}{{with .Reason}}: {{t .}}{{end}}, <time datetime="{{.At}}">{{when .At}}</time></dd>{{end}}{{end}}
+{{with .TicketProblem}}<dt>Tracker</dt><dd>No new answer: {{t .}}</dd>{{end}}
+<dt>Started</dt><dd><time datetime="{{.Job.Began}}">{{when .Job.Began}}</time></dd>
+<dt>Cost</dt><dd>{{usd .Job.Spend.USD}} US dollars{{if .Job.Spend.NoPrice}}, plus calls without a price{{end}}{{with .Job.Spend.Guess}}, {{.}}{{end}}</dd>
+</dl>
+</div>
+<div>{{if .Job.Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th></tr></thead>
+<tbody>{{range .Job.Models}}<tr><th scope="row">{{t .Name}}{{with .Guess}} <small>{{.}}</small>{{end}}</th><td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td></tr>{{end}}</tbody></table>{{end}}
+</div>
+{{if .MayRevert}}<form method="post" action="/reverted"><input type="hidden" name="job" value="{{.Job.Job}}">
+<p id="why">Use this when the merged change was taken back. Its change class then needs a person again.</p>
+<button aria-describedby="why">Report as reverted</button></form>{{end}}
+</section>
+<details id="records"><summary>{{len .Lines}} {{if eq (len .Lines) 1}}record{{else}}records{{end}}</summary>
+<div class="hidden"><h2>Records</h2></div>
+{{template "records" .Lines}}</details>
 {{if .Open}}<h2>Look at the work in Claude Code</h2>
 <p>{{if .Local}}Copy a line into a terminal.{{else}}Copy a line into a terminal on a computer that has the data folder of this factory.{{end}} It hands the session to Claude Desktop. With <code>--terminal</code> behind it, the session opens in the terminal.</p>
 <dl>{{range .Open}}<dt>{{t .Role}}, kept until {{.Until}}</dt><dd><code class="long">{{t .Command}}</code></dd>{{end}}</dl>
 <p>The session holds text of the ticket and of the repo. Do not trust it: what you start there runs with your own rights.</p>{{end}}
-<h2>Records</h2>
-{{template "records" .Lines}}{{template "bottom"}}{{end}}
+</article>
+{{template "bottom"}}{{end}}
+
+{{define "risk"}}{{if eq . "data_deletion"}}This change may permanently delete data or infrastructure.
+{{else if eq . "identity_access"}}This change may alter who can sign in or what they can access.
+{{else if eq . "network_exposure"}}This change may expose a service to new network traffic.
+{{else if eq . "secrets"}}This change may affect how secrets are stored or used.
+{{else if eq . "production_database"}}This change may affect a production database.
+{{else if eq . "factory_policy"}}This change may alter the rules the factory enforces.
+{{else if eq . "ci_config"}}This change may alter the checks that run on future changes.
+{{else if eq . "dependency"}}This change may bring in or update external code.
+{{else}}Check the proposed scope and files against the ticket.{{end}}{{end}}
 
 {{define "approvals"}}{{template "top" .}}
 {{range .Items}}<section class="ask" aria-label="Plan of job {{t .Job}}">
-<h2><a href="/job?key={{.Job}}">{{t .Job}}</a></h2>
+<div class="risk">
+<h2>{{template "sign" (sign "waiting")}} <a href="/job?key={{.Job}}">{{t .Job}}</a> {{template "risk" .Plan.RiskClass}}</h2>
+<p>{{if $.Every}}The policy requires a person to review every plan.{{else}}A person must review this plan before the build.{{end}} {{if .Plan.RiskClass}}Class <code>{{t .Plan.RiskClass}}</code>{{end}}</p>
+{{if eq .Plan.RiskClass "data_deletion"}}<p>Check what will be removed, which records must be kept and how you would restore them.</p>{{end}}
+</div>
 <div class="two">
-<div><h3>Ticket</h3>
-<p class="lead">{{t .Title}}</p>
-<pre tabindex="0">{{t .Text}}</pre>
+<div><h3>Plan</h3>
+<p class="lead">{{t .Plan.Scope}}</p>
+<dl>
+<dt>Files it may change</dt><dd>{{range .Plan.Changes}}<b>{{t .Repo}}</b><ul>{{range .Files}}<li><code>{{t .}}</code></li>{{end}}</ul>{{else}}No files listed.{{end}}</dd>
+<dt>Checks</dt><dd><ul>{{range .Plan.AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{else}}<li>No checks listed.</li>{{end}}</ul></dd>
+<dt>Expected result</dt><dd>{{t .Plan.ExpectedResult}}</dd>
+</dl></div>
+<div><h3>Quoted from the ticket</h3>
+<blockquote><p class="lead">{{t .Title}}</p>
+<pre tabindex="0">{{t .Text}}</pre></blockquote>
 <dl>
 {{if web .URL}}<dt>In the tracker</dt><dd><a href="{{.URL}}">{{t .URL}}</a></dd>{{end}}
 <dt>Requested by</dt><dd>{{t .Requester}}</dd>
 {{if .EditorsUnknown}}<dt>Text changed by</dt><dd>unknown: this tracker does not say who changed a ticket. Approve only text that you did not write.</dd>{{else if .Editors}}<dt>Text changed by</dt><dd>{{range .Editors}}{{t .}} {{end}}</dd>{{end}}
 </dl></div>
-<div><h3>Plan</h3>
-<p class="lead">{{t .Plan.Scope}}</p>
-<dl>
-<dt>Class</dt><dd>{{t .Plan.RiskClass}}</dd>
-<dt>Files</dt><dd><ul>{{range .Plan.Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: {{t .}}</li>{{end}}{{end}}</ul></dd>
-<dt>Checks</dt><dd><ul>{{range .Plan.AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
-<dt>Expected result</dt><dd>{{t .Plan.ExpectedResult}}</dd>
-</dl></div>
 </div>
+<div class="decision">
 {{if .Can.Allow}}<form method="post" action="/approvals"><input type="hidden" name="hash" value="{{.Hash}}">
 <button name="answer" value="approve">Approve {{t .Job}}</button> <button name="answer" value="reject" class="quiet">Reject {{t .Job}}</button></form>
 {{else}}<p>You cannot approve this plan: {{t .Can.Reason}}.</p>{{end}}
-</section>
+</div></section>
 {{else}}<p>{{if .Every}}Every plan appears here before anything is built.{{else if .Classes}}Plans of these classes appear here before anything is built: {{t .Classes}}. All others are built without a question.{{else}}The policy file names no class in plan_approval, so no plan waits for a person.{{end}}</p>{{end}}
 {{template "bottom"}}{{end}}
 
-{{define "money"}}<td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td><td>{{if .NoPrice}}some calls have no price{{end}}{{with .Guess}}{{if $.NoPrice}}, {{end}}{{.}}{{end}}</td>{{end}}
+{{define "spending"}}
+{{$rows := index . 2}}{{$notes := false}}
+{{range $rows}}{{if or .NoPrice .Guess}}{{$notes = true}}{{end}}{{end}}
+<table><caption>{{index . 0}}</caption>
+<thead><tr><th scope="col">{{index . 1}}</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th>{{if $notes}}<th scope="col">Note</th>{{end}}</tr></thead>
+<tbody>{{range $rows}}<tr><th scope="row">{{if eq (index $ 1) "Job"}}<a href="/job?key={{.Name}}">{{t .Name}}</a>{{else}}{{t .Name}}{{end}}</th>
+<td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td>{{if $notes}}<td>{{if .NoPrice}}some calls have no price{{end}}{{if .Guess}}{{if .NoPrice}}, {{end}}{{.Guess}}{{end}}</td>{{end}}</tr>
+{{end}}</tbody></table>{{end}}
+
+{{define "quota"}}<table><caption>{{index . 0}}</caption>
+<thead><tr><th scope="col">Limit</th><th scope="col">Used</th><th scope="col">Starts again</th><th scope="col">Last seen</th></tr></thead>
+<tbody>{{range index . 1}}<tr><th scope="row">{{t .Provider}}{{with .Window}}, {{t .}}{{end}}</th>
+{{if .Reported}}<td>{{if lt .Percent 0}}not reported{{else}}{{.Percent}}&nbsp;%{{if .Old}} before it started again{{else}}<progress aria-label="Used share" max="100" value="{{.Percent}}"></progress>{{end}}{{end}}</td>
+<td>{{if .Reset.IsZero}}not reported{{else}}<time datetime="{{stamp .Reset}}">{{when (stamp .Reset)}}</time>{{end}}</td>
+<td><time datetime="{{stamp .Seen}}" title="{{when (stamp .Seen)}}">{{.Age}}</time></td>{{else}}<td colspan="3">not reported</td>{{end}}</tr>
+{{end}}</tbody></table>{{end}}
 
 {{define "cost"}}{{template "top" .}}
+<div class="spending">
+{{/* The chart ends with today, including days with no calls. */}}
+{{$today := false}}{{range .Chart.Bars}}{{$today = .}}{{end}}
+{{if and $today (not (endless .PerDay)) (gt .PerDay 0.0)}}<progress aria-label="Today's spending against the daily limit" max="{{.PerDay}}" value="{{$today.USD}}"></progress>{{end}}
+{{if and $today $today.NoPrice}}<p class="missing">Some calls today have no price.</p>{{end}}
 <p>{{if endless .PerRun}}A single job has no limit{{else}}A job stops at {{usd .PerRun}} US dollars{{end}}, and {{if endless .PerDay}}all jobs of a day (UTC) have no limit{{else}}all jobs of a day (UTC) stop at {{usd .PerDay}} US dollars{{end}}.{{if .Guess}} An estimate counts too, although nobody sends a bill for it.{{end}}</p>
-{{if .Days}}{{with .Chart}}<div class="scroll" tabindex="0" role="group" aria-label="Chart of the cost by day. The table below has the same numbers.">
+<div class="cost-grid"><section><h2>Limits of the providers</h2>
+{{if .Unread}}<p class="missing">They cannot be read now. The output of the panel says why.</p>{{else}}{{template "quota" (list "Subscriptions" .Plans)}}{{end}}
+<p>The numbers are what a provider reported during a normal job. The factory asks for none and guesses none.</p></section>
+{{if .Keys}}<section>{{template "quota" (list "API keys" .Keys)}}
+<p>These limits are for a short time, such as a minute, and say nothing about a week.</p></section>{{end}}</div>
+{{if .Days}}<div class="cost-grid"><section><h2>Daily cost in US dollars</h2>{{with .Chart}}<div class="scroll" tabindex="0" role="group" aria-label="Chart of the cost by day. The table below has the same numbers.">
 <svg class="chart" viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" aria-hidden="true" focusable="false">
 {{range .Ticks}}<line class="grid" x1="48" x2="750" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="42" y="{{.Y}}" dy="4">{{usd .USD}}</text>{{end}}
 {{range .Bars}}<g><rect class="hit" x="{{.X}}" y="10" width="23" height="180"/>{{if .H}}<path class="col" d="M{{.X}} {{$.Chart.Base}}v-{{.H}}h{{.W}}v{{.H}}z"/>{{end}}<title>{{.Day}}: {{usd .USD}} US dollars{{if .NoPrice}}, some calls have no price{{end}}{{with .Guess}}, {{.}}{{end}}</title>
@@ -225,89 +313,97 @@
 {{end}}{{if .LimitY}}<line class="limit" x1="48" x2="750" y1="{{.LimitY}}" y2="{{.LimitY}}"/><text class="tick" x="750" y="{{.LimitY}}" dy="-5">limit of the day, {{usd $.PerDay}}</text>{{end}}
 </svg></div>{{end}}
 <p>The tables count everything since {{.Since}}, and the chart shows the last 30 days.</p>
-<div class="two">
-<div><table><caption>By model</caption>
-<thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
-<tbody>{{range .Models}}<tr><th scope="row">{{t .Name}}</th>{{template "money" .}}</tr>
-{{end}}</tbody></table>
-<table><caption>By job</caption>
-<thead><tr><th scope="col">Job</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
-<tbody>{{range .Jobs}}<tr><th scope="row"><a href="/job?key={{.Name}}">{{t .Name}}</a></th>{{template "money" .}}</tr>
-{{end}}</tbody></table>
+</section>
+<div>{{template "spending" (list "By model" "Role and model" .Models)}}</div>
+<div>{{template "spending" (list "By job, latest activity first" "Job" .Jobs)}}
 {{if .More}}<p><a href="/cost?page={{.More}}">Older jobs</a></p>{{end}}</div>
-<table><caption>By day</caption>
-<thead><tr><th scope="col">Day</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th><th scope="col">Note</th></tr></thead>
-<tbody>{{range .Days}}<tr><th scope="row">{{.Name}}</th>{{template "money" .}}</tr>
-{{end}}</tbody></table>
+<div>{{template "spending" (list "By day" "Day" .Days)}}</div>
 </div>{{else}}<p>No model call was recorded yet.</p>{{end}}
-{{template "bottom"}}{{end}}
+</div>{{template "bottom"}}{{end}}
 
 {{define "autonomy"}}{{template "top" .}}
-<p>A class of change earns the right to merge without a person: {{.Needed}} right decisions in a row, and one practised revert. One wrong decision or one revert starts the count again. The config must also ask for the level auto.</p>
+<p class="lead">The merge rule depends on the project and the class of change. <a href="/setup">Find a project’s automation settings</a></p>
+<div class="permissions">
 {{range .Routes}}<h2>{{t .Name}}</h2>
-<table class="trust"><thead><tr><th scope="col">Class</th><th scope="col">Level</th><th scope="col">Right decisions in a row</th><th scope="col">Revert practised</th><th scope="col">May merge</th></tr></thead>
-<tbody>{{range .Classes}}{{$n := .Trust.Streak}}<tr><th scope="row">{{t .Name}}</th><td>{{t .Level}}</td>
-<td>{{if .Protected}}never counts{{else}}<span class="tally" aria-hidden="true">{{range $i, $_ := $.Ticks}}<i{{if lt $i $n}} class="on"{{end}}></i>{{end}}</span> {{$n}} of {{$.Needed}}{{end}}</td>
-<td>{{if .Protected}}{{else if .Trust.Practised}}yes{{else}}not yet{{end}}</td>
-<td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>yes</b>{{else}}no, a person merges{{end}}</td></tr>
+<table class="trust"><thead><tr><th scope="col">Class</th><th scope="col">May merge</th><th scope="col">What the rule requires</th></tr></thead>
+<tbody>{{range .Classes}}{{$n := .Trust.Streak}}<tr><th scope="row">{{t .Name}}<code>{{t .Level}}</code></th>
+<td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto_now") .Off}}Not now, because of {{t .Off.Job}}: {{t .Off.Why}}{{else if eq .Level "auto_now"}}<b>Yes, as soon as everything passes.</b>{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>Yes, trust earned.</b>{{else if eq .Level "observe"}}No, the factory only plans.{{else}}no, a person merges{{end}}</td>
+<td>{{if .Protected}}This class always needs a person.
+{{else if eq .Level "auto_now"}}No earned trust is required.
+{{else}}{{if ne .Level "auto"}}To merge on trust, set this class to <code>auto</code>. {{end}}
+<div class="streak"><progress aria-label="Right decisions in a row" value="{{$n}}" max="{{$.Needed}}"></progress> {{$n}} of {{$.Needed}} right decisions in a row.</div>
+{{if .Trust.Practised}}Revert practised.{{else}}A revert still needs to be practised.{{end}}{{end}}</td></tr>
 {{end}}</tbody></table>{{end}}
+</div>
+<p>For earned trust, one wrong decision or a revert restarts the count.</p>
 <p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}. So does a change that fits no class.</p>
-{{if .Units}}<table><caption>Requests that were followed</caption>
+{{if .Units}}<details id="followed"><summary>Requests that were followed ({{len .Units}} on this page)</summary><table>
 <thead><tr><th scope="col">Job</th><th scope="col">Class</th><th scope="col">The factory alone</th><th scope="col">What happened</th></tr></thead>
 <tbody>{{range .Units}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td>{{t .Class}}</td>
 <td>{{if eq .Level "propose"}}always leaves it to a person{{else if not .Would}}not decided yet{{else if is .Would}}would merge{{else}}would leave it to a person{{end}}</td>
 <td>{{if .Merged}}merged{{if .Ours}} by the factory{{end}}{{else if .Done}}closed without a merge{{else if .Failed}}the forge refuses the merge{{else}}open{{end}}</td></tr>
-{{end}}</tbody></table>
+{{end}}</tbody></table></details>
 {{if .More}}<p><a href="/autonomy?page={{.More}}">Older requests</a></p>{{end}}{{end}}
 {{template "bottom"}}{{end}}
 
 {{define "log"}}{{template "top" .}}
-<p>Each record holds the hash of the one before it, and this page checked all of them.{{if .Hash}} The newest hash is <code class="long">{{.Hash}}</code>{{end}}</p>
+<div class="audit">
 <form method="get" action="/log" class="bar"><div><label for="job">Job</label> <input id="job" name="job" value="{{.Job}}"></div>
 <div><label for="action">Record</label> <select id="action" name="action"><option value="">all</option>{{range .Actions}}<option{{if eq . $.Action}} selected{{end}}>{{t .}}</option>{{end}}</select></div>
-<button>Filter</button></form>
+<button>Filter</button>{{if or .Job .Action}}<a href="/log">Clear filters</a>{{end}}</form>
+<p>Each record holds the hash of the one before it, and this page checked all of them.{{if .Hash}} The newest hash is <code class="long">{{.Hash}}</code>{{end}}</p>
+<div class="ledger">
+{{if .Lines}}<div class="columns" aria-hidden="true"><span>No.</span><span>Record</span><span>Time</span><span>Actor</span><span>Job</span></div>{{end}}
 {{range .Lines}}<details id="r{{.Seq}}"><summary><span class="seq">{{.Seq}}</span> <span class="act">{{t .Action}}</span> <time datetime="{{.At}}">{{when .At}}</time> <span class="who">{{t .Actor}}</span>{{if .Job}} <span class="for">{{t .Job}}</span>{{end}}</summary>{{if .Job}}<p><a href="/job?key={{.Job}}">Show the job</a></p>{{end}}<pre tabindex="0">{{t .Detail}}</pre></details>
 {{else}}<p>No record fits. <a href="/log">Show all records</a></p>{{end}}
-{{if .More}}<p><a href="/log?job={{.Job}}&amp;action={{.Action}}&amp;page={{.More}}">Older records</a></p>{{end}}
+{{if .More}}<p><a href="/log?job={{.Job}}&amp;action={{.Action}}&amp;page={{.More}}">Older records</a></p>{{end}}</div></div>
 {{template "bottom"}}{{end}}
 
 {{define "setup"}}{{template "top" .}}
-<p>All of this stands in factory.yaml. Projects and connections count from the next run. Models, the way to reach them, limits and the automation of a project count from the next job, also in a run that is under way; a job that has started keeps what it began with.</p>
+<div class="setup">
+<p>Projects and connections take effect on the next run. Models, access methods, limits and automation take effect on the next job. A job already running keeps its settings.</p>
 {{if .Laid}}<div class="laid"><p>{{if .Misfit}}The panel keeps changes that lie over factory.yaml, and the two may not fit together any more.{{else}}Changed in the panel, and not in factory.yaml: {{t .LaidNames}}. The change wins over the file until you go back to it.{{end}}</p>
 {{if .MayChange}}<form method="post" action="/setup/reset"><input type="hidden" name="revision" value="{{.Revision}}"><button name="step" value="check" class="quiet">Go back to factory.yaml</button></form>{{end}}</div>{{end}}
-<h2>Projects</h2>
-{{if .MayChange}}<p><a class="button" href="/setup/project">Add a project</a></p>{{end}}
-{{range .Routes}}<h3>{{t .Name}}{{if .Base}} <small>from the base</small>{{else if $.MayChange}} <a href="/setup/project?n={{.N}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}} <a href="/setup/automation?n={{.N}}">Automation<span class="hidden"> of {{t .Name}}</span></a></h3>
-<div class="route"><p><b>{{t .From.Name}}</b><span>{{t .From.Type}}{{if .From.Host}} at {{t .From.Host}}{{end}}</span>{{if .From.Place}}<span>tickets of {{t .From.Place}}</span>{{end}}{{if .Labels}}<span>tickets with {{range $i, $l := .Labels}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
-<p class="mid"><b>{{t .Engine}} engine</b><span>{{if .Auto}}auto mode{{else}}level {{t .Level}}{{end}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
-<p><b>{{t .To.Name}}</b><span>{{t .To.Type}}{{if .To.Host}} at {{t .To.Host}}{{end}}</span><span>{{range $i, $l := .Repos}}{{if $i}}, {{end}}{{t $l}}{{end}}</span></p></div>
-{{if $.MayAsk}}<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}" class="quiet">Check this project<span class="hidden">: {{t .Name}}</span></button><small>Asks the tracker and the repos, and changes nothing there. It takes up to a minute.</small></form>{{end}}
+<div class="section-title"><h2>Projects</h2>
+{{if .MayChange}}<p><a class="button" href="/setup/project">Add a project</a></p>{{end}}</div>
+{{range .Routes}}<section class="project"><h3>{{t .Name}}{{if .Base}} <small>from the base</small>{{else if $.MayChange}} <a href="/setup/project?n={{.N}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}} <a href="/setup/automation?n={{.N}}">Automation<span class="hidden"> of {{t .Name}}</span></a></h3>
+<div class="route"><p><span>Tracker</span><b>{{t .From.Name}}</b><span>{{t .From.Type}}{{if .From.Host}} at {{t .From.Host}}{{end}}</span>{{if .From.Place}}<span>tickets of {{t .From.Place}}</span>{{end}}{{if .Labels}}<span>tickets with {{range $i, $l := .Labels}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
+<p class="mid"><span>Factory</span><b>{{t .Engine}} engine</b><span>{{if .Auto}}auto mode{{else}}level {{t .Level}}{{end}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
+<p><span>Repository</span><b>{{t .To.Name}}</b><span>{{t .To.Type}}{{if .To.Host}} at {{t .To.Host}}{{end}}</span><span>{{range $i, $l := .Repos}}{{if $i}}, {{end}}{{t $l}}{{end}}</span></p></div>
+{{if $.MayAsk}}<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}" class="quiet">Check this project<span class="hidden">: {{t .Name}}</span></button><small>Asks the tracker and the repos, and changes nothing there. It takes up to a minute.</small></form>{{end}}</section>
 {{else}}<p>There is no project yet, so no ticket is read.</p>{{end}}
-<h2>Connections</h2>
-{{if and .MayChange .Extends}}<p>This file extends another one, so connections change only in the file.</p>{{else if .MayChange}}<p><a class="button" href="/setup/connection">Add a connection</a></p>{{end}}
+<div class="section-title"><h2>Connections</h2>
+{{if and .MayChange .Extends}}<p>This file extends another one, so connections change only in the file.</p>{{else if .MayChange}}<p><a href="/setup/connection">Add a connection</a></p>{{end}}</div>
 <table class="names"><thead><tr><th scope="col">Name</th><th scope="col">Server</th><th scope="col">Token</th>{{if and .MayChange (not .Extends)}}<th scope="col">Change</th>{{end}}</tr></thead>
 <tbody>{{range .Connections}}<tr><th scope="row">{{t .Name}}</th><td>{{t .Type}}{{if .Host}} at {{t .Host}}{{end}}</td>
 <td>{{if .Token}}{{t .Token}}{{if .Missing}} <b class="missing">not set</b>{{end}}{{else}}needs none{{end}}</td>{{if and $.MayChange (not $.Extends)}}<td>{{if .File}}only in the file{{else}}<a href="/setup/connection?name={{.Name}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table>
+<div class="inventory"><div>
 <h2>How models are reached</h2>
-{{if .MayChange}}<p><a class="button" href="/setup/ways">Change how models are reached</a></p>{{end}}
+{{if .MayChange}}<p><a href="/setup/ways">Change how models are reached</a></p>{{end}}
 <dl class="ways">{{range .Ways}}<dt>{{t .Who}}</dt><dd><b>{{t .Title}}</b>. {{t .About}}{{if .Estimated}} The dollars are an estimate, not billed.{{end}}{{range .Missing}} <span class="missing">{{t .}}</span>{{end}}</dd>{{end}}</dl>
-<div class="two">
-<table><caption>Features</caption><thead><tr><th scope="col">What</th><th scope="col">State</th><th scope="col">Done by</th></tr></thead>
-<tbody>{{range .Features}}<tr><th scope="row">{{t .Name}}</th><td>{{if .On}}on{{else}}off{{end}}</td><td>{{if .On}}{{t .By}}{{end}}</td></tr>{{end}}</tbody></table>
-<div>{{if .MayChange}}<p class="bar"><a class="button" href="/setup/models">Change the models</a> <a class="button" href="/setup/limits">Change the limits</a></p>{{end}}
+{{if .MayChange}}<p><a href="/setup/models">Change the models</a></p>{{end}}
 {{if .Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role</th><th scope="col">Model</th><th scope="col">Provider</th><th scope="col">Harness</th></tr></thead>
 <tbody>{{range .Models}}<tr><th scope="row">{{t .Role}}</th><td>{{t .Model}}</td><td>{{t .Provider}}</td><td>{{t .Harness}}</td></tr>{{end}}</tbody></table>{{end}}
-<table><caption>Limits</caption><thead><tr><th scope="col">Limit</th><th scope="col" class="n">Value</th></tr></thead><tbody>{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Value}}{{if .Default}} <small>default</small>{{end}}</td></tr>{{end}}</tbody></table></div>
+{{$off := false}}{{range .Features}}{{if not .On}}{{$off = true}}{{end}}{{end}}
+<details id="features"{{if $off}} open{{end}}><summary>Features ({{len .Features}}){{if and .Features (not $off)}} · All on{{end}}</summary>
+<table><caption>Features</caption><thead><tr><th scope="col">What</th><th scope="col">State</th><th scope="col">Done by</th></tr></thead>
+<tbody>{{range .Features}}<tr><th scope="row">{{t .Name}}</th><td>{{if .On}}on{{else}}off{{end}}</td><td>{{if .On}}{{t .By}}{{end}}</td></tr>{{end}}</tbody></table>
+</details></div>
+<div><h2>Limits</h2>
+{{if .MayChange}}<p><a href="/setup/limits">Change the limits</a></p>{{end}}
+<table><thead><tr><th scope="col">Limit</th><th scope="col" class="n">Value</th></tr></thead><tbody>{{range .Limits}}<tr><th scope="row">{{.Name}}</th><td class="n">{{.Value}}{{if .Default}} <small>default</small>{{end}}</td></tr>{{end}}</tbody></table></div>
+</div>
 </div>
 {{template "bottom"}}{{end}}
 
 {{define "checked"}}{{template "top" .}}
+<div class="review">
 {{if .Late}}<p class="wrong" role="alert">The check was stopped, because something did not answer within a minute. Run <code>proofmill doctor</code> where the factory runs to see how far it comes.</p>
 {{else if .Problems}}<p>Each of these can stop a job. "Route {{.Route}}" is this project.</p>
 <div class="wrong"><ul>{{range .Problems}}<li>{{t .}}</li>{{end}}</ul></div>
 {{else}}<p>No problems found. No model was asked: the first job shows whether address, key and model name are right.</p>{{end}}
-<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}">Check again</button> <a href="/setup">Back to the setup</a></form>
+<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}">Check again</button> <a href="/setup">Back to the setup</a></form></div>
 {{template "bottom"}}{{end}}
 
 {{define "project"}}{{template "top" .}}
@@ -327,7 +423,7 @@
 <label><input type="radio" name="level" value="propose"{{if eq .P.Level "propose"}} checked{{end}}> Open a request that a person merges</label>
 <label><input type="radio" name="level" value="observe"{{if eq .P.Level "observe"}} checked{{end}}> Only write a plan</label>
 {{if eq .P.Level ""}}<label><input type="radio" name="level" value="" checked> Keep the level from the file</label>{{end}}</div>
-<p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Recover}}" type="number" min="0" max="{{.MaxRecover}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">How often a job may try again when a step or the CI fails, all steps together. From 0 to {{.MaxRecover}}, and 0 turns it off. Empty means the default of the factory, which is {{.Default}}.</small></p>
+<p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Recover}}" type="number" min="0" max="{{.MaxRecover}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">How often a job may try again when a step or the CI fails, all steps together. From 0 to {{.MaxRecover}}, and 0 turns it off. In Auto mode, 0 uses the default. Empty uses the factory default of {{.Default}}.</small></p>
 </fieldset>
 <fieldset><legend>Code goes to</legend>
 <p><label for="to">Forge</label><select id="to" name="to">{{range .To}}<option value="{{.Name}}"{{if .On}} selected{{end}}>{{t .Text}}</option>{{end}}</select></p>
@@ -342,11 +438,13 @@
 {{define "connection"}}{{template "top" .}}
 {{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
 <form method="post" action="/setup/connection" class="fields narrow"><input type="hidden" name="revision" value="{{.Revision}}">
+<div class="endpoint">
 {{if .New}}<input type="hidden" name="new" value="1"><p><label for="name">Name</label><input id="name" name="name" value="{{.Name}}" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" required aria-describedby="h-name"><small id="h-name">Your word for it, such as github or jira-shop.</small></p>{{else}}<input type="hidden" name="name" value="{{.Name}}">{{end}}
 <p><label for="kind">Kind</label><select id="kind" name="kind">{{range .Kinds}}<option value="{{.Value}}"{{if eq .Value $.Kind}} selected{{end}}>{{.Text}}</option>{{end}}</select></p>
 <p><label for="url">Address of the server</label><input id="url" name="url" type="url" value="{{.C.URL}}" placeholder="https://" aria-describedby="h-url"><small id="h-url">Empty for github.com, gitlab.com and Linear.</small></p>
 <p><label for="token">Variable that holds the token</label><input id="token" name="token" value="{{.Token}}" placeholder="PROOFMILL_GITHUB_TOKEN" autocomplete="off" spellcheck="false"{{if not .Kept}} required{{end}} aria-describedby="h-token"><small id="h-token">Only the name, never the token itself. It starts with PROOFMILL_ and is set where the factory runs.{{if .Kept}} The token comes from a file or a command now. Leave this empty to keep that.{{end}}</small></p>
 <p><label for="path">Place of the tasks</label><input id="path" name="path" value="{{.C.Path}}" aria-describedby="h-path"><small id="h-path">For projects that do not name a place of their own.</small></p>
+</div>
 <fieldset><legend>Names of the steps, if yours differ</legend><small>In Jira and Linear these are statuses, elsewhere labels.</small>
 <p><label for="todo">To do</label><input id="todo" name="todo" value="{{.Todo}}"></p>
 <p><label for="review">In review</label><input id="review" name="review" value="{{.Review}}"></p>
@@ -417,7 +515,8 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<main id="main">
+<main id="main" class="message">
+<p class="brand">Proofmill</p>
 <h1>{{t .Text}}</h1>
 <p><a href="/">Go to the panel</a></p>
 {{if .NoRole}}<form method="post" action="/logout"><button>Log out</button></form>{{end}}

@@ -68,6 +68,8 @@ the audit log, so they need no network, and a log from an older version works to
 proofmill results                        the last 30 days, all projects
 proofmill results --days 7 --project Shop   one project, and what it used today
 proofmill results --json                 the same numbers for a program, with every ticket
+proofmill results --target 0.05          also: did more than 5 % of the merged tickets break something?
+proofmill results compare a.json b.json  which of two versions of a workflow passes more tickets?
 ```
 
 The report begins with four numbers that say how well the factory works alone. Each one is `n of m`:
@@ -119,6 +121,18 @@ was reached, or a person or a rule said no. A reason that the factory does not k
 A percentage appears from 20 tickets on. Dollars that are an estimate say so. "The highest possible price"
 means that a worker did not say what it used, so the most that it could have used was counted.
 
+`--target <share>` compares the merged tickets of the period with a share that you choose, from 0 to 1. It adds
+one line at the end, such as `Broken after the merge: 3 of 20 (15.00 %), over the target of 10 %.`
+
+- Broken are the tickets with the result "merged and broke something" or "reverted". All merged tickets count
+  as the whole, also those that nobody checked, and the line says how many these are.
+- A ticket whose checks failed after the merge and passed later, by a rerun or a repair, has the result "merged
+  and good", or "merged and not checked" when another repo of it has no answer. It does not count as broken, and the line says how many of these there are.
+- Below 20 merged tickets the line says "not enough data" and gives no verdict. The same holds for a period
+  without tickets.
+- It only informs. It stops nothing, changes no setting, and the command ends without an error when the share is
+  over the target. In the JSON, the same answer is `broken_target`.
+
 The lines for each role and model, such as `writer, claude-sonnet-5-5   12 calls, 3.40 US dollars`, are in
 `proofmill results` and in the list `roles` of `--json`, and not in the panel.
 
@@ -138,6 +152,89 @@ settings changed can lose its older tickets to "unknown project".
 
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
+
+## Try a change of the factory before you keep it
+
+Two commands say in numbers whether a change of the factory itself does better. Neither of them changes a file, a
+setting or a prompt. The decision is a person's, in a normal review.
+
+### Measure a new review prompt: `review-score --prompt`
+
+`review-score` asks the reviewer about 20 changes, 10 of them with a planted defect
+([Measure a reviewer](../judge/README.md#measure-a-reviewer)). With `--prompt FILE` it does so with your text in
+place of the built-in [review.md](../../../factory/checks/review.md), for this run only. **Each run costs money.**
+
+1. Measure the built-in prompt with `make review-score`, as that guide says. This also builds the program and the images.
+2. Copy `factory/checks/review.md`, change the copy, and measure it in the same way:
+
+```bash
+PROOFMILL_IMAGE=proofmill:review-score bin/proofmill --config e2e/judge/reviewer.yaml --data bin/review-score review-score e2e/judge/testdata/review --prompt my-review.md
+```
+
+3. Compare the last line of both runs, `found N of 10 defects, N false alarms on 10 clean changes`.
+
+- The line `prompt: sha256 ...` ties the numbers to the text. It is what `shasum -a 256 my-review.md` prints. Without `--prompt` the line is missing, and the output is as before.
+- The command fails below 8 found defects or above 2 false alarms, with every prompt. It does not know what the built-in one reached: when that found 10, a new one with 8 is worse and still passes.
+- An empty file is refused before the first question.
+- The cost is booked and limited as without the flag. Use the same model for both runs. One run of 20 cases can be luck, so repeat it before you trust a small difference.
+- Keep the part of the prompt that describes the answer. Without it the cases end with "no usable answer".
+- To keep a prompt, change `review.md` in a request, with both results in its text.
+
+### Compare two versions of a workflow: `results compare`
+
+When you have run the same tickets with the old and with the new version of a check, a prompt or a role, save what
+became of them and compare. It reads two files, calls no model and costs nothing:
+
+```bash
+proofmill --data old-data results --json > old.json
+proofmill --data new-data results --json > new.json
+proofmill results compare old.json new.json --max-usd 30
+```
+
+```text
+old.json: 10 of 20 (50 %) passed, 20.00 US dollars
+new.json: 15 of 20 (75 %) passed, 10.00 US dollars
+propose: the new version passes more tickets and costs no more than 30.00 US dollars. 5 tickets passed only with the new version, and 0 only with the old one.
+This is an estimate from past tickets. A person decides.
+```
+
+| Verdict | When |
+|---|---|
+| `propose` | the new version passes more tickets, and all its tickets together cost no more than `--max-usd`. Without that flag they may cost no more than those of the old version |
+| `do not propose` | it passes as many or fewer, it costs more, or some of its calls have no price |
+| `not enough data` | fewer than 20 tickets. `--min` sets a higher number, never a lower one |
+
+- **A ticket passed** when its change is merged and did not break anything, or when its request waits for the merge and no check of it failed. What stopped, broke something, was reverted or was closed did not pass.
+- **Refused with an error:** two files that are not about the same tickets, by the name of the job; a ticket that still runs or waits for something before its request; and a file that is not from `results --json`.
+- Each verdict ends the command without an error. A script has to read the line.
+- `propose` means more tickets, also when it is only one more. The two numbers at the end of the line show how many changed sides: 5 to 0 says more than 6 to 5.
+- Past tickets were written for the old version, so the result is an estimate and no proof.
+- Nothing runs the tickets again for you yet. You need two data folders with the same tickets.
+
+## See what a ticket was meant to reach: `objective`
+
+`proofmill objective KEY` prints the success checks that the plan of a ticket names, and what the factory
+recorded for each one:
+
+```text
+shop-12  Export invoices as a CSV file
+read from: the audit log
+change: merged and good
+expected: the accountant gets one file with all invoices
+success checks: 2, passed: 1, failed: 0, skipped: 0, not recorded: 1
+  passed        the file has a line for each invoice = go test ./billing -run Export
+  not recorded  an empty month gives an empty file = go test ./billing -run Empty
+```
+
+KEY is the name of the job, as in `proofmill results --json`. The command reads the newest plan, and the last
+attempt in each repo, from the audit log. That works for a ticket of each tracker once a job has a plan for it.
+Before that, it can only read a [ticket file](../connect/README.md#trackers) with that key.
+
+- The command runs no check, also none that a ticket names. It writes nothing to the audit log and changes no ticket.
+- A ticket that names no check is `unknown`. A check without a result is `not recorded`, never `passed`.
+- When the last attempt in a repo was refused, such as by the reviewer, a line says so, because its checks may have passed.
+- These are the checks of the factory's own attempts. They say that the change does what the plan asked for, and not that people
+  use it. Whether the objective is reached is a person's decision.
 
 ## Print a roadmap
 
@@ -172,8 +269,16 @@ for the checks of each merged commit, until they pass or 7 days are over.
 | passed, and `settle_minutes` (10) are over | good. This ends the watch for good |
 | failed | broken, with the link and the end of the log |
 | failed, and those of the commit before failed too | not checked: nobody can tell whether this change broke something |
-| still running, cancelled, or none | waiting, and after 7 days "not checked" |
+| still running, cancelled, or none | good when a newer commit passed (see below). Otherwise waiting, and after 7 days "not checked" |
 
+- Many CI systems cancel the run of a commit when a newer one arrives. When the merged commit has no result after
+  `settle_minutes`, or its run is not done an hour after the merge, the factory looks at the
+  newest commit of the target branch that contains it. When the checks of that commit passed, and still pass
+  `settle_minutes` after the factory first saw that, the job is good, and its record names that commit. When the
+  branch gets another commit in that time, the time starts again. When the checks failed or are not done, that says
+  nothing about this change alone, and the job keeps waiting, until 7 days are over. A clone proves that the merge
+  is in that commit, so a commit on another branch or after a force push does not count. A result of the merged
+  commit itself always comes first.
 - A broken result is recorded and shown. The factory reverts nothing, and takes no right away from the class of
   the job. When the checks pass in a new run, the job becomes good.
 - With `repair_main: true` in the project the factory also [repairs the branch](#repair-the-main-branch).
@@ -185,7 +290,8 @@ for the checks of each merged commit, until they pass or 7 days are over.
   `after_merge` is a program of your own.
 - The token needs the right to read checks. On GitHub a fine-grained token cannot read check runs; use the
   token that the [guide](../guides/github.md) describes.
-- For the commit before, the factory clones the repo once, only after a failure.
+- For the commit before, the factory clones the repo once, only after a failure. For a newer commit it clones the
+  repo only when the checks of that commit passed and `settle_minutes` are over.
 - After a fast-forward on Gitea and GitHub the checks of the request count for the target branch too.
 
 ### Repair the main branch
@@ -295,6 +401,21 @@ The command reads the audit log and nothing else. It changes nothing, opens no r
 setting. For a job with no broken record, or with no merge before it, it says that there is no suspect
 and ends with an error.
 
+### Print the timeline of a broken release
+
+`proofmill timeline <job>` prints what happened to one job, in time order: each merge, each recorded check
+after a merge with what it saw, each step of a [repair](#repair-the-main-branch), and each revert that the
+factory drafted or tried to draft. It is the start of a postmortem. The text of each draft revert names this
+command too.
+
+- The output is a draft. A person writes the cause and the impact. Nothing is written to a file, filed as a
+  ticket or sent.
+- For a merge, the time is the one of the forge, or the time of the record when the forge did not say it.
+- A job with no broken record is refused with an error and no timeline. A check that was `unclear` is not broken.
+- The end of a log and the words of a target are text from outside. They are printed as text, without control
+  characters. A known token or something else that looks like a secret was taken out before it reached the
+  audit log, but read the text before you give it to others.
+
 ## See which alerts fire now
 
 This is off by default. Name one source of alerts to use it:
@@ -323,6 +444,26 @@ lists silenced and inhibited alerts, unless the address ends in `?silenced=false
 
 The command only reads. It creates no ticket, pages nobody, and writes nothing to the audit log. It does not read
 metrics, logs or traces.
+
+## See the drift in a plan file
+
+`proofmill drift <plan>` reads a file with the output of `terraform show -json <plan>` or
+`tofu show -json <plan>` and lists the resources that differ from the code. For each it says what happened to
+it outside the code and what an apply would do. The watch after a merge uses the same list.
+
+- It applies nothing, runs no Terraform and reads no cloud login. A person approves a plan, and your own
+  pipeline applies it.
+- A plan that was made before the newest merge in the audit log is called old. The command then lists no
+  resource and ends with an error, because such a plan says nothing about drift. It compares with the merges of
+  all repos, because a plan does not name its repo.
+- A file without a `format_version`, and a plan that ended with an error, are refused.
+- It ends without an error when resources differ. Read the output, not the exit code.
+- Like most commands it needs the config file, and `--data` names the folder with the audit log. When that log
+  knows no merge, the command says that nobody checked the age of the plan.
+
+`proofmill doctor` prints one line, such as `drift of acme/shop: none in the plan of 2026-12-28T17:04:32Z`, for
+each `terraform_state` target that is a file. It compares that plan with the merges of its own repo only. It is
+information and no `PROBLEM:`, and a target that is an address is not asked.
 
 ## Approve recovery steps in a runbook
 
@@ -373,9 +514,15 @@ repo. Only a file that a person merged to the default branch is ever used. Witho
 lessons. The job may be one that was refused: then no request of it exists, and its lesson matters most.
 
 ```
+proofmill lesson draft <job>                    prints a lesson from the stop of a job, for you to finish
 proofmill lesson propose <job> <repo> <file>    a request that adds the lesson and its replay
 proofmill lesson replay <repo> [lesson.md]      does it help? three runs with it and three without
 ```
+
+The draft names the cause of the stop and the checks that failed last. It holds no text of the ticket, so a
+check of the plan has only its number there: its name can come from the ticket. The draft is refused for the
+same reasons as a proposal, writes nothing and opens no request. Save it, add what you know, and pass the
+file to `lesson propose`. For a job that did not stop it prints `no failure to learn from`.
 
 A replay repeats the job of the lesson from the same base commit. The lesson stays only when more runs
 pass with it than without it, and most runs with it pass. Otherwise, also when it makes no

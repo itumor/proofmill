@@ -25,6 +25,8 @@ type fake struct {
 	state  map[string]*ports.RequestState
 	merged []string
 	refuse bool
+	away   error // instead of an answer to a merge
+	lost   bool  // it merges, and nobody hears of it
 }
 
 func (f *fake) State(_ context.Context, _, id string) (ports.RequestState, error) {
@@ -32,8 +34,15 @@ func (f *fake) State(_ context.Context, _, id string) (ports.RequestState, error
 }
 
 func (f *fake) Merge(_ context.Context, _, id, head string) error {
+	if f.lost {
+		f.state[id].State = "merged"
+		return errors.New("the connection broke")
+	}
+	if f.away != nil {
+		return f.away
+	}
 	if f.refuse || f.state[id].Head != head {
-		return errors.New("refused")
+		return ports.Refused(errors.New("refused"))
 	}
 	f.merged = append(f.merged, id)
 	f.state[id].State = "merged"
@@ -386,6 +395,43 @@ func TestDetect(t *testing.T) {
 		{"diff --git \"a/.github/\\303\\244.yml\" \"b/.github/\\303\\244.yml\"\nnew file mode 100644\n", "ci_config"},
 		{"diff --git a/x.bin b/x.bin\nindex 1..2\nGIT binary patch\nliteral 1\n", "unclassified"},
 		{"", "unclassified"},
+
+		// A removed folder waits for a person, also a temporary one: no line proves what the variable holds.
+		{file("a.go", "+\ttmp, err := os.MkdirTemp(\"\", \"x-\")\n+\tdefer os.RemoveAll(tmp)"), "data_deletion"},
+		{file("a_test.go", " \tdir := t.TempDir()\n+\tos.RemoveAll(dir)"), "data_deletion"},
+		{file("a.go", "+\tdefer os.RemoveAll(tmp)"), "data_deletion"},
+
+		// A schema that only gets new settings, which are off.
+		{file("x.schema.json", "+\"keep\": { \"type\": \"array\" },"), ""},
+		{file("x.schema.json", " \"a\": {\n+},\n+\"b\": {\n+  \"properties\": { \"on\": { \"default\": false } }\n }"), ""},
+		{file("x.schema.json", "-}\n+},\n+\"b\": {\n+  \"type\": \"integer\", \"default\": 0\n+}"), ""},
+		{file("x.schema.json", "+\"default\": { \"on\": true },"), "unclassified"},
+		{file("x.schema.json", "+\"default\": { \"type\": \"object\" },"), "unclassified"},
+		{file("x.schema.json", "+\"b\": { \"on\": true },"), "unclassified"},
+		{file("x.schema.json", "+\"b\": { \"default\": true },"), "unclassified"},
+		{file("x.schema.json", "+\"b\": { \"properties\": { \"on\": { \"default\": \"yes\" } } },"), "unclassified"},
+		{file("x.schema.json", "+\"b\": { \"additionalProperties\": true },"), "unclassified"},
+		{file("x.schema.json", "+\"b\": { \"type\": \"object\", \"additionalProperties\": {} },"), "unclassified"},
+		{file("x.schema.json", "+\"additionalProperties\": {},"), "unclassified"},
+		{file("x.schema.json", "+\"required\": [\"a\"],"), "unclassified"},
+		{file("x.schema.json", " \"enum\": [\n+\"auto_now\","), "unclassified"},
+		{file("x.schema.json", "-\"default\": 5\n+\"default\": 9"), "unclassified"},
+		{file("x.schema.json", "-\"b\": { \"type\": \"string\" },"), "unclassified"},
+		{file("x.schema.json", "+\"b\": {},") + file("infra/policy.json", "+\"b\": {},"), "unclassified"},
+		{file("x.schema.json", "+\"b\": {},\n@@ -9,1 +10,1 @@\n-\"c\": 1\n+\"c\": 2"), "unclassified"},
+		{file("x.schema.json", ""), "unclassified"},
+		{"diff --git a/x.schema.json b/x.schema.json\nnew file mode 100644\n--- /dev/null\n+++ b/x.schema.json\n@@ -0,0 +1 @@\n+\"b\": {}\n", "unclassified"},
+		{"diff --git a/x.schema.json b/x.schema.json\ndeleted file mode 100644\n", "data_deletion"},
+
+		// Names that only sound like the settings of a build.
+		{file("docs/config.md", "+a"), ""},
+		{file("factory/config/config.go", "+a"), ""},
+		{file(".docs/config.md", "+a"), "unclassified"},
+		{file("docs/.config.md", "+a"), "unclassified"},
+		{file("config.py", "+a"), "unclassified"},
+		{file("web/config.ts", "+a"), "unclassified"},
+		{file("build.go", "+a"), "unclassified"},
+		{file("config.go", "+a := \"aws_iam\""), "identity_access"},
 	} {
 		if got := Detect([]byte(c.diff)); got != c.want {
 			t.Errorf("want %q, got %q for %s", c.want, got, c.diff)
@@ -699,5 +745,30 @@ func TestAnExerciseBeforeTheSweepSaysSo(t *testing.T) {
 	}
 	if err := Revert(recs, none, "shop-2", true); !errors.Is(err, ErrNoUnit) {
 		t.Error("control:", err)
+	}
+}
+
+// Trust says how good the changes of a class were. A person who asked for changes speaks about this one.
+func TestAutoWaitsWhenSomebodyObjects(t *testing.T) {
+	for name, change := range map[string]func(*ports.RequestState){
+		"changes asked for": func(s *ports.RequestState) { s.Against = []string{"carl"} },
+		"a conflict":        func(s *ports.RequestState) { s.Conflict = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "auto")
+			w.agree(Needed)
+			w.practise()
+			id := w.open("code", good, safe)
+			before := *w.forge.state[id]
+			change(w.forge.state[id])
+			if w.merges(id) {
+				t.Error("merged against it")
+			}
+			*w.forge.state[id] = before
+			if !w.merges(id) {
+				t.Error("control: it does not merge after that is settled")
+			}
+		})
 	}
 }

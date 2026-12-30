@@ -8,9 +8,11 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // fake puts a docker command first in the PATH that writes down its arguments and its process group.
@@ -137,6 +139,25 @@ func TestProxyImageOfTheRelease(t *testing.T) {
 		k, err := newCore(ports.Env{Settings: map[string]any{"proxy_image": c.setting}})
 		if err != nil || k.set.ProxyImage != c.want {
 			t.Errorf("%+v: %v %v", c, k.set.ProxyImage, err)
+		}
+	}
+}
+
+// A Docker that hangs takes the call and never answers. The job must hear of it, and try again later.
+func TestADockerThatHangsIsNotReady(t *testing.T) {
+	defer func(old time.Duration) { readyLimit = old }(readyLimit)
+	readyLimit = time.Second
+	for _, hangs := range []string{"version", "image"} {
+		dir := t.TempDir()
+		text := "#!/bin/sh\ncase $1 in " + hangs + ") exec sleep 600;; version) echo 28.0.0;; esac\n"
+		if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+		ended := make(chan error, 1)
+		go func() { ended <- (Docker{}).Ready(t.Context(), "worker") }()
+		if err, ok := waittest.ReceiveWithin(ended, waittest.HangGuard); !ok || err == nil || ports.IsFinal(err) {
+			t.Errorf("docker %s hangs: ended %v: %v", hangs, ok, err)
 		}
 	}
 }

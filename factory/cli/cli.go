@@ -57,7 +57,8 @@ const usage = `usage: proofmill [flags] <command>
   tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket
   bench compare --threshold PERCENT BEFORE AFTER
                      compare two saved outputs of go test -bench -benchmem
-  cleanup            list the branches that are left of closed requests; deletes nothing`
+  cleanup            list the branches that are left of closed requests; deletes nothing
+  version            print the version of this program`
 
 // Engine starts the orchestrator with its own arguments and returns its exit code.
 type Engine func(ctx context.Context, args []string, stdout, stderr io.Writer) int
@@ -81,7 +82,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	seq := fs.Int("seq", 0, "audit verify: record number of the checkpoint")
 	hash := fs.String("hash", "", "audit verify: hash of the checkpoint")
 	watch := fs.Bool("watch", false, "run: keep running until somebody ends it, and merge where a project allows it")
-	every := fs.Duration("every", time.Minute, "run --watch: the pause between two rounds")
+	every := fs.Duration("every", time.Minute, "run --watch: the pause between two rounds, and between two looks for new tickets while a job works")
 	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
 	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
 	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
@@ -277,7 +278,10 @@ func run(ctx context.Context, args []string, engine Engine) error {
 				return err
 			}
 		}
-		c, err := load()
+		c, err := &config.Config{}, error(nil)
+		if !extra.NoConfig { // the current folder can be a repo that nobody trusts, with a factory.yaml of its own
+			c, err = load()
+		}
 		if cmd == "open" {
 			c, err = &config.Config{}, nil // it only needs the data folder
 		}
@@ -588,7 +592,8 @@ func begin(c *config.Config, load func() (*config.Config, error), data, logFile,
 
 // round hands each route to the orchestrator, one after the other, and says how many tickets it saw.
 // With watch it is one of many: it merges too, and prints only what is new.
-// ponytail: one route at a time, one poll, so a ticket that comes during a round waits for the next one.
+// With watch, tickets that come while a job works join the round, see joins.
+// ponytail: one route at a time, so a new ticket of another route waits for its turn.
 func round(ctx context.Context, now *running, data, role string, engine Engine, watch bool) (total int, err error) {
 	c, log, who := now.newest(), now.log, now.who
 	clean(c, data)
@@ -645,7 +650,10 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}, places: func() int { return places(now.newest()) }}
 		r.Rest = g.rest
 		factoryjob.Active = g
-		orchestrator.First = afterwards.Urgent
+		orchestrator.First, orchestrator.Again = afterwards.Urgent, nil
+		if watch {
+			orchestrator.Again = joins(now, g, r.Intake, len(c.Routes) > 1)
+		}
 		turn, end := context.WithCancel(ctx)
 		defer end()
 		stuck := false
@@ -905,7 +913,13 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	for _, line := range breakerLines(c, data) {
 		fmt.Println(line)
 	}
+	for _, line := range afterwards.DriftLines(c, data) {
+		fmt.Println(line)
+	}
 	for _, line := range chainLines(c) {
+		fmt.Println(line)
+	}
+	for _, line := range migrationLines(ctx, ".", data) {
 		fmt.Println(line)
 	}
 	problems := problems(ctx, c, data, offline)

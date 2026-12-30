@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
 )
 
 // This file looks at the target branch after a merge when no targets are set. It follows the checks of
@@ -109,6 +111,19 @@ func (l *look) checks(ctx context.Context, b *builtin, asks *remembering, route 
 		}
 		return l.mend(ctx, forge, key, q, x.Commit, x.Link, f, func(why string) error { return record("healthy", why) })
 	}
+	// The CI of a branch often cancels the run of a commit when a newer one arrives. A run that still goes gets
+	// time first, because its own failure counts.
+	since := b.now().Sub(land.At)
+	if old.State == "" && (state == "none" && since >= b.settle || state == "pending" && since >= max(newer, b.settle)) {
+		tip, link, err := l.newerPassed(ctx, b, forge, ci, l.Config.Routes[route].To.Connection, q.repo, x.Commit)
+		if err != nil && !f.late(q) { // after 7 days the answer is "unchecked", also when the branch cannot be read
+			return err
+		}
+		if err == nil && tip != "" {
+			x.Link = link
+			return record("healthy", "the checks pass on a newer commit of the target branch, "+tip[:12])
+		}
+	}
 	switch {
 	case state == "passed" && !b.now().Before(land.At.Add(b.settle)): // a slow check may still begin before that
 		return record("healthy", map[bool]string{true: "a check failed once and passed when it ran again"}[old.State == "broken"])
@@ -129,6 +144,69 @@ func (l *look) checks(ctx context.Context, b *builtin, asks *remembering, route 
 		return record("unchecked", "the checks of the merged commit did not finish within 7 days")
 	}
 	return nil // a rerun that is under way, or was cancelled, takes nothing back
+}
+
+// newerPassed returns the newest commit of the target branch and the address of its checks, when they have passed
+// for the time to settle and the commit contains the merged one. Otherwise it returns "", which says nothing about
+// the merge.
+func (l *look) newerPassed(ctx context.Context, b *builtin, forge ports.Forge, ci CommitCI, connection, repo, commit string) (tip, link string, err error) {
+	if tip, err = l.tip(ctx, forge, repo); err != nil || tip == commit {
+		return "", "", err
+	}
+	state, link, err := ci.CommitCI(ctx, repo, tip)
+	if err != nil {
+		return "", "", err
+	}
+	if long, err := l.passedLong(b, connection+" "+repo, tip, state == "passed"); err != nil || !long {
+		return "", "", err
+	}
+	base, err := forge.Base(ctx, repo)
+	if err != nil {
+		return "", "", err
+	}
+	tmp, err := os.MkdirTemp("", "proofmill-after-")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(tmp)
+	remote, env, _ := forge.Remote(repo)
+	if _, err := git(ctx, tmp, env, nil, "clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", base, "--", remote, tmp); err != nil {
+		return "", "", err
+	}
+	// It fails too when the clone does not know one of the commits, for example after a force push.
+	if _, err := git(ctx, tmp, nil, nil, "merge-base", "--is-ancestor", commit, tip); err != nil {
+		return "", "", ctx.Err()
+	}
+	return tip, link, nil
+}
+
+func tipsFile(data string) string { return filepath.Join(data, "tips.json") }
+
+// passedLong reports whether the checks of the newest commit of a target branch have passed for the time to settle,
+// because a slow check may begin after a fast one passed. No forge tells when a commit arrived on the branch, so
+// the time counts from the first look that saw them pass. Another commit, or checks that do not pass, start it
+// again. It has its own file, because unlock forgets the commits in asked.json. The lock of the look guards both.
+func (l *look) passedLong(b *builtin, branch, tip string, passed bool) (bool, error) {
+	file, tips := tipsFile(l.Data), map[string]Asked{}
+	if raw, err := os.ReadFile(file); err == nil && json.Unmarshal(raw, &tips) != nil || tips == nil {
+		tips = map[string]Asked{} // the time starts again
+	}
+	a, known := tips[branch]
+	if !passed {
+		if !known {
+			return false, nil
+		}
+		delete(tips, branch)
+		return false, ledger.Replace(file, tips)
+	}
+	if a.Commit != tip {
+		a = Asked{At: b.now().UTC(), Commit: tip}
+		tips[branch] = a
+		if err := ledger.Replace(file, tips); err != nil {
+			return false, err
+		}
+	}
+	return b.now().Sub(a.At) >= b.settle, nil
 }
 
 var refusal = regexp.MustCompile(`\b(403|404|410) `)
@@ -187,7 +265,7 @@ func (l *look) afterChecks(ctx context.Context, route int, forge *remembering, k
 	var errs []error
 	var b *builtin
 	for _, q := range l.landed(f, all) {
-		if forge.down {
+		if forge.down || forge.late.times > 1 {
 			break
 		}
 		if _, now := forge.got[q.repo+" "+q.id]; now {

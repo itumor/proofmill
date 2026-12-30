@@ -1,0 +1,11 @@
+key: SHOP-1
+title: Export invoices as a CSV file
+author: ann
+plan:
+  scope: add the export
+  files: [billing/export.go]
+  risk_class: low
+  expected_result: the accountant gets one file with all invoices
+  acceptance_checks:
+    - { name: the file has a line for each invoice, command: go test ./billing -run Export }
+    - { name: an empty month gives an empty file, command: go test ./billing -run Empty }

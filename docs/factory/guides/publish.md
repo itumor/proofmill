@@ -1,6 +1,18 @@
 # What publishing would do
 
-For the owner of the project. The source goes to `github.com/itumor/proofmill` with its whole history. **Steps 3 and 4 are not done beyond that:** there is no release, no signed file and no image. Each of them makes something public or needs an account, so a person decides it.
+For the owner of the project. The source is public at `github.com/itumor/proofmill` with its whole history. **Nothing else is:** there is no release, no tag, no signed file and no image. Each of them makes something public or needs an account, so a person decides it.
+
+## What only the owner can do
+
+In this order. The rest of the page has the commands.
+
+1. **Decide whether it is time.** [STATUS.md](../../../STATUS.md) says what is not proven yet, first of all how good real models are.
+2. **Choose the version,** for example `0.1.0`, and write it and the date into `CHANGELOG.md` and `Chart.yaml`.
+3. **Choose where the image goes:** the registry, the account, the name, and that everybody may pull it.
+4. **Make the signing key,** keep it offline, and publish its public half.
+5. **Protect `main` and the tags `v*`** in the settings of the repo. On 2026-12-30 `main` was not protected.
+6. **Look at the Go version** in `go.mod` and `deploy/Dockerfile`, and run `govulncheck ./...`. A release is built with exactly that version.
+7. **Tag, build, push the image and create the release:** steps 3 and 4.
 
 ## 1. Choose the names
 
@@ -9,7 +21,9 @@ For the owner of the project. The source goes to `github.com/itumor/proofmill` w
 | Name of the product | `proofmill` | `Name` in `embed.go`; the docs and `examples/` name it too. Search first whether somebody else uses it for software |
 | Go module | `github.com/itumor/proofmill`, changed from the path of Sortie | the command below shows how it was done; use it again when the address changes |
 | Address and version of the image | open; `proofmill:latest` is only a local name | the Compose file and the values of the chart, before the tag, see [step 3](#3-build-the-release) |
-| Author of the commits | `proofmill <proofmill@localhost>` | the history keeps it; set your own from now on |
+| Author of Proofmill's own commits | `proofmill <proofmill@localhost>` | the history keeps it; set your own from now on |
+
+This command changes the files in place, so commit your work first and read `git diff` after it:
 
 ```bash
 git grep -lz 'github.com/sortie-ai/sortie' -- '*.go' go.mod | xargs -0 perl -pi -e 's{(?<!://)github\.com/sortie-ai/sortie(?=["/\s])}{github.com/OWNER/proofmill}g'
@@ -49,7 +63,7 @@ git -c gpg.format=ssh -c user.signingkey="$HOME/.ssh/proofmill-release" tag -s v
 PROOFMILL_SIGNING_KEY=~/.ssh/proofmill-release scripts/release.sh 0.1.0
 ```
 
-`dist/` then holds four programs, the chart (`helm install factory proofmill-0.1.0.tgz -f values.yaml` takes it), the licences, `modules.txt`, `SHA256SUMS` and `SHA256SUMS.sig`. Keep the key offline. Publish its public half in the README, so that users can check:
+`dist/` then holds four programs, the chart (`helm install factory proofmill-0.1.0.tgz -f values.yaml` takes it), the licences, `modules.txt` with every Go module inside, `SHA256SUMS` and `SHA256SUMS.sig`. Keep the key offline. Publish its public half in the README, so that users can check:
 
 ```bash
 echo "proofmill-release $(cat proofmill-release.pub)" > allowed && ssh-keygen -Y verify -f allowed -I proofmill-release -n proofmill-release -s SHA256SUMS.sig < SHA256SUMS && sha256sum -c SHA256SUMS
@@ -59,12 +73,12 @@ echo "proofmill-release $(cat proofmill-release.pub)" > allowed && ssh-keygen -Y
 
 | Step | What becomes public | Can it be taken back? |
 |---|---|---|
-| Create an empty public repo, then `git push <address> main v0.1.0` | the code and its whole history | No. Assume that somebody has a copy after a minute |
-| Turn on private reports of vulnerabilities, protected `main`, required checks | settings only | yes |
+| `git push origin v0.1.0` | the tag; the code is public already | No. Assume that somebody has a copy after a minute |
+| Protect `main` and the tags `v*`, with required checks | settings only | yes |
 | Create a release from the tag and attach the files of `dist/` | the programs | The page can go, copies stay |
-| `docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile --build-arg VERSION=0.1.0 -t <registry>/proofmill:0.1.0 --push .` | the image | A tag can be deleted, pulled copies stay |
+| `docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile --build-arg VERSION=0.1.0 --build-arg COMMIT=$(git rev-parse HEAD) --build-arg DATE=$(date -u +%Y-%m-%d) --sbom=true --provenance=mode=max -t <registry>/proofmill:0.1.0 --push .` | the image | A tag can be deleted, pulled copies stay |
 
-The first push starts `.github/workflows/ci.yml`: tests only, with a token that can only read. Sortie's own workflows are in `.github/sortie-workflows`, where GitHub does not run them.
+No workflow makes a release: `scripts/release.sh` runs on the machine of the owner, where the key is. `.github/workflows/ci.yml` only tests, with a token that can only read. Sortie's own workflows are in `.github/sortie-workflows`, where GitHub does not run them.
 
 Do not publish the harness images. OpenCode and Codex have licences that allow it, but then you have to keep them up to date for others. Never put Claude Code into a public image: each user accepts its terms.
 

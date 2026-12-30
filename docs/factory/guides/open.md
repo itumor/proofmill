@@ -1,12 +1,12 @@
 # Look at a job in Claude Code
 
-A role that works with the harness `claude-code` leaves a transcript: what it was told, what it read and ran, and what it said. You can open it in Claude Code, read it, and go on from there.
+A role that works with the harness `claude-code` leaves a transcript: what it was told, what it read and ran, and what it said. You can open it in Claude Code, read it, and go on from there. The program `proofmill` is installed [as the README says](../../../README.md#use-it-for-real). The factory has no recipe for an image with Claude Code, so [you build it yourself](../run/README.md#models).
 
 ```bash
 proofmill --data ./data open SHOP-12 --terminal
 ```
 
-The page of the job in the panel shows this line, ready to copy. `--role planner` or `--role reviewer` opens another role than the writer.
+The page of the job in the panel shows this line with the right names, ready to copy, but without `--terminal`. Then it opens [Claude Desktop](#in-claude-desktop); add `--terminal` to stay in the terminal. `--role planner` or `--role reviewer` opens another role than the writer.
 
 ## Before you type anything
 

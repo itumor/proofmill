@@ -3,6 +3,7 @@ package command
 
 import (
 	"context"
+	"flag"
 	"fmt"
 
 	"github.com/itumor/proofmill/factory/config"
@@ -22,10 +23,26 @@ type Env struct {
 type Command struct {
 	Help string
 	Run  func(ctx context.Context, e Env, args []string) error
+
+	NoConfig bool // no settings file is read, and Config is empty
 }
 
 // All holds every added subcommand by name. Fill it in an init function.
 var All = map[string]Command{}
+
+// Parse reads flags that stand before, between or behind the other words, and returns those words.
+// Package flag alone stops at the first word that is no flag.
+func Parse(fs *flag.FlagSet, args []string) (words []string, err error) {
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return words, nil
+		}
+		words, args = append(words, fs.Arg(0)), fs.Args()[1:]
+	}
+}
 
 // None refuses words behind a command that takes none. Ignored, a misspelled flag would still do the work.
 func None(args []string) error {

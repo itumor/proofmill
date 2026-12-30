@@ -323,6 +323,7 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 		j.res.Reason = patch.Hide(err.Error(), j.known()) // a git server can repeat what it was sent
 	}
 	r.mu.Lock()
+	at := len(r.results)
 	r.results = append(r.results, j.res)
 	r.mu.Unlock()
 	used := domain.TokenUsage{InputTokens: j.usage.InputTokens, OutputTokens: j.usage.OutputTokens, TotalTokens: j.usage.InputTokens + j.usage.OutputTokens}
@@ -333,7 +334,10 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			detail["after"] = true
 		}
 		if err := r.record("job."+state, j.res.Ticket, detail); err != nil {
-			return used, err // without a record, no success
+			r.mu.Lock() // without a record, no success
+			r.results[at].State, r.results[at].Reason = "failed", "the log does not say how the job ended: "+err.Error()
+			r.mu.Unlock()
+			return used, err
 		}
 		// A job that somebody stopped has no result, one that reached its cost limit has. Without a
 		// print the job did not come as far as its ticket.
@@ -450,6 +454,7 @@ type job struct {
 	ruled   bool           // a rule allowed the plan, so no person looked at it
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
+	leaked  bool           // one of these plans held a secret, so the next one that does ends the job
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
 	apart   bool           // the acceptance checks wait until every repo is written
 	update  *update        // of a bot, which the change has to contain
@@ -518,7 +523,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.RepeatStop, route.Bots = false, false, false, false, nil // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.RepeatStop, route.Bots, route.KeepBoth = false, false, false, false, nil, nil // none makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
@@ -627,7 +632,12 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		if state != replan {
 			return state, err
 		}
-		if err := j.discard(err.Error()); err != nil {
+		if leak := (planSecret{}); errors.As(err, &leak) {
+			err = j.withhold(leak)
+		} else {
+			err = j.discard(err.Error())
+		}
+		if err != nil {
 			return "failed", err
 		}
 	}
@@ -802,7 +812,7 @@ func (j *job) checkIn(u *unit, w ports.Worker) ports.CheckIn {
 	own := j.plan
 	own.AcceptanceChecks = own.ChecksOf(u.repo)
 	return ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
-		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart}
+		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart, Before: u.evidence}
 }
 
 // mayStart chooses the writer by the labels of the ticket and asks the policy whether this person may
@@ -957,8 +967,9 @@ func (j *job) has(ctx context.Context) (bool, error) {
 // over asks the forge whether a request is merged, closed or gone.
 func (r *Router) over(ctx context.Context, q ledger.Request) (bool, error) {
 	s, err := r.forge.State(ctx, q.Repo, q.ID)
-	if errors.Is(err, ports.ErrNotFound) {
-		return true, nil
+	if errors.Is(err, ports.ErrNotFound) { // a token that lost its access hears the same, and then the repo is out of sight too
+		_, err := r.forge.Base(ctx, q.Repo)
+		return err == nil, err
 	}
 	if s.State != "" { // the CI does not matter here, and the token may not be allowed to read it
 		err = nil
@@ -1129,6 +1140,10 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	}
 	if j.update != nil {
 		p = j.update.widen(p)
+	}
+	// Before anything repeats a part of the plan: the log, the ledger, a person or an error below.
+	if state, err := j.clean(ctx, p, given == nil && j.kept == nil); state != "" {
+		return state, err
 	}
 	if err := contract.ValidatePlan(p); err != nil {
 		return "refused", err
@@ -1404,6 +1419,9 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	if u.files, err = patch.Apply(ctx, u.clone, u.patch, u.scope, append(slices.Clone(u.secrets), j.known()...)); err != nil {
 		var secret patch.SecretError
 		u.leak = errors.As(err, &secret) && secret.Own
+		if !strings.HasPrefix(err.Error(), "refused: ") { // git failed, and the patch is not to blame
+			return "", err
+		}
 		return err.Error(), nil
 	}
 	text, err := patch.Text(ctx, u.clone)
@@ -1605,22 +1623,32 @@ func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
 	return err
 }
 
+func (j *job) title() string {
+	return j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))
+}
+
+// text is what the request of u says about p.
+func (j *job) text(p contract.Plan, u *unit, seq int, hash string) string {
+	text := body(j.ticket, p, u, seq, hash)
+	if j.update != nil {
+		text = j.update.note() + text
+	}
+	if j.res.Warning != "" {
+		text = "**" + j.res.Warning + "**\n\n" + text
+	}
+	return text
+}
+
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))}
+	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title()}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
 		return "failed", err
 	}
 	for i, u := range j.units {
-		text := body(j.ticket, j.plan, u, seq, hash)
-		if j.update != nil {
-			text = j.update.note() + text
-		}
-		if j.res.Warning != "" {
-			text = "**" + j.res.Warning + "**\n\n" + text
-		}
+		text := j.text(j.plan, u, seq, hash)
 		if kind := patch.FindSecret([]byte(b.Title+"\n"+text), u.secrets); kind != "" {
 			return "refused", fmt.Errorf("refused: the ticket or plan contains a %s", kind)
 		}

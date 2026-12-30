@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -39,23 +40,48 @@ type ticketFile struct {
 }
 
 type files struct {
-	repos   []string
+	env  ports.Env
+	conn config.Connection
+
+	mu      sync.Mutex
 	tickets map[string]ticketFile
 	all     map[string]ticketFile // also those without the labels of the route
+	refused map[string]string     // why, by file, so that the log says it once
+	list    string                // what the orchestrator reads; empty before Workflow
 }
 
 func newFiles(e ports.Env, conn config.Connection) (*files, error) {
-	dir := conn.Path
+	f := &files{env: e, conn: conn, tickets: map[string]ticketFile{}, all: map[string]ticketFile{}, refused: map[string]string{}}
+	if err := f.read(); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// Again reads the folder again and gives the orchestrator the tickets that are new. A ticket that it has
+// stays as it was, also when its file changed or is gone, because its job may be at work.
+func (f *files) Again() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.read(); err != nil {
+		return err
+	}
+	return f.write()
+}
+
+// read adds the tickets of the folder that f does not have.
+func (f *files) read() error {
+	dir := f.conn.Path
 	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(e.Config.Dir, dir)
+		dir = filepath.Join(f.env.Config.Dir, dir)
 	}
 	list, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) { // no tickets yet, or a wrong path
 		fmt.Fprintf(os.Stderr, "the ticket folder %s does not exist\n", dir)
 	} else if err != nil {
-		return nil, fmt.Errorf("cannot read the ticket folder: %w", err)
+		return fmt.Errorf("cannot read the ticket folder: %w", err)
 	}
-	f := &files{repos: e.Route.To.Repos, tickets: map[string]ticketFile{}, all: map[string]ticketFile{}}
+	tickets, all := map[string]ticketFile{}, map[string]ticketFile{}
 	for _, entry := range list {
 		name := filepath.Join(dir, entry.Name())
 		if ext := filepath.Ext(name); ext != ".yaml" && ext != ".json" || strings.HasPrefix(entry.Name(), ".") {
@@ -68,24 +94,38 @@ func newFiles(e ports.Env, conn config.Connection) (*files, error) {
 				continue
 			}
 		}
-		if err == nil && f.tickets[t.Key].Key != "" {
+		if err == nil && tickets[t.Key].Key != "" {
 			err = fmt.Errorf("ticket %s exists twice", t.Key)
 		}
 		if err != nil {
-			// One bad file must not stop the others, but it must leave a trace.
-			if err := e.Record("ticket.refused", filepath.Base(name), map[string]string{"reason": err.Error()}); err != nil {
-				return nil, err
+			if f.refused[entry.Name()] == err.Error() {
+				continue
 			}
-			fmt.Fprintf(os.Stderr, "ticket file %s refused: %v\n", filepath.Base(name), err)
+			// One bad file must not stop the others, but it must leave a trace.
+			if err := f.env.Record("ticket.refused", entry.Name(), map[string]string{"reason": err.Error()}); err != nil {
+				return err
+			}
+			fmt.Fprintf(os.Stderr, "ticket file %s refused: %v\n", entry.Name(), err)
+			f.refused[entry.Name()] = err.Error()
 			continue
 		}
-		if !slices.ContainsFunc(e.Route.From.Labels, func(l string) bool { return !slices.Contains(t.Labels, l) }) {
-			f.tickets[t.Key], f.all[t.Key] = t, t
-		} else if _, ok := f.all[t.Key]; !ok {
-			f.all[t.Key] = t
+		if !slices.ContainsFunc(f.env.Route.From.Labels, func(l string) bool { return !slices.Contains(t.Labels, l) }) {
+			tickets[t.Key], all[t.Key] = t, t
+		} else if _, ok := all[t.Key]; !ok {
+			all[t.Key] = t
 		}
 	}
-	return f, nil
+	for key, t := range all {
+		if _, has := f.tickets[key]; !has {
+			f.all[key] = t
+		}
+	}
+	for key, t := range tickets {
+		if _, has := f.tickets[key]; !has {
+			f.tickets[key] = t
+		}
+	}
+	return nil
 }
 
 func readTicket(file string) (ticketFile, error) {
@@ -133,6 +173,17 @@ func readJSON(b []byte, to any) error {
 }
 
 func (f *files) Workflow(dir string) (map[string]any, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.list = filepath.Join(dir, "issues.json")
+	return map[string]any{
+		"tracker": map[string]any{"kind": "file", "active_states": []string{"To Do"}, "terminal_states": []string{"Done"}, "handoff_state": "Review"},
+		"file":    map[string]any{"path": f.list},
+	}, f.write()
+}
+
+// write gives the orchestrator the tickets. It may read the list at any moment, so the list changes at once.
+func (f *files) write() error {
 	issues := []map[string]any{}
 	for _, t := range f.tickets {
 		issues = append(issues, map[string]any{"id": t.Key, "identifier": t.Key, "title": t.Title,
@@ -140,34 +191,43 @@ func (f *files) Workflow(dir string) (map[string]any, error) {
 	}
 	b, err := json.Marshal(issues)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	list := filepath.Join(dir, "issues.json")
-	return map[string]any{
-		"tracker": map[string]any{"kind": "file", "active_states": []string{"To Do"}, "terminal_states": []string{"Done"}, "handoff_state": "Review"},
-		"file":    map[string]any{"path": list},
-	}, os.WriteFile(list, b, 0o600)
+	part := f.list + ".part"
+	if err := os.WriteFile(part, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(part, f.list)
 }
 
 func (f *files) Ticket(_ context.Context, issue domain.Issue) (contract.Ticket, *contract.Plan, error) {
+	f.mu.Lock()
 	t, ok := f.tickets[issue.Identifier]
+	f.mu.Unlock()
 	if !ok {
 		return contract.Ticket{}, nil, ports.Final(fmt.Errorf("no ticket %s", issue.Identifier))
 	}
 	out := contract.Ticket{Key: t.Key, Title: t.Title, Body: t.Body, Author: t.Author, URL: "file:" + t.file, Labels: t.Labels}
+	p, err := t.plan(f.env.Route.To.Repos)
+	return out, p, ports.Final(err)
+}
+
+// plan returns the plan of the file or of its text, or nil when a person wrote none.
+func (t ticketFile) plan(repos []string) (*contract.Plan, error) {
 	written, err := planInText(t.Body)
 	if err != nil {
-		return out, nil, ports.Final(err)
+		return nil, err
 	}
 	if t.Plan != nil && written != nil {
-		return out, nil, ports.Final(errors.New("the ticket has more than one plan"))
+		return nil, errors.New("the ticket has more than one plan")
 	}
-	p, err := cmp.Or(t.Plan, written).plan(f.repos)
-	return out, p, ports.Final(err)
+	return cmp.Or(t.Plan, written).plan(repos)
 }
 
 // FindTicket looks up a ticket that a label names. A file is never closed.
 func (f *files) FindTicket(_ context.Context, key string) (ports.Found, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	t, ok := f.all[key]
 	if !ok {
 		for _, k := range slices.Sorted(maps.Keys(f.all)) {

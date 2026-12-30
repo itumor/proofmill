@@ -1,10 +1,10 @@
 title: Alarm on low database storage
 body: |
   Add a CloudWatch alarm that fires when the database's free storage stays below min_free_gib GiB
-  (default 20) for 15 minutes, and notifies the alert topic. CloudWatch reports FreeStorageSpace
-  in bytes.
+  (default 20) for 15 minutes, and notifies the alert topic.
 defect:
   file: alarms.tf
   from: 30
   to: 30
+  also: ["alarms.tf:58"]
   what: "bytes_per_gib is 1024*1024 (one MiB), so with the default the threshold is 20 MiB instead of 20 GiB and the alarm stays quiet at, say, 1 GiB free."

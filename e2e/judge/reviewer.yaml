@@ -1,0 +1,18 @@
+# The settings of `make review-score`: the reviewer that is measured, and nothing else.
+# No ticket is read and the repo is never contacted; the file only has to be complete.
+version: 1
+connections:
+  cases: { type: file, path: tickets }
+  forge: { type: github, token: "env:PROOFMILL_GITHUB_TOKEN" } # not used, so the variable may be missing
+routes:
+  - from: { connection: cases }
+    to: { connection: forge, repos: [example/never-contacted] }
+features:
+  review_agent: { on: true, model: reviewer }
+  model_choice:
+    on: true
+    # US dollars for one million tokens, from https://platform.claude.com/docs/en/about-claude/pricing on 2026-12-30.
+    prices:
+      claude-sonnet-5-6: { input: 2, output: 10, cache_read: 0.10, cache_write: 2.50 }
+models:
+  reviewer: { harness: opencode, provider: anthropic, model: claude-sonnet-5-6, key: "env:PROOFMILL_ANTHROPIC_KEY" }

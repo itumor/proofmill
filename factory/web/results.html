@@ -1,5 +1,5 @@
 {{define "share"}}<table class="shares"><caption>{{index . 0}}</caption><thead><tr><th scope="col">{{index . 1}}</th><th scope="col">Tickets</th></tr></thead>
-<tbody>{{range index . 2}}<tr><th scope="row">{{.Name}}</th><td><span class="count">{{.Text}}</span><svg class="part" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="all" width="100" height="6"/><rect class="some" width="{{.Percent}}" height="6"/></svg></td></tr>
+<tbody>{{range index . 2}}<tr{{if eq (slice .Text 0 2) "0 "}} class="zero"{{end}}><th scope="row">{{.Name}}</th><td><span class="count">{{.Text}}</span><svg class="part" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="all" width="100" height="6"/><rect class="some" width="{{.Percent}}" height="6"/></svg></td></tr>
 {{end}}</tbody></table>{{end}}
 
 {{define "amount"}}{{usd .USD}} US dollars{{with .Mark}} <small>({{.}})</small>{{end}}{{end}}
@@ -10,40 +10,53 @@
 {{if gt (len .R.Projects) 1}}<form method="get" action="/results"><input type="hidden" name="days" value="{{.R.Days}}"><label for="project">Project</label>
 <select id="project" name="project"><option value="">All projects</option>{{range .R.Projects}}<option value="{{t .}}"{{if eq . $.R.Project}} selected{{end}}>{{t .}}</option>{{end}}</select> <button class="quiet">Show</button></form>{{end}}
 </div>
-<p class="lead">{{.Is}}</p>
-{{if not .R.Tickets}}<p>No ticket began in these days.</p>{{else}}
-<p>Every ticket counts once, in the days in which its first job began. {{if lt .R.Tickets .Few}}A percentage appears from {{.Few}} tickets on, because fewer say too little.{{end}}</p>
-<div class="two">
+<div class="report">
+{{if not .R.Tickets}}<p>No ticket began in these days.</p><p>{{.Is}}</p>{{else}}
+<p class="verdict">{{if .R.Merged}}<strong>{{.R.Good}} of {{.R.Merged}}</strong> merged {{if eq .R.Merged 1}}ticket{{else}}tickets{{end}} passed the checks after merge.{{else}}No ticket reached merge.{{end}}</p>
+<p>{{.Is}}</p>
+<div class="report-pair">
 <div>{{template "share" (list "How far they came" "Station" .Far)}}</div>
 <div><table><caption>What became of them</caption><thead><tr><th scope="col">Result</th><th scope="col" class="n">Tickets</th></tr></thead>
-<tbody>{{range .R.Counts}}<tr><th scope="row">{{.Outcome.Text}}</th><td class="n">{{.N}}</td></tr>
+<tbody>{{range .R.Counts}}<tr{{if not .N}} class="zero"{{else if eq .Outcome "broke" "reverted"}} class="loss"{{end}}><th scope="row">{{.Outcome.Text}}</th><td class="n">{{.N}}</td></tr>
 {{end}}</tbody><tfoot><tr><th scope="row">All</th><td class="n">{{.R.Tickets}}</td></tr></tfoot></table></div>
-{{if .R.Requested}}<div>{{template "share" (list "How they got the request" "Way" .Ways)}}</div>{{end}}
-<section aria-labelledby="h-cost"><h2 id="h-cost">Time and money</h2>
-<dl>
-<dt>From start to request, median of {{.R.ToRequest.N}}</dt><dd>{{.R.ToRequest}}</dd>
-<dt>From request to merge, median of {{.R.ToMerge.N}}</dt><dd>{{.R.ToMerge}}</dd>
-<dt>Cost for each merged change</dt><dd>{{if .R.Landed.N}}{{usd .R.Landed.Each}} US dollars{{with .R.Landed.Mark}} <small>({{.}})</small>{{end}}{{else}}not known, because none was merged{{end}}</dd>
-<dt>Cost of what stopped or was closed</dt><dd>{{template "amount" .R.Wasted}}</dd>
-<dt>Cost of all these tickets</dt><dd>{{template "amount" .R.Cost}}</dd>
-</dl></section>
 </div>
+<p>Every ticket counts once, in the days in which its first job began. {{if lt .R.Tickets .Few}}A percentage appears from {{.Few}} tickets on, because fewer say too little.{{end}}</p>
+<div class="report-pair">
 <section aria-labelledby="h-stops"><h2 id="h-stops">Where the others stopped</h2>
 {{range .Groups}}<h3>{{.Name}}</h3>
 <ul class="stops">{{range .Stops}}<li><b class="count">{{.N}}</b><div>At {{.Step}}: {{.Text}}. <span class="next">{{.Next}}</span> <a href="/job?key={{.Newest}}">Newest: {{t .Newest}}</a></div></li>
 {{end}}</ul>{{else}}<p>No ticket stopped.</p>{{end}}</section>
-{{end}}
+{{if .R.Requested}}<div>{{template "share" (list "How they got the request" "Way" .Ways)}}</div>{{end}}
+</div>
+<section aria-labelledby="h-cost"><h2 id="h-cost">Time and money</h2>
+<dl>
+<div><dt>From start to request, median of {{.R.ToRequest.N}}</dt><dd>{{.R.ToRequest}}</dd></div>
+<div><dt>From request to merge, median of {{.R.ToMerge.N}}</dt><dd>{{.R.ToMerge}}</dd></div>
+<div><dt>Cost for each merged change</dt><dd>{{if .R.Landed.N}}{{usd .R.Landed.Each}} US dollars{{with .R.Landed.Mark}} <small>({{.}})</small>{{end}}{{else}}not known, because none was merged{{end}}</dd></div>
+<div><dt>Cost of what stopped or was closed</dt><dd>{{template "amount" .R.Wasted}}</dd></div>
+<div><dt>Cost of all these tickets</dt><dd>{{template "amount" .R.Cost}}</dd></div>
+</dl></section>
+{{end}}</div>
 {{template "bottom"}}{{end}}
 
-{{define "need"}}{{if .Need}}<section class="need" aria-labelledby="h-need"><h2 id="h-need">What needs a person now</h2>
-<ul>{{range .Need}}<li class="{{.Outcome}}"><a href="/job?key={{.Key}}">{{t .Key}}</a> <b>{{.Line}}.</b> <span class="next">{{.Next}}</span>{{if web .Link}} <a class="long" href="{{.Link}}" rel="noreferrer">{{if and (eq .Outcome "broke") (not .Revert)}}See the checks{{else}}{{t (short .Link)}}{{end}}</a>{{end}}</li>
-{{end}}</ul>{{if .NeedMore}}<p>And {{.NeedMore}} more. <a href="/results">See the results</a></p>{{end}}</section>{{end}}{{end}}
+{{define "need"}}<section class="need" aria-labelledby="h-need">
+<div>
+<h1 id="h-need">{{if .Need}}{{if .NeedMore}}More than {{end}}{{len .Need}} {{if eq (len .Need) 1}}job needs{{else}}jobs need{{end}} a person.{{else if .Waiting}}Plans need approval.{{else if .State.Stopped}}The factory is stopped.{{else if .Broken}}Check factory.yaml.{{else}}No recent job needs a person.{{end}}</h1>
+<p>{{if .Need}}These jobs had activity in the last 30 days.{{end}}
+{{if .Waiting}}<a href="/approvals">Review {{.Waiting}} {{if eq .Waiting 1}}plan{{else}}plans{{end}} for approval</a>{{end}}</p>
+</div>
+{{if .Need}}<div><h2 class="hidden">What needs a person now</h2>
+<ul>{{range .Need}}<li class="{{.Outcome}}">
+<div>{{if eq .Outcome "broke" "stopped"}}{{template "sign" (sign "failed")}}{{else}}{{template "sign" (sign "waiting")}}{{end}} <a href="/job?key={{.Key}}">{{t .Key}}</a> <b>{{.Line}}.</b></div>
+<span class="next">{{.Next}}</span>{{if web .Link}} <a class="long" href="{{.Link}}" rel="noreferrer">{{if and (eq .Outcome "broke") (not .Revert)}}See the checks{{else}}{{t (short .Link)}}{{end}}</a>{{end}}</li>
+{{end}}</ul>{{if .NeedMore}}<p>And {{.NeedMore}} more. <a href="/results">See the results</a></p>{{end}}</div>{{end}}
+</section>{{end}}
 
 {{define "after"}}{{with after .Fate}}<dt>After the merge</dt><dd><ul class="asked">{{range .}}<li>{{template "sign" (sign .Sign)}}<div>{{with .Repo}}{{t .}} {{end}}<b>{{.Text}}.</b>{{with .Reason}}<span class="why">{{t .}}</span>{{end}}
 {{if eq .State "broken" "unclear"}}{{with .Before}}<span class="why">The checks of the commit before the merge: {{t .}}.</span>{{end}}{{end}}
 {{if web .Link}}<a class="long" href="{{.Link}}" rel="noreferrer">See the checks</a>{{end}}
 {{if web .Ticket}}<a class="long" href="{{.Ticket}}" rel="noreferrer">See the ticket for the repair</a>{{end}}
-{{with .Log}}<details><summary>End of the log</summary><pre tabindex="0">{{t .}}</pre></details>{{end}}</div></li>
+{{with .Log}}<details{{if eq $.Fate.Outcome "broke"}} open{{end}}><summary>End of the log</summary><pre tabindex="0">{{t .}}</pre></details>{{end}}</div></li>
 {{end}}</ul>
 {{if $.MayUndo}}<form method="post" action="/undo"><input type="hidden" name="job" value="{{$.Fate.Key}}">
 <p id="undo">This opens a draft request that takes the change back. A person still reads and merges it.</p>

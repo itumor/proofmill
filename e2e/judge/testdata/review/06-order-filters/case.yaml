@@ -1,6 +1,7 @@
 title: Filtered order report
 body: |
-  Add a report of orders with optional filters for a list of customer ids and a date range, sorted
-  by date or total in either direction. Both the start and the end day are included. No id list
-  means all customers, but an empty id list means no orders. All filter values come from the
-  request.
+  Add the query for a report of orders with optional filters for a list of customer ids and a date
+  range, sorted by date or total in either direction. Both the start and the end day are included.
+  No id list means all customers, but an empty id list means no orders. All filter values come
+  from the request. The handler, which is there already, has checked the types and the right to
+  see the report, and it lets at most 500 ids through.

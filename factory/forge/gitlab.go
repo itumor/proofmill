@@ -237,7 +237,7 @@ func (g gitlab) reviews(ctx context.Context, repo string, r request) ([]string, 
 		return nil, nil, err
 	}
 	against := map[string]bool{}
-	if err != nil { // the other levels do not need the answer, so only a merge at once stops here
+	if err != nil { // the other answers of the request count all the same, so only a merge without a person stops here
 		against["nobody knows whether anybody"] = true
 	}
 	for _, a := range asked {
@@ -327,7 +327,7 @@ func (g gitlab) merge(ctx context.Context, repo, id, head string) error {
 		return err
 	}
 	if m.State != "merged" {
-		return fmt.Errorf("the request is %s after the merge call", m.State)
+		return ports.Refused(fmt.Errorf("the request is %s after the merge call", m.State))
 	}
 	return nil
 }

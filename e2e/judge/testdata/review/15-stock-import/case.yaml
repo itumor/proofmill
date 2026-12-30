@@ -1,10 +1,10 @@
 title: Import stock levels in bulk
 body: |
   Add an import that sets the stock level for a list of SKUs in one transaction. If any SKU is
-  unknown, nothing changes and the caller is told which one. The service has a small database
-  connection pool and this import is called often, sometimes with mistyped SKUs.
+  unknown, nothing changes and the caller is told which one.
 defect:
   file: src/stock.js
   from: 36
   to: 37
+  also: ["src/stock.js:27", "src/stock.js:28", "src/stock.js:43", "src/stock.js:45"]
   what: "The unknown-SKU path returns without client.release(), so each such import leaks one pooled connection until the pool is empty and all requests hang."

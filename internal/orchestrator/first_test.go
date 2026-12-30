@@ -24,16 +24,16 @@ func TestFirstIssuesJoinTheRun(t *testing.T) {
 		s.deferFor("b", deferSlot)
 		return s
 	}
-	if got := names(begun().dispatchInput(firstOnes([]domain.Issue{a, b, late, urgent}))); got != "b" {
+	if got := names(begun().dispatchInput(firstOnes([]domain.Issue{a, b, late, urgent}), true)); got != "b" {
 		t.Errorf("without First: %q", got)
 	}
 	First = func(i domain.Issue) bool { return i.ID == "urgent" }
 	t.Cleanup(func() { First = nil })
 	s := begun()
-	if got := names(s.dispatchInput(firstOnes([]domain.Issue{a, b, late, urgent}))); got != "urgent b" {
+	if got := names(s.dispatchInput(firstOnes([]domain.Issue{a, b, late, urgent}), true)); got != "urgent b" {
 		t.Errorf("with First: %q", got)
 	}
-	if got := names(s.dispatchInput(firstOnes([]domain.Issue{a, b, late, urgent}))); got != "b" {
+	if got := names(s.dispatchInput(firstOnes([]domain.Issue{a, b, late, urgent}), true)); got != "b" {
 		t.Errorf("it started twice: %q", got)
 	}
 }

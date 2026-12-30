@@ -10,11 +10,16 @@ import (
 
 // plain matches the only files that a machine may merge: documents and program text. Everything
 // else, such as YAML, JSON, Terraform, scripts, lock files and names without an ending, can hold
-// infrastructure, access rules or secrets in forms that no list of patterns covers.
+// infrastructure, access rules or secrets in forms that no list of patterns covers. The one exception
+// is a schema that only gets new settings, see onlyNewSettings.
 var plain = regexp.MustCompile(`(?i)\.(md|rst|adoc|go|py|js|jsx|mjs|ts|tsx|css|scss|html|vue|svelte|java|kt|rb|rs|c|h|cc|cpp|hpp|cs|php|swift|scala|ex|exs)$`)
 
 // configText matches program text that steers a build or a deployment.
 var configText = regexp.MustCompile(`(?i)(^|/)(setup|conftest|noxfile|fabfile|gulpfile|gruntfile|build|settings|config)\.\w+$|\.config\.\w+$|(^|/)\.`)
+
+// noConfig matches the names in configText that steer nothing: a document, and Go code, whose build reads no file
+// called config or settings. A name in a hidden folder is not among them.
+var noConfig = regexp.MustCompile(`(?i)^([^./][^/]*/)*((setup|build|settings|config)\.(md|rst|adoc)|(settings|config)\.go)$`)
 
 // rules find protected changes inside plain files too, so that a plan cannot call them "docs".
 // ponytail: patterns, not a parser. A false alarm costs one click of a person. A deletion that is
@@ -46,17 +51,26 @@ func Detect(diff []byte) string {
 		return "unclassified"
 	}
 	found, inHunk := "", false
+	var schema []string // the lines of a schema that changed, and nil for every other file
+	inSchema := false
+	leave := func() { // what is known about a schema only when all of it was read
+		if inSchema && !onlyNewSettings(schema) && found == "" {
+			found = "unclassified"
+		}
+		schema, inSchema = nil, false
+	}
 	for _, raw := range bytes.Split(diff, []byte("\n")) {
 		l := string(raw)
 		if name, ok := strings.CutPrefix(l, "diff --git "); ok {
 			// Without renames the line is "a/X b/X", so the first half is the name.
 			name = strings.Trim(name[:len(name)/2], `" `)
 			name = strings.TrimPrefix(name, "a/")
+			leave()
 			inHunk = false
 			if c := patch.Class([]string{name}); c != "" {
 				return c
 			}
-			if !plain.MatchString(name) || configText.MatchString(name) {
+			if inSchema = schemaFile.MatchString(name); !inSchema && (!plain.MatchString(name) || configText.MatchString(name) && !noConfig.MatchString(name)) {
 				found = "unclassified"
 			}
 			for _, r := range rules {
@@ -73,13 +87,16 @@ func Detect(diff []byte) string {
 			if strings.HasPrefix(l, "GIT binary patch") || strings.HasPrefix(l, "Binary files") {
 				found = "unclassified"
 			}
-			if strings.HasPrefix(l, "new mode") || strings.HasPrefix(l, "new file mode 100755") {
+			if strings.HasPrefix(l, "new mode") || strings.HasPrefix(l, "new file mode 100755") || inSchema && strings.HasPrefix(l, "new file") {
 				found = "unclassified" // a file becomes a program
 			}
 			if strings.HasPrefix(l, "deleted file") {
 				found = "data_deletion"
 			}
 			continue
+		}
+		if inSchema && !strings.HasPrefix(l, "@@") {
+			schema = append(schema, l)
 		}
 		// Unchanged lines count too: a new size matters more when the line above says aws_db_instance.
 		if block.MatchString(l) {
@@ -91,5 +108,6 @@ func Detect(diff []byte) string {
 			}
 		}
 	}
+	leave()
 	return found
 }

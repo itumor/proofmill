@@ -159,6 +159,27 @@ type Forge interface {
 
 var ErrNotFound = errors.New("not found")
 
+// ErrRefused marks an error of Forge.Merge with which the forge said no to this request. Any other error says
+// nothing about the request: the forge is away or busy, or somebody stopped the factory.
+var ErrRefused = errors.New("refused")
+
+// ErrNotAsked marks an error of Forge.Merge before the call that merges: the factory itself held the merge back,
+// for example because somebody stopped it. It says nothing about the forge.
+var ErrNotAsked = errors.New("not asked")
+
+type marked struct {
+	error
+	mark error
+}
+
+func (m marked) Unwrap() []error { return []error{m.error, m.mark} }
+
+// NotAsked marks an error with ErrNotAsked. The text stays the same.
+func NotAsked(err error) error { return marked{err, ErrNotAsked} }
+
+// Refused marks an error with ErrRefused. The text stays the same.
+func Refused(err error) error { return marked{err, ErrRefused} }
+
 // ErrNotStarted marks the error of a sandbox whose worker never ran: Docker is stopped, an image is
 // missing, a cluster is away. It costs nothing, so it is no failed try of the ticket.
 var ErrNotStarted = errors.New("the sandbox did not start")
@@ -291,6 +312,8 @@ type CheckIn struct {
 	Models      Models
 	// Apart says that the acceptance checks of the plan run later, with all repos together.
 	Apart bool
+	// Before is the evidence of the checks that ran before this one. External programs do not get it.
+	Before []contract.Evidence
 }
 
 // Memory returns lessons for a repo (feature 10).

@@ -45,6 +45,7 @@ Which tickets go to which repos.
 | `autonomy` | `observe`, `propose`, `shadow`, `auto`, `auto_now` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that, `auto_now` merges as soon as every check passes. Some classes always stay at `propose`. |
 | `close_ticket` | `true` or `false` | `true` | Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`. |
 | `resolve_conflicts` | `true` or `false` | `false` | Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`. |
+| `keep_both` | list of text |  | Files in which both sides of a merge conflict are kept, such as `CHANGELOG.md`, as exact paths from the root of the repo. When every conflict of a request is in such a file and both sides only added lines, git keeps the lines of the newest base and after them those of the request, and no writer runs. Any other conflict goes to the writer. It works together with `resolve_conflicts` or `auto_mode`, and is empty by default. |
 | `hold_overlap` | `true` or `false` | `false` | Let a job wait while an open request of another ticket changes a file or folder of its plan. The job writes nothing, names that request, and starts in a later run once it is merged or closed. Single Markdown files and the files in `features.scheduler.shared` do not count. |
 | `repeat_stop` | `true` or `false` | `false` | End a job as `failed` when its writer makes a patch again that was refused before, also when only whitespace differs, instead of starting the writer once more. The reason names the earlier try. The ticket stays as it is, and repairs of an open request do not count. |
 | `repair_main` | `true` or `false` | `false` | Repair the target branch when its checks fail after a merge of the factory: run the failed checks once more, and when they fail again, write one ticket that a job of this project repairs. It works in `run --watch`, for tickets on GitHub, GitLab and Gitea, and without `targets`. |
@@ -130,6 +131,8 @@ Runs the acceptance checks and the tests of the pack. Off means that neither run
 | `images` | entries |  | Other images for the image names in the packs. |
 | `together` | `true` or `false` | `false` | When a plan changes several repos, run its acceptance checks once with the patched copies of all of them in `repos/<name>`, before any request opens. A check that fails stops the whole job. Only the provider `builtin` can do it. |
 | `scenarios` | `true` or `false` | `false` | Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`. |
+| `flaky` | `true` or `false` | `false` | A test command of a pack or of the repo that fails with the change runs three more times with the change and three more times before it. When one of the runs with the change does not fail, the command is `skipped` with the word "flaky", the writer does not have to repair it, and a person has to decide. A command that fails every time stays `failed`. The checks of the plan never run again. Only the provider `builtin` can do it. |
+| `mutants` | `true` or `false` | `false` | After the tests passed, the job plants up to 8 small mistakes into the added lines of Go files, one at a time and only in a copy, and runs the checks of the plan against each, all in the time and memory of one check. A flipped comparison is one. The request shows which were killed and which survived, and the reviewer gets those that survived. The evidence is never `failed`. It is `passed` when all were killed and `skipped` otherwise, so that a person has to decide. Only the provider `builtin` can do it. |
 
 ### review_agent
 
@@ -140,6 +143,7 @@ A second model reviews the change. It sees the ticket and the diff.
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `model` | text | `reviewer` | The role below `models` that reviews. It must use another model than the writer. |
+| `unverified` | `true` or `false` | `false` | Mark a finding on a file that is not in the diff as "unverified" in the log. When no serious finding is on a file of the diff, but one is unverified, or when a review that would pass has an unverified finding, the review is `skipped`, so a person has to decide. Only the provider `builtin` can do it. |
 
 ### deeper_checks
 
@@ -301,6 +305,7 @@ What the factory may use. A run that is under way takes a new value for its next
 | `worker_quiet_minutes` | whole number, 0 to 480 | `0` | Minutes without any output on stderr after which such a worker is stopped as stalled, up to 480. 0 is off. Only the sandboxes `docker` and `kubernetes` apply it. Before you set it, check in one real run that the harness prints its steps to stderr. |
 | `check_cpus` | number, 0.1 or more | `2` | CPUs of one check. A job runs up to two checks side by side. |
 | `check_memory_mb` | whole number, 256 or more | `2048` | Memory of one check in MB. |
+| `check_minutes` | whole number, 1 to 480 | `10` | Minutes after which one check is stopped and counts as failed, up to 480. A large test suite on a busy machine needs more than the default. |
 | `transcript_days` | whole number, 0 or more | `14` | Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there. |
 
 ## allow_auto_mode

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -123,7 +124,8 @@ type Forge struct {
 	kind
 	wait time.Duration
 
-	second string // the name of the second account, once somebody asked for it
+	second string   // the name of the second account, once somebody asked for it
+	seen   sync.Map // the last ports.RequestState of each request that State gave, by repo and number
 }
 
 var fullSHA = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -273,6 +275,7 @@ func (f *Forge) State(ctx context.Context, repo, id string) (ports.RequestState,
 		}
 	}
 	s.Against = against
+	f.seen.Store(repo+" "+id, s)
 	return s, nil
 }
 
@@ -329,64 +332,111 @@ func (f *Forge) get(ctx context.Context, repo, id string) (request, error) {
 }
 
 // Merge refuses unless the request is open, its head is the judged commit, and every request that
-// must merge first is merged.
+// must merge first is merged. The forge can make it wait. Then what the caller judged is old, so Merge asks again.
 func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error {
 	// An empty head would tell GitLab and GitHub to merge whatever is there.
 	if !fullSHA.MatchString(expectedHead) {
-		return errors.New("merge refused: the judged head is not a full commit id")
+		return ports.Refused(errors.New("merge refused: the judged head is not a full commit id"))
 	}
+	patient := ctx
+	ctx = context.WithValue(ctx, atOnce{}, true) // a wait for a busy forge would make the checks old without a word
 	r, err := f.get(ctx, repo, id)
 	if err != nil {
-		return err
+		return said(err)
 	}
 	for _, link := range dependsOn(r.body) {
 		drepo, did, err := f.locate(link)
 		if err != nil {
-			return fmt.Errorf("merge refused: %w", err)
+			return ports.Refused(fmt.Errorf("merge refused: %w", err))
 		}
 		d, err := f.get(ctx, drepo, did)
 		if err != nil {
-			return err
+			return said(err)
 		}
 		if d.state != "merged" {
-			return fmt.Errorf("merge refused: %s must merge first and is %s", link, d.state)
+			return ports.Refused(fmt.Errorf("merge refused: %s must merge first and is %s", link, d.state))
 		}
+	}
+	var before ports.RequestState // empty when nobody asked, so every check is a new one
+	if v, ok := f.seen.Load(repo + " " + id); ok {
+		before = v.(ports.RequestState)
 	}
 	for i := 0; ; i++ {
 		if r.state != "open" {
-			return fmt.Errorf("merge refused: the request is %s", r.state)
+			return ports.Refused(fmt.Errorf("merge refused: the request is %s", r.state))
 		}
 		if r.draft {
-			return errors.New("merge refused: the request is a draft")
+			return ports.Refused(errors.New("merge refused: the request is a draft"))
 		}
 		if r.Head != expectedHead {
-			return fmt.Errorf("merge refused: the head is %s, the judged one was %s", r.Head, expectedHead)
+			return ports.Refused(fmt.Errorf("merge refused: the head is %s, the judged one was %s", r.Head, expectedHead))
 		}
 		if r.settled {
 			if r.barred != "" { // GitHub lets the token of an admin merge all the same
-				return errors.New("merge refused: " + r.barred)
+				return ports.Refused(errors.New("merge refused: " + r.barred))
+			}
+			if i > 0 {
+				if err := f.still(ctx, repo, id, expectedHead, before); err != nil {
+					return ports.NotAsked(fmt.Errorf("not merged after a wait for the forge: %w", err))
+				}
 			}
 			err := f.merge(ctx, repo, id, expectedHead)
 			var h *httpError
-			if err != nil && !errors.As(err, &h) { // no clear answer, for example a lost connection
-				if now, again := f.get(ctx, repo, id); again == nil && now.state == "merged" && now.Head == expectedHead {
+			if err != nil && (!errors.As(err, &h) || h.code >= 500) { // no clear answer, for example a lost connection
+				if now, again := f.get(patient, repo, id); again == nil && now.state == "merged" && now.Head == expectedHead {
 					return nil
 				}
 			}
 			// 405 also means "still calculating" on Gitea. The head is compared again each time.
 			if err == nil || !errors.As(err, &h) || h.code != http.StatusMethodNotAllowed || i >= 10 {
-				return err
+				return said(err)
 			}
 		} else if i >= 60 {
-			return errors.New("merge refused: the forge did not finish its own merge check")
+			return ports.Refused(errors.New("merge refused: the forge did not finish its own merge check"))
 		}
 		if err := f.pause(ctx); err != nil {
-			return err
+			return said(err)
 		}
 		if r, err = f.get(ctx, repo, id); err != nil {
-			return err
+			return said(err)
 		}
 	}
+}
+
+// still returns what changed since before and speaks against a merge. It is no refusal of the forge.
+func (f *Forge) still(ctx context.Context, repo, id, head string, before ports.RequestState) error {
+	now, err := f.State(ctx, repo, id)
+	if err != nil {
+		return fmt.Errorf("the checks cannot be read again: %w", err)
+	}
+	changed := slices.DeleteFunc(slices.Concat(before.Checks, now.Checks), func(name string) bool {
+		return slices.Contains(before.Checks, name) && slices.Contains(now.Checks, name)
+	})
+	switch {
+	case now.State != "open" || now.Head != head:
+		return errors.New("somebody changed the request")
+	case before.Base != "" && now.Base != before.Base:
+		return errors.New("the target branch is " + now.Base + " now")
+	case len(now.Against) > 0:
+		return errors.New(strings.Join(now.Against, ", ") + " asked for changes")
+	case now.CI != "passed" && (now.CI != "none" || before.CI == "passed"):
+		return errors.New("the CI is " + now.CI)
+	case len(changed) > 0:
+		return errors.New("these checks are new or gone: " + strings.Join(changed, ", "))
+	}
+	return nil
+}
+
+// said marks what a forge answered about a request. A forge that is away or busy says nothing about it.
+func said(err error) error {
+	var h *httpError
+	switch {
+	case err == nil || errors.Is(err, ports.ErrRefused):
+		return err
+	case errors.Is(err, ports.ErrNotFound), errors.As(err, &h) && h.code/100 == 4 && h.code != http.StatusRequestTimeout && !h.busy:
+		return ports.Refused(err)
+	}
+	return fmt.Errorf("the forge did not answer: %w", err)
 }
 
 func (f *Forge) pause(ctx context.Context) error {
@@ -468,9 +518,13 @@ func (c *client) Remote(repo string) (string, []string, []string) {
 type httpError struct {
 	code int
 	text string
+	busy bool // it answers later
 }
 
 func (e *httpError) Error() string { return e.text }
+
+// atOnce in a context makes every call end at once when the server is busy.
+type atOnce struct{}
 
 // do sends one call. Reads are tried again when the server is busy; writes never are, because the
 // first one may have worked.
@@ -513,7 +567,8 @@ func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, 
 		if resp.StatusCode/100 == 2 {
 			return b, nil
 		}
-		if busy, delay := ports.Busy(resp, b, try); busy && method == http.MethodGet && try < 3 {
+		busy, delay := ports.Busy(resp, b, try)
+		if busy && method == http.MethodGet && try < 3 && ctx.Value(atOnce{}) == nil {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -525,7 +580,7 @@ func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, 
 		if resp.StatusCode == http.StatusNotFound {
 			return nil, fmt.Errorf("%s: %w", text, ports.ErrNotFound)
 		}
-		return nil, &httpError{resp.StatusCode, text}
+		return nil, &httpError{resp.StatusCode, text, busy}
 	}
 }
 

@@ -2,7 +2,7 @@
 
 With auto mode a project does everything itself that the factory can do: it tries again after a failure,
 solves merge conflicts, merges when every check passes, and closes the ticket. It is off by default. Turn it on
-only for a project whose checks you would trust without looking.
+only for a project whose checks you would trust without looking. The program `proofmill` is installed [as the README says](../../../README.md#use-it-for-real).
 
 > **The risk:** nobody looks at a change before it is on the main branch. A mistake that neither your checks nor the second
 > model find goes there too, with everything that your CI releases from it.
@@ -20,21 +20,21 @@ only for a project whose checks you would trust without looking.
 5. **Both limits of money,** `usd_per_run` and `usd_per_day`. They always count, also in auto mode. When one is
    `none`, the page says so in clear words.
 6. **A way to see a bad release:** targets for [`after_merge`](../learn/README.md#watch-a-release-and-undo-it).
-7. **Some time with a person.** Let the project run at the level `shadow` or `auto` first. The page Autonomy then shows how
+7. **Some time with a person.** Let the project run at the [level](../govern/README.md#autonomy) `shadow` or `auto` first. The page Autonomy then shows how
    often the factory would have been right.
 
 ## Turn it on
 
 Open **Setup** in the [panel](../govern/README.md#web-panel) and press **Automation** beside the project. Only an admin can save.
-The page has one switch for everything, and the single ones:
+The page has one switch for everything, and the single ones. In `factory.yaml`, their keys go into an entry of `routes`:
 
 | Switch | In `factory.yaml` | Without it |
 |---|---|---|
 | Auto mode | `auto_mode: true` | the single switches count |
-| Try again after a failure | `recover: 3`, and 0 is off | `limits.repair_rounds` counts |
+| Try again after a failure | `recover: 3`; 0 is off, but in auto mode it means `limits.repair_rounds` | `limits.repair_rounds` counts |
 | [Solve merge conflicts](../run/README.md#merge-conflicts) | `resolve_conflicts: true` | a person solves them |
 | [Repair the main branch](../learn/README.md#repair-the-main-branch) | `repair_main: true` | a person repairs it after a merge that broke it |
-| Who merges | `autonomy: propose`, `auto` or `auto_now` | a person merges |
+| Who merges | `autonomy:` with a [level](../govern/README.md#autonomy): `propose`, `auto` or [`auto_now`](../govern/README.md#merge-at-once) | a person merges |
 | Close the ticket after the merge | `close_ticket: false` turns it off | it is on |
 
 The review says what will happen without a person and what still waits. Each step that lets the factory merge more
@@ -69,7 +69,8 @@ after each broken branch too, turn auto mode off and use the single switches.
 These changes always wait for a person, and no switch changes that: deleting data or infrastructure, identity
 and access, network exposure, secrets, changes of a production database, the policy of the factory itself, the
 configuration of the CI, and your own `extra_protected_classes`. So do a job with several requests, a repo
-without a CI, and a branch that somebody else changed. A plan that your policy file sends to a person still waits
+without a CI, a branch that somebody else changed, a request for which somebody asked for changes, and a request
+with a conflict, unless the factory solved it first. A plan that your policy file sends to a person still waits
 for the approval.
 
 The factory finds these changes by patterns. That is a help and no proof, see [Autonomy](../govern/README.md#autonomy).
@@ -86,8 +87,15 @@ about a quarter of an hour, and a good round sets it back. A broken `factory.yam
 with the last good settings, but merges nothing until the file can be read again. When the money for the day is
 used up, no job starts before midnight UTC.
 
-A ticket that comes while a round is busy waits until that round ends. Only one `run --watch` works with a data folder.
-After a crash or a restart of the machine it goes on where it was, and no ticket gets a second request. The panel
+A new ticket starts while other jobs still run, as soon as a place of `limits.parallel` is free: while a job works, the
+factory looks for new tickets as often as `--every` says, but not more often than every ten seconds, or up to a minute
+with more than four jobs. A ticket that already ran waits for the next round, and so does every ticket after a change
+of the switches of its project. With several projects, each has its turn: a project takes new tickets only while one of
+those that waited at the start of its turn still waits or works, and then the next project begins. An intake of your own
+program is asked once in each turn. `run` without `--watch` takes only the tickets that wait when it begins.
+
+Only one `run --watch` works with a data folder. After a crash or a restart of the
+machine it goes on where it was, and no ticket gets a second request. The panel
 shows on its first page whether it runs and since when.
 
 The program installs no service. These are examples to copy. Both read the tokens from the file `.env`, which only
@@ -121,7 +129,19 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/proofmill.plist
 
 To remove it, run `launchctl bootout gui/$(id -u)/proofmill` and delete the file. It starts when you log in.
 
-**Linux,** as `/etc/systemd/system/proofmill.service`:
+**Linux.** The service has a user of its own. Make the user:
+
+```bash
+sudo useradd --system --create-home --groups docker proofmill
+```
+
+Make its folder, and put `factory.yaml` and `.env` there:
+
+```bash
+sudo install -d -o proofmill /srv/factory
+```
+
+Then write `/etc/systemd/system/proofmill.service`:
 
 ```ini
 [Unit]
@@ -146,12 +166,24 @@ WantedBy=multi-user.target
 sudo systemctl enable --now proofmill
 ```
 
+Only that user can write the data folder, so run `stop` as that user:
+
+```bash
+sudo -u proofmill /usr/local/bin/proofmill --config /srv/factory/factory.yaml --data /srv/factory/data stop
+```
+
+Start again the same way:
+
+```bash
+sudo -u proofmill /usr/local/bin/proofmill --config /srv/factory/factory.yaml --data /srv/factory/data start
+```
+
 To remove it, run `sudo systemctl disable --now proofmill` and delete the file. The Compose file and the Helm chart
 have a timer of their own and need none of this.
 
 ## Stop it
 
-Press **Stop** on the first page of the panel, or run:
+Press **Stop** on the first page of the panel, or run the command below in the folder of the factory. From another folder, name its data folder: `proofmill --data <folder>/data stop`. In a wrong folder it also says `Stopped`.
 
 ```bash
 proofmill stop
@@ -218,4 +250,4 @@ failed for good. Look at it each day at first:
 - **Merged without a person:** open some of the requests and read them as you would have before the merge.
 - **Waits for a person:** nobody else will do these.
 - **Cost:** the use of today stands beside the limit.
-- **The log:** `proofmill audit verify` says whether somebody changed it.
+- **The log:** `proofmill --seq N --hash H audit verify` says whether somebody changed it. `N` and `H` come from an earlier `proofmill audit checkpoint`.

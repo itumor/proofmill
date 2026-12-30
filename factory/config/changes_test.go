@@ -363,7 +363,7 @@ func TestLimitsInTheFile(t *testing.T) {
 	for text, good := range map[string]bool{
 		"usd_per_day: none": true, "parallel: none": true, "worker_memory_mb: 8192": true, "worker_cpus: 0.5": true,
 		"usd_per_day: .inf": false, "usd_per_day: all": false, "usd_per_day: 'no limit'": false, "repair_rounds: none": false,
-		"worker_memory_mb: none": false, "worker_minutes: 0": false, "worker_minutes: 481": false, "check_cpus: 0": false, "check_memory_mb: 1.5": false,
+		"worker_memory_mb: none": false, "worker_minutes: 0": false, "worker_minutes: 481": false, "check_cpus: 0": false, "check_memory_mb: 1.5": false, "check_minutes: 0": false, "check_minutes: 481": false, "check_minutes: 45": true,
 	} {
 		file, _ := written(t, regexp.MustCompile(`(?m)^limits:.*\n`).ReplaceAllString(two, "")+"limits: { "+text+" }\n")
 		if _, err := Load(file); (err == nil) != good {

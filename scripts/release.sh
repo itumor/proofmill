@@ -28,7 +28,7 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
     -o "dist/proofmill_${version}_${os}_$arch" ./cmd/sortie
 done
 go version -m "dist/proofmill_${version}_linux_amd64" | sed 1d >dist/modules.txt
-cp LICENSE NOTICE THIRD_PARTY.md dist/
+cp LICENSE NOTICE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt dist/
 cd dist
 if command -v sha256sum >/dev/null; then sha256sum -- * >SHA256SUMS.tmp; else shasum -a 256 -- * >SHA256SUMS.tmp; fi
 grep -v ' SHA256SUMS' SHA256SUMS.tmp >SHA256SUMS

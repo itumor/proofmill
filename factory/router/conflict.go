@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -219,9 +220,13 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	c.By = "git"
 	if len(sides) > 0 {
-		c.By = "writer"
-		if why, err := j.solve(ctx, u, size, c.Files, sides, from, c.Base); why != "" || err != nil {
-			return why, err
+		if kept, err := j.keepBoth(ctx, u.clone, size, c.Files, from, c.Base, u.pushed); err != nil {
+			return "", err
+		} else if !kept {
+			c.By = "writer"
+			if why, err := j.solve(ctx, u, size, c.Files, sides, from, c.Base); why != "" || err != nil {
+				return why, err
+			}
 		}
 	}
 
@@ -356,6 +361,147 @@ func names(ctx context.Context, clone string, what ...string) (list []string, er
 		}
 	}
 	return list, err
+}
+
+// keepBoth stages the files in conflict with the lines of both sides, theirs first. It does nothing and
+// returns false unless the project lists every one of them and both sides only added lines to it.
+func (j *job) keepBoth(ctx context.Context, clone string, size int, files []string, base, theirs, ours string) (bool, error) {
+	if slices.ContainsFunc(files, func(f string) bool { return !slices.Contains(j.route.KeepBoth, f) }) {
+		return false, nil
+	}
+	root, err := os.OpenRoot(clone)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	var staged []string
+	for _, f := range files {
+		// Without a mark git took one side, because the repo says that the file is no text.
+		if info, err := root.Lstat(f); errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		if left, err := root.ReadFile(f); err != nil {
+			return false, err
+		} else if !marked(left, size) {
+			return false, nil
+		}
+		mode, blobs := "", [3]string{}
+		for i, commit := range []string{base, theirs, ours} {
+			raw, err := patch.Git(ctx, clone, nil, nil, "--literal-pathspecs", "ls-tree", "-z", commit, "--", f)
+			if err != nil {
+				return false, err
+			}
+			about, _, _ := strings.Cut(string(raw), "\t")
+			entry := strings.Fields(about) // mode, type and name of the blob
+			if len(entry) != 3 || !strings.HasPrefix(entry[0], "100") || mode != "" && entry[0] != mode {
+				return false, nil // not there, no plain file, or one side changed the mode
+			}
+			mode, blobs[i] = entry[0], entry[2]
+		}
+		text, ok, err := union(ctx, clone, blobs[0], blobs[1], blobs[2])
+		if err != nil || !ok {
+			return false, err
+		}
+		blob, err := patch.Git(ctx, clone, nil, text, "hash-object", "-w", "--stdin")
+		if err != nil {
+			return false, err
+		}
+		staged = append(staged, mode+","+strings.TrimSpace(string(blob))+","+f)
+	}
+	for _, entry := range staged {
+		if _, err := patch.Git(ctx, clone, nil, nil, "update-index", "--add", "--cacheinfo", entry); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// union is the text of the blob base with the lines that theirs added and, at the same place after
+// them, the lines that ours added. Lines that both added alike are there once, see both. ok is
+// false when a side changed or removed a line of base, or when a text is binary.
+func union(ctx context.Context, clone, base, theirs, ours string) (text []byte, ok bool, err error) {
+	old, err := patch.Git(ctx, clone, nil, nil, "cat-file", "blob", base)
+	if err != nil || bytes.IndexByte(old, 0) >= 0 {
+		return nil, false, err
+	}
+	var more [2]map[int][]byte
+	for i, side := range []string{theirs, ours} {
+		if more[i], ok, err = added(ctx, clone, base, side); err != nil || !ok {
+			return nil, false, err
+		}
+	}
+	lines := bytes.SplitAfter(old, []byte("\n"))
+	for n := 0; n <= len(lines); n++ {
+		if n > 0 {
+			text = append(text, lines[n-1]...)
+		}
+		text = append(text, both(more[0][n], more[1][n])...)
+	}
+	return text, true, nil
+}
+
+// both is the block theirs and after it ours. Lines with which both begin are there once, and so is a block
+// that is the end of the other one. Blank lines alone are no beginning, because they part two entries. Equal
+// lines at the end of two different blocks stay, because each belongs to the entry above it.
+func both(theirs, ours []byte) []byte {
+	a, b := bytes.SplitAfter(theirs, []byte("\n")), bytes.SplitAfter(ours, []byte("\n"))
+	a, b = a[:len(a)-1], b[:len(b)-1] // each block ends with a line end or is empty
+	for _, s := range [][2][][]byte{{a, b}, {b, a}} {
+		if n := len(s[1]) - len(s[0]); n >= 0 && slices.EqualFunc(s[0], s[1][n:], bytes.Equal) {
+			return bytes.Join(s[1], nil)
+		}
+	}
+	n := 0
+	for n < len(a) && n < len(b) && bytes.Equal(a[n], b[n]) {
+		n++
+	}
+	if len(bytes.TrimSpace(bytes.Join(a[:n], nil))) == 0 {
+		n = 0
+	}
+	return slices.Concat(theirs, bytes.Join(b[n:], nil))
+}
+
+var hunk = regexp.MustCompile(`(?m)^@@ -(\d+)(,\d+)? \+(\d+)(?:,(\d+))? @@`)
+
+// added returns the lines that side has and base does not, by the number of the line of base that they
+// follow. ok is false when side is not base with whole lines added.
+func added(ctx context.Context, clone, base, side string) (more map[int][]byte, ok bool, err error) {
+	text, err := patch.Git(ctx, clone, nil, nil, "cat-file", "blob", side)
+	if err != nil || bytes.IndexByte(text, 0) >= 0 {
+		return nil, false, err
+	}
+	diff, err := patch.Git(ctx, clone, nil, nil, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--minimal", "--unified=0", "--inter-hunk-context=0", base, side)
+	if err != nil {
+		return nil, false, err
+	}
+	lines := bytes.SplitAfter(text, []byte("\n"))
+	more = map[int][]byte{}
+	for _, h := range hunk.FindAllSubmatch(diff, -1) { // a line of a file has a sign before it, so it is no head
+		if string(h[2]) != ",0" {
+			return nil, false, nil
+		}
+		after, err1 := strconv.Atoi(string(h[1]))
+		first, err2 := strconv.Atoi(string(h[3]))
+		count := 1
+		var err3 error
+		if len(h[4]) > 0 {
+			count, err3 = strconv.Atoi(string(h[4]))
+		}
+		if err := errors.Join(err1, err2, err3); err != nil {
+			return nil, false, err
+		}
+		if first < 1 || first-1+count > len(lines) {
+			return nil, false, fmt.Errorf("git shows lines that %s does not have", side)
+		}
+		block := bytes.Join(lines[first-1:first-1+count], nil)
+		if !bytes.HasSuffix(block, []byte("\n")) {
+			return nil, false, nil // the next line would become a part of its last one
+		}
+		more[after] = block
+	}
+	return more, true, nil
 }
 
 // solve gives the files in conflict to the writer, and nothing else of the repo. The answer is staged

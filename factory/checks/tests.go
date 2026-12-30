@@ -19,7 +19,9 @@ func init() {
 	ports.Register("tests", "builtin", func(e ports.Env) (ports.Check, error) {
 		r, err := newRunner(e, e.Route.Pack)
 		on, _ := e.Settings["scenarios"].(bool)
-		return tests{r, on}, err
+		again, _ := e.Settings["flaky"].(bool)
+		plant, _ := e.Settings["mutants"].(bool)
+		return tests{r, on, again, plant}, err
 	})
 }
 
@@ -32,6 +34,8 @@ func init() {
 type tests struct {
 	*runner
 	scenarios bool // whether the scenarios of the repo run
+	flaky     bool // whether a test command that failed runs again, to see whether it always fails
+	mutants   bool // whether small mistakes are planted into the change, to see whether the checks of the plan notice them
 }
 
 func failed(name, format string, a ...any) contract.Evidence {
@@ -80,6 +84,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			Summary: clean("judged with the files of the base, so a person has to read the edits of " + short(edited))})
 	}
 	note := original(edited)
+	var real []string // the checks of the plan that passed
 
 	if !in.Apart {
 		ev, ok, err := r.accept(ctx, in, state{id: c.baseID, base: base, now: withNew, note: note, none: "acceptance checks",
@@ -88,33 +93,51 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		if out = append(out, ev...); err != nil || !ok {
 			return out, contract.Usage{}, err
 		}
+		for i, k := range in.Plan.AcceptanceChecks {
+			if ev[i].Result == "passed" {
+				real = append(real, k.Command)
+			}
+		}
 	}
 
 	for _, p := range list {
 		for i, k := range p.Tests {
 			cmd := shell{image: k.Image, run: k.Run, passed: k.Passed, pack: p.FS}
-			was, o, err := r.pair(ctx, in, fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), base, without, cmd)
+			key := fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i)
+			was, o, err := r.pair(ctx, in, key, base, without, cmd)
+			if err == nil && was.cut { // without a count the change could lose tests, and nobody would see it
+				err = fmt.Errorf("the sandbox of the tests before the change was killed twice, so there is nothing to compare with: %s", was.log)
+			}
 			if err != nil {
 				return out, contract.Usage{}, err
 			}
-			e := contract.Evidence{Name: p.Name + ": " + k.Name, Result: "passed", Summary: fmt.Sprintf("exit code %d", o.exit), Log: o.log}
 			// A repo with a test that already fails can still be changed, but a person has to look.
 			// Without a count only a command of a pack gets that, because it may not fit the repo.
-			old := was.exit != 0 && o.passed >= was.passed && (k.Passed != "" || p.Name != "repo")
-			switch {
-			case o.exit != 0 && old && lost(o, was) != "":
-				e.Result, e.Summary = "failed", fmt.Sprintf("a test that passed before the change does not pass now: %s", lost(o, was))
-			case o.exit != 0 && old:
-				e.Result, e.Summary = "skipped", fmt.Sprintf("exit code %d, before the change %d; %d tests passed, before the change %d", o.exit, was.exit, o.passed, was.passed)
-			case o.exit != 0:
-				e.Result = "failed"
-			case k.Passed == "":
-			case o.passed < was.passed:
-				e.Result, e.Summary = "failed", fmt.Sprintf("only %d tests passed, before the change %d", o.passed, was.passed)
-			case o.passed == 0:
-				e.Result, e.Summary = "skipped", "no test found"
-			default:
-				e.Summary = fmt.Sprintf("%d tests passed, before the change %d", o.passed, was.passed)
+			old := func(o outcome) bool {
+				return was.exit != 0 && o.passed >= was.passed && (k.Passed != "" || p.Name != "repo")
+			}
+			judge := func(o outcome) (result, summary string) {
+				switch {
+				case o.exit != 0 && old(o) && lost(o, was) != "":
+					return "failed", fmt.Sprintf("a test that passed before the change does not pass now: %s", lost(o, was))
+				case o.exit != 0 && old(o):
+					return "skipped", fmt.Sprintf("exit code %d, before the change %d; %d tests passed, before the change %d", o.exit, was.exit, o.passed, was.passed)
+				case o.exit != 0:
+					return "failed", fmt.Sprintf("exit code %d", o.exit)
+				case k.Passed == "":
+					return "passed", fmt.Sprintf("exit code %d", o.exit)
+				case o.passed < was.passed:
+					return "failed", fmt.Sprintf("only %d tests passed, before the change %d", o.passed, was.passed)
+				case o.passed == 0:
+					return "skipped", "no test found"
+				}
+				return "passed", fmt.Sprintf("%d tests passed, before the change %d", o.passed, was.passed)
+			}
+			e := contract.Evidence{Name: p.Name + ": " + k.Name, Log: o.log}
+			e.Result, e.Summary = judge(o)
+			e.Summary += reruns(was, o)
+			if o, err = r.settle(ctx, in, key, base, without, cmd, was, o, &e, judge); err != nil {
+				return out, contract.Usage{}, err
 			}
 			e.Summary = clean(e.Summary + note)
 			if out = append(out, e); e.Result == "failed" {
@@ -124,24 +147,37 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 				continue
 			}
 			first := o
-			if o, err = r.run(ctx, in, withNew, cmd); err != nil {
+			inNew := func() (outcome, error) { return r.run(ctx, in, withNew, cmd) }
+			if o, err = inNew(); err == nil {
+				o, err = second(o, inNew)
+			}
+			if err != nil {
 				return out, contract.Usage{}, err
 			}
-			e = contract.Evidence{Name: p.Name + ": " + k.Name + " with the new tests", Result: "passed", Summary: fmt.Sprintf("exit code %d", o.exit), Log: o.log}
-			if k.Passed != "" {
-				e.Summary = fmt.Sprintf("exit code %d, %d tests passed", o.exit, o.passed)
-			}
-			if o.exit != 0 {
-				e.Result = "failed"
-				if old && o.passed >= first.passed && lost(o, was, first) == "" {
-					e.Result = "skipped"
+			judge = func(o outcome) (result, summary string) {
+				summary = fmt.Sprintf("exit code %d", o.exit)
+				if k.Passed != "" {
+					summary = fmt.Sprintf("exit code %d, %d tests passed", o.exit, o.passed)
 				}
-			} else if o.passed < first.passed {
-				e.Result, e.Summary = "failed", fmt.Sprintf("only %d tests passed, without the new test files %d", o.passed, first.passed)
-			} else if gone := lost(o, was, first); gone != "" {
-				e.Result, e.Summary = "failed", "a new test file keeps a test from passing that passes without it: "+gone
-			} else if k.Passed != "" && o.passed == first.passed && hasTest(added, k.Files) {
-				e.Result, e.Summary = "skipped", "the new test files bring no test that passes"
+				if o.exit != 0 {
+					if old(first) && o.passed >= first.passed && lost(o, was, first) == "" {
+						return "skipped", summary
+					}
+					return "failed", summary
+				} else if o.passed < first.passed {
+					return "failed", fmt.Sprintf("only %d tests passed, without the new test files %d", o.passed, first.passed)
+				} else if gone := lost(o, was, first); gone != "" {
+					return "failed", "a new test file keeps a test from passing that passes without it: " + gone
+				} else if k.Passed != "" && o.passed == first.passed && hasTest(added, k.Files) {
+					return "skipped", "the new test files bring no test that passes"
+				}
+				return "passed", summary
+			}
+			e = contract.Evidence{Name: p.Name + ": " + k.Name + " with the new tests", Log: o.log}
+			e.Result, e.Summary = judge(o)
+			e.Summary += o.rerun()
+			if _, err = r.settle(ctx, in, key, base, withNew, cmd, was, o, &e, judge); err != nil {
+				return out, contract.Usage{}, err
 			}
 			if out = append(out, e); e.Result == "failed" {
 				return out, contract.Usage{}, nil
@@ -149,7 +185,12 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		}
 	}
 	played, err := r.play(ctx, in, withNew, plays)
-	return append(out, played...), contract.Usage{}, err
+	out = append(out, played...)
+	if err != nil || !r.mutants || slices.ContainsFunc(played, func(e contract.Evidence) bool { return e.Result == "failed" }) {
+		return out, contract.Usage{}, err
+	}
+	ev, err := r.planted(ctx, in, c, withNew, patterns, real)
+	return append(out, ev...), contract.Usage{}, err
 }
 
 // testFiles are the patterns of what comes from the base when tests run.
@@ -175,7 +216,8 @@ type state struct {
 	broken        func(text string) (string, error) // makes a folder in which nothing works
 }
 
-// accept runs the acceptance checks of the plan in in, up to the first one that fails. ok says that
+// accept runs the acceptance checks of the plan in in, up to the first one that fails. A regression
+// check also fails when it does not pass before the change, and when it would be skipped. ok says that
 // none failed and that at least one of them can fail.
 func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []contract.Evidence, ok bool, err error) {
 	real := 0
@@ -185,37 +227,56 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 		if err != nil {
 			return out, false, err
 		}
-		e := contract.Evidence{Name: s.name(k.Name), Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s", o.exit, was.exit, s.note)), Log: o.log}
+		e := contract.Evidence{Name: s.name(k.Name), Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s%s", o.exit, was.exit, reruns(was, o), s.note)), Log: o.log}
 		if o.exit != 0 {
 			e.Result = "failed"
 			return append(out, e), false, nil
 		}
-		if real++; was.exit == 0 {
-			// It passed before, so ask whether it can fail at all: with nonsense in every file, and
-			// in an empty folder. A check that only the empty folder stops looks whether a file is
-			// there. That is no reason to refuse the change, but it says nothing about it.
+		if k.Regression && was.exit != 0 {
+			e.Result, e.Summary = "failed", clean(fmt.Sprintf("a regression check has to pass before the change too: exit code %d, before the change %d%s", o.exit, was.exit, s.note))
+			return append(out, e), false, nil
+		}
+		if real++; was.exit == 0 || was.exit == killed {
+			// It passed before, or was killed and nobody knows. So ask whether it can fail at all: with
+			// nonsense in every file, and in an empty folder. A check that only the empty folder stops
+			// looks whether a file is there. That is no reason to refuse the change, but it says nothing
+			// about it. A run that is killed here is no failure of the check.
+			before := "it passes before it"
+			if was.exit == killed {
+				before = "memory or time ran out before it"
+			}
 			can, tried := false, 0
 			for _, text := range []string{nonsense, ""} {
 				tried++
-				none, err := r.before(s.id+"\x00"+text+"\x00"+in.Image+"\x00"+cmd.run, func() (outcome, error) {
-					tree, err := s.broken(text)
-					if err != nil {
-						return outcome{}, err
-					}
-					return r.run(ctx, in, tree, cmd)
-				})
+				probe := func() (outcome, error) {
+					return r.before(s.id+"\x00"+text+"\x00"+in.Image+"\x00"+cmd.run, func() (outcome, error) {
+						tree, err := s.broken(text)
+						if err != nil {
+							return outcome{}, err
+						}
+						return r.run(ctx, in, tree, cmd)
+					})
+				}
+				none, err := probe()
+				if err == nil {
+					none, err = second(none, probe)
+				}
 				if err != nil {
 					return out, false, err
 				}
-				if can = none.exit != 0; can {
+				if can = none.exit != 0 && none.exit != killed; can {
 					break
 				}
 			}
 			if can && tried > 1 {
-				e.Result, e.Summary = "skipped", "says nothing about the change: it passes before it, and with nonsense in every file"
+				e.Result, e.Summary = "skipped", "says nothing about the change: "+before+", and it does not fail with nonsense in every file"+reruns(was, o)
 			} else if !can {
 				real--
-				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"
+				e.Result, e.Summary = "skipped", "proves nothing: "+before+", and it does not fail in an empty folder and with nonsense in every file"+reruns(was, o)
+			}
+			if k.Regression && e.Result == "skipped" { // it does not show that the behaviour is unchanged
+				e.Result, e.Summary = "failed", "a regression check must not be skipped: "+e.Summary
+				return append(out, e), false, nil
 			}
 		}
 		out = append(out, e)

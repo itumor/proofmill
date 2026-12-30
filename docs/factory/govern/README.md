@@ -145,7 +145,7 @@ See the panel first with sample jobs, without a factory or a login: `make ui-dem
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
 | Results | [what became of the tickets](../learn/README.md#see-whether-the-factory-works): how many were merged and are still good, time, cost, and where the others stopped |
-| Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
+| Cost | today against the limit, [how much of the limits of Claude, Codex and the API keys is used](../run/README.md#how-much-of-a-limit-is-left), a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
 | Setup | projects, connections, how models are reached, features, models and limits, without secrets. An admin changes all of them but the features here |
 | Automation | the switches of a project for what the factory does without a person, from the setup page or the first page. An admin changes them here, see [Auto mode](../guides/auto-mode.md) |
@@ -313,9 +313,13 @@ the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked"
 `autonomy` says that a person has to merge.
 
 The factory never merges: a protected class, a file that is not a document or program text, a job
-with several requests, a branch that somebody changed, a repo without CI, or a request without any
-passed check besides the patch check. It finds protected changes by patterns. That is a help and
+with several requests, a branch that somebody changed, a repo without CI, a request with a conflict or one for
+which somebody asked for changes, or a request without any passed check besides the patch check. It finds protected changes by patterns. That is a help and
 no proof: a deletion hidden in ordinary code is a matter for the review and the checks.
+
+One change looks risky and is not, so it does not count as such: a file that ends in `.schema.json` and only gets whole
+new settings that are off or empty when nobody sets them. A changed or removed line, a new value in a list, or a default
+that turns something on waits for a person. So does every removal of a folder, also of a temporary one.
 
 The panel looks at open requests every minute (`--every`). Without the panel, use
 `run --watch`, or run `autonomy` from a timer.
@@ -345,7 +349,14 @@ page of the job says why:
   in ten minutes.
 - The switch is still on, nobody stopped the factory, and the policy allows it.
 
-The merge call names the commit, so the forge refuses it when somebody pushes in the last moment.
+The merge call names the commit, so the forge refuses it when somebody pushes in the last moment. The forge can make the
+factory wait, because it still looks for conflicts. After such a wait, also at `auto`, the factory reads the checks and
+the reviews once more. When a check is red, running, new, gone or cannot be read, or the target branch is another one,
+it does not merge in this look.
+
+At `auto` and `auto_now`, three refusals of the forge for one commit end the tries, and a person merges. A forge that is
+away, busy or too slow refuses nothing: the next look reads all of the above again and then tries again, until a day
+after the first try without an answer. Then a person merges.
 
 | Tickets from | Can they merge at once? |
 |---|---|

@@ -11,7 +11,7 @@ index d8778f4..3adb987 100644
  
  
  def append(path: str, event: dict) -> None:
-@@ -14,3 +16,53 @@ def read(path: str):
+@@ -14,3 +16,56 @@ def read(path: str):
      with open(path, encoding="utf-8") as fh:
          for line in fh:
              yield json.loads(line)
@@ -25,7 +25,8 @@ index d8778f4..3adb987 100644
 +    fd, tmp = tempfile.mkstemp(prefix=".journal-", dir=directory)
 +    try:
 +        with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
-+            os.fchmod(out.fileno(), stat.S_IMODE(os.fstat(src.fileno()).st_mode))
++            mode = stat.S_IMODE(os.fstat(src.fileno()).st_mode)
++            os.fchmod(out.fileno(), mode)
 +            for line in src:
 +                if not line.strip():
 +                    continue
@@ -33,7 +34,7 @@ index d8778f4..3adb987 100644
 +                    line += b"\n"
 +                try:
 +                    ts = float(json.loads(line)["ts"])
-+                except (ValueError, KeyError, TypeError):
++                except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
 +                    rejected.append(line)
 +                    continue
 +                if ts < cutoff:
@@ -43,7 +44,8 @@ index d8778f4..3adb987 100644
 +            out.flush()
 +            os.fsync(out.fileno())
 +        if rejected:
-+            _save_rejected(path + ".rejected", rejected)
++            _save_rejected(path + ".rejected", rejected, mode)
++            _sync_directory(directory)
 +        os.replace(tmp, path)
 +    except BaseException:
 +        os.unlink(tmp)
@@ -52,8 +54,9 @@ index d8778f4..3adb987 100644
 +    return dropped
 +
 +
-+def _save_rejected(path: str, lines: list) -> None:
-+    with open(path, "ab") as fh:
++def _save_rejected(path: str, lines: list, mode: int) -> None:
++    # The lines are as private as the journal that they come from.
++    with open(path, "ab", opener=lambda name, flags: os.open(name, flags, mode)) as fh:
 +        fh.writelines(lines)
 +        fh.flush()
 +        os.fsync(fh.fileno())

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -24,6 +25,7 @@ import (
 	_ "github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	_ "github.com/itumor/proofmill/internal/scm/github"
 )
 
@@ -436,6 +438,24 @@ func TestTheAgeOfAnAnswer(t *testing.T) {
 	}
 }
 
+// The clock was a day ahead when the factory asked last. An answer from the future is no fresh one, or nobody
+// would see a merge, and close its ticket, until that day has come.
+func TestAnAnswerFromTheFutureIsNotFresh(t *testing.T) {
+	x := newScene(t, "acme/app")
+	x.must()
+	known := x.asked()
+	for name, a := range known {
+		a.At = a.At.Add(24 * time.Hour)
+		known[name] = a
+	}
+	if err := ledger.Replace(askedFile(x.env.Data), known); err != nil {
+		t.Fatal(err)
+	}
+	x.merge(x.urls[0])
+	x.must()
+	x.want("open merged ticket.closed", "closed", 1)
+}
+
 func TestAJobOfAProjectThatIsGone(t *testing.T) {
 	x := newScene(t, "acme/app")
 	x.env.Config.Routes[0].To.Repos = []string{"acme/else"}
@@ -525,5 +545,96 @@ func TestTheTicketOfAStoppedJob(t *testing.T) {
 	x.hub.Issues["acme/app"] = nil
 	if err := x.look(Options{}); err == nil || x.asked()[jobName].Problem == "" || x.told() != "" {
 		t.Errorf("a ticket that nobody finds: %v, %q", err, x.told())
+	}
+}
+
+// slow is a forge that takes every question about the requests in never and does not answer in time.
+type slow struct {
+	ports.Forge
+	asked *[]string
+	never []string
+}
+
+func (s slow) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
+	*s.asked = append(*s.asked, id)
+	if !slices.Contains(s.never, id) {
+		return ports.RequestState{State: "merged", Head: strings.Repeat("a", 40)}, nil
+	}
+	if _, soon := ctx.Deadline(); len(*s.asked) > 1 && !soon {
+		return ports.RequestState{}, errors.New("the second question may take minutes too")
+	}
+	return ports.RequestState{}, fmt.Errorf("GET: %w", os.ErrDeadlineExceeded)
+}
+
+// A question to a forge that hangs takes minutes, and a look has five. So a look asks such a forge once, and the
+// requests on the others get their turn. A second question shows whether it is the forge or only one request.
+func TestAForgeThatHangs(t *testing.T) {
+	for name, never := range map[string][]string{"the forge": {"1", "2", "3"}, "one request": {"1"}, "another request": {"3"}} {
+		t.Run(name, func(t *testing.T) { hangs(t, never) })
+	}
+}
+
+func hangs(t *testing.T, never []string) {
+	x := newScene(t, "acme/app")
+	const web = "https://slow.example.com"
+	c, asked := x.env.Config, []string(nil)
+	c.Connections["slow"] = config.Connection{Type: "github", URL: web, Token: c.Connections["gh"].Token}
+	var other []config.Route // two routes to the same forge
+	for _, repo := range []string{"acme/one", "acme/two"} {
+		r := config.Route{Autonomy: "propose"}
+		r.From.Connection, r.To.Connection, r.To.Repos = "gh", "slow", []string{repo}
+		r.From.Labels = []string{repo}
+		other = append(other, r)
+	}
+	c.Routes = append(other, c.Routes...)
+	provider := "hangs-test-" + strings.Join(never, "")
+	ports.Register("request", provider, func(e ports.Env) (ports.Forge, error) {
+		plain := *e.Config
+		plain.Features = maps.Clone(e.Config.Features)
+		delete(plain.Features, "request")
+		e.Config = &plain
+		f, err := router.Forge(e)
+		if err == nil && e.Route.To.Connection == "slow" {
+			f = slow{f, &asked, never}
+		}
+		return f, err
+	})
+	c.Features["request"] = config.Feature{On: true, Settings: map[string]any{"provider": provider}}
+	var stuck []string
+	for i, repo := range []string{"acme/one", "acme/one", "acme/two"} {
+		job, url := fmt.Sprintf("slow-%d", i), fmt.Sprintf("%s/%s/pull/%d", web, repo, i+1)
+		stuck = append(stuck, url)
+		for action, detail := range map[string]any{
+			"plan": obj{"plan": contract.Plan{Scope: "s", RiskClass: "code", Changes: []contract.Change{{Repo: repo, Files: []string{"a"}}}},
+				"ticket": contract.Ticket{Key: job, Title: "t", Body: "b", Author: "ann", URL: x.hub.URL + "/acme/app/issues/9", Labels: []string{repo}}},
+		} {
+			if _, err := x.log.Append("test", action, job, detail); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := x.log.Append("test", "job.opened", job, obj{"result": obj{"state": "opened", "requests": []string{url}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x.merge(x.urls[0])
+	questions := 3
+	if len(never) == 3 {
+		questions = 2
+	}
+	if err := x.look(Options{}); err == nil || len(asked) != questions {
+		t.Errorf("the forge was asked %v, want %d questions: %v", asked, questions, err)
+	}
+	if told := x.told(); !strings.Contains(told, "merged") {
+		t.Errorf("the merge on the other forge is not recorded: %q", told)
+	}
+	for _, url := range stuck {
+		a, silent := x.asked()[url], slices.Contains(never, path.Base(url))
+		if strings.Contains(a.Problem, "did not answer") != silent || a.At.IsZero() != silent {
+			t.Errorf("%s: %+v", url, a)
+		}
+	}
+	asked = nil
+	if _ = x.look(Options{}); len(asked) != min(len(never), 2) {
+		t.Errorf("the next look asked %v", asked)
 	}
 }

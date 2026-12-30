@@ -4,9 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/fulldisk"
 )
 
 func TestStopHoldsUntilAStart(t *testing.T) {
@@ -34,6 +36,28 @@ func TestStopHoldsUntilAStart(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "stopped.json"), []byte("{"), 0o600)
 	if Check(dir) == nil {
 		t.Error("a broken order does not count")
+	}
+}
+
+// Somebody stops the factory because the disk is full. The order must hold although nothing can be written.
+func TestStopOnAFullDisk(t *testing.T) {
+	if !fulldisk.Alone(t) {
+		return
+	}
+	dir := t.TempDir()
+	log, err := audit.Open(audit.File(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fulldisk.During(t, 0, func() { err = Halt(log, dir, "otto", true) })
+	if Check(dir) == nil {
+		t.Error("the factory goes on:", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "the running jobs go on") {
+		t.Error("nobody hears that running jobs do not end:", err)
+	}
+	if err := Halt(log, dir, "otto", true); err != nil || Stopped(dir).By != "otto" {
+		t.Errorf("a second order, with room again: %v, %+v", err, Stopped(dir))
 	}
 }
 
