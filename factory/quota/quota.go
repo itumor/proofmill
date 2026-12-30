@@ -35,6 +35,7 @@ const (
 	near    = 80                  // percent from which the first page speaks of a limit
 	longest = 32 * 24 * time.Hour // a month; nothing older says anything about now
 	maxName = 120
+	most    = 200 // files, because the names come from outside
 )
 
 // Limit is what a provider reported about one of its limits.
@@ -97,6 +98,7 @@ func folder(data string) string { return filepath.Join(data, "quota") }
 
 // Save writes a report to the data folder of the factory, where it takes the place of the one before for
 // the same provider and window. Any provider may call it, and no job depends on its error.
+// ponytail: no lock, so of two reports at the same moment the older one can win until the next one comes.
 func Save(data string, l Limit) error {
 	now := time.Now()
 	if l.Seen.IsZero() {
@@ -110,9 +112,14 @@ func Save(data string, l Limit) error {
 	}
 	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %t", l.Provider, l.Window, l.Key))
 	file := filepath.Join(folder(data), hex.EncodeToString(sum[:8])+".json")
-	if old, err := read(file, now); err == nil &&
-		(old.Seen.After(l.Seen) || l.Used == nil && old.Used != nil && old.Reset.Equal(l.Reset)) { // a share is not lost to a report without one
+	old, err := read(file, now)
+	if err == nil && (old.Seen.After(l.Seen) || l.Used == nil && old.Used != nil && old.Reset.Equal(l.Reset)) { // a share is not lost to a report without one
 		return nil
+	}
+	if err != nil {
+		if err := room(folder(data), now); err != nil {
+			return err
+		}
 	}
 	b, err := json.Marshal(l)
 	if err != nil {
@@ -133,6 +140,23 @@ func Save(data string, l Limit) error {
 		os.Remove(f.Name())
 	}
 	return err
+}
+
+// room removes files that nobody shows any more, and refuses a new one when there are too many.
+func room(dir string, now time.Time) error {
+	list, _ := os.ReadDir(dir) // a folder that cannot be read refuses the file as well
+	n := 0
+	for _, e := range list {
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > longest {
+			os.Remove(filepath.Join(dir, e.Name()))
+		} else {
+			n++
+		}
+	}
+	if n >= most {
+		return fmt.Errorf("there are %d limits already", n)
+	}
+	return nil
 }
 
 func read(file string, now time.Time) (l Limit, err error) {

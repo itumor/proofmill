@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -291,11 +292,10 @@ func (s *server) cost(v *visit) {
 		title += " (" + g + ")"
 	}
 	limits, err := quota.All(s.env.Data, c, now)
-	if err != nil {
-		s.fail(v.w, err)
-		return
+	if err != nil { // the money is still worth a page
+		fmt.Fprintln(os.Stderr, "panel: the limits of the providers:", err)
 	}
-	s.show(v, "cost", title, map[string]any{"Plans": limitRows(limits, false, now), "Keys": limitRows(limits, true, now), "Guess": estimates(c) || slices.ContainsFunc(models, func(m *spend) bool { return m.Guesses > 0 }),
+	s.show(v, "cost", title, map[string]any{"Unread": err != nil, "Plans": limitRows(limits, false, now), "Keys": limitRows(limits, true, now), "Guess": estimates(c) || slices.ContainsFunc(models, func(m *spend) bool { return m.Guesses > 0 }),
 		"Chart": costChart(byDay, now, c.Limit("usd_per_day")), "Days": list, "Models": models, "Jobs": jobs, "More": more,
 		"Since": since, "PerRun": c.Limit("usd_per_run"), "PerDay": c.Limit("usd_per_day")})
 }

@@ -301,7 +301,7 @@
 {{if and $today $today.NoPrice}}<p class="missing">Some calls today have no price.</p>{{end}}
 <p>{{if endless .PerRun}}A single job has no limit{{else}}A job stops at {{usd .PerRun}} US dollars{{end}}, and {{if endless .PerDay}}all jobs of a day (UTC) have no limit{{else}}all jobs of a day (UTC) stop at {{usd .PerDay}} US dollars{{end}}.{{if .Guess}} An estimate counts too, although nobody sends a bill for it.{{end}}</p>
 <div class="cost-grid"><section><h2>Limits of the providers</h2>
-{{template "quota" (list "Subscriptions" .Plans)}}
+{{if .Unread}}<p class="missing">They cannot be read now. The output of the panel says why.</p>{{else}}{{template "quota" (list "Subscriptions" .Plans)}}{{end}}
 <p>The numbers are what a provider reported during a normal job. The factory asks for none and guesses none.</p></section>
 {{if .Keys}}<section>{{template "quota" (list "API keys" .Keys)}}
 <p>These limits are for a short time, such as a minute, and say nothing about a week.</p></section>{{end}}</div>

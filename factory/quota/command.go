@@ -66,7 +66,7 @@ func show(to io.Writer, all []Limit, now time.Time, asJSON bool) error {
 		if !l.Reset.IsZero() {
 			reset = l.Reset.Format("2006-01-02 15:04 UTC")
 		}
-		if l.Over && !l.Key { // an API key is full again all the time
+		if l.Over && !l.Key && l.Used != nil { // an API key is full again all the time
 			used += " before it started again"
 		}
 		ago := strings.TrimSuffix(max(now.Sub(l.Seen), 0).Truncate(time.Minute).String(), "0s")

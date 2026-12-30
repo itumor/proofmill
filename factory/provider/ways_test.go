@@ -78,6 +78,7 @@ func TestAProgramHandsOverLimits(t *testing.T) {
 		`[{"provider":"Ours","window":"day","used":0.5}]`:            1,
 		`[{"provider":"Ours","window":"day","used":5}]`:              0,
 		`[{"provider":"Ours","window":"day","reset":"next Friday"}]`: 0,
+		`"none"`: 0,
 	} {
 		p, _ := parse(t, `cat > in; case "$1" in start) echo '{"output":{"handle":"h"}}';; *) cat answer;; esac`, map[string]any{})
 		os.WriteFile(filepath.Join(p.Dir, "answer"), []byte(`{"output":{"state":"succeeded","patch":"","evidence":[],"usage":{"input_tokens":1,"output_tokens":1,"usd":0.5,"measured":true},"provider_limits":`+limits+`}}`), 0o600)

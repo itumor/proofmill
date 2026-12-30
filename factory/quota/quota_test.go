@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +173,8 @@ func TestShow(t *testing.T) {
 	now, data := time.Now(), t.TempDir()
 	c := &config.Config{Models: map[string]config.Model{"writer": {Harness: "codex", Provider: "openai", Model: "gpt-x", Key: "env:PROOFMILL_SECRET"}, "planner": {Provider: "stub"}}}
 	for _, l := range []Limit{{Provider: Claude, Window: FiveHours, Used: new(0.42), Reset: now.Add(time.Hour)},
-		{Provider: Claude, Window: Week, Used: new(0.97), Reset: now.Add(-time.Hour), Seen: now.Add(-50*time.Hour - time.Second)}} {
+		{Provider: Claude, Window: Week, Used: new(0.97), Reset: now.Add(-time.Hour), Seen: now.Add(-50*time.Hour - time.Second)},
+		{Provider: Claude, Window: "week, Opus", Reset: now.Add(-time.Minute), Seen: now.Add(-time.Hour)}} {
 		if err := Save(data, l); err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +192,7 @@ func TestShow(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, &text)
 		}
 	}
-	if n := strings.Count(text.String(), "not reported"); n != 2 || !strings.Contains(text.String(), "openai/gpt-x") {
+	if n := strings.Count(text.String(), "not reported"); n != 3 || strings.Contains(text.String(), "not reported before") || !strings.Contains(text.String(), "openai/gpt-x") {
 		t.Errorf("%d providers without a report in\n%s", n, &text)
 	}
 	if err := show(&asJSON, all, now, true); err != nil {
@@ -204,13 +206,37 @@ func TestShow(t *testing.T) {
 			Again    bool `json:"started_again"`
 		}
 	}
-	if err := json.Unmarshal([]byte(asJSON.String()), &out); err != nil || len(out.Limits) != 4 {
+	if err := json.Unmarshal([]byte(asJSON.String()), &out); err != nil || len(out.Limits) != 5 {
 		t.Fatal(err, asJSON.String())
 	}
-	if l := out.Limits; *l[0].Used != 0.42 || !l[0].Reported || !l[1].Again || l[2].Provider != Codex || l[2].Reported || l[2].Used != nil {
+	if l := out.Limits; *l[0].Used != 0.42 || !l[0].Reported || !l[1].Again || l[2].Used != nil || l[3].Provider != Codex || l[3].Reported || l[3].Used != nil {
 		t.Error(asJSON.String())
 	}
 	if s := text.String() + asJSON.String(); strings.Contains(s, "SECRET") {
 		t.Error("the name of the key is shown")
+	}
+}
+
+func TestNamesFromOutsideDoNotFillTheDisk(t *testing.T) {
+	now, data := time.Now(), t.TempDir()
+	save := func(i int) error {
+		return Save(data, Limit{Provider: "p", Window: strconv.Itoa(i), Used: new(0.5)})
+	}
+	for i := range most {
+		if err := save(i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if save(most) == nil {
+		t.Error("one too many was written")
+	}
+	if err := save(0); err != nil {
+		t.Error("a known limit:", err)
+	}
+	list, _ := os.ReadDir(filepath.Join(data, "quota"))
+	old := now.Add(-longest - time.Hour)
+	os.Chtimes(filepath.Join(data, "quota", list[0].Name()), old, old)
+	if err := save(most); err != nil {
+		t.Error("an old one makes room:", err)
 	}
 }

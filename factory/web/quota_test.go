@@ -1,6 +1,8 @@
 package web
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -39,5 +41,10 @@ func TestLimitsOfTheProviders(t *testing.T) {
 		if strings.Contains(first, want) != there {
 			t.Errorf("%q on the first page: %v", want, !there)
 		}
+	}
+	os.RemoveAll(filepath.Join(p.dir, "quota"))
+	os.WriteFile(filepath.Join(p.dir, "quota"), nil, 0o600)
+	if code, cost := p.get(c, "/cost"); code != 200 || !strings.Contains(cost, "cannot be read now") || strings.Contains(cost, "not reported") {
+		t.Errorf("limits that cannot be read: %d", code)
 	}
 }

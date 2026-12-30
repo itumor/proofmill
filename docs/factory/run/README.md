@@ -495,8 +495,7 @@ which job runs.
 | Codex with a subscription | nothing: the events of `codex exec --json` hold tokens and no limits |
 | `builtin` with `anthropic` | the headers `anthropic-ratelimit-*` of each answer: requests and tokens, for each model. These are limits for a minute, never for a week |
 | `builtin` with `openai` | the headers `x-ratelimit-*` of each answer: requests and tokens, for each model. OpenAI does not say in them how long the window is |
-| `builtin` with `openai-compatible` | the same headers, if the server sends them |
-| `builtin` with `bedrock` or `vertex` | nothing that the factory reads |
+| `builtin` with `openai-compatible`, `bedrock` or `vertex` | headers with the same names, if the server sends them, and otherwise nothing |
 | `exec:<command>` | what the program puts in [`provider_limits`](../../../factory/provider/guide.md) |
 
 The newest report for each provider and window lies in `quota/` in the data folder. It holds the provider,
