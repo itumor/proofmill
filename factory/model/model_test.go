@@ -96,3 +96,30 @@ exit 7
 		}
 	}
 }
+
+// Codex reads skills, memories, rules and a login from CODEX_HOME. In a job it holds the settings of
+// Proofmill and nothing else, whatever the image or the environment brings along.
+func TestCodexStartsWithAnEmptyHome(t *testing.T) {
+	dir := t.TempDir()
+	person, home := filepath.Join(dir, ".codex"), filepath.Join(dir, "work")
+	for _, name := range []string{"auth.json", "config.toml", "AGENTS.md", "skills/mine/SKILL.md", "memories/note.md", "rules/default.rules"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(person, name)), 0o700)
+		os.WriteFile(filepath.Join(person, name), []byte("of a person"), 0o600)
+	}
+	os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\necho \"$CODEX_HOME\"\ncd \"$CODEX_HOME\" && find . -type f && cat config.toml\n"), 0o700)
+	for _, provider := range []string{"openai", "openai-compatible"} {
+		script, err := harness(config.Model{Harness: "codex", Provider: provider, Model: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "-c", prompt+strings.ReplaceAll(script, "/work/codex", home), "harness")
+		cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir, "CODEX_HOME=" + person, "PROOFMILL_MODEL_URL=http://proxy.test"}
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.HasPrefix(string(out), home+"\n./config.toml\nmodel_provider = \"proofmill\"\n") {
+			t.Errorf("%s: %v %s", provider, err, out)
+		}
+		if strings.Contains(string(out), "of a person") || !strings.Contains(string(out), `base_url = "http://proxy.test/v1"`) {
+			t.Errorf("%s: %s", provider, out)
+		}
+	}
+}

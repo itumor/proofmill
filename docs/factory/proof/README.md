@@ -52,6 +52,22 @@ proofmill: go vet findings: 1
 
 Known limits: only Go. Files with cgo are left out, so a package that needs one can be reported as `failed`. Go code that belongs to no module is not checked. `go.work` is not used, so a module that needs an unpublished module next to it, without a `replace`, is reported as `failed`.
 
+## Fake tickets: `synthetic`
+
+`proofmill synthetic` is the source of fake tickets for a test run. It needs no `factory.yaml`, asks no model and sends nothing.
+
+```text
+$ proofmill synthetic --seed 1 --count 30 --out /tmp/tickets
+tickets: 30, seed: 1, folder: /tmp/tickets
+```
+
+- `SYN-1.json` is a ticket in the format of a connection of type `file`, so `path` can name the folder. It has no labels, so the route must not ask for one. `SYN-1.patch` solves it, and `repo/` holds the files as they are before the patches. Try one with `cd /tmp/tickets/repo && git init -q && git apply ../SYN-1.patch`. Without `git init`, and with the folder inside another repo, git skips the patch and reports no error.
+- The same seed and count give the same bytes on every machine. Write the seed into your report, and the next person has the same tickets.
+- `--count` is 1 to 1000. The folder must be new or empty, and a folder inside a `testdata` is refused, also through a symbolic link.
+- Names and hosts are examples only. When a template holds something like an email address, a password, a token, an IP address or a host that is not `example.com`, the command names the template and the kind, and writes nothing.
+
+Known limits: four kinds of small shell mistakes. The scan does not see the real name of a person, or of a host without a dot, so a new template needs a look by a person. Never make one from a real ticket, log or customer code without the approval of a person. These tickets come from this repo, so they do not replace the numbers and texts of a real tracker.
+
 ## Hand-back
 
 `docs/factory/proof/<session>.md`, at most 150 lines, committed on your branch, with your last

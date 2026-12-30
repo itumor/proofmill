@@ -58,7 +58,8 @@ const usage = `usage: proofmill [flags] <command>
   tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket
   bench compare --threshold PERCENT BEFORE AFTER
                      compare two saved outputs of go test -bench -benchmem
-  cleanup            list the branches that are left of closed requests; deletes nothing`
+  cleanup            list the branches that are left of closed requests; deletes nothing
+  version            print the version of this program`
 
 // Engine starts the orchestrator with its own arguments and returns its exit code.
 type Engine func(ctx context.Context, args []string, stdout, stderr io.Writer) int
@@ -960,7 +961,13 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	for _, line := range breakerLines(c, data) {
 		fmt.Println(line)
 	}
+	for _, line := range afterwards.DriftLines(c, data) {
+		fmt.Println(line)
+	}
 	for _, line := range chainLines(c) {
+		fmt.Println(line)
+	}
+	for _, line := range migrationLines(ctx, ".", data) {
 		fmt.Println(line)
 	}
 	problems := problems(ctx, c, data, offline)

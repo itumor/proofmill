@@ -311,6 +311,9 @@
           "type": "string",
           "maxLength": 16777216,
           "description": "The JSON lines that Claude Code wrote for the session. The router keeps them only when it finds no secret in them."
+        },
+        "provider_limits": {
+          "description": "What the provider of the model reported about its own limits: at most 20 objects with provider, window, used (a share from 0 to 1), reset and seen (date-time), and api_key (true for a limit for a short time that an API key has). It has no type here, because a mistake in it must not stop a job: the router passes over an entry that cannot be right."
         }
       }
     },
