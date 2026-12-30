@@ -304,7 +304,8 @@ type Opened struct {
 	Job, Repo, Class, Level string
 	Request                 Request
 	Evidence                []contract.Evidence
-	Patch                   []byte // what the request changes; without it nothing merges alone
+	Checks                  []string // names of the acceptance checks of the plan for this repo; each needs a passed entry in Evidence
+	Patch                   []byte   // what the request changes; without it nothing merges alone
 	Forge                   Forge
 }
 

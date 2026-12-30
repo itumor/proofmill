@@ -1573,9 +1573,13 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			continue
 		}
 		opened[i].Head = u.Commit // what was judged; somebody may have pushed since
+		var checks []string
+		for _, c := range b.Plan.ChecksOf(u.Repo) {
+			checks = append(checks, c.Name)
+		}
 		var d ports.Decision
 		if err := j.attempt(ctx, "request", func() (err error) {
-			d, err = j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.Repo, Class: b.Class, Level: b.Level, Request: opened[i], Evidence: u.Evidence, Patch: u.Patch, Forge: j.forge})
+			d, err = j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.Repo, Class: b.Class, Level: b.Level, Request: opened[i], Evidence: u.Evidence, Checks: checks, Patch: u.Patch, Forge: j.forge})
 			return
 		}); err != nil {
 			return "failed", err
