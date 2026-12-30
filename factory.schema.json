@@ -557,6 +557,11 @@
               ],
               "description": "`builtin` or `exec:command` for a program of your own.",
               "default": "builtin"
+            },
+            "impact": {
+              "type": "boolean",
+              "default": false,
+              "description": "Add a line `Impact:` to each request, with the Go packages of the same repo that import a changed one. It is information, and it may be incomplete."
             }
           },
           "description": "Pushes the branch and opens the pull or merge request."
