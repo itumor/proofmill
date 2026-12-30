@@ -485,10 +485,11 @@ type unit struct {
 	leak              bool   // the last patch holds a credential of this factory
 	by                string // what refused the last patch, and how often in a row
 	times             int
-	red               bool   // the CI failed before, so there is one, and its silence is no good news
-	given             bool   // the files in tree did not come from the writer, so judge them before it runs
-	calm              bool   // the forge tells of a conflict, but the base has nothing new
-	update            []byte // of a bot, which the patch has to contain
+	red               bool       // the CI failed before, so there is one, and its silence is no good news
+	given             bool       // the files in tree did not come from the writer, so judge them before it runs
+	calm              bool       // the forge tells of a conflict, but the base has nothing new
+	update            []byte     // of a bot, which the patch has to contain
+	hidden            []scenario // of the base, which the writer does not get
 }
 
 func (j *job) branch() string { return branchOf(j.ticket.Key) }
@@ -1231,6 +1232,11 @@ func (j *job) prepare(ctx context.Context) (string, error) {
 		}); err != nil {
 			return "failed", err
 		}
+		if _, err := j.scenarios(ctx, u.clone, "HEAD"); ctx.Err() != nil && err != nil {
+			return "failed", err
+		} else if err != nil { // before the writer of any repo costs money
+			return "refused", err
+		}
 		if j.update != nil {
 			if state, err := j.lay(ctx, u); state != "" {
 				return state, err
@@ -1260,10 +1266,21 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 	if u.tree == "" {
 		u.tree = u.clone
 	}
+	if u.hidden, err = j.scenarios(ctx, u.clone, "HEAD"); ctx.Err() != nil && err != nil {
+		return "failed", err
+	} else if err != nil {
+		return "refused", err
+	}
 	u.findings = "" // those of an earlier call are not about this feedback
 	for ; ; u.round++ {
 		if !u.given {
+			if err := u.conceal(u.tree); err != nil {
+				return "failed", err
+			}
 			if u.tree, err = j.build(ctx, u, w, "build", u.tree, feedback); err != nil {
+				return "failed", err
+			}
+			if err := u.reveal(ctx, u.tree); err != nil {
 				return "failed", err
 			}
 		}
@@ -1360,7 +1377,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 	}
 	var steps []trace.Step // of the try before
 	err = j.retry(ctx, step, func() (last string, err error) {
-		told := reached(feedback, steps)
+		told := u.covered(reached(feedback, steps))
 		steps = nil
 		j.runs++ // not the tries: a wait for the model takes none, and each run needs an empty folder
 		result = filepath.Join(j.tmp, fmt.Sprintf("result-%s-%s-%d", step, filepath.Base(u.clone), j.runs), "tree")
@@ -1368,7 +1385,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 			return "", err
 		}
 		heard, ended := trace.Listen(ctx, j.profile)
-		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Findings: u.findings, Guide: j.guide,
+		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Findings: u.covered(u.findings), Guide: u.guided(j.guide),
 			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, ModelRole: role, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {

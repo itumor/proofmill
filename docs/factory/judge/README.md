@@ -491,9 +491,21 @@ What a worker cannot change:
 - A listed file, wherever it is in the repo. With the setting on, a change that touches it is `failed`.
 - A file that a scenario uses is protected only below `.proofmill/`, or when `restore` or `config` names it. Keep helpers there.
 
+The writer does not see them, so it cannot fit its change to them:
+
+- With the setting on, the files are left out of the copy of the repo that the writer gets, for the change and for each repair. The factory puts them back before it makes the patch, so the patch neither deletes nor changes them. A file that the writer makes at such a path stays in the patch, and the change is refused.
+- The guide and the feedback for the writer say that hidden scenarios exist. Their paths are replaced there with "a hidden scenario", also after one failed. The writer does get what a failed script prints.
+- A merge conflict in a scenario of the old or the newest base waits for a person, and no writer runs.
+- When the list on the default branch cannot be read, the job is refused before a writer runs.
+
+Who still can see them:
+
+- A reader of the public repo still can. A model that knows the repo from its training, or a writer that you give access to the network, may know them too. Keep a repo private when its scenarios have to be secret.
+- The names, but not the files, can still reach the writer: `.proofmill/checks.yaml` stays in its copy, and it reads the ticket and the plan as they are. Do not say in a name what the script tests.
+- The planner and `proofmill lesson replay` still see the files.
+
 What scenarios do not do:
 
-- They are not hidden yet. A worker can still read them, because its copy of the repo has them. Leaving them out of that copy is a later job.
 - The factory never adds the source of a scenario to the evidence, but the log has what the script prints. Do not use `set -x` or `cat` a scenario, and remember that some shells print the line of a syntax error.
 - A scenario proves only what it tests. The factory does not show that the scenarios cover the ticket.
 - Only a person writes and merges a scenario. The text of a model never adds one.
