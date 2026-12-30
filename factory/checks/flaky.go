@@ -57,8 +57,8 @@ func codes(runs []outcome, counted bool) string {
 
 // settle runs a test command that failed again, in the base and in the change, when the setting is on.
 // When a run of the change does not fail, the command is flaky: e becomes "skipped", because the runs
-// prove nothing, and the run that did not fail comes back, for what is compared with it later. A command
-// that fails every time in the change stays failed, whatever the base does, and so does one that was
+// prove nothing. What is compared with it later gets the run that did not fail, and of several the one with
+// the fewest passed tests, so that a lucky run sets no mark that the others miss. A command that fails every time in the change stays failed, whatever the base does, and so does one that was
 // killed: it had its second run already. The runs in the base are kept, as before keeps the first one.
 func (r tests) settle(ctx context.Context, in ports.CheckIn, key, base, tree string, c shell, was, first outcome, e *contract.Evidence, judge func(outcome) (result, summary string)) (outcome, error) {
 	if !r.flaky || e.Result != "failed" || first.exit == killed {
@@ -71,7 +71,7 @@ func (r tests) settle(ctx context.Context, in ports.CheckIn, key, base, tree str
 			return first, err
 		}
 		old, now = append(old, b), append(now, o)
-		if result, _ := judge(o); good < 0 && o.exit != killed && result != "failed" {
+		if result, _ := judge(o); o.exit != killed && result != "failed" && (good < 0 || o.passed < now[good].passed) {
 			good = len(now) - 1
 		}
 	}
@@ -79,15 +79,18 @@ func (r tests) settle(ctx context.Context, in ports.CheckIn, key, base, tree str
 	before := steady(old)
 	switch {
 	case good < 0 && before == "flaky":
-		e.Summary += "; it failed in every run, although it is flaky before the change: exit codes " + runs
+		e.Summary += "; no run was good, although it is flaky before the change: exit codes " + runs
 	case good < 0:
-		e.Summary += "; it failed in every run: exit codes " + runs
+		e.Summary += "; no run was good: exit codes " + runs
 	case before == "flaky":
-		e.Result, e.Summary = "skipped", "flaky, also before the change: exit codes "+runs
+		e.Result = "skipped"
+		e.Summary += "; flaky, also before the change: exit codes "+runs
 	case before == "":
-		e.Result, e.Summary = "skipped", "flaky: exit codes "+runs
+		e.Result = "skipped"
+		e.Summary += "; flaky: exit codes "+runs
 	default:
-		e.Result, e.Summary = "skipped", "flaky, and it was not before the change, so the change may be the reason: exit codes "+runs
+		e.Result = "skipped"
+		e.Summary += "; flaky, and it was not before the change, so the change may be the reason: exit codes "+runs
 	}
 	return now[max(good, 0)], nil
 }

@@ -21,8 +21,9 @@ import (
 // the last one. The tree is "base", "new" with all of the change, or "original" without its new tests.
 type busy struct {
 	ports.Sandbox
-	exits map[string][]int
-	takes map[string]time.Duration // how long each run in a tree takes
+	exits  map[string][]int
+	passed map[string][]int         // how many tests passed in each run, when the command counts them
+	takes  map[string]time.Duration // how long each run in a tree takes
 
 	mu     sync.Mutex
 	active int
@@ -55,7 +56,11 @@ func (b *busy) Run(_ context.Context, r ports.Run) (ports.Outcome, error) {
 	b.active--
 	b.mu.Unlock()
 	list := b.exits[tree]
-	return ports.Outcome{ExitCode: list[min(n, len(list)-1)], Log: fmt.Sprintf("run %d in %s", n+1, tree)}, nil
+	out := ports.Outcome{ExitCode: list[min(n, len(list)-1)], Log: fmt.Sprintf("run %d in %s", n+1, tree)}
+	if counts := b.passed[tree]; len(counts) > 0 {
+		out.Log += fmt.Sprintf("\n%s %d\n", r.Command[6], counts[min(n, len(counts)-1)])
+	}
+	return out, nil
 }
 
 // planned judges a change with one acceptance check, and packed with one test of a pack.
