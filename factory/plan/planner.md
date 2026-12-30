@@ -39,3 +39,5 @@ Rules:
    `network_exposure` (ports, firewalls, load balancers, ingress),
    `ci_config`, `dependency` (libraries), `code`, `docs` (text only).
 5. If the ticket cannot be solved with a change in these repositories, write no file.
+6. If the ticket has a checklist, lines that begin with `- [ ]`, write a check for each of these lines and copy
+   the text of the line, without `- [ ]`, word for word into the `name` of its check.

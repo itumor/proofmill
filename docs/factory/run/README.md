@@ -313,6 +313,42 @@ in [Look at a job in Claude Code](../guides/open.md).
   the one before.
 - Nothing in it changes the job, and the factory never runs it.
 
+### A writer for a label
+
+A label on the ticket can choose who writes. `features.model_choice.labels` maps a label to an entry of `models`,
+which is called a profile here:
+
+```yaml
+models:
+  writer: { harness: opencode, provider: anthropic, model: example-large, key: "env:PROOFMILL_MODEL_KEY" }
+  docs: { harness: opencode, provider: anthropic, model: example-small, key: "env:PROOFMILL_MODEL_KEY" }
+features:
+  model_choice:
+    on: true
+    labels: { "skill:docs": docs }
+```
+
+| Labels of the ticket | Who writes |
+|---|---|
+| `skill:docs` | `models.docs` |
+| none, or only labels that are not in the table | `models.writer` |
+| two that select the same profile | that profile |
+| two that select different profiles | nobody: the job ends as `refused`, and `results` names both labels |
+
+- The profile writes the first change, every repair and the solution of a merge conflict. The planner and the
+  reviewer stay the same. Without the table every job uses `writer`.
+- The router reads the labels when the job starts, before the planner. Upper and lower case are the same.
+  After a refusal, remove one label: the next run takes the ticket again. A new label alone does not
+  start a ticket again that has a result.
+- `proofmill doctor` names a label whose profile is not in `models`.
+- A profile must not use the model of the reviewer. The review refuses to judge its own model, and `doctor`
+  compares only `writer` with the reviewer, so such a job fails after the writer was paid.
+- The table and the models that it selects belong to the trust of a route. When one of them changes,
+  [autonomy](../govern/README.md) at the levels `shadow` and `auto` starts to count again.
+- The transcript of a profile has its name: `proofmill open JOB --role docs`.
+- The router does not check who set a label. Whoever may label a ticket, also a program with such a right,
+  chooses among the profiles in the table, and nothing else.
+
 ### Through the API, with a key
 
 `models.<role>` names harness, provider, model, address and key. The worker gets the address of the
@@ -337,6 +373,7 @@ open at the same time.
 | Setting in `features.model_choice` | Meaning |
 |---|---|
 | `provider`, `roles`, `programs` | [How models are reached](#how-models-are-reached) |
+| `labels` | [A writer for a label](#a-writer-for-a-label) |
 | `images` | Image for each harness, for example `claude-code: registry.example.com/claude:1` |
 | `prices` | USD per million tokens for each model: `input`, `output`, `cache_read`, `cache_write` |
 

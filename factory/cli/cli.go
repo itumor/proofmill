@@ -48,6 +48,7 @@ const usage = `usage: proofmill [flags] <command>
   run                handle every waiting ticket once; --watch keeps running
   stop               no job starts and nothing merges until start; --now ends running jobs too
   start              let a stopped factory work again
+  detect             print the ticket that each entry of --findings would make; writes nothing
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash
   tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket
@@ -79,6 +80,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	every := fs.Duration("every", time.Minute, "run --watch: the pause between two rounds")
 	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
 	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
+	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, usage)
 		for _, name := range slices.Sorted(maps.Keys(command.All)) {
@@ -90,7 +92,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
 	cmd, what, drafts := fs.Arg(0), "", ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "tasks"}, cmd) {
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks"}, cmd) {
 		rest := fs.Args()[1:]
 		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
@@ -175,6 +177,12 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			c = &config.Config{}
 		}
 		return order(c, *data, logFile, cmd, actor(), *role, *end)
+	case "detect":
+		c, err := load()
+		if err != nil {
+			return err
+		}
+		return detect(c, *findings)
 	case "audit":
 		if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
 			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
@@ -324,6 +332,23 @@ func compareBench(files []string, threshold string) error {
 		return fmt.Errorf("%d of %d benchmarks grew by more than %s percent; timing is noisy, so a person decides", marked, len(lines), threshold)
 	}
 	return nil
+}
+
+// detect prints the ticket that each finding would make. It works also while features.detect.on is
+// false, because it writes nothing.
+func detect(c *config.Config, file string) error {
+	if file == "" {
+		return errors.New("detect needs --findings with a JSON file")
+	}
+	list, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	tickets, err := intake.Detect(list, intake.Sources(c.Feature("detect").Settings))
+	for _, t := range tickets {
+		fmt.Printf("%s  %s\n", t.Key, t.Title)
+	}
+	return err
 }
 
 // mayStart asks the policy whether somebody with this role may start work.
@@ -698,6 +723,7 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		}
 		fmt.Printf("%-14s %s\n", port, state)
 	}
+	fmt.Println(parallelLine(c))
 	problems := problems(ctx, c, data, offline)
 	login, wrong := web.LoginNote(c, data, offline)
 	if login != "" {
@@ -738,7 +764,7 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	if len(free) > 0 {
 		fmt.Printf("note: no limit is set for: %s.\n", strings.Join(free, ", "))
 	}
-	if math.IsInf(c.Limit("parallel"), 1) {
+	if math.IsInf(c.Limit("parallel"), 1) && (!c.ScaleParallel() || math.IsInf(affordable(c.Limit("usd_per_day"), c.Limit("usd_per_job")), 1)) {
 		cpus, mb := c.Peak()
 		fmt.Printf("note: every waiting job starts at once. One job needs up to %v CPUs and %v MB, and this machine or cluster has to carry all of them.\n", cpus, mb)
 	}

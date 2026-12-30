@@ -12,6 +12,12 @@ What happens to a change before anybody sees it, and how to add your own rules.
 The first check that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
 credential of the factory itself stops the job at once, because a worker cannot have it by accident.
 
+## Open terms
+
+With `features.clarify: { on: true }`, off by default, the planner looks for each term that the ticket writes in single backticks, in the title or the text. It reads the copies of the repos that it makes anyway. The first term that no file of any repo of the route contains stops the job before a model is called, and the report of `proofmill run` shows the reason, for example `open term: billing_v2`. Define the term in a repo or take it out of the ticket. The factory never guesses what it means.
+
+The content of the files counts, not their names, and upper and lower case differ. Blocks between lines of three backticks are not read. A ticket that brings its own plan is not checked.
+
 ## Risk classes
 
 From harmless to strict: `docs`, `code`, `dependency`, `ci_config`, `network_exposure`, `identity_access`, `secrets`, `production_database`, `data_deletion`, `factory_policy`. Everything after `dependency` always needs a person.
@@ -28,6 +34,17 @@ A check has to be able to fail. If a check passes before the change, it also run
 
 A check runs in the image of the writer (`model_choice.images`, or `sandbox.image` for a writer without a model), so a check with `node` needs an image that has it. In `files`, a folder ends with a slash: `web/`, not `web`.
 
+### A check for each checklist line
+
+With `features.plan.coverage.on: true`, each `- [ ]` line of the ticket must contain the name of one check of the plan. Upper and lower case are the same, and one check may cover several lines. This holds for a plan that a person wrote and for one that the model wrote:
+
+```yaml
+features:
+  plan: { on: true, coverage: { on: true } }   # coverage is off by default
+```
+
+A plan that leaves a line open is refused, and the reason names the first such line: `not covered: <line>`. A person corrects the plan in the ticket; the model gets the reason and may try once more. Lines that are ticked (`- [x]`) and boxes without a text do not count. Only the name is compared: whether the command proves the line is for the person who approves the plan.
+
 ## Evidence that says "skipped"
 
 `skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, and new test files that bring no test that passes. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
@@ -39,12 +56,14 @@ routes:
   - pack: [go, ./packs/company]   # names, or folders beside factory.yaml
 features:
   plan:          { on: true, model: planner }     # role in models; only used when the ticket has no plan
+  clarify:       { on: true }                     # off by default
   tests:         { on: true }
   review_agent:  { on: true, model: reviewer }    # must not be the writer's model
   deeper_checks: { on: true, provider: builtin, images: { opentofu: registry.example.com/tofu-with-providers:1 } }
 ```
 
-- `plan` cannot be off. The other three can.
+- `plan` cannot be off. The others can.
+- `features.clarify` stops a ticket with an [open term](#open-terms) before a model is called.
 - Without a model for the review, the review is `skipped`. If `review_agent` or the reviewer's model is written in `factory.yaml`, the job fails instead, and `proofmill doctor` says so before.
 - `provider: conftest` runs only the repo's rules in `.proofmill/policy`.
 - The factory never pulls images. Get them once, in the folder of your `factory.yaml`:
