@@ -109,7 +109,7 @@ func TestARecordWaitsForAPerson(t *testing.T) {
 		}
 	}
 	gone := "diff --git a/docs/decisions/a.json b/docs/decisions/a.json\ndeleted file mode 100644\n--- a/docs/decisions/a.json\n+++ /dev/null\n@@ -1 +0,0 @@\n-{}\n"
-	if got, _ := risk.OfPatch([]string{"docs/decisions/a.json"}, gone); got != "factory_policy" {
+	if got, _ := risk.OfPatch([]string{"docs/decisions/a.json"}, []byte(gone)); got != "factory_policy" {
 		t.Errorf("a deleted record has the class %s", got)
 	}
 }
