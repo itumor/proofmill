@@ -608,6 +608,9 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 		s.Route.MayMerge() == 2 && now.Locked(s.Config, s.Route) != nil { // a project that merges at once goes back as a whole
 		return line, nil
 	}
+	if why := objection(st); why != "" { // trust is no answer to a person who said no to this request
+		return "held back: " + why, nil
+	}
 	if s.May != nil {
 		if d := s.May(u.Job, u.Class); !d.Allow {
 			return "held back: " + d.Reason, nil // the next sweep asks again

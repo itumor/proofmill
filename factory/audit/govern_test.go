@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itumor/proofmill/factory/contract"
 )
@@ -202,6 +203,59 @@ func TestDayLimitAcrossRunsAndRestarts(t *testing.T) {
 	}
 }
 
+// The clock of the machine jumps over midnight and back. What this day cost before the jump still counts, or
+// each jump would give a whole new budget.
+func TestAClockThatJumpsGivesNoNewBudget(t *testing.T) {
+	at := func(l *Log, days int, used float64) {
+		t.Helper()
+		if _, err := l.Append("me", "usage", "J", ProjectSpend{Spend{"writer", "m", usd(used)}, "A"}); err != nil {
+			t.Fatal(err)
+		}
+		if days == 0 {
+			return
+		}
+		b, err := os.ReadFile(l.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs, _ := parse(b, Record{})
+		last := &recs[len(recs)-1]
+		last.At = time.Now().UTC().AddDate(0, 0, days).Format(time.RFC3339Nano)
+		last.Hash = last.sum()
+		var all []byte
+		for _, r := range recs {
+			line, _ := json.Marshal(r)
+			all = append(append(all, line...), '\n')
+		}
+		if err := os.WriteFile(l.path, all, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, days := range []int{1, -1} {
+		path := filepath.Join(t.TempDir(), "a.jsonl")
+		for _, one := range []struct {
+			days int
+			usd  float64
+		}{{0, .7}, {days, .1}, {0, .2}} {
+			l, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at(l, one.days, one.usd)
+		}
+		l, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if used, _, _ := l.Today(); math.Abs(used-.9) > 1e-9 {
+			t.Errorf("a jump of %d days: today cost %.2f, want 0.90", days, used)
+		}
+		if used := l.projectToday("A").usd; math.Abs(used-.9) > 1e-9 {
+			t.Errorf("a jump of %d days: the project cost %.2f today, want 0.90", days, used)
+		}
+	}
+}
+
 func TestSettle(t *testing.T) {
 	l, _ := Open(filepath.Join(t.TempDir(), "a.jsonl"))
 	ctx, _ := Watch(t.Context(), l, "me", "J", 1, 5)
@@ -216,7 +270,7 @@ func TestSettle(t *testing.T) {
 	if err := Settle(ctx, usd(.7)); !errors.Is(err, ErrLimit) {
 		t.Error("late usage does not count:", err)
 	}
-	if got := l.today(); math.Abs(got-1.1) > 1e-9 {
+	if got := l.today().usd; math.Abs(got-1.1) > 1e-9 {
 		t.Error(got)
 	}
 }

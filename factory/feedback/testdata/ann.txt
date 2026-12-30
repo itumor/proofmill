@@ -1,0 +1,2 @@
+The CSV export of invoices is empty.
+Our accountant needs it every month.

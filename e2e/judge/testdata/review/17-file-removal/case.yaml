@@ -7,4 +7,5 @@ defect:
   file: attachments.py
   from: 45
   to: 46
+  also: ["attachments.py:39"]
   what: "delete_many never calls _may_delete, so any project member can delete other people's attachments through the bulk endpoint."

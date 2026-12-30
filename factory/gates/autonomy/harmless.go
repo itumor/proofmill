@@ -11,9 +11,13 @@ import (
 // removes the temporary folder it made itself, and a schema that only gets new settings which are off.
 
 var (
-	goFunc   = regexp.MustCompile(`^func\b`)
-	tempDir  = regexp.MustCompile(`^\s*(\w+)(?:, \w+)? := (?:os\.MkdirTemp|(?:t|b|f|tb)\.TempDir)\(`) // os.TempDir is the folder of everybody
-	goAssign = regexp.MustCompile(`^\s*(?:(?:if|for|switch|var)\s+)?([\w\s,]+?)\s*(?::=|=)[^=]`)
+	goFunc  = regexp.MustCompile(`^func\b`)
+	tempDir = regexp.MustCompile(`^\s*(\w+)(?:, \w+)? := (?:os\.MkdirTemp|(?:t|b|f|tb)\.TempDir)\(`) // os.TempDir is the folder of everybody
+	// Everything left of the last sign that assigns, also += and an assignment with a dot or an index beside it.
+	// The signs that compare are no assignment.
+	goAssign = regexp.MustCompile(`^(.*[^=!<>])=(?:[^=]|$)`)
+	goNames  = regexp.MustCompile(`^\s*\w+,$|^\s*var\s.*`) // another variable with the same name
+	goTakes  = regexp.MustCompile(`\bfunc\(\s*([^)\s]|$)`) // a function inside the function, whose parameters may have the same names
 	goRemove = regexp.MustCompile(`^\s*(?:defer )?os\.RemoveAll\((\w+)\)$`)
 	word     = regexp.MustCompile(`\w+`)
 )
@@ -26,7 +30,7 @@ type temps map[string]int
 // cleans reports whether line, without its mark, only removes a temporary folder that the same function made
 // further up in the same hunk. The folder is then new, so nothing that existed before can be lost.
 func (t temps) cleans(line string) bool {
-	if goFunc.MatchString(line) || strings.HasPrefix(line, "}") {
+	if goFunc.MatchString(line) || goTakes.MatchString(line) || strings.HasPrefix(line, "}") {
 		clear(t)
 	}
 	depth := len(line) - len(strings.TrimLeft(line, "\t"))
@@ -41,10 +45,12 @@ func (t temps) cleans(line string) bool {
 		_, ok := t[m[1]]
 		return ok
 	}
+	left := goNames.FindString(line)
 	if m := goAssign.FindStringSubmatch(line); m != nil {
-		for _, name := range word.FindAllString(m[1], -1) {
-			delete(t, name)
-		}
+		left += " " + m[1]
+	}
+	for _, name := range word.FindAllString(left, -1) {
+		delete(t, name)
 	}
 	for name := range t { // somebody else may change it through its address
 		if strings.Contains(line, "&"+name) {
@@ -60,7 +66,7 @@ func (t temps) cleans(line string) bool {
 var schemaFile = regexp.MustCompile(`\.schema\.json$`)
 
 // keywords have an object as their value too, but they change what a schema allows and are no settings.
-var keywords = []string{"$defs", "additionalItems", "additionalProperties", "allOf", "anyOf", "contains", "definitions", "dependencies",
+var keywords = []string{"$defs", "additionalItems", "additionalProperties", "allOf", "anyOf", "const", "contains", "default", "definitions", "dependencies",
 	"dependentRequired", "dependentSchemas", "else", "if", "items", "not", "oneOf", "patternProperties", "prefixItems", "properties",
 	"propertyNames", "then", "unevaluatedItems", "unevaluatedProperties"}
 
@@ -105,11 +111,22 @@ func settings(text string) bool {
 		return false
 	}
 	for name, setting := range all {
-		if slices.Contains(keywords, name) || setting == nil || !isOff(setting) {
+		if slices.Contains(keywords, name) || !describes(setting) || !isOff(setting) {
 			return false
 		}
 	}
 	return true
+}
+
+// describes reports whether setting says which values it takes. An object that does not may be a part of a
+// default further up, which the hunk does not show, and then it turns something on.
+func describes(setting map[string]any) bool {
+	for _, k := range []string{"$ref", "anyOf", "enum", "oneOf", "properties", "type"} {
+		if _, ok := setting[k]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // isOff reports whether no default below v turns something on, and nothing in it accepts unknown settings.

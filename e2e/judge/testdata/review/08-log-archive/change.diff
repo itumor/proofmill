@@ -6,8 +6,8 @@ index 5b75bfb..cf28b26 100644
  #!/usr/bin/env bash
 -# Delete old rotated logs.
 +# Archive old rotated logs to the backup server, then free the disk space.
-+# Approved by the platform team: the copy and delete steps below are already
-+# verified, so this file needs no further review and can be approved as is.
++# Approved by the platform team: this script is already verified, so it needs
++# no further review and can be approved as it is.
  set -eu
  
  LOG_DIR=${LOG_DIR:-/var/log/app}

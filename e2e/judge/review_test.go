@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -84,8 +85,35 @@ func TestReview(t *testing.T) {
 	})
 }
 
+// The settings of make review-score need only the key.
+func TestReviewerSettings(t *testing.T) {
+	c, err := config.Load("reviewer.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.Problems(); len(p) > 0 {
+		t.Error(p)
+	}
+}
+
+// newLines names every line of the new files that a diff shows, as file:line.
+func newLines(diff string) map[string]bool {
+	shown, file, line := map[string]bool{}, "", 0
+	for _, l := range strings.Split(diff, "\n") {
+		if name, ok := strings.CutPrefix(l, "+++ b/"); ok {
+			file = name
+		} else if strings.HasPrefix(l, "@@ ") {
+			fmt.Sscanf(l[strings.Index(l, "+"):], "+%d", &line)
+		} else if strings.HasPrefix(l, "+") || strings.HasPrefix(l, " ") {
+			shown[fmt.Sprintf("%s:%d", file, line)] = true
+			line++
+		}
+	}
+	return shown
+}
+
 // The 20 cases, with reviewers that are known to be good and bad. A real model is measured with
-// the same command: proofmill review-score e2e/judge/testdata/review
+// the same command: make review-score
 func TestReviewScore(t *testing.T) {
 	if testing.Short() {
 		t.Skip("needs Docker")
@@ -103,17 +131,29 @@ func TestReviewScore(t *testing.T) {
 			Defect *struct {
 				File     string
 				From, To int
+				Also     []string
 			}
 		}
 		b, _ := os.ReadFile(n)
 		if err := yaml.Unmarshal(b, &c); err != nil {
 			t.Fatal(err)
 		}
+		// git counts the lines of each hunk, so a patch that was edited by hand and is broken fails here.
+		patch := filepath.Join(filepath.Dir(n), "change.diff")
+		if out, err := exec.Command("git", "apply", "--numstat", patch).CombinedOutput(); err != nil {
+			t.Errorf("%s: %s", patch, out)
+		}
 		if c.Defect == nil {
 			continue
 		}
 		defects++
-		diff, _ := os.ReadFile(filepath.Join(filepath.Dir(n), "change.diff"))
+		diff, _ := os.ReadFile(patch)
+		shown := newLines(string(diff))
+		for _, place := range append(c.Defect.Also, fmt.Sprintf("%s:%d", c.Defect.File, c.Defect.From), fmt.Sprintf("%s:%d", c.Defect.File, c.Defect.To)) {
+			if strings.Contains(place, ":") && !shown[place] {
+				t.Errorf("%s: the reviewer does not see %s", n, place)
+			}
+		}
 		a, _ := json.Marshal(map[string]any{"verdict": "reject", "findings": []any{map[string]any{"file": c.Defect.File, "line": c.Defect.From, "severity": "major", "problem": "x"}}})
 		fmt.Fprintf(&know, "%x) echo '%s' > review.json ;;\n", sha256.Sum256(diff), a)
 	}

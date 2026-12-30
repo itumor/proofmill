@@ -1,6 +1,7 @@
 package web
 
 import (
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -369,5 +370,27 @@ func TestAutomationOfAnExtendingFile(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(base); string(now) != company {
 		t.Error("the base changed")
+	}
+}
+
+// The warning names each amount that still stops the cost, and says "nothing" only when none is left.
+func TestTheMoneyWarningKnowsTheAmountOfAProject(t *testing.T) {
+	const run, day, project, no = "usd_per_run", "usd_per_day", "usd_per_project_day", "Nothing in the factory stops the cost"
+	inf := math.Inf(1)
+	for name, c := range map[string]struct {
+		limits config.Limits
+		want   string
+	}{
+		"all are set":       {config.Limits{run: 5, day: 20, project: 5}, ""},
+		"none is set":       {config.Limits{run: inf, day: inf, project: inf}, no},
+		"only the project":  {config.Limits{run: inf, day: inf, project: 5}, "Only the amount of each project for a day stops the cost"},
+		"no day":            {config.Limits{run: 5, day: inf, project: 5}, "Only each job and each project has its limit"},
+		"no day or project": {config.Limits{run: 5, day: inf, project: inf}, "Only each job has its limit"},
+		"no job":            {config.Limits{run: inf, day: 20, project: inf}, "can use up the whole amount of the day"},
+	} {
+		got := unlimited(&config.Config{Limits: c.limits})
+		if (got == "") != (c.want == "") || !strings.Contains(got, c.want) || c.want != no && strings.Contains(got, no) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }

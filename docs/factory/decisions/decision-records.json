@@ -1,0 +1,16 @@
+{
+  "title": "Decision records are JSON files that a command checks",
+  "status": "proposed",
+  "context": "The factory plans one change at a time, and nothing asks a person about the design of a larger one before code is written. Two places hold decisions today: docs/decisions has long Markdown records of Sortie, and DECISIONS.md is one page of prose for the factory. No program can tell in either of them whether a record is complete, or whether the files that it names exist.",
+  "decision": "A proposal is one JSON file in docs/factory/decisions with the fields of contracts/decision.json. The command `proofmill decision check` and a test of this repo refuse a record that is incomplete, that relies on a missing file, or, for the command, that calls itself accepted. A ticket asks for a proposal, an ordinary job writes it, and a person accepts it in the pull request.",
+  "alternatives": [
+    { "option": "Markdown records as in docs/decisions", "why_not": "They read better, but a check would have to guess where the evidence and the alternatives stand." },
+    { "option": "A model role that writes proposals by itself", "why_not": "It costs model calls for each larger ticket, and nobody has used a proposal yet. It can come later and write the same file." }
+  ],
+  "consequences": [
+    "A person reads JSON in the pull request, which is harder to read than Markdown.",
+    "The check knows that a cited file exists. It does not know whether the file supports the claim.",
+    "A change of a record has the risk class factory_policy, so a person merges it also in auto mode. That person has to look at the status, because a job can write accepted into the file."
+  ],
+  "evidence": ["contracts/decision.json", "factory/plan/planner.md", "factory/plan/risk/risk.go", "docs/decisions/README.md", "DECISIONS.md"]
+}
