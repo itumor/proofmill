@@ -68,6 +68,7 @@ the audit log, so they need no network, and a log from an older version works to
 proofmill results                        the last 30 days, all projects
 proofmill results --days 7 --project Shop   one project, and what it used today
 proofmill results --json                 the same numbers for a program, with every ticket
+proofmill results --target 0.05          also: did more than 5 % of the merged tickets break something?
 ```
 
 The report begins with four numbers that say how well the factory works alone. Each one is `n of m`:
@@ -118,6 +119,18 @@ A cause belongs to one of four groups: the change was not good enough, the facto
 was reached, or a person or a rule said no. A reason that the factory does not know is shown as not known.
 A percentage appears from 20 tickets on. Dollars that are an estimate say so. "The highest possible price"
 means that a worker did not say what it used, so the most that it could have used was counted.
+
+`--target <share>` compares the merged tickets of the period with a share that you choose, from 0 to 1. It adds
+one line at the end, such as `Broken after the merge: 3 of 20 (15.00 %), over the target of 10 %.`
+
+- Broken are the tickets with the result "merged and broke something" or "reverted". All merged tickets count
+  as the whole, also those that nobody checked, and the line says how many these are.
+- A ticket whose checks failed after the merge and passed later, by a rerun or a repair, has the result "merged
+  and good", or "merged and not checked" when another repo of it has no answer. It does not count as broken, and the line says how many of these there are.
+- Below 20 merged tickets the line says "not enough data" and gives no verdict. The same holds for a period
+  without tickets.
+- It only informs. It stops nothing, changes no setting, and the command ends without an error when the share is
+  over the target. In the JSON, the same answer is `broken_target`.
 
 The lines for each role and model, such as `writer, claude-sonnet-5-5   12 calls, 3.40 US dollars`, are in
 `proofmill results` and in the list `roles` of `--json`, and not in the panel.
@@ -372,6 +385,26 @@ lists silenced and inhibited alerts, unless the address ends in `?silenced=false
 
 The command only reads. It creates no ticket, pages nobody, and writes nothing to the audit log. It does not read
 metrics, logs or traces.
+
+## See the drift in a plan file
+
+`proofmill drift <plan>` reads a file with the output of `terraform show -json <plan>` or
+`tofu show -json <plan>` and lists the resources that differ from the code. For each it says what happened to
+it outside the code and what an apply would do. The watch after a merge uses the same list.
+
+- It applies nothing, runs no Terraform and reads no cloud login. A person approves a plan, and your own
+  pipeline applies it.
+- A plan that was made before the newest merge in the audit log is called old. The command then lists no
+  resource and ends with an error, because such a plan says nothing about drift. It compares with the merges of
+  all repos, because a plan does not name its repo.
+- A file without a `format_version`, and a plan that ended with an error, are refused.
+- It ends without an error when resources differ. Read the output, not the exit code.
+- Like most commands it needs the config file, and `--data` names the folder with the audit log. When that log
+  knows no merge, the command says that nobody checked the age of the plan.
+
+`proofmill doctor` prints one line, such as `drift of acme/shop: none in the plan of 2026-12-28T17:04:32Z`, for
+each `terraform_state` target that is a file. It compares that plan with the merges of its own repo only. It is
+information and no `PROBLEM:`, and a target that is an address is not asked.
 
 ## Approve recovery steps in a runbook
 

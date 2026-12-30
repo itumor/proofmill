@@ -197,6 +197,7 @@
 <div>
 <section aria-labelledby="h-plan"><h2 id="h-plan">Plan</h2>
 {{with .Job.Plan}}<dl>
+<dt>What it does</dt><dd>{{t .Scope}}</dd>
 <dt>Expected result</dt><dd>{{t .ExpectedResult}}</dd>
 <dt>Class</dt><dd>{{t .RiskClass}}</dd>
 <dt>Files it may change</dt><dd><ul>{{range .Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: <code>{{t .}}</code></li>{{end}}{{end}}</ul></dd>

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,8 +22,9 @@ import (
 // the last one. The tree is "base", "new" with all of the change, or "original" without its new tests.
 type busy struct {
 	ports.Sandbox
-	exits map[string][]int
-	takes map[string]time.Duration // how long each run in a tree takes
+	exits  map[string][]int
+	passed map[string][]int         // how many tests passed in each run, when the command counts them
+	takes  map[string]time.Duration // how long each run in a tree takes
 
 	wrapped bool              // only the command is killed, and not its whole container
 	counts  map[string]string // how many tests pass in a tree
@@ -63,7 +65,11 @@ func (b *busy) Run(_ context.Context, r ports.Run) (ports.Outcome, error) {
 		return ports.Outcome{ExitCode: 1, Log: "Error response from daemon: failed to create task for container"}, nil
 	}
 	if o.ExitCode != killed || b.wrapped {
-		o.Log += "\n" + r.Command[6] + " " + b.counts[tree] + "\n" // the wrapper came to its end
+		count := b.counts[tree]
+		if list := b.passed[tree]; len(list) > 0 {
+			count = strconv.Itoa(list[min(n, len(list)-1)])
+		}
+		o.Log += "\n" + r.Command[6] + " " + count + "\n" // the wrapper came to its end
 	}
 	return o, nil
 }
@@ -84,8 +90,14 @@ func packed(t *testing.T, b *busy) []contract.Evidence {
 
 func evidence(t *testing.T, b *busy, list []packs.Pack, plan contract.Plan) []contract.Evidence {
 	t.Helper()
+	return judged(t, b, tests{}, list, plan)
+}
+
+// judged is evidence with the settings of r.
+func judged(t *testing.T, b *busy, r tests, list []packs.Pack, plan contract.Plan) []contract.Evidence {
+	t.Helper()
 	clone := patched(t, map[string]string{"a.txt": "a\n"}, map[string]string{"done.txt": "done\n", "new_test.sh": "true\n"})
-	r := tests{runner: &runner{packs: list, limits: contract.Limits{CPU: 2, MemoryMB: 300, TimeoutS: 60}, base: map[string]outcome{}}}
+	r.runner = &runner{packs: list, limits: contract.Limits{CPU: 2, MemoryMB: 300, TimeoutS: 60}, base: map[string]outcome{}}
 	in := ports.CheckIn{Clone: clone, Image: "i", Sandbox: b, Plan: plan, Apart: len(list) > 0}
 	out, _, err := r.Check(t.Context(), in)
 	if err != nil {

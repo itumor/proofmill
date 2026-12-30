@@ -3,10 +3,29 @@ package fulldisk
 
 import (
 	"math"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
+
+// Alone runs the test again in a process of its own, and is true there. go test writes a list of the files that a
+// test opens, and that list must not hit the limit of During.
+func Alone(t *testing.T) bool {
+	t.Helper()
+	const mark = "PROOFMILL_TEST_FULL_DISK"
+	if os.Getenv(mark) != "" {
+		return true
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.count=1", "-test.run=^"+strings.ReplaceAll(t.Name(), "/", "$/^")+"$")
+	cmd.Env = append(os.Environ(), mark+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil || strings.Contains(string(out), "no tests to run") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	return false
+}
 
 // During runs do while no file of this process can grow beyond size bytes. A write gets as far as it can and
 // then fails, as on a full disk; making and renaming files still works, as it often does there. The limit counts

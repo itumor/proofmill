@@ -291,6 +291,8 @@ type CheckIn struct {
 	Models      Models
 	// Apart says that the acceptance checks of the plan run later, with all repos together.
 	Apart bool
+	// Before is the evidence of the checks that ran before this one. External programs do not get it.
+	Before []contract.Evidence
 }
 
 // Memory returns lessons for a repo (feature 10).

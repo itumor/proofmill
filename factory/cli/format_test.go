@@ -169,6 +169,9 @@ func TestDoctorSaysWhatItDidNotAsk(t *testing.T) {
 
 // A start on a full disk must not break the folder, or no later start would work either.
 func TestAFullDiskLeavesTheLayout(t *testing.T) {
+	if !fulldisk.Alone(t) {
+		return
+	}
 	data := t.TempDir()
 	if err := upgrade(data); err != nil {
 		t.Fatal(err)
