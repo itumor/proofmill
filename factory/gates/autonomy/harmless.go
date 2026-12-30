@@ -2,6 +2,7 @@ package autonomy
 
 import (
 	"encoding/json"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,12 +13,13 @@ import (
 
 var (
 	goFunc  = regexp.MustCompile(`^func\b`)
-	tempDir = regexp.MustCompile(`^\s*(\w+)(?:, \w+)? := (?:os\.MkdirTemp|(?:t|b|f|tb)\.TempDir)\(`) // os.TempDir is the folder of everybody
+	tempDir = regexp.MustCompile(`^\s*(\w+)(?:, \w+)? := (?:os\.MkdirTemp\(.*|(?:t|b|f|tb)\.TempDir\(\))$`) // os.TempDir is the folder of everybody
 	// Everything left of the last sign that assigns, also += and an assignment with a dot or an index beside it.
 	// The signs that compare are no assignment.
 	goAssign = regexp.MustCompile(`^(.*[^=!<>])=(?:[^=]|$)`)
 	goNames  = regexp.MustCompile(`^\s*\w+,$|^\s*var\s.*`) // another variable with the same name
 	goTakes  = regexp.MustCompile(`\bfunc\(\s*([^)\s]|$)`) // a function inside the function, whose parameters may have the same names
+	goText   = regexp.MustCompile("/\\*|\\*/|`")           // the start or the end of a comment or a text of several lines, which is no code
 	goRemove = regexp.MustCompile(`^\s*(?:defer )?os\.RemoveAll\((\w+)\)$`)
 	word     = regexp.MustCompile(`\w+`)
 )
@@ -28,9 +30,10 @@ var (
 type temps map[string]int
 
 // cleans reports whether line, without its mark, only removes a temporary folder that the same function made
-// further up in the same hunk. The folder is then new, so nothing that existed before can be lost.
-func (t temps) cleans(line string) bool {
-	if goFunc.MatchString(line) || goTakes.MatchString(line) || strings.HasPrefix(line, "}") {
+// further up in the same hunk. The folder is then new, so nothing that existed before can be lost. Only in the
+// file of a test is TempDir the one of the package testing. Another one may return a folder with data.
+func (t temps) cleans(line string, test bool) bool {
+	if goFunc.MatchString(line) || goTakes.MatchString(line) || goText.MatchString(line) || strings.HasPrefix(line, "}") {
 		clear(t)
 	}
 	depth := len(line) - len(strings.TrimLeft(line, "\t"))
@@ -53,11 +56,11 @@ func (t temps) cleans(line string) bool {
 		delete(t, name)
 	}
 	for name := range t { // somebody else may change it through its address
-		if strings.Contains(line, "&"+name) {
+		if strings.Contains(line, "&"+name) || strings.Contains(line, "&("+name) {
 			delete(t, name)
 		}
 	}
-	if m := tempDir.FindStringSubmatch(line); m != nil {
+	if m := tempDir.FindStringSubmatch(line); m != nil && (test || strings.Contains(line, "os.MkdirTemp(")) {
 		t[m[1]] = depth
 	}
 	return false
@@ -134,7 +137,7 @@ func isOff(v any) bool {
 	switch v := v.(type) {
 	case map[string]any:
 		for name, x := range v {
-			if name == "default" && !empty(x) || name == "additionalProperties" && x == true || !isOff(x) {
+			if name == "default" && !empty(x) || name == "additionalProperties" && (x == true || reflect.DeepEqual(x, map[string]any{})) || !isOff(x) {
 				return false
 			}
 		}
