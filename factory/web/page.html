@@ -22,7 +22,7 @@
 <header>
 <a class="brand" href="/">Proofmill</a>
 <nav id="pages" aria-label="Pages">
-<a href="/"{{if eq .Page "queue"}} aria-current="page"{{end}}>Jobs</a>
+<a href="/"{{if eq .Page "queue"}} aria-current="page"{{else if eq .Page "job"}} aria-current="location"{{end}}>Jobs</a>
 <a href="/approvals"{{if eq .Page "approvals"}} aria-current="page"{{end}}>Approvals{{if .Waiting}} <b class="lamp">{{.Waiting}}<span class="hidden"> waiting</span></b>{{end}}</a>
 <a href="/autonomy"{{if eq .Page "autonomy"}} aria-current="page"{{end}}>Autonomy</a>
 <a href="/cost"{{if eq .Page "cost"}} aria-current="page"{{end}}>Cost</a>
@@ -34,7 +34,7 @@
 </header>
 <p id="live" role="status"></p>
 <main id="main" tabindex="-1"{{if .Ask}} data-live="ask"{{else if .Off}} data-live="off"{{end}}>
-<h1>{{t .Title}}</h1>
+{{if and (eq .Page "queue") .Front}}{{template "need" .}}{{else}}<h1>{{t .Title}}</h1>{{end}}
 {{end}}
 
 {{define "bottom"}}</main>
@@ -101,63 +101,74 @@
 </form>
 {{template "bottom"}}{{end}}
 
+{{define "rework"}}{{.}} {{if eq . 1}}rework{{else}}reworks{{end}}{{end}}
+
 {{define "queue"}}{{template "top" .}}
-<div class="bar">
+<div class="queue">
+{{template "state" .State}}
+<div class="bar filters">
 <div class="tabs" role="group" aria-label="Which jobs">{{range .Tabs}}<a href="/?show={{.Group}}&amp;q={{$.Query}}"{{if eq .Group $.Group}} aria-current="true"{{end}}>{{.Name}} <span>{{.N}}</span></a>{{end}}</div>
 <form method="get" action="/" role="search"><input type="hidden" name="show" value="{{.Group}}"><label for="q">Find a job</label> <input id="q" type="search" name="q" value="{{.Query}}"></form>
 </div>
-{{template "state" .State}}
-{{template "need" .}}
-{{if .Front}}{{template "sum" .Sum}}{{end}}
 {{if .Jobs}}<table class="line">
 <thead><tr><th scope="col">Job</th>{{range .Heads}}<th scope="col" class="station{{if .Waits}} waits{{end}}"><span class="name">{{.Name}}</span><span class="load">{{if .Here}}<span class="here">{{.Here}} here</span>{{end}}{{if .Stopped}}<span class="off">{{.Stopped}} stopped</span>{{end}}</span></th>{{end}}<th scope="col">State</th></tr></thead>
-<tbody>{{range .Jobs}}{{$j := .}}<tr class="{{.Group}}"><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a><span class="scope">{{t .Title}}</span></th>
-{{range $i, $m := .Marks}}<td class="stop at-{{$m.State}}" title="{{t $m.Note}}">{{template "sign" $m}}<span class="hidden">{{$m.Text}}</span>{{if and (eq $i 3) $j.Rework}}<span class="again">{{if eq $j.Rework 1}}1 rework{{else}}{{$j.Rework}} reworks{{end}}</span>{{end}}</td>
-{{end}}<td class="state"><b>{{t .State}}</b>{{with .Where}} at {{.}}{{end}} <time datetime="{{.Last}}">{{when .Last}}</time>{{if .Reason}}<span class="why">{{t .Reason}}</span>{{end}}{{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}</td></tr>
+<tbody>{{range .Jobs}}{{$j := .}}
+{{$attention := ""}}{{range $.Need}}{{if eq .Key $j.Job}}{{$attention = .Outcome}}{{end}}{{end}}
+{{if and (eq .State "merged" "closed") (not $attention)}}
+<tr class="done finished">
+<th scope="row" colspan="8"><div class="receipt">
+<a href="/job?key={{.Job}}">{{t .Job}}</a>
+<span class="scope">{{t .Title}}</span>
+{{with .Rework}}<span class="rework">{{template "rework" .}}</span>{{end}}
+{{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}
+</div></th>
+<td class="state"><b>{{t .State}}</b> <time datetime="{{.Last}}" title="{{when .Last}}">{{with when .Last}}{{slice . 0 10}}{{end}}</time></td>
+</tr>
+{{else}}
+<tr class="{{.Group}}{{if $attention}} needs-{{$attention}}{{end}}"><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a><span class="scope">{{t .Title}}</span></th>
+{{range $i, $m := .Marks}}
+{{if and (eq $i 6) (eq $attention "broke")}}<td class="stop at-failed" title="Broken after merge">{{template "sign" (sign "failed")}}<span class="hidden">Broken after merge</span></td>
+{{else}}<td class="stop at-{{$m.State}}" title="{{t $m.Note}}">{{template "sign" $m}}<span class="hidden">{{$m.Text}}</span>{{if and (eq $i 3) $j.Rework}}<span class="again">{{template "rework" $j.Rework}}</span>{{end}}</td>
+{{end}}{{end}}<td class="state"><b>{{t .State}}</b>{{with .Where}} at {{.}}{{end}}{{if eq $attention "broke"}} · {{template "sign" (sign "failed")}} <strong>Broken after merge</strong>{{else if and (eq $attention "waiting") (ne .Group "waiting")}} · <strong>Waiting for a person</strong>{{end}}
+<time datetime="{{.Last}}" title="{{when .Last}}">{{with when .Last}}{{slice . 5}}{{end}}</time>{{if .Reason}}<span class="why">{{t .Reason}}</span>{{end}}{{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}</td></tr>
+{{end}}
 {{end}}</tbody>
 </table>
 {{if .More}}<p><a href="/?show={{.Group}}&amp;q={{.Query}}&amp;page={{.More}}">Older jobs</a></p>{{end}}
 {{else if .Any}}<p>No job fits. <a href="/">Show all jobs</a></p>
 {{else}}<p>No job has started yet. Give a ticket the label of a project, then start the waiting tickets. <a href="/setup">See the projects</a></p>{{end}}
+{{if .Front}}{{with .Sum}}{{if or .Merged .Waiting .Failed}}<details id="history"><summary>Job history by outcome</summary>{{template "sum" .}}</details>{{end}}{{end}}{{end}}
+</div>
 {{template "bottom"}}{{end}}
 
 {{define "job"}}{{template "top" .}}
+<article class="job">
 <p class="lead">{{t .Job.Title}}</p>
-<ol class="track">{{range $i, $m := .Job.Marks}}<li class="at-{{$m.State}}">{{template "sign" $m}}<span class="name">{{index $.Stations $i}}</span><span class="hidden">: </span><span class="what">{{$m.Text}}</span>{{if $m.Note}}<span class="note">{{t $m.Note}}</span>{{end}}</li>
+{{$broken := and .Fate (eq .Fate.Outcome "broke")}}
+<section class="result {{.Job.Group}}{{with .Fate}} {{.Outcome}}{{end}}" aria-label="Result">
+<dl>
+<dt class="hidden">State</dt><dd>{{if $broken}}{{template "sign" (sign "failed")}} Broken after merge{{else}}{{t .Job.State}}{{with .Job.Where}} at {{.}}{{end}}{{end}}, <time datetime="{{.Job.Last}}">{{when .Job.Last}}</time></dd>
+{{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
+</dl>
+{{with .Fate}}{{if and (eq .Outcome "unchecked") .Note}}<p class="why">After the merge, {{t .Note}}.</p>{{end}}{{end}}
+{{if and (eq .Job.State "waiting") (eq .Job.Where "Approval") .Waiting}}<a href="/approvals">Review pending plans</a>{{end}}
+</section>
+<ol class="track">{{range $i, $m := .Job.Marks}}{{$failed := and (eq $i 6) $broken}}
+<li class="at-{{if $failed}}failed{{else}}{{$m.State}}{{end}}">{{if $failed}}{{template "sign" (sign "failed")}}{{else}}{{template "sign" $m}}{{end}}<span class="name">{{index $.Stations $i}}</span><span class="hidden">: </span><span class="what">{{if $failed}}Broken after merge{{else}}{{$m.Text}}{{end}}</span>{{if $m.Note}}<span class="note" tabindex="0">{{t $m.Note}}</span>{{end}}</li>
 {{end}}</ol>
+<div class="story">
+{{$outcome := or .Merges (after .Fate) (and .Fate .Fate.Next)}}
+{{if or .Live $outcome .Job.Conflicts .Job.Rounds}}
+<div>
 {{with .Live}}<section class="live" aria-labelledby="h-live"><h2 id="h-live">The {{t .Role}} works</h2>
 <p>Since {{clock .Since}}.{{if not .Steps}} No step is known: only the harness Claude Code tells what it does.{{end}}</p>
 {{if .Steps}}<ol>{{range .Steps}}<li><time>{{clock .At}}</time> <span>{{t .Text}}</span></li>{{end}}</ol>{{end}}</section>{{end}}
-<div class="two">
-<section aria-labelledby="h-plan"><h2 id="h-plan">Plan</h2>
-{{with .Job.Plan}}<dl>
-<dt>Expected result</dt><dd>{{t .ExpectedResult}}</dd>
-<dt>Class</dt><dd>{{t .RiskClass}}</dd>
-<dt>Files it may change</dt><dd><ul>{{range .Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: <code>{{t .}}</code></li>{{end}}{{end}}</ul></dd>
-<dt>Checks</dt><dd><ul>{{range .AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
-{{if $.Job.Lessons}}<dt>Lessons it was given</dt><dd><ul>{{range $.Job.Lessons}}<li><code>{{t .}}</code></li>{{end}}</ul></dd>{{end}}
-</dl>{{else}}<p>The job has no plan yet.</p>{{end}}
-</section>
-<section aria-labelledby="h-now"><h2 id="h-now">Result</h2>
-<dl>
-<dt>State</dt><dd>{{t .Job.State}}, <time datetime="{{.Job.Last}}">{{when .Job.Last}}</time></dd>
-{{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
+{{if $outcome}}<dl class="outcome">
+{{template "after" .}}
 {{if .Merges}}<dt>Requests</dt><dd><ul class="asked">{{range .Merges}}<li>{{template "sign" .Mark}}<div>{{if .Reverts}}Takes the change back: {{end}}<a class="long" href="{{.URL}}" rel="noreferrer">{{t (short .URL)}}</a>
 <b>{{t .Text}}.</b>{{if .Age}} <span class="age">Asked {{.Age}}.</span>{{end}}{{with .Problem}}<span class="why">No new answer: {{t .}}</span>{{end}}</div></li>
 {{end}}</ul>{{if .MayCheck}}<form method="post" action="/check"><input type="hidden" name="job" value="{{.Job.Job}}"><button>Check now</button></form>{{end}}</dd>{{end}}
-{{template "after" .}}
-{{with .Job.Ticket}}{{if .State}}<dt>Ticket</dt><dd>{{.Text}}{{with .Reason}}: {{t .}}{{end}}, <time datetime="{{.At}}">{{when .At}}</time></dd>{{end}}{{end}}
-{{with .TicketProblem}}<dt>Tracker</dt><dd>No new answer: {{t .}}</dd>{{end}}
-<dt>Started</dt><dd><time datetime="{{.Job.Began}}">{{when .Job.Began}}</time></dd>
-<dt>Cost</dt><dd>{{usd .Job.Spend.USD}} US dollars{{if .Job.Spend.NoPrice}}, plus calls without a price{{end}}{{with .Job.Spend.Guess}}, {{.}}{{end}}</dd>
-</dl>
-{{if .Job.Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th></tr></thead>
-<tbody>{{range .Job.Models}}<tr><th scope="row">{{t .Name}}{{with .Guess}} <small>{{.}}</small>{{end}}</th><td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td></tr>{{end}}</tbody></table>{{end}}
-{{if .MayRevert}}<form method="post" action="/reverted"><input type="hidden" name="job" value="{{.Job.Job}}">
-<p id="why">Use this when the merged change was taken back. Its change class then needs a person again.</p>
-<button aria-describedby="why">Report as reverted</button></form>{{end}}
-</section>
-</div>
+</dl>{{end}}
 {{if .Job.Conflicts}}<h2>Merge conflicts</h2>
 <ol class="rounds">{{range .Job.Conflicts}}<li>
 <h3>{{t .Title}}</h3>
@@ -175,15 +186,48 @@
 {{if .Refused}}<p class="why">{{t .Refused}}</p>{{end}}
 {{with .LastStep}}<p class="why">Last step before the failure: {{t .}}</p>{{end}}
 {{if .Files}}<p>Changed: {{range .Files}}<code>{{t .}}</code> {{end}}</p>{{end}}
-{{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li class="{{t .Result}}"><b>{{t .Name}}</b>: {{t .Result}}. {{t .Summary}}{{if .Log}}<details><summary>Output</summary><pre tabindex="0">{{t .Log}}</pre></details>{{end}}</li>{{end}}</ul>{{end}}
+{{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li class="{{t .Result}}"><b>{{t .Name}}</b>: {{t .Result}}. {{t .Summary}}{{if .Log}}<details{{if eq .Result "failed"}} open{{end}}><summary>Output</summary><pre tabindex="0">{{t .Log}}</pre></details>{{end}}</li>{{end}}</ul>{{end}}
 </li>
 {{end}}</ol>{{end}}
+</div>
+{{end}}
+<div>
+<section aria-labelledby="h-plan"><h2 id="h-plan">Plan</h2>
+{{with .Job.Plan}}<dl>
+<dt>Expected result</dt><dd>{{t .ExpectedResult}}</dd>
+<dt>Class</dt><dd>{{t .RiskClass}}</dd>
+<dt>Files it may change</dt><dd><ul>{{range .Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: <code>{{t .}}</code></li>{{end}}{{end}}</ul></dd>
+<dt>Checks</dt><dd><ul>{{range .AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
+{{if $.Job.Lessons}}<dt>Lessons it was given</dt><dd><ul>{{range $.Job.Lessons}}<li><code>{{t .}}</code></li>{{end}}</ul></dd>{{end}}
+</dl>{{else}}<p>The job has no plan yet.</p>{{end}}
+</section>
+</div>
+</div>
+<section class="facts" aria-labelledby="h-details">
+<div><h2 id="h-details">Job details</h2>
+<dl>
+{{with .Job.Ticket}}{{if .State}}<dt>Ticket</dt><dd>{{.Text}}{{with .Reason}}: {{t .}}{{end}}, <time datetime="{{.At}}">{{when .At}}</time></dd>{{end}}{{end}}
+{{with .TicketProblem}}<dt>Tracker</dt><dd>No new answer: {{t .}}</dd>{{end}}
+<dt>Started</dt><dd><time datetime="{{.Job.Began}}">{{when .Job.Began}}</time></dd>
+<dt>Cost</dt><dd>{{usd .Job.Spend.USD}} US dollars{{if .Job.Spend.NoPrice}}, plus calls without a price{{end}}{{with .Job.Spend.Guess}}, {{.}}{{end}}</dd>
+</dl>
+</div>
+<div>{{if .Job.Models}}<table><caption>Models</caption><thead><tr><th scope="col">Role and model</th><th scope="col" class="n">Calls</th><th scope="col" class="n">US dollars</th></tr></thead>
+<tbody>{{range .Job.Models}}<tr><th scope="row">{{t .Name}}{{with .Guess}} <small>{{.}}</small>{{end}}</th><td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td></tr>{{end}}</tbody></table>{{end}}
+</div>
+{{if .MayRevert}}<form method="post" action="/reverted"><input type="hidden" name="job" value="{{.Job.Job}}">
+<p id="why">Use this when the merged change was taken back. Its change class then needs a person again.</p>
+<button aria-describedby="why">Report as reverted</button></form>{{end}}
+</section>
+<details id="records"><summary>{{len .Lines}} {{if eq (len .Lines) 1}}record{{else}}records{{end}}</summary>
+<div class="hidden"><h2>Records</h2></div>
+{{template "records" .Lines}}</details>
 {{if .Open}}<h2>Look at the work in Claude Code</h2>
 <p>{{if .Local}}Copy a line into a terminal.{{else}}Copy a line into a terminal on a computer that has the data folder of this factory.{{end}} It hands the session to Claude Desktop. With <code>--terminal</code> behind it, the session opens in the terminal.</p>
 <dl>{{range .Open}}<dt>{{t .Role}}, kept until {{.Until}}</dt><dd><code class="long">{{t .Command}}</code></dd>{{end}}</dl>
 <p>The session holds text of the ticket and of the repo. Do not trust it: what you start there runs with your own rights.</p>{{end}}
-<h2>Records</h2>
-{{template "records" .Lines}}{{template "bottom"}}{{end}}
+</article>
+{{template "bottom"}}{{end}}
 
 {{define "approvals"}}{{template "top" .}}
 {{range .Items}}<section class="ask" aria-label="Plan of job {{t .Job}}">

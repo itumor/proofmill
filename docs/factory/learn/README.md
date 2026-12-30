@@ -139,6 +139,31 @@ settings changed can lose its older tickets to "unknown project".
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
 
+## See what a ticket was meant to reach: `objective`
+
+`proofmill objective KEY` prints the success checks that the plan of a ticket names, and what the factory
+recorded for each one:
+
+```text
+shop-12  Export invoices as a CSV file
+read from: the audit log
+change: merged and good
+expected: the accountant gets one file with all invoices
+success checks: 2, passed: 1, failed: 0, skipped: 0, not recorded: 1
+  passed        the file has a line for each invoice = go test ./billing -run Export
+  not recorded  an empty month gives an empty file = go test ./billing -run Empty
+```
+
+KEY is the name of the job, as in `proofmill results --json`. The command reads the newest plan, and the last
+attempt in each repo, from the audit log. That works for a ticket of each tracker once a job has a plan for it.
+Before that, it can only read a [ticket file](../connect/README.md#trackers) with that key.
+
+- The command runs no check, also none that a ticket names. It writes nothing to the audit log and changes no ticket.
+- A ticket that names no check is `unknown`. A check without a result is `not recorded`, never `passed`.
+- When the last attempt in a repo was refused, such as by the reviewer, a line says so, because its checks may have passed.
+- These are the checks of the factory's own attempts. They say that the change does what the plan asked for, and not that people
+  use it. Whether the objective is reached is a person's decision.
+
 ## Print a roadmap
 
 `proofmill roadmap` prints the jobs of the factory as a roadmap in Markdown. Like `results` it reads only
