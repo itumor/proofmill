@@ -647,6 +647,9 @@ func (j *Job) landed(c *config.Config, forge string, now time.Time) {
 // address finds the request in the reason of a job that waits for it.
 var address = regexp.MustCompile(`https?://\S+`)
 
+// noRequest is the next step of a job that did all it may: its change passed every check. compare knows it by this text.
+const noRequest = "The change passed its checks, but opening requests is switched off."
+
 // waits says what a person has to do.
 func (j *Job) waits(c *config.Config, now time.Time) {
 	switch j.state {
@@ -655,7 +658,7 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 	case "planned":
 		j.Next = "Read the plan. The project is set to observe, so the factory does no more."
 	case "checked":
-		j.Next = "The change passed its checks, but opening requests is switched off."
+		j.Next = noRequest
 	case "opened", "exists":
 		j.at, j.Step = atMerge, atMerge
 		j.Next = "Read the request, and merge or close it."

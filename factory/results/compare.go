@@ -56,12 +56,17 @@ func readSaved(name string) (*saved, error) {
 }
 
 // open says that nobody knows yet what becomes of the job: it works, or it waits for something before its request.
+// With requests switched off, as in a replay, a change that passed its checks is all that a job can reach.
 func (j Job) open() bool {
-	return j.Outcome == Running || j.Outcome == Waiting && j.Step != atMerge
+	return j.Outcome == Running || j.Outcome == Waiting && j.Step != atMerge && j.Next != noRequest
 }
 
+// Past says that the job has a result.
+func (j Job) Past() bool { return !j.open() }
+
 // passed says that the job made a change that nothing speaks against: merged and not broken, or a request that
-// waits for its merge and has no failed check. What a person closed did not pass.
+// waits for its merge and has no failed check, or a change that passed its checks while requests are switched
+// off. What a person closed did not pass.
 func (j Job) passed() bool {
 	switch j.Outcome {
 	case Good:

@@ -146,8 +146,8 @@ func TestASkippedAcceptanceCheckIsNoPass(t *testing.T) {
 		f := &fake{both: &results}
 		d, base := fakeDesk(t, f)
 		r := replay{Repo: "a/b", Base: base, Ticket: contract.Ticket{Key: "J-1", Title: "t"}, Checks: []contract.Check{{Name: "t", Command: "sh t"}}}
-		if ok, _, err := d.once(t.Context(), r, nil, t.TempDir()); ok != want || (err == nil) != want {
-			t.Errorf("%v: %v %v", results, ok, err)
+		if why, _, err := d.once(t.Context(), r, nil, t.TempDir(), "tests"); why != "" || (err == nil) != want {
+			t.Errorf("%v: %q %v", results, why, err)
 		}
 	}
 }

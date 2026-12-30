@@ -502,7 +502,7 @@ Who still can see them:
 
 - A reader of the public repo still can. A model that knows the repo from its training, or a writer that you give access to the network, may know them too. Keep a repo private when its scenarios have to be secret.
 - The names, but not the files, can still reach the writer: `.proofmill/checks.yaml` stays in its copy, and it reads the ticket and the plan as they are. Do not say in a name what the script tests.
-- The planner and `proofmill lesson replay` still see the files.
+- The planner still sees the files. The writer of `proofmill lesson replay` and `proofmill replay` does not.
 
 What scenarios do not do:
 
