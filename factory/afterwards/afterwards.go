@@ -68,6 +68,7 @@ func init() {
 	})
 	command.All["after-merge"] = command.Command{Help: "look at merged jobs once, draft a revert when one broke [job]", Run: watchAll}
 	command.All["undo"] = command.Command{Help: "draft a revert of every merged request of a job; --practised for a planned exercise <job>", Run: undo}
+	command.All["suspects"] = command.Command{Help: "list the merges of a job before it first broke, newest first; a hint, changes nothing <job>", Run: suspects}
 }
 
 type external struct{ p *provider.Program }

@@ -250,6 +250,14 @@ a branch that exists. As soon as a draft is open, the class of the job loses its
 For a planned exercise, use `proofmill undo --practised <job>`, which counts as the practised revert
 instead.
 
+`proofmill suspects <job>` helps you to decide what to take back. It lists the merged requests of the
+job that came before its first broken record, newest first, each with its repo, address and time of the
+merge. When the forge did not say that time, the time of the record in the audit log counts. The list is
+only a hint: the order in time can point at the wrong change, so read the changes before you revert one.
+The command reads the audit log and nothing else. It changes nothing, opens no revert and needs no
+setting. For a job with no broken record, or with no merge before it, it says that there is no suspect
+and ends with an error.
+
 ## Approve recovery steps in a runbook
 
 Runbooks are off unless a person adds one. A runbook is a file in your policy repo. It lists what may be done
