@@ -597,6 +597,11 @@
                 "minLength": 1
               },
               "description": "Other images for the image names in the packs."
+            },
+            "scenarios": {
+              "type": "boolean",
+              "description": "Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`.",
+              "default": false
             }
           },
           "description": "Runs the acceptance checks and the tests of the pack. Off means that neither runs."
