@@ -107,6 +107,7 @@ type Job struct {
 	at            string
 	ended         bool
 	repos         []string // of the plan
+	class         string   // the risk class of the plan
 	seen          map[string]followed
 	outcomes      map[string]bool // of older logs, by request: merged or not
 	merges        time.Time       // the last one that an older log knows
@@ -198,7 +199,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 			Plan contract.Plan `json:"plan"`
 		}
 		read(&p)
-		j.repos = nil
+		j.repos, j.class = nil, p.Plan.RiskClass
 		for _, c := range p.Plan.Changes {
 			j.repos = append(j.repos, c.Repo)
 		}

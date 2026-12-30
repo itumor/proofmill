@@ -53,6 +53,22 @@ While the factory is stopped, a run from a timer or a CronJob ends with an error
 
 `features.scheduler.on: false` lets jobs run without leases.
 
+### What waits
+
+At its end `proofmill run` prints a waiting block. It has one line for each ticket that the log knows and that waits without
+a request, the highest score first. The block only informs: it does not change the start order, and no ticket
+gets past a lease or an area that another job holds.
+
+The score is impact + urgency - risk - cost:
+
+- **Impact** and **cost** are always 0 for now, because nothing stores them yet.
+- **Urgency** is one point for each full day since the ticket began.
+- **Risk** is the place of the risk class of the plan, from 1 for `docs` to 10 for `factory_policy`. A stricter class
+  gives a lower score.
+
+Tickets with equal scores keep the order in which they came. A ticket whose class is not known, such as one that has no plan
+yet, is always last. With `--watch`, only a round that worked on a ticket prints the block.
+
 ## Recovery
 
 When a step of a job fails, the job tries it again, up to three times. Set another number from 0 to 5 for a

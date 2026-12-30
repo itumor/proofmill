@@ -264,8 +264,9 @@ func (r Report) Text(w io.Writer) {
 	}
 }
 
-// People writes what a run did with these jobs, and what needs a person now.
+// People writes what a run did with these jobs, what needs a person now, and which tickets wait.
 func People(w io.Writer, jobs []*Job, mine []string, now time.Time) {
+	defer waiting(w, jobs, now) // at the end, also when nothing else is to be said
 	n, total := map[Outcome]int{}, 0
 	for _, j := range jobs {
 		if slices.Contains(mine, j.Key) {
