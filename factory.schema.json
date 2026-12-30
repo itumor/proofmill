@@ -391,6 +391,18 @@
               "minLength": 1,
               "default": "planner",
               "description": "The role below `models` that writes plans."
+            },
+            "coverage": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "on": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Whether a plan is refused when a `- [ ]` line of the ticket holds the name of no check. The reason is `not covered: <line>`."
+                }
+              },
+              "description": "Whether each line of the checklist in the ticket needs a check."
             }
           },
           "description": "Turns a ticket into a plan with a scope, a risk class and checks. A plan in the ticket is used as it is."
@@ -931,6 +943,17 @@
               },
               "description": "Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`."
             },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "minLength": 1
+              },
+              "description": "Which entry of `models` writes for a ticket with a label, such as `\"skill:docs\": docs`. A ticket without such a label uses `writer`."
+            },
             "programs": {
               "type": "array",
               "items": {
@@ -991,6 +1014,39 @@
             }
           },
           "description": "How each role reaches its model: harness, model, access and price."
+        },
+        "clarify": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether the terms of a ticket are checked."
+            }
+          },
+          "description": "Compares the ticket with the repos before a model writes the plan. A term in single backticks, in the title or the text, that stands in no file of the repos of the route stops the job with the reason `open term: <term>`, so that a person defines it or takes it out. A plan in the ticket is not checked. It has no provider."
+        },
+        "detect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether detected tickets may be written. This version only prints them, so it changes nothing yet."
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is."
+            }
+          },
+          "description": "Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. The flag `--write`, which will write the tickets only when `on` is `true`, is planned and not in this version."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."
@@ -1062,7 +1118,7 @@
             }
           ],
           "default": 4,
-          "description": "Jobs at the same time. `none` is no limit: then this machine or cluster must carry every job that waits."
+          "description": "Jobs at the same time. `none` is no limit: then this machine or cluster must carry every job that waits. With `scale_parallel` it is the most, and the factory starts only as many as `usd_per_day` pays for at `usd_per_job` each, but at least 1. `proofmill doctor` prints the number."
         },
         "open_requests": {
           "anyOf": [
@@ -1108,6 +1164,16 @@
           ],
           "default": 20,
           "description": "US dollars for all jobs of a day. `none` is no limit."
+        },
+        "scale_parallel": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the daily budget lowers the number of jobs at the same time, see `parallel`. It needs `usd_per_job` and never raises a limit. A file that extends another one can turn it on, not off."
+        },
+        "usd_per_job": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "US dollars that one job is expected to cost, above 0. Only `scale_parallel` uses it, and without it the number stays at `parallel`. It stops no job: `usd_per_run` does. A file that extends another one cannot lower it."
         },
         "worker_cpus": {
           "type": "number",

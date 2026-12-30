@@ -409,8 +409,20 @@ func limits(base, ours map[string]any, refuse func(string, ...any)) map[string]a
 	}
 	for _, name := range slices.Sorted(maps.Keys(ours)) {
 		// Not a number, or no such limit: the schema refuses it.
-		if n, ok := amount(ours[name]); ok && !(n <= c.Limit(name)) {
-			refuse("limits.%s is %v in the base and can only go down", name, c.Limit(name))
+		n, ok := amount(ours[name])
+		switch name {
+		case scaleParallel:
+			if base[name] == true && ours[name] == false {
+				refuse("limits.%s is on in the base and cannot be switched off", name)
+			}
+		case "usd_per_job": // a higher price means fewer jobs, and without a price of the base any price does
+			if was, set := c.Limits[name]; ok && set && n < was {
+				refuse("limits.%s is %v in the base and can only go up", name, was)
+			}
+		default:
+			if ok && !(n <= c.Limit(name)) {
+				refuse("limits.%s is %v in the base and can only go down", name, c.Limit(name))
+			}
 		}
 		out[name] = ours[name]
 	}

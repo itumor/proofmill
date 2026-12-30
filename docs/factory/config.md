@@ -72,6 +72,8 @@ Turns a ticket into a plan with a scope, a risk class and checks. A plan in the 
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `model` | text | `planner` | The role below `models` that writes plans. |
+| `coverage` | entries |  | Whether each line of the checklist in the ticket needs a check. |
+| `coverage.on` | `true` or `false` | `false` | Whether a plan is refused when a `- [ ]` line of the ticket holds the name of no check. The reason is `not covered: <line>`. |
 
 ### scheduler
 
@@ -194,6 +196,7 @@ How each role reaches its model: harness, model, access and price.
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | How the roles reach their models. `builtin`: through the API, with a key that the proxy adds. `exec:command`: a program of your own. An extension that is compiled in has a name of its own. |
 | `roles` | entries |  | Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`. |
+| `labels` | entries |  | Which entry of `models` writes for a ticket with a label, such as `"skill:docs": docs`. A ticket without such a label uses `writer`. |
 | `programs` | list of text |  | Programs of your own that the setup page offers as well, although no role uses them now. |
 | `images` | entries |  | Image for each harness. |
 | `prices` | entries |  | US dollars for one million tokens of a model. They win over the builtin table. |
@@ -201,6 +204,23 @@ How each role reaches its model: harness, model, access and price.
 | `prices.<name>.output` | number, 0 or more | **required** | Tokens that the model writes. |
 | `prices.<name>.cache_read` | number, 0 or more |  | Tokens read from the cache. Without it `input` counts. |
 | `prices.<name>.cache_write` | number, 0 or more |  | Tokens written to the cache. Without it `input` counts. |
+
+### clarify
+
+Compares the ticket with the repos before a model writes the plan. A term in single backticks, in the title or the text, that stands in no file of the repos of the route stops the job with the reason `open term: <term>`, so that a person defines it or takes it out. A plan in the ticket is not checked. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | `false` | Whether the terms of a ticket are checked. |
+
+### detect
+
+Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. The flag `--write`, which will write the tickets only when `on` is `true`, is planned and not in this version.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | `false` | Whether detected tickets may be written. This version only prints them, so it changes nothing yet. |
+| `sources` | list of text |  | The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is. |
 
 ## models
 
@@ -220,11 +240,13 @@ What the factory may use. A run that is under way takes a new value for its next
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
-| `parallel` | whole number, 1 or more or `none` | `4` | Jobs at the same time. `none` is no limit: then this machine or cluster must carry every job that waits. |
+| `parallel` | whole number, 1 or more or `none` | `4` | Jobs at the same time. `none` is no limit: then this machine or cluster must carry every job that waits. With `scale_parallel` it is the most, and the factory starts only as many as `usd_per_day` pays for at `usd_per_job` each, but at least 1. `proofmill doctor` prints the number. |
 | `open_requests` | whole number, 1 or more or `none` | `10` | Open requests of the factory in the repos of a route. Above it a job waits, also one that finished its work before a crash. `none` is no limit. |
 | `repair_rounds` | whole number, 0 or more | `3` | How often a job may try again after a failure, for every route without a number of its own in `recover`. |
 | `usd_per_run` | number, 0 or more or `none` | `5` | US dollars for one job. A job over it is stopped. `none` is no limit. |
 | `usd_per_day` | number, 0 or more or `none` | `20` | US dollars for all jobs of a day. `none` is no limit. |
+| `scale_parallel` | `true` or `false` | `false` | Whether the daily budget lowers the number of jobs at the same time, see `parallel`. It needs `usd_per_job` and never raises a limit. A file that extends another one can turn it on, not off. |
+| `usd_per_job` | number |  | US dollars that one job is expected to cost, above 0. Only `scale_parallel` uses it, and without it the number stays at `parallel`. It stops no job: `usd_per_run` does. A file that extends another one cannot lower it. |
 | `worker_cpus` | number, 0.1 or more | `1` | CPUs of one worker with a model: the planner, the writer or the reviewer. |
 | `worker_memory_mb` | whole number, 256 or more | `1024` | Memory of such a worker in MB. Half of it is the largest size of its `/tmp`. A writer that compiles a big repo needs more than the default. |
 | `worker_minutes` | whole number, 1 to 480 | `10` | Minutes after which such a worker is stopped, up to 480. |
