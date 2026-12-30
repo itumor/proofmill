@@ -58,11 +58,12 @@ $ proofmill upgrades --latest
 go.mod  example.com/lib  v1.2.0  newer: v1.4.0  new major version, for a person: example.com/lib/v3 v3.1.0
 go.mod  example.com/fork  v1.0.0  not upgradable
 go.mod  example.com/deep  v1.0.0  indirect
+go.mod  corp.example/x  v1.0.0  private, not looked up
 ```
 
 - `not upgradable` is a module with a `replace` line. That choice stays with a person.
-- `--latest` asks the first proxy in `GOPROXY`, by default `proxy.golang.org`, which then sees the names of the modules that are required directly. Names that `GOPRIVATE` or `GONOPROXY` cover are not sent, and no version is shown for them. When a call fails, the command ends with exit code 1 and says that the versions are not complete.
-- `--latest --json` prints each upgrade within a major version as a finding for [`detect`](../config.md#detect), which needs `upgrades` in `features.detect.sources` and prints the ticket that each one would make. A new major version is never in this list.
+- `--latest` asks the proxies in `GOPROXY`, by default `proxy.golang.org`, which then see the names of the modules that are required directly. It never asks the server of a module itself. Names that `GOPRIVATE` or `GONOPROXY` cover are not sent. When a call fails, or no proxy has a module (`no version known`), the command ends with exit code 1 and says that the versions are not complete.
+- `--latest --json` prints each upgrade within a major version as a finding for [`detect`](../config.md#detect), which needs `upgrades` in `features.detect.sources` and prints the ticket that each one would make. A new major version is never in this list. The search for one ends after four major versions in a row that do not exist.
 
 ```sh
 proofmill upgrades --latest --json > upgrades.json
