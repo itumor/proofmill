@@ -66,6 +66,8 @@ func TestTimeline(t *testing.T) {
 	add("after.broken", "shop-1", Seen{Repo: "acme/app", Reason: "the checks failed", Link: "https://ci.example.com/7",
 		Signals: []Signal{{Kind: "http", Detail: "status 500"}}, Log: "first line\nFAIL \x1b[2JTestCart\nlast line"})
 	add("usage", "shop-1", map[string]any{"usd": 1})
+	add("main.rerun", "shop-1", Mended{Repo: "acme/app", Reason: "the checks cannot be started again"})
+	add("main.ticket", "shop-1", Mended{Repo: "acme/app", URL: "https://git.example.com/acme/app/issues/5"})
 	add("revert", "shop-1", map[string]any{"reason": "broken after the merge\n  of acme/app", "practised": false,
 		"reverts": []Reverted{{Repo: "acme/app", URL: "https://git.example.com/acme/app/pulls/9"}, {Repo: "acme/web", Skipped: "it is not merged"}}})
 	back := merge("9", now.Add(time.Hour))
@@ -82,6 +84,8 @@ func TestTimeline(t *testing.T) {
 		"check   acme/web is unclear", "reason: failed before too", "checks of the commit before: failed",
 		"check   acme/app is broken", "reason: the checks failed", "http not ok: status 500", "checks: https://ci.example.com/7",
 		"    | first line\n    | FAIL [2JTestCart\n    | last line\n",
+		"repair  acme/app: the failed checks run once more", "reason: the checks cannot be started again",
+		"repair  acme/app: a ticket orders the repair", "/issues/5\n",
 		"revert  asked for\n", "reason: broken after the merge of acme/app", "draft for acme/app: https://git.example.com/acme/app/pulls/9", "no draft for acme/web: it is not merged",
 		now.Add(time.Hour).Format(time.RFC3339)+"  merge   acme/app", "/pulls/9  (a revert)",
 		"This is a draft", "Nothing was filed")

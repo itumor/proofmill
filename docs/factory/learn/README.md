@@ -307,8 +307,9 @@ and ends with an error.
 ### Print the timeline of a broken release
 
 `proofmill timeline <job>` prints what happened to one job, in time order: each merge, each recorded check
-after a merge with what it saw, and each revert that the factory drafted or tried to draft. It is the start of
-a postmortem. The text of each draft revert names this command too.
+after a merge with what it saw, each step of a [repair](#repair-the-main-branch), and each revert that the
+factory drafted or tried to draft. It is the start of a postmortem. The text of each draft revert names this
+command too.
 
 - The output is a draft. A person writes the cause and the impact. Nothing is written to a file, filed as a
   ticket or sent.
