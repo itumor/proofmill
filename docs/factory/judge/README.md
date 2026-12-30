@@ -8,8 +8,9 @@ What happens to a change before anybody sees it, and how to add your own rules.
 2. **Tests.** The acceptance checks, then the tests of the packs, then the repo's own tests, then its [scenarios](#scenarios).
 3. **Deeper checks.** Risk class of the patch, policy, infrastructure plan, manifests, browser, security scan.
 4. **Review.** Another model reads the ticket and the diff, and nothing else.
+5. **Tests from the ticket.** Off by default. A model that never sees the plan or the change wrote them before the writer started, see [What the tester sees](#what-the-tester-sees).
 
-The first check that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
+The first check of steps 2 to 4 that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
 credential of the factory itself stops the job at once, because a worker cannot have it by accident.
 
 ### What the writer reads after a failed review
@@ -199,6 +200,43 @@ features:
 
 A missing acceptance check blocks auto merge: each check of the plan needs a `passed` entry `plan: <name>` in the evidence, or a person merges and the reason names the first check without one.
 
+## What the tester sees
+
+The planner names the checks, the writer sees them, and the reviewer sees the diff. So a wrong reading of the ticket can pass all of them. With `features.model_choice.tester: true`, off by default, a model with the role `tester` writes tests from the ticket alone:
+
+```yaml
+features:
+  model_choice: { on: true, tester: true }   # tester is off by default
+models:
+  tester: { harness: codex, provider: openai, model: another-model, key: "env:OPENAI_API_KEY" }   # beside the writer; not its model
+```
+
+| The tester sees | It never sees |
+|---|---|
+| the ticket: its title, its text and who wrote it | the plan, also one that a person wrote into the ticket: that part is taken out |
+| a copy of each repo that the job changes, as it is before the change and without its history | the change, the feedback of a check or the CI, the lessons, and what the writer says |
+
+1. When the plan is approved and before the writer starts, it writes up to five tests, each for one sentence that it copies from the ticket.
+2. Each test runs in the sandbox on a copy of the repo before the change. One that passes there proves nothing and is left out, and so is one that runs out of time or memory. The audit record `tester` says how many were written and how many were left out.
+3. The writer reads in its guide that such tests exist, and nothing about what they check.
+4. The others run on a separate copy of the finished change, after all other checks, and again after each repair for the CI and each solved merge conflict. A test never becomes a part of the change.
+5. The request has one line of evidence for each test, `ticket test 1`, with the sentence of the ticket and not the test:
+
+| Result | When |
+|---|---|
+| `passed` | The test passes with the change. |
+| `failed` | It does not. The sentence is not fulfilled, or the test is wrong. |
+| `skipped` | Nobody knows: the test ran out of time or memory twice, a command was missing, or the change has a file in its place. |
+
+- A failed test does not refuse the change and starts no repair. No machine merges a request with a `failed` or `skipped` line, so a person decides.
+- The tests stay in the data folder of the factory, with the finished work of the job. They get the image and the limits of the acceptance checks, and no network.
+- `proofmill doctor` names a missing model `tester`, and one that is also a model of a writer. A job with such a tester fails before the writer starts. It also fails when the tester gives no usable answer and no try is left.
+- The text of the request is written when it opens. What the tests say after a later repair is in the audit record `tester.result`, and the merge decision uses it.
+- When every test is left out, or the tester finds nothing to test, the request has no such line.
+- The repair of an update from a bot gets no tester, because its ticket holds the diff of the bot.
+
+Still open: the repair rounds. Later the writer gets the sentence of the ticket that is not fulfilled, and still not the test, and after two rounds a person decides.
+
 ## Settings
 
 ```yaml
@@ -217,6 +255,7 @@ features:
 - `plan: { on: true, graph: true }` gives the planner the [import graph](#the-import-graph-for-the-planner) of the repos.
 - Without a model for the review, the review is `skipped`. If `review_agent` or the reviewer's model is written in `factory.yaml`, the job fails instead, and `proofmill doctor` says so before.
 - `features.review_agent.unverified: true` marks findings on files outside the diff, off by default. See [Findings outside the diff](#findings-outside-the-diff).
+- `features.model_choice.tester: true` lets another model write [tests from the ticket](#what-the-tester-sees), off by default.
 - `provider: conftest` runs only the repo's rules in `.proofmill/policy`.
 - The factory never pulls images. Get them once, in the folder of your `factory.yaml`:
 

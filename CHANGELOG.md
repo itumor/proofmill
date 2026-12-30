@@ -10,6 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
+- `features.model_choice.tester: true`, off by default, lets a model with the role `tester` write up to five tests from the ticket before the writer starts. It sees the ticket and the repos before the change, never the plan or the change, and the writer only hears that such tests exist. A test that passes before the change is left out. The others run on the finished change, and the request quotes the sentence of the ticket whose test fails, so a person decides about the merge. Still open: a repair round in which the writer gets that sentence, and the rule that a person decides after two rounds.
 - `proofmill scan DIR` runs the `go vet` step of the Go pack over every Go module in a folder and prints each finding with file and line; `--json` prints them for `detect`. A module that could not be checked is reported as failed, not as clean. It changes no code and starts nothing.
 - `proofmill upgrades` lists what each `go.mod` below the current folder requires. `--latest` asks the module proxy of Go for newer versions, and `--json` prints them as findings for `detect`. It starts nothing, and a new major version or a module with a `replace` stays with a person.
 - The panel has a new look. The first page opens with the jobs that need a person, and a job that broke the target branch shows it at its last station. Approvals open with the risk, results with what still works after the merge, and a project reads as a way from the tracker to the repo.
