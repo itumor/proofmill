@@ -219,15 +219,18 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 	ready, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		most := 0.0 // what a proxy that died without a word may have spent
-		book := func(contract.Usage) error { return nil }
+		book := func(string, contract.Usage) error { return nil }
 		if m := way.Model; m != nil {
 			free := m.Price == (proxy.Price{})
 			if !free {
 				most = float64(m.LimitUSD)
 			}
-			book = func(u contract.Usage) error {
+			book = func(model string, u contract.Usage) error {
 				u.Measured = u.Measured || free // it costs nothing, also when its server counts no tokens
-				return audit.Report(ctx, r.Role, m.Model, u)
+				if model == "" {                // the proxy broke, or a call was still open
+					model = m.Model
+				}
+				return audit.Report(ctx, r.Role, model, u)
 			}
 		}
 		yes := func() {
