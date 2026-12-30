@@ -53,6 +53,7 @@ const kind = `(^|[{,\s])["']?kind["']?\s*:\s*["']?`
 
 var files = []rule{
 	r("factory_policy", `(^|/)(factory\.ya?ml|\.proofmill/|codeowners$|\.gitattributes$)`),
+	r("factory_policy", `(^|/)docs/([^/]+/)*decisions/[^/]+\.json$`), // only a person accepts a decision
 	r("ci_config", `(^|/)(\.github/(workflows|actions)/|\.gitea/|\.forgejo/|\.circleci/|\.buildkite/|\.tekton/|\.woodpecker|\.drone\.ya?ml|\.travis\.ya?ml|\.gitlab-ci|\.gitlab/ci|jenkinsfile|azure-pipelines|bitbucket-pipelines|[^/]*\.jenkinsfile$|\.husky/|\.?lefthook[^/]*\.(ya?ml|toml|json)$|cloudbuild[^/]*\.(ya?ml|json)$|buildspec[^/]*\.ya?ml$|\.?appveyor\.ya?ml$|atlantis\.ya?ml|\.pre-commit-config)`),
 	r("secrets", `(^|/)(\.env(\.[^/]*)?|\.netrc|\.pgpass|id_(rsa|ed25519|ecdsa)|[^/]*secrets?\.(ya?ml|json|tfvars|env)|[^/]*\.(pem|key|p12|pfx|jks|kdbx)|\.aws/credentials|\.?secrets?/[^/]*\.(ya?ml|json|env|txt|tfvars|ini|conf|properties))$`),
 	r("production_database", `(^|/)(migrations?|migrate|alembic|flyway|liquibase)/.*\.(sql|py|rb|js|ts|go|xml|ya?ml)$`),
