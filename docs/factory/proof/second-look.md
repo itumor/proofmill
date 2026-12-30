@@ -22,7 +22,7 @@ Each has a request of its own, with the test that failed before.
 | # | Weight | Mistake | Came with | Test | Request |
 |---|---|---|---|---|---|
 | 1 | **important**: merges what must wait for a person | At the level `auto` the factory merged although a reviewer had asked for changes, or the forge reported a conflict. Only the path of `auto_now` asked. | older than #112, missed when #147 and #164 touched the same function | `TestAutoWaitsWhenSomebodyObjects` | #237 |
-| 2 | **important**: merges what must wait for a person | A deletion of any folder counted as the removal of an own temporary folder, when the variable was extended with `+=` or was the parameter of a function inside the function. | #208 | `TestDetect`, new cases | #238 |
+| 2 | **important**: merges what must wait for a person | A deletion of any folder counted as the removal of an own temporary folder, when the variable was extended with `+=` or was the parameter of a function inside the function. | #208 | `TestDetect`, new cases | #238, #247, and then the rule was taken out in #231, because it kept having holes |
 | 3 | **important**: secrets | The search for secrets missed names such as `api-key`, `access_key` and `secret_key`, and values without quotes such as `NAME=value`. It guards the plan, the change and the reports. | older; #200 relies on it | `TestSecretUnderOtherNames` | #239 |
 | 4 | middle: a check that proves nothing | A test run that was killed counted as "fails without the change", so a check that never fails could pass as proof. | #207 | `TestAKilledRunProvesNothing` | #240 |
 | 5 | small to middle: wrong content | A line that both sides of a conflict had added stood in the file twice. The comment promised what git does, and git keeps it once. | #201 | `TestKeepBoth…`, four cases | #241 |
@@ -58,14 +58,11 @@ Read in the code and not proven. Each line says what would prove it.
 - A request that is opened again at the same commit forgets that the factory merged it, and earlier refusals
   (`Replay` in `factory/gates/autonomy/autonomy.go`). A test on the log shows it; no run of the router was found that writes
   such a log.
-- Who wrote and labelled a ticket is read when the plan is made. Before a merge only its text is read again. Proof: change
-  the label to one of an outsider between plan and merge.
 - A repair ticket is found again by its first line, and its other text is not compared (`Open` in
   `factory/intake/opener.go`; a test shows it). Whoever uses that needs write access to pass the last question before the merge, and
   with write access can change the real ticket as well.
 - The branch moves between the last check and the merge without a conflict. The documents promise only that the judged commit
   passed. The look at the target branch afterwards is the defence.
-- A GitLab pipeline without a single job reads as passed. Proof: a project whose rules skip every job.
 - A crash between "merging" and "merge" leaves the request to the next look, and what the forge says then decides.
 - After a failover the evidence of the review does not name the model that answered (#157).
 - A schema that names the same setting twice counts as "only new settings" (#208), because later text wins in JSON.
@@ -101,6 +98,10 @@ Claims that looked like mistakes and are not:
 - "Three guards of the merge have no test": the reviewer had left out the tests that hold them,
   `TestWhatStopsAMergeAtOnce` and `TestAFailureTurnsItOff`.
 - "A stop waits for a silent tracker": the fake in that test ignored the end of the context, and the real clients obey it.
+- Who set the label of a ticket is not asked again before a merge. That is no way in: the merge uses the text that people
+  with write access vouched for, its hash is compared, and a new look at the ticket records the new label and holds.
+- A GitLab pipeline without a single job does not exist: GitLab makes none when its rules skip every job. The factory reads
+  that as "no CI" and waits, and it waits for a pipeline of skipped jobs too (`TestGitLabCI`).
 
 ## Combined requests
 
