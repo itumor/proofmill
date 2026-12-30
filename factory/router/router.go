@@ -82,6 +82,9 @@ type Router struct {
 	turn   sync.Mutex
 	next   *Router // made from the newest settings, for the jobs that start now
 
+	tickets sync.Map        // a *sync.Mutex for each key: a ticket has one job at a time
+	sore    map[string]bool // whose conflict could not be worked on in this run, so the next run tries again
+
 	places  sync.Mutex
 	counted bool
 	taken   int // open requests, and jobs that may still open one
@@ -263,6 +266,9 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 	})
 	if j.ticket = ticket; ticket.Key != "" {
 		j.res.Ticket = ticket.Key
+		mine := r.ticket(ticket.Key) // its older request may be in the middle of a repair
+		mine.Lock()
+		defer mine.Unlock()
 	}
 	return j.work(ctx, err, func(ctx context.Context) (string, error) { return j.run(ctx, given) })
 }
@@ -368,6 +374,11 @@ func (r *Router) known() (out []string) {
 		}
 	}
 	return out
+}
+
+func (r *Router) ticket(key string) *sync.Mutex {
+	mine, _ := r.tickets.LoadOrStore(key, &sync.Mutex{})
+	return mine.(*sync.Mutex)
 }
 
 func (r *Router) busy(n int) {

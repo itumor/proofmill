@@ -435,7 +435,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 				return errSwitched
 			}
 			return nil
-		}}
+		}, places: func() int { return places(now.newest()) }}
 		factoryjob.Active = g
 		orchestrator.First = afterwards.Urgent
 		turn, end := context.WithCancel(ctx)
@@ -470,15 +470,32 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			follow(turn, now, c, flow)
 		}()
 		mend := func() { // open requests first, because they are nearly done
-			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter() }); err != nil && turn.Err() == nil {
+			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
 				fmt.Fprintln(os.Stderr, "merge conflicts:", err)
 			}
 		}
-		mend()
-		if err := r.Bots(turn, func() (func(), bool) { return g.leave, g.enter() }); err != nil && turn.Err() == nil {
-			fmt.Fprintln(os.Stderr, "requests of bots:", err)
-		}
+		// Beside the tickets, because a conflict can take as long as a ticket, and a round can take hours.
+		worked, mended := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(mended)
+			mend()
+			if err := r.Bots(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
+				fmt.Fprintln(os.Stderr, "requests of bots:", err)
+			}
+			for {
+				select {
+				case <-worked:
+					return
+				case <-turn.Done():
+					return
+				case <-time.After(followEvery):
+					mend()
+				}
+			}
+		}()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
+		close(worked)
+		<-mended
 		mend() // another request may have been merged in the meantime
 		end()
 		<-over
