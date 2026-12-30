@@ -2,6 +2,7 @@ package checks
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -41,8 +42,9 @@ func init() {
 
 // review asks another model than the writer's, in a new session. It sees the ticket and the diff.
 type review struct {
-	env   ports.Env
-	packs []packs.Pack
+	env    ports.Env
+	packs  []packs.Pack
+	prompt string // in place of the built-in text; only a measurement sets it
 }
 
 // Finding is one defect that a reviewer reports.
@@ -215,7 +217,7 @@ func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v ve
 	if err := os.WriteFile(filepath.Join(dir, "change.diff"), diff, 0o600); err != nil {
 		return v, used, err
 	}
-	prompt := reviewPrompt
+	prompt := cmp.Or(r.prompt, reviewPrompt)
 	if left := survivors(in.Before); left != "" {
 		if err := os.WriteFile(filepath.Join(dir, "survivors.txt"), []byte(left), 0o600); err != nil {
 			return v, used, err

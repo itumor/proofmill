@@ -69,6 +69,7 @@ proofmill results                        the last 30 days, all projects
 proofmill results --days 7 --project Shop   one project, and what it used today
 proofmill results --json                 the same numbers for a program, with every ticket
 proofmill results --target 0.05          also: did more than 5 % of the merged tickets break something?
+proofmill results compare a.json b.json  which of two versions of a workflow passes more tickets?
 ```
 
 The report begins with four numbers that say how well the factory works alone. Each one is `n of m`:
@@ -151,6 +152,64 @@ settings changed can lose its older tickets to "unknown project".
 
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
+
+## Try a change of the factory before you keep it
+
+Two commands say in numbers whether a change of the factory itself does better. Neither of them changes a file, a
+setting or a prompt. The decision is a person's, in a normal review.
+
+### Measure a new review prompt: `review-score --prompt`
+
+`review-score` asks the reviewer about 20 changes, 10 of them with a planted defect
+([Measure a reviewer](../judge/README.md#measure-a-reviewer)). With `--prompt FILE` it does so with your text in
+place of the built-in [review.md](../../../factory/checks/review.md), for this run only. **Each run costs money.**
+
+1. Measure the built-in prompt with `make review-score`, as that guide says. This also builds the program and the images.
+2. Copy `factory/checks/review.md`, change the copy, and measure it in the same way:
+
+```bash
+PROOFMILL_IMAGE=proofmill:review-score bin/proofmill --config e2e/judge/reviewer.yaml --data bin/review-score review-score e2e/judge/testdata/review --prompt my-review.md
+```
+
+3. Compare the last line of both runs, `found N of 10 defects, N false alarms on 10 clean changes`.
+
+- The line `prompt: sha256 ...` ties the numbers to the text. It is what `shasum -a 256 my-review.md` prints. Without `--prompt` the line is missing, and the output is as before.
+- The command fails below 8 found defects or above 2 false alarms, with every prompt. It does not know what the built-in one reached: when that found 10, a new one with 8 is worse and still passes.
+- An empty file is refused before the first question.
+- The cost is booked and limited as without the flag. Use the same model for both runs. One run of 20 cases can be luck, so repeat it before you trust a small difference.
+- Keep the part of the prompt that describes the answer. Without it the cases end with "no usable answer".
+- To keep a prompt, change `review.md` in a request, with both results in its text.
+
+### Compare two versions of a workflow: `results compare`
+
+When you have run the same tickets with the old and with the new version of a check, a prompt or a role, save what
+became of them and compare. It reads two files, calls no model and costs nothing:
+
+```bash
+proofmill --data old-data results --json > old.json
+proofmill --data new-data results --json > new.json
+proofmill results compare old.json new.json --max-usd 30
+```
+
+```text
+old.json: 10 of 20 (50 %) passed, 20.00 US dollars
+new.json: 15 of 20 (75 %) passed, 10.00 US dollars
+propose: the new version passes more tickets and costs no more than 30.00 US dollars. 5 tickets passed only with the new version, and 0 only with the old one.
+This is an estimate from past tickets. A person decides.
+```
+
+| Verdict | When |
+|---|---|
+| `propose` | the new version passes more tickets, and all its tickets together cost no more than `--max-usd`. Without that flag they may cost no more than those of the old version |
+| `do not propose` | it passes as many or fewer, it costs more, or some of its calls have no price |
+| `not enough data` | fewer than 20 tickets. `--min` sets a higher number, never a lower one |
+
+- **A ticket passed** when its change is merged and did not break anything, or when its request waits for the merge and no check of it failed. What stopped, broke something, was reverted or was closed did not pass.
+- **Refused with an error:** two files that are not about the same tickets, by the name of the job; a ticket that still runs or waits for something before its request; and a file that is not from `results --json`.
+- Each verdict ends the command without an error. A script has to read the line.
+- `propose` means more tickets, also when it is only one more. The two numbers at the end of the line show how many changed sides: 5 to 0 says more than 6 to 5.
+- Past tickets were written for the old version, so the result is an estimate and no proof.
+- Nothing runs the tickets again for you yet. You need two data folders with the same tickets.
 
 ## See what a ticket was meant to reach: `objective`
 
