@@ -78,6 +78,9 @@ func TestTheFirstPageSaysWhatNeedsAPerson(t *testing.T) {
 	if _, page = p.get(c, "/?show=stopped"); strings.Contains(page, "What needs a person now") {
 		t.Error("a filtered list repeats it")
 	}
+	if _, page = p.get(c, "/?show=done"); !strings.Contains(page, `title="Broken after merge"`) {
+		t.Error("the row of a broken merge looks fine under a filter:", page)
+	}
 }
 
 func TestTheJobAfterTheMerge(t *testing.T) {

@@ -113,7 +113,7 @@
 {{if .Jobs}}<table class="line">
 <thead><tr><th scope="col">Job</th>{{range .Heads}}<th scope="col" class="station{{if .Waits}} waits{{end}}"><span class="name">{{.Name}}</span><span class="load">{{if .Here}}<span class="here">{{.Here}} here</span>{{end}}{{if .Stopped}}<span class="off">{{.Stopped}} stopped</span>{{end}}</span></th>{{end}}<th scope="col">State</th></tr></thead>
 <tbody>{{range .Jobs}}{{$j := .}}
-{{$attention := ""}}{{range $.Need}}{{if eq .Key $j.Job}}{{$attention = .Outcome}}{{end}}{{end}}
+{{$attention := index $.Why $j.Job}}
 {{if and (eq .State "merged" "closed") (not $attention)}}
 <tr class="done finished">
 <th scope="row" colspan="8"><div class="receipt">
