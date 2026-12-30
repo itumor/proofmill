@@ -28,6 +28,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/scheduler"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/factory/trace"
@@ -52,6 +53,7 @@ type Router struct {
 
 	cfg         *config.Config
 	route       config.Route
+	project     string // the name of the route for people, under which its money is booked
 	log         *audit.Log
 	actor, role string
 
@@ -96,8 +98,9 @@ type Router struct {
 
 // New makes the providers of one route. data is a private folder of the route.
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
+	project := results.Name(route)
 	route.Name, route.CloseTicket = "", nil // neither makes new work out of a finished ticket
-	r := &Router{cfg: c, route: route, log: log, actor: actor, role: role, data: data}
+	r := &Router{cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data}
 	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
 	var err error
 	if r.ledger, err = ledger.Open(data); err != nil {
@@ -203,7 +206,7 @@ func (r *Router) newest() *Router {
 	if c == now.cfg {
 		return now
 	}
-	n := &Router{cfg: c, route: r.route, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
+	n := &Router{cfg: c, route: r.route, project: r.project, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
 		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, ledger: r.ledger}
 	if err := n.provide(ports.Env{Config: c, Route: r.route, Data: r.data, Record: r.record}); err != nil {
 		fmt.Fprintln(os.Stderr, "the new settings cannot be used, so the ones before stay:", err)
@@ -297,12 +300,13 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			os.RemoveAll(j.tmp)
 		}
 	}()
-	ctx, done := audit.Watch(ctx, r.log, r.actor, j.res.Ticket, j.cfg.Limit("usd_per_run"), j.cfg.Limit("usd_per_day"))
+	ctx, done := audit.WatchProject(ctx, r.log, r.actor, j.res.Ticket, j.project,
+		j.cfg.Limit("usd_per_run"), j.cfg.Limit("usd_per_day"), j.cfg.Limit("usd_per_project_day"))
 	defer done()
 	ctx, quiet := trace.Watch(ctx, j.Trace, j.res.Ticket, int(j.cfg.Limit("transcript_days")), j.known(), r.record)
 	defer quiet()
 	state := "failed"
-	if limit := audit.Limit(ctx); limit != nil { // the limit of the day may be used up already
+	if limit := audit.Limit(ctx); limit != nil { // a limit of the day may be used up already
 		err = limit
 	}
 	if err == nil {

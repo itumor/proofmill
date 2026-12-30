@@ -254,7 +254,8 @@ file it is the word `none`, such as `usd_per_day: none`. The review says what yo
 amounts nothing in the factory stops the cost, so set a limit at the provider of the model. Repair rounds
 always have a limit, because a change that can never pass would go round for ever. The same page sets the
 CPUs, the memory and the minutes of a worker and of a check. They have no "no limit", because one job could
-then take the whole machine.
+then take the whole machine. The amount for each project and day has no such box either: it is off by
+default, so an empty field means no limit.
 
 **Setup, Change how models are reached** chooses the way for every role, and another one for a single role.
 Each choice says what it is and [what it still needs](../run/README.md#how-models-are-reached). The page offers
@@ -455,6 +456,14 @@ tickets/untitled.yaml refused, not compared: a ticket needs a title and an autho
   planner of your own, can go over the limit with its last call, and with `parallel` jobs each of
   them can. A job over `usd_per_run` is tried three times, and then again only after a change of the
   ticket or the config. A model call without a price also stops it, because the limit cannot be
-  checked, unless both limits are `none`.
+  checked, unless all limits on money are `none`.
+- `usd_per_project_day` (UTC) is a cap for the jobs of one project on one day, and its default is `none`.
+  One amount holds for every project. A project that reaches it starts no new job until 00:00 UTC, a job
+  of it that runs is stopped like one over `usd_per_day`, and the other projects go on. The refused job is
+  recorded with the name of the cap. Each usage record names its `project`, and
+  `proofmill results --project NAME` prints what the project used today. Records from before this cap
+  existed have no project and do not count towards it, and neither do lesson replays and `review-score`,
+  which belong to no project. The cap goes with the name of the project: projects with the same name
+  share it, and a new name starts at 0.
 - Dollars of a way that [says so](../run/README.md#how-models-are-reached) are an estimate. Each record of
   them has `estimated: true`, the pages say "estimate, not billed", and the limits count them all the same.

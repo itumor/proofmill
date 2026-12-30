@@ -16,13 +16,13 @@ import (
 )
 
 func init() {
-	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--json]", Run: run}
+	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--json], and what the project used today", Run: run}
 }
 
 func run(_ context.Context, e command.Env, args []string) error {
 	fs := flag.NewFlagSet("results", flag.ContinueOnError)
 	days := fs.Int("days", 30, "tickets that began in the last days")
-	project := fs.String("project", "", "only the tickets of this project")
+	project := fs.String("project", "", "only the tickets of this project, and what it used today (UTC)")
 	asJSON := fs.Bool("json", false, "for a program: the numbers and every ticket")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -44,7 +44,11 @@ func run(_ context.Context, e command.Env, args []string) error {
 	now := time.Now()
 	jobs := Of(recs, e.Config, now)
 	r := Sum(jobs, now, *days, *project)
-	if *project != "" && r.Tickets == 0 {
+	if *project != "" {
+		today := Spent(recs, now, *project)
+		r.Today = &today
+	}
+	if *project != "" && r.Tickets == 0 && r.Today.USD == 0 {
 		known := []string{Unknown}
 		for _, x := range e.Config.Routes {
 			known = append(known, Name(x))

@@ -60,7 +60,7 @@ the audit log, so they need no network, and a log from an older version works to
 
 ```
 proofmill results                        the last 30 days, all projects
-proofmill results --days 7 --project Shop
+proofmill results --days 7 --project Shop   one project, and what it used today
 proofmill results --json                 the same numbers for a program, with every ticket
 ```
 
@@ -87,6 +87,7 @@ These eight add up to all tickets. The other numbers:
 | from request to merge | the median. It measures people more than the factory |
 | cost for each merged change | what the merged tickets cost, divided by their number. What failed is not in it |
 | cost of what stopped or was closed | money without a merged change |
+| used today | only with `--project`: the sum of the usage records of this day (UTC) that name the project, whenever its tickets began. `usd_per_project_day` counts the same records. In the JSON it is `today` |
 | where the others stopped | the step, the cause, how often, the newest job, and one next step |
 
 A cause belongs to one of four groups: the change was not good enough, the factory had trouble, a limit
