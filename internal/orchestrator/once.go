@@ -78,6 +78,10 @@ type onceState struct {
 // first tells whether an issue of the single poll still waits or works. It is set before Run.
 var Again func(first bool) bool
 
+// Sign, when set, is called on each tick of once mode that passed the preflight, on the event loop, also while
+// no slot is free. So it shows that the loop which starts the sessions still turns. It is set before Run.
+var Sign func()
+
 // First, when set, tells the issues that go before all others. In once mode such an issue also joins the
 // run when it appears after the poll, as long as other candidates still wait. It is set before Run.
 var First func(domain.Issue) bool
@@ -125,6 +129,9 @@ func (s *onceState) pollNeeded() bool {
 func (s *onceState) lookAgain(state *State) bool {
 	if s == nil {
 		return false
+	}
+	if Sign != nil {
+		Sign()
 	}
 	s.joining = Again != nil && s.polled && !s.settled(state) &&
 		GlobalAvailableSlots(state.MaxConcurrentAgents, len(state.Running)) > 0 &&

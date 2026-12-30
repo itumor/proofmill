@@ -47,11 +47,18 @@ func mayPass(ctx context.Context, err error) bool {
 // attempt runs a step of the job, and again while its error may pass and a try is left. do must be
 // safe to repeat. A refusal is no error of a step, so it never comes here.
 func (j *job) attempt(ctx context.Context, step string, do func() error) error {
-	return j.retry(ctx, step, func() (string, error) { return "", do() })
+	return j.redo(ctx, step, false, func() (string, error) { return "", do() })
 }
 
-// retry is attempt for a step that can also say what the last thing was that it did before it failed.
+// retry is attempt for a writer, which can also say what the last thing was that it did before it failed.
 func (j *job) retry(ctx context.Context, step string, do func() (last string, err error)) error {
+	return j.redo(ctx, step, true, do)
+}
+
+// redo does the work of attempt and retry. A try that was taken for a writer is open until finished says that
+// its work is there, and one for another step until that step ends.
+func (j *job) redo(ctx context.Context, step string, writer bool, do func() (last string, err error)) error {
+	paid := writer && j.owed > 0 // the last try is for this step
 	for out := (outage{}); ; {
 		last, err := do()
 		if p := paused(ctx, err); p != nil {
@@ -66,13 +73,24 @@ func (j *job) retry(ctx context.Context, step string, do func() (last string, er
 			err = bad
 		}
 		if err == nil || !mayPass(ctx, err) {
+			if paid && !writer && ctx.Err() == nil && !errors.As(err, new(drain)) {
+				j.owed--
+			}
 			return err
 		}
+		owed := j.owed
 		if ok, bad := j.next(ctx, step, "", err.Error(), last); bad != nil {
 			return errors.Join(err, bad)
 		} else if !ok {
+			if paid && !writer {
+				j.owed--
+			}
 			return ports.Final(fmt.Errorf("%w%s", err, j.used())) // an attempt around this one must not start over
 		}
+		if paid { // the step that failed has used up the try before
+			j.owed = owed
+		}
+		paid = true
 		if !j.pause(ctx) {
 			return err
 		}
@@ -125,7 +143,7 @@ func (j *job) next(ctx context.Context, step, repo, cause, last string) (bool, e
 		return false, err
 	}
 	j.tries++
-	j.owed = true
+	j.owed++
 	if j.box != nil { // before the step, or a job that breaks or is killed each time would never end
 		if err := j.store(j.box); err != nil {
 			return false, err

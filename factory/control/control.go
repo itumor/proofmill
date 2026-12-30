@@ -97,6 +97,7 @@ type Watch struct {
 	Next     time.Time `json:"next,omitzero"`
 	Failures int       `json:"failures,omitempty"` // rounds that failed one after the other
 	Problem  string    `json:"problem,omitempty"`  // of the last round
+	Sign     time.Time `json:"sign,omitzero"`      // the last sign of life, see Alive; Watching leaves it out
 }
 
 // Keeper is held by the one process that keeps the factory running.
@@ -164,7 +165,8 @@ func (k *Keeper) Say(change func(w *Watch)) error {
 // Close ends the keeping.
 func (k *Keeper) Close() error { return errors.Join(os.Remove(watchFile(k.data)), k.lock.Close()) }
 
-// Watching returns what the keeper says, or nil when no process keeps the factory running.
+// Watching returns what the keeper says, or nil when no process keeps the factory running. The sign of life is
+// not in it: the panel loads a page again when this changes.
 func Watching(data string) *Watch {
 	if _, err := os.Stat(watchFile(data)); err != nil {
 		return nil
@@ -179,6 +181,10 @@ func Watching(data string) *Watch {
 	if b, err := os.ReadFile(watchFile(data)); err != nil || json.Unmarshal(b, w) != nil {
 		return nil
 	}
+	if w.PID == 0 { // the sign of a single run, while another look holds the lock for a moment
+		return nil
+	}
+	w.Sign = time.Time{}
 	return w
 }
 

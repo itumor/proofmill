@@ -77,7 +77,8 @@ A drain needs the role that a stop needs: operator or admin. As for every comman
 - **The job ends as `waiting`.** That is no failure and uses no try. The next run goes on after the finished step, see
   [After a drain](../run/README.md#after-a-drain).
 - **The time limit** is 30 minutes. `proofmill drain --within 2h` sets another one. When it is over, the run ends in any case, still
-  with code 0. The step that was cut off runs again in the next run. A second order can only make the time shorter.
+  with code 0. The step that was cut off runs again in the next run and uses no try.
+  A second order can only make the time shorter.
 - **Without a running `run --watch`** the command says so, ends with an error and stores nothing.
 
 A stop that holds already stays: after a drain of a stopped factory, the next run waits for `proofmill start`.

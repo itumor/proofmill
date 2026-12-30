@@ -33,6 +33,15 @@ containers:
     args: [--config, /factory/factory.yaml, --data, /data, panel, --listen, "0.0.0.0:8470", --url, {{ .panel | quote }}]
     ports: [{ name: http, containerPort: 8470 }]
     readinessProbe: { tcpSocket: { port: http } }
+    {{- else }}
+    # It ends a run that hangs, so that the next one of the schedule can start. A new run first has the time to
+    # replace an old sign of life.
+    livenessProbe:
+      exec: { command: [proofmill, --data, /data, alive] }
+      initialDelaySeconds: 600
+      periodSeconds: 60
+      timeoutSeconds: 10
+      failureThreshold: 3
     {{- end }}
     image: {{ include "factory.image" . | quote }}
     imagePullPolicy: {{ .Values.pullPolicy | quote }}

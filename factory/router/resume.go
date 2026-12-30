@@ -163,7 +163,6 @@ func (j *job) ask() error {
 	if why := j.draining(); why != nil {
 		return drain{why}
 	}
-	j.owed = false
 	return nil
 }
 
@@ -198,22 +197,24 @@ func (r *Router) checkNames() (out []string) {
 // external program, nobody knows it.
 func (r *Router) asksModel(i int) bool { return !strings.HasPrefix(r.checkName(i), "tests ") }
 
-// finished remembers the files of u as the work of its last writer.
+// finished remembers the files of u as the work of its last writer, whose try is used now.
 func (j *job) finished(u *unit) *effort {
 	if j.did == nil {
 		j.did = map[string]*effort{}
 	}
 	w := &effort{Repo: u.repo, Head: u.pushed, Merge: u.merging, Round: u.round, unit: u, tree: u.tree}
 	j.did[u.repo] = w
+	j.owed = 0
 	return w
 }
 
 // saveWork stores what the finished writers of a drained job made, so that the next run goes on after them.
-// A try that was taken for a step that did not begin is given back.
+// A try that was taken for a step that did not begin, or that the time limit cut off, is given back, because
+// the next run takes it again.
 func (j *job) saveWork(ctx context.Context) error {
-	if j.owed {
-		j.tries--
-		j.owed = false
+	if j.owed > 0 {
+		j.tries = max(j.tries-j.owed, 0)
+		j.owed = 0
 		if j.box != nil {
 			if err := j.store(j.box); err != nil {
 				return err
@@ -230,10 +231,10 @@ func (j *job) saveWork(ctx context.Context) error {
 			s.Units = append(s.Units, w)
 		}
 	}
-	if len(j.did) == 0 { // the job did not come further than the file, if there is one
+	if len(j.did) == 0 && j.box == nil { // the job did not come further than the file, if there is one
 		return j.saveTries()
 	}
-	if j.left != nil && j.left.Plan == s.Plan { // of repos whose turn did not come
+	if j.left != nil && (j.box != nil || j.left.Plan == s.Plan) { // of repos whose turn did not come
 		for _, w := range j.left.Units {
 			if j.did[w.Repo] == nil {
 				s.Units = append(s.Units, w)
@@ -354,6 +355,9 @@ func (j *job) takeUp(ctx context.Context, u *unit) error {
 		if len(w.Patch) > 0 {
 			if _, err := patch.Git(ctx, tree, env, w.Patch, "apply", "--index", "--binary", "--whitespace=nowarn", "-"); err != nil {
 				if ctx.Err() == nil && errors.As(err, new(*exec.ExitError)) {
+					if j.box != nil { // the try of the work that is gone is for the writer that begins now
+						j.owed = 1
+					}
 					return nil
 				}
 				return err

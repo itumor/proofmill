@@ -26,6 +26,7 @@ type drains struct {
 	sources []string // x as each writer of this run found it
 	feeds   []string
 	then    func(step string) // runs in the middle of each step
+	news    func()            // moves the base
 }
 
 func (d *drains) step(name string) {
@@ -61,7 +62,14 @@ func (d drainWriter) Run(ctx context.Context, r ports.Run) (ports.Outcome, error
 	d.step("write")
 	x, _ := os.ReadFile(filepath.Join(r.Source, "x"))
 	d.sources, d.feeds = append(d.sources, string(x)), append(d.feeds, r.Feedback)
-	return builder{plant: d.plant}.Run(ctx, r)
+	if ctx.Err() != nil {
+		return ports.Outcome{}, ctx.Err()
+	}
+	o, err := builder{plant: d.plant}.Run(ctx, r)
+	if y, bad := os.ReadFile(filepath.Join(r.Source, "y")); bad == nil && err == nil { // it keeps what the base brought
+		err = os.WriteFile(filepath.Join(r.Result, "y"), y, 0o644)
+	}
+	return o, err
 }
 
 type drainTests struct{ *drains }
@@ -90,6 +98,27 @@ func (d *drains) router(t *testing.T) *Router {
 	r.checks, r.named = []ports.Check{drainTests{d}, drainReviewer{d}}, []string{"tests unit", "review_agent review"}
 	r.Drain = func() error { return d.order }
 	return r
+}
+
+// cut is one run, whose time limit is over in the step at.
+func (d *drains) cut(t *testing.T, at string) (Result, string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	then := d.then
+	defer func() { d.then = then }()
+	d.then = func(step string) {
+		if then != nil {
+			then(step)
+		}
+		if step == at {
+			cancel()
+		}
+	}
+	d.at, d.order, d.steps, d.sources, d.feeds = at, nil, nil, nil, nil
+	r := d.router(t)
+	r.Do(ctx, domain.Issue{Identifier: "1"})
+	return r.Results()[0], strings.Join(d.steps, ", ")
 }
 
 // once is one run, which is drained in the step at, or not when that is empty. It returns the steps too.
@@ -384,6 +413,108 @@ func TestTheNextRunSkipsTheFinishedStep(t *testing.T) {
 			})
 		}
 	})
+}
+
+// The step that a time limit cuts off runs again, and its try is not used, also when it was the last one.
+func TestACutOffStepUsesNoTry(t *testing.T) {
+	const both = "ours\ntheirs\n"
+	rounds := func(n float64) *config.Config { return &config.Config{Limits: config.Limits{"repair_rounds": n}} }
+	for name, c := range map[string]struct {
+		p       *plant
+		clash   bool
+		drain   string // a run before the one that is cut off, which is drained in this step
+		between func(*testing.T, *drains)
+		then    func(d *drains, step string)
+		soft    bool   // the order comes in the step at, and nothing cuts it off
+		at      string // the step that is cut off
+		next    string
+		x       string
+		tries   []int // the numbers in the records
+		feed    string
+	}{
+		"a repair of the CI, the last try": {p: &plant{writes: []string{"one\n", "two\n"}, ci: []string{"failed", "passed"}, cfg: rounds(1)},
+			at: "write 2", next: "write 1, test 1, review 1", x: "two", tries: []int{1, 1}},
+		"a repair of the CI, with tries left": {p: &plant{writes: []string{"one\n", "two\n"}, ci: []string{"failed", "passed"}, cfg: rounds(3)},
+			at: "write 2", next: "write 1, test 1, review 1", x: "two", tries: []int{1, 1}},
+		"the writer broke before": {p: &plant{writes: []string{"one\n", "two\n", "three\n"}, ci: []string{"failed", "passed"}, cfg: rounds(2)},
+			then: func(d *drains, step string) {
+				if step == "write 2" {
+					d.build = step1()
+				}
+			}, at: "write 3", next: "write 1, test 1, review 1", x: "two", tries: []int{1, 2, 2}},
+		"the checks before a repair": {p: &plant{writes: []string{"one\n", "two\n"}, ci: []string{"failed", "passed"}, cfg: rounds(1)}, then: newsAfterOne,
+			at: "review 2", next: "test 1, review 1, write 1, test 2, review 2", x: "two", tries: []int{1, 1}},
+		"an order in the checks before a repair": {p: &plant{writes: []string{"one\n", "two\n"}, ci: []string{"failed", "passed"}, cfg: rounds(1)}, then: newsAfterOne,
+			soft: true, at: "review 2", next: "test 1, review 1, write 1, test 2, review 2", x: "two", tries: []int{1, 1}},
+		"a reviewer of a repair": {p: &plant{writes: []string{"one\n", "two\n"}, ci: []string{"failed", "passed"}, cfg: rounds(1)},
+			at: "review 2", next: "review 1", x: "two", tries: []int{1}},
+		"the next writer of a refused patch": {p: &plant{writes: []string{"one\n", "two\n"}, cfg: rounds(1)}, then: func(d *drains, _ string) { d.says = []string{"too slow"} },
+			at: "write 2", next: "write 1, test 1, review 1", x: "two", tries: []int{1}, feed: "too slow"},
+		"a conflict, the last try": {p: &plant{writes: []string{"ours\n", both}, cfg: rounds(1)}, clash: true,
+			at: "write 2", next: "write 1, test 1, review 1", x: both, tries: []int{1, 1}},
+		"a conflict whose first answer was refused": {p: &plant{writes: []string{"ours\n", mark + both, both}, cfg: rounds(2)}, clash: true,
+			drain: "write 2", at: "write 1", next: "write 1, test 1, review 1", x: both, tries: []int{1, 2}, feed: "left a conflict mark"},
+		"a solved conflict that does not fit any more": {p: &plant{writes: []string{"ours\n", both, "ours\nnewer\n"}, cfg: rounds(1)}, clash: true,
+			drain: "write 2", between: func(t *testing.T, d *drains) { d.push(t, "main", "x", "newer\n") },
+			at: "write 1", next: "write 1, test 1, review 1", x: "ours\nnewer", tries: []int{1, 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := &drains{plant: c.p}
+			if c.clash {
+				clashing(t, c.p)
+			} else {
+				c.p.start(t)
+			}
+			d.news = func() { d.push(t, "main", "y", "more\n") }
+			if c.then != nil {
+				d.then = func(step string) { c.then(d, step) }
+			}
+			if c.drain != "" {
+				if r, steps := d.once(t, c.drain); r.State != "waiting" {
+					t.Fatalf("%s: %s, it did %s", r.State, r.Reason, steps)
+				}
+			}
+			if c.between != nil {
+				c.between(t, d)
+			}
+			stop := d.cut
+			if c.soft {
+				stop = d.once
+			}
+			if r, steps := stop(t, c.at); r.State != "waiting" || !strings.HasSuffix(steps, c.at) {
+				t.Fatalf("%s: %s, it did %s", r.State, r.Reason, steps)
+			}
+			d.then = nil
+			r, steps := d.once(t, "")
+			if r.State != "opened" || r.Reason != "" || steps != c.next {
+				t.Fatalf("the next run: %s: %s, it did %s, want %s", r.State, r.Reason, steps, c.next)
+			}
+			if got := d.file(t, "x"); got != strings.TrimSpace(c.x) {
+				t.Errorf("x is %q", got)
+			}
+			var tries []int
+			for _, one := range d.tries(t) {
+				tries = append(tries, one.Try)
+			}
+			if !slices.Equal(tries, c.tries) {
+				t.Errorf("tries %v, want %v", tries, c.tries)
+			}
+			if c.feed != "" && !strings.Contains(d.feeds[0], c.feed) {
+				t.Errorf("the next writer heard %q", d.feeds[0])
+			}
+		})
+	}
+}
+
+// step1 is a writer that breaks once.
+func step1() step { return step{n: 1, err: errors.New("broke")} }
+
+// newsAfterOne moves the base while the first change is reviewed, so the repair of the CI begins with checks.
+func newsAfterOne(d *drains, step string) {
+	if step == "review 1" && !d.opened {
+		d.news()
+	}
 }
 
 // A request that an earlier run opened gets a conflict later, and its repair is drained.

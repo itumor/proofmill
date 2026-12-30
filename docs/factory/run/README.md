@@ -82,6 +82,26 @@ While the factory is stopped, a run from a timer or a CronJob ends with an error
 
 `features.scheduler.on: false` lets jobs run without leases.
 
+### Is it alive
+
+`proofmill alive` ends with 0 when the factory gave a sign of life in the last 10 minutes, and with 1 and the reason
+when it did not or when no run ever gave one. It reads only the data folder: `proofmill --data /data alive`. It needs no
+`factory.yaml`, takes no lock and writes nothing.
+
+- The sign is a time in `watch.json` in the data folder. The loop that starts jobs writes it, at most once a minute. So
+  a loop that hangs gives none, while a long job that takes every place does not matter.
+- After the last ticket a run can still wait for a merge conflict or the update of a bot. It then gives signs only while such a
+  job writes to the log. The job may be silent for two hours, or for twice `worker_minutes` or `check_minutes` when that is
+  longer. After that it counts as hanging, the signs end, and 10 minutes later the factory is not alive.
+- A factory that a person stopped is alive. So is one that waits for tickets, that the breaker pauses, or that
+  `run --watch` keeps waiting after a failed round.
+- A tracker, forge or model that is down does not make the factory dead, because a new start would not help.
+- A run without `--watch` leaves its last sign behind for the time until the next run. A run that fails at its start, because
+  it cannot use the data folder or start the orchestrator, does not renew it. After 10 minutes of such runs the factory is not alive.
+- `run --watch` takes its sign away when it ends.
+
+Compose and the chart use the command as their [health check](#self-host).
+
 ### What waits
 
 At its end `proofmill run` prints a waiting block. It has one line for each ticket that the log knows and that waits without
@@ -129,8 +149,9 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | The change adds something that looks like a secret | The writer gets the file, the line and the kind, never the value, and takes it out. |
 | The same check refuses the change twice in a row | The planner makes a new plan, see [A new plan](#a-new-plan). |
 | The plan holds something that looks like a secret | The planner makes a new plan before any writer starts, see [A secret in the plan](#a-secret-in-the-plan). |
+| The planner says that no plan is possible | The job ends, see [No plan is possible](#no-plan-is-possible). |
 | The writer makes the same refused patch again, and the project has `repeat_stop` | The job ends, see [Stop a repeated patch](#stop-a-repeated-patch). |
-| The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
+| The CI of the request | When the base branch has moved, the newest base is joined first, see [A red CI on an older base](#a-red-ci-on-an-older-base). The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
 | The factory is killed while the writer works | The next run goes on from the step `build`, with the tries that are left, see [After a restart](#after-a-restart). |
 | A merge conflict of an open request, when the project allows it | See [Merge conflicts](#merge-conflicts). |
@@ -236,6 +257,22 @@ looks for that directly after the planner, before the plan is stored or shown an
   a person wrote or approved the plan, when the ticket itself holds the text, or when no try is left.
 - The value is in no reason and no record. The text of the request is searched once more before it is opened.
 
+### No plan is possible
+
+Sometimes no change in the repos can solve a ticket, for example because the code that it names is not there. The
+built-in planner then answers with `{"no_plan": "the reason"}` in `plan.json` in place of a plan.
+
+- The job ends at once as `refused` with `refused: no plan is possible: <reason>`. It uses no other try, and like every refused
+  ticket it is not tried again before the text of the ticket or the config changes.
+- The page of the job shows the reason, and the ticket gets one comment with it. Names, issue numbers and addresses in the
+  comment do nothing. The status of the ticket stays as it is.
+- When the reason holds something that looks like a secret, the page, the log and the comment only say that the text was withheld.
+- When the tracker refuses the comment, the audit log has the record `comment.failed`, and the job ends in the same way. A ticket in
+  a folder and an external intake get no comment.
+- A missing, empty or malformed answer is no such answer, also `no_plan` without a reason or next to the fields of a plan. The planner
+  is asked again.
+- A ticket that is only unclear is no case for this. An external planner cannot give this answer.
+
 ### Stop a repeated patch
 
 A writer that makes the same refused patch again gets no further, and each run costs money. `repeat_stop: true` in a
@@ -328,7 +365,8 @@ one of the places of `limits.parallel`. When it could not work on a conflict, th
    newest base. It has to stay inside the files and the risk class of the plan.
 4. Only then the merge commit is pushed, and the CI of the request has to pass again.
 
-Each attempt is one try of the job, also when git solves it alone, and what the writer costs counts for
+Each attempt to solve a conflict of the request is one try of the job, also when git solves it alone. The clean join
+after [a red CI](#a-red-ci-on-an-older-base) uses no try and needs no switch. What the writer costs counts for
 `usd_per_day` and for `usd_per_run` of that run. With `recover: 0` no conflict is solved. A try stays used when the
 writer breaks, a check refuses the result or the factory is killed.
 
@@ -349,6 +387,19 @@ a conflict but the base has nothing new, no job starts.
 
 It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
 person.
+
+### A red CI on an older base
+
+A forge tests a request together with the newest base. When the CI of an open request fails and the base branch has
+moved since, the factory first joins the newest base into the work, as above. The local checks run on the result
+before the writer starts, and the writer gets their output together with the log of the CI. The repair is pushed as
+a commit that has the old head and the newest base as parents, never with force.
+
+- When git joins the two without a conflict, this uses no try beyond the one for the failed CI, and it needs no switch:
+  it works without `resolve_conflicts` too.
+- When there is a conflict, it is solved as described above if the project allows that. Otherwise the repair stays on the old
+  base, as it does when the newest base moved files of the change or holds the change already.
+- When the base branch has not moved, the writer repairs the change on the base that it has.
 
 ### Keep both sides
 
@@ -669,6 +720,15 @@ name it in `images`.
 - **Kubernetes:** `helm install factory deploy/helm/proofmill -f values.yaml`. Put the content of
   `factory.yaml` under `config`, and the variables in a Secret that `secretName` names. The service
   account can only start pods and network policies in its own namespace.
+
+Both ask [`proofmill alive`](#is-it-alive) once a minute, and three bad answers in a row count. The first 10 minutes
+after a start do not count, so that a new run can replace an old sign of life.
+
+- **Compose** marks the container as `unhealthy` in `docker ps`. Docker Compose does not start such a container again by
+  itself, so watch that state or restart it with a tool of your own. `PROOFMILL_POLL_SECONDS`, the pause between two runs, must
+  stay well below 10 minutes (600), or a healthy factory looks dead between its runs. The panel container of the command above
+  comes from the same service, so it shows the health of the factory and not its own.
+- **Kubernetes** ends a run that hangs, and the next one of `schedule` starts. The pod of the panel has no such probe.
 
 Both use `proofmill:latest`, the image that you built, until you name another one:
 

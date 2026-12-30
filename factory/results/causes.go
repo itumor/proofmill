@@ -73,6 +73,13 @@ var repeat = &Cause{Change, "the writer made the same refused change again, so t
 
 var twice = regexp.MustCompile(`^repeat_stop: `)
 
+// noPlan is the cause of a job whose planner said that no change in the repos can solve the ticket. The
+// planner gives the reason in its own words, so this rule comes before those that look for words.
+var noPlan = &Cause{Change, "no plan is possible for the ticket", "Read the reason on the page of the job. Correct the ticket, or add the repo that it needs to the project." + again}
+
+// planless fits its reason. The limit that the planner reached with this answer may stand before it.
+var planless = regexp.MustCompile(`^(stopped: [^;]*; )?refused: no plan is possible: `)
+
 // projectMoney is the cause of a job whose project reached limits.usd_per_project_day.
 var projectMoney = &Cause{Limit, "the money of this project for the day was used up", "Start a run tomorrow (the day ends at 00:00 UTC), or raise the limit of a project for each day under Setup, Limits."}
 
@@ -85,6 +92,7 @@ var rules = []struct {
 	fits  *regexp.Regexp
 }{
 	{"repeat", twice},
+	{"no plan", planless},
 	{"rejected", regexp.MustCompile(`^the plan was rejected by `)},
 	{"secret", regexp.MustCompile(`^refused: (a file name|the patch|the ticket or plan) (contains|adds) a `)},
 	{"memory", regexp.MustCompile(`^refused: check ".*" failed with exit code 137\b`)},
@@ -126,6 +134,9 @@ func match(reason string) *Cause {
 			}
 			if r.fits == twice {
 				return repeat
+			}
+			if r.fits == planless {
+				return noPlan
 			}
 			if r.fits == ofProject {
 				return projectMoney
@@ -194,6 +205,8 @@ func named(c *Cause) string {
 		return "stalled"
 	case repeat:
 		return "repeat"
+	case noPlan:
+		return "no plan"
 	case projectMoney:
 		return "project money"
 	case wrongLabel:
