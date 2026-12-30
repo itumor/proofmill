@@ -327,7 +327,7 @@ func (g gitlab) merge(ctx context.Context, repo, id, head string) error {
 		return err
 	}
 	if m.State != "merged" {
-		return fmt.Errorf("the request is %s after the merge call", m.State)
+		return ports.Refused(fmt.Errorf("the request is %s after the merge call", m.State))
 	}
 	return nil
 }

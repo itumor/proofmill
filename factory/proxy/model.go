@@ -47,6 +47,7 @@ type Event struct {
 	USD          float64 `json:"usd,omitempty"`
 	Measured     bool    `json:"measured,omitempty"`
 	Text         string  `json:"text,omitempty"`
+	Model        string  `json:"model,omitempty"` // of a usage: the model that had the call
 
 	Quota []quota.Limit `json:"quota,omitempty"` // what the model server said about its own limits
 }
@@ -246,9 +247,10 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// Nothing went to the worker yet. This call is over, so its money is settled before the next one
 		// is reserved. When that one cannot start, the worker gets the answer of this one.
-		if err != nil && sent && asked > 0 { // the server may have done the work
+		lost := err != nil && sent && asked > 0 // the server may have done the work
+		if lost {
 			m.settle(asked, asked)
-			m.report(Event{Type: "usage", USD: asked})
+			m.report(Event{Type: "usage", USD: asked, Model: now.up.Model})
 		} else {
 			m.settle(asked, 0)
 		}
@@ -273,6 +275,9 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if resp != nil {
 			resp.Body.Close()
 		}
+		if !lost && !free { // it cost nothing, but the log names each model that was asked
+			m.report(Event{Type: "usage", Measured: true, Model: now.up.Model})
+		}
 		now, path, body, asked = next[0], to, again, usd
 	}
 	if err != nil {
@@ -281,7 +286,7 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if sent && asked > 0 { // the server may have done the work
 			m.settle(asked, asked)
-			m.report(Event{Type: "usage", USD: asked})
+			m.report(Event{Type: "usage", USD: asked, Model: now.up.Model})
 		} else {
 			m.settle(asked, 0)
 		}
@@ -342,7 +347,7 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		usd = max(usd, asked) // nobody knows what it cost, so the highest possible price counts
 	}
 	m.settle(asked, usd)
-	m.report(Event{Type: "usage", InputTokens: tokens.Input + tokens.CacheRead + tokens.CacheWrite + tokens.CacheWriteLong, OutputTokens: tokens.Output, USD: usd, Measured: found})
+	m.report(Event{Type: "usage", InputTokens: tokens.Input + tokens.CacheRead + tokens.CacheWrite + tokens.CacheWriteLong, OutputTokens: tokens.Output, USD: usd, Measured: found, Model: now.up.Model})
 }
 
 // errSlow says that the time for an answer ran out.

@@ -45,6 +45,10 @@ func serve(w http.ResponseWriter, r *http.Request) {
 	}
 	id := fmt.Sprint("call_", calls.Add(1))
 	name, args := tool(in)
+	program := name == "" && codeMode(in)
+	if program {
+		name = "exec"
+	}
 	if done(in) && os.Getenv("STUB_LOOP") == "" {
 		name = ""
 	}
@@ -74,6 +78,10 @@ func serve(w http.ResponseWriter, r *http.Request) {
 		item := object{"type": "message", "id": "msg_" + id, "role": "assistant", "status": "completed", "content": []object{{"type": "output_text", "text": "Done.", "annotations": []any{}}}}
 		if name != "" {
 			item = object{"type": "function_call", "id": "fc_" + id, "call_id": id, "name": name, "arguments": args, "status": "completed"}
+			if program {
+				run, _ := json.Marshal(object{"cmd": os.Getenv("STUB_COMMAND")})
+				item = object{"type": "custom_tool_call", "id": "ctc_" + id, "call_id": id, "name": name, "input": "text(await tools.exec_command(" + string(run) + "))", "status": "completed"}
+			}
 		}
 		resp := object{"id": "resp_" + id, "object": "response", "created_at": 1, "model": "stub", "status": "in_progress", "output": []any{}}
 		event(object{"type": "response.created", "sequence_number": 0, "response": resp})
@@ -146,11 +154,31 @@ func tool(in object) (name, args string) {
 	return name, args
 }
 
+// codeMode reports whether Codex offers its Code Mode, as it does to each model of OpenAI that it knows:
+// one tool that takes a program, which calls the shell. The list of tools is then a part of the input.
+func codeMode(in object) bool {
+	list, _ := in["input"].([]any)
+	for _, x := range list {
+		x, _ := x.(object)
+		groups, _ := x["tools"].([]any)
+		for _, g := range groups {
+			g, _ := g.(object)
+			all, _ := g["tools"].([]any)
+			for _, t := range append(all, g) {
+				if t, _ := t.(object); t["type"] == "custom" && t["name"] == "exec" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // done reports whether the conversation holds the result of a tool.
 func done(in object) bool {
 	b, _ := json.Marshal([]any{in["messages"], in["input"]})
 	s := string(b)
-	return strings.Contains(s, `"role":"tool"`) || strings.Contains(s, `"function_call_output"`) || strings.Contains(s, `"tool_result"`)
+	return strings.Contains(s, `"role":"tool"`) || strings.Contains(s, `"function_call_output"`) || strings.Contains(s, `"custom_tool_call_output"`) || strings.Contains(s, `"tool_result"`)
 }
 
 // answer knows the given names and no others.
