@@ -95,7 +95,7 @@ func (l *look) checks(ctx context.Context, b *builtin, asks *remembering, route 
 		state, x.Link, err = ci.CommitCI(ctx, q.repo, x.Commit)
 	}
 	if err != nil {
-		l.asked[name] = Asked{l.asked[name].At, short(err, secrets)}
+		l.asked[name] = Asked{At: l.asked[name].At, Problem: short(err, secrets)}
 		if f.late(q) && denied(err) {
 			return record("unchecked", "the checks of the merged commit could not be read: "+short(err, secrets))
 		}

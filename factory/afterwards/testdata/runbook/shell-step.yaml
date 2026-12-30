@@ -1,0 +1,6 @@
+- name: shop does not answer
+  kind: http
+  approver: Dana Reyes
+  steps:
+    - restart_service
+    - shell: systemctl restart shop

@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,12 +26,14 @@ import (
 	"github.com/itumor/proofmill/factory/afterwards"
 	_ "github.com/itumor/proofmill/factory/all" // every built-in provider
 	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/checks"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/intake"
+	"github.com/itumor/proofmill/factory/model"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
@@ -50,7 +53,11 @@ const usage = `usage: proofmill [flags] <command>
   detect             print the ticket that each entry of --findings would make; writes nothing
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash
-  tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket`
+  restore DIR        with --check: verify the backup folder DIR and list what a restore would copy; it writes nothing
+  tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket
+  bench compare --threshold PERCENT BEFORE AFTER
+                     compare two saved outputs of go test -bench -benchmem
+  cleanup            list the branches that are left of closed requests; deletes nothing`
 
 // Engine starts the orchestrator with its own arguments and returns its exit code.
 type Engine func(ctx context.Context, args []string, stdout, stderr io.Writer) int
@@ -76,8 +83,10 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	watch := fs.Bool("watch", false, "run: keep running until somebody ends it, and merge where a project allows it")
 	every := fs.Duration("every", time.Minute, "run --watch: the pause between two rounds")
 	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
+	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
 	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
 	queue := fs.Bool("queue", false, "autonomy: only print the open requests of each repo in their order and why each one waits; merges nothing")
+	check := fs.Bool("check", false, "restore: only check the backup and list its files; restoring itself is not in this version")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, usage)
 		for _, name := range slices.Sorted(maps.Keys(command.All)) {
@@ -88,20 +97,33 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
-	cmd, what, drafts := fs.Arg(0), "", ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks"}, cmd) {
+	cmd, what, path := fs.Arg(0), "", ""
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks", "cleanup", "restore"}, cmd) {
 		rest := fs.Args()[1:]
 		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
 		}
-		if cmd == "tasks" { // flags may stand before and behind the file
+		if cmd == "tasks" || cmd == "restore" { // flags may stand before and behind the file or folder
 			fs.Parse(rest)
 			if rest = fs.Args(); len(rest) > 0 {
-				drafts, rest = rest[0], rest[1:]
+				path, rest = rest[0], rest[1:]
 			}
 		}
 		if fs.Parse(rest); fs.NArg() > 0 {
 			return fmt.Errorf("%s does not know %q", cmd, fs.Arg(0))
+		}
+	}
+
+	var saved []string
+	if cmd == "bench" { // flags may stand before, between and behind the files
+		for rest := fs.Args()[1:]; len(rest) > 0; {
+			fs.Parse(rest)
+			if rest = fs.Args(); len(rest) > 0 {
+				saved, rest = append(saved, rest[0]), rest[1:]
+			}
+		}
+		if len(saved) > 0 {
+			what, saved = saved[0], saved[1:]
 		}
 	}
 
@@ -182,6 +204,14 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return err
 		}
 		return detect(c, *findings)
+	case "restore":
+		if !*check {
+			return errors.New("restore only works with --check in this version, and nothing was changed")
+		}
+		if path == "" {
+			return errors.New("restore --check needs the backup folder")
+		}
+		return checkBackup(path, *data)
 	case "audit":
 		if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
 			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
@@ -209,16 +239,29 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			fmt.Println("valid")
 			return nil
 		}
+	case "cleanup":
+		if _, err := os.Stat(logFile); err != nil { // without the log nothing would look left behind
+			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
+		}
+		c, err := load()
+		if err != nil {
+			return err
+		}
+		return cleanup(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again})
 	case "tasks":
 		if what == "check" {
-			if drafts == "" {
+			if path == "" {
 				return errors.New("tasks check needs a file with an objective and its tasks")
 			}
 			c, err := load()
 			if err != nil {
 				return err
 			}
-			return checkTasks(c, drafts)
+			return checkTasks(c, path)
+		}
+	case "bench":
+		if what == "compare" {
+			return compareBench(saved, *threshold)
 		}
 	}
 	if reads {
@@ -280,6 +323,22 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	return fmt.Errorf("unknown command %q", cmd)
 }
 
+// cleanup prints one line for each branch that is left of a closed request. It only reads.
+func cleanup(ctx context.Context, e command.Env) error {
+	list, err := afterwards.Cleanup(ctx, e)
+	for _, b := range list {
+		state, why := "candidate", ""
+		if b.Kept != "" {
+			state, why = "kept", "  "+b.Kept
+		}
+		fmt.Printf("%-9s  %s  %s  %s%s\n", state, b.Repo, b.Branch, b.URL, why)
+	}
+	if err != nil {
+		return fmt.Errorf("not every branch could be looked at: %w", err)
+	}
+	return nil
+}
+
 // checkTasks prints one line for each draft task of a file. It only reads.
 func checkTasks(c *config.Config, file string) error {
 	text, err := os.ReadFile(file)
@@ -296,6 +355,42 @@ func checkTasks(c *config.Config, file string) error {
 			after = strings.Join(t.After, ", ")
 		}
 		fmt.Printf("%d  %s  %s  waits for: %s\n", i+1, t.Key, t.Repo, after)
+	}
+	return nil
+}
+
+// compareBench prints one line for each benchmark of two saved outputs, and fails when one of them grew by more
+// than the threshold. It only reads.
+func compareBench(files []string, threshold string) error {
+	if len(files) != 2 {
+		return fmt.Errorf("bench compare needs two files, the output before and after the change, not %d", len(files))
+	}
+	if threshold == "" {
+		return errors.New("bench compare needs --threshold, the growth in percent above which a benchmark is marked")
+	}
+	percent, err := strconv.ParseFloat(threshold, 64)
+	if err != nil {
+		return fmt.Errorf("--threshold %q is no percentage, write a number such as 10", threshold)
+	}
+	var sides [2][]checks.Bench
+	for i, file := range files {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		if sides[i], err = checks.ParseBench(string(text)); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	lines, marked, err := checks.CompareBench(sides[0], sides[1], percent)
+	if err != nil {
+		return err
+	}
+	for _, l := range lines {
+		fmt.Println(l)
+	}
+	if marked > 0 {
+		return fmt.Errorf("%d of %d benchmarks grew by more than %s percent; timing is noisy, so a person decides", marked, len(lines), threshold)
 	}
 	return nil
 }
@@ -414,7 +509,7 @@ func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
 		case u.Failed():
 			return "the forge refused the merge too often, so a person merges it"
 		case r.MayMerge() == 2 && off != nil:
-			return "merging without a person is off for this project until an admin turns it on again: " + off.Why
+			return "merging without a person is off for this project " + state.Until(c, r) + ": " + off.Why
 		case u.Ours:
 			return "the factory tried to merge it, and the log shows no success yet"
 		}
@@ -548,6 +643,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			}
 			return nil
 		}, places: func() int { return places(now.newest()) }}
+		r.Rest = g.rest
 		factoryjob.Active = g
 		orchestrator.First = afterwards.Urgent
 		turn, end := context.WithCancel(ctx)
@@ -579,7 +675,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		followed := make(chan struct{})
 		go func() {
 			defer close(followed)
-			follow(turn, now, c, flow)
+			follow(turn, now, c, flow, g.extra)
 		}()
 		mend := func() { // open requests first, because they are nearly done
 			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
@@ -803,6 +899,15 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		fmt.Printf("%-14s %s\n", port, state)
 	}
 	fmt.Println(parallelLine(c))
+	for i, share := range c.Rollout() {
+		fmt.Printf("rollout step %d: %v%%\n", i+1, share)
+	}
+	for _, line := range breakerLines(c, data) {
+		fmt.Println(line)
+	}
+	for _, line := range chainLines(c) {
+		fmt.Println(line)
+	}
 	problems := problems(ctx, c, data, offline)
 	login, wrong := web.LoginNote(c, data, offline)
 	if login != "" {
@@ -855,6 +960,42 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	}
 	fmt.Println("no problems found")
 	return nil
+}
+
+// breakerLines says for each threshold of the breaker whether it would have tripped now. It changes
+// nothing in the data folder, and it is no problem when one would.
+func breakerLines(c *config.Config, data string) (lines []string) {
+	f := c.Feature("breaker")
+	recs, err := audit.Read(audit.File(data))
+	var all []control.Reading
+	if err == nil {
+		all, err = control.BreakerOf(f.Settings).Read(recs, time.Now())
+	}
+	if err != nil {
+		lines = append(lines, fmt.Sprintf("breaker: nothing can be counted: %v", err))
+	}
+	for _, r := range all {
+		lines = append(lines, "breaker: "+r.String())
+	}
+	if f.On {
+		lines = append(lines, "note: features.breaker is on, but this version only reports. The breaker does not stop the factory yet.")
+	}
+	return lines
+}
+
+// chainLines shows the models of each role in the order in which failover tries them.
+func chainLines(c *config.Config) (out []string) {
+	for _, role := range slices.Sorted(maps.Keys(c.Models)) {
+		line := "models of the " + role + ": " + c.Models[role].Provider + "/" + strings.Join(c.Chain(role), ", then ")
+		if len(c.Further[role]) > 0 && c.Way(role) != "builtin" {
+			line += " (only the first counts, because failover needs the provider builtin)"
+		}
+		out = append(out, line)
+	}
+	if len(c.Further) > 0 {
+		out = append(out, "failover: "+map[bool]string{true: "on", false: "off, so only the first model of each role works"}[c.Failover()])
+	}
+	return out
 }
 
 // stored looks for what would stop a run in the data folder. It changes nothing there.
@@ -916,6 +1057,7 @@ func problems(ctx context.Context, c *config.Config, data string, offline bool, 
 		_, err := fmt.Sscanf(p, "Route %d ", &n)
 		return err == nil && !wanted(only, n-1)
 	})
+	out = append(out, model.Unpriced(c)...)
 	for i, r := range c.Routes {
 		if !wanted(only, i) {
 			continue

@@ -69,6 +69,8 @@ type Route struct {
 	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
 	// HoldOverlap lets a job wait while an open request of another ticket changes a file of its plan.
 	HoldOverlap bool `json:"hold_overlap,omitempty"`
+	// RepeatStop ends a job when its writer makes a patch again that was refused before.
+	RepeatStop bool `json:"repeat_stop,omitempty"`
 	// RepairMain lets the factory repair the target branch when the checks fail after a merge of its own.
 	RepairMain bool `json:"repair_main,omitempty"`
 	// AutoMode turns on everything that the factory can do without a person; see Conflicts and Level.
@@ -177,6 +179,72 @@ type Model struct {
 	Key      string `json:"key"`
 }
 
+// chains reads the further models of each role out of the settings.
+func (c *Config) chains(settings []byte) error {
+	var in struct {
+		Models map[string]struct {
+			Models []string `json:"models"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(settings, &in); err != nil {
+		return err
+	}
+	c.Further = map[string][]string{}
+	for role, m := range in.Models {
+		if len(m.Models) > 0 {
+			c.Further[role] = m.Models
+		}
+	}
+	return nil
+}
+
+// Chain returns the names of the models of a role in the order in which failover tries them. All of
+// them belong to the provider, the url and the key of the role. It is empty for a role without a model.
+func (c *Config) Chain(role string) []string {
+	m, ok := c.Models[role]
+	if !ok {
+		return nil
+	}
+	return append([]string{m.Model}, c.Further[role]...)
+}
+
+// Failover says whether a call goes to the next model of the chain when the first is not available.
+func (c *Config) Failover() bool { return c.Feature("model_choice").Settings["failover"] == true }
+
+// SameModels reports whether every role has the same models in both, the further ones too.
+func (c *Config) SameModels(o *Config) bool {
+	return maps.Equal(c.Models, o.Models) && maps.EqualFunc(c.Further, o.Further, slices.Equal)
+}
+
+// chainProblems names each model that the reviewer shares with somebody who writes, when one of the two
+// has further models. Two single models are compared where the review begins.
+func (c *Config) chainProblems(add func(format string, a ...any)) {
+	f := c.Feature("review_agent")
+	if !f.On {
+		return
+	}
+	reviewer, _ := f.Settings["model"].(string)
+	reviewer = cmp.Or(reviewer, "reviewer")
+	writers := append([]string{"writer"}, slices.Collect(maps.Values(c.Labels()))...)
+	for _, name := range c.Profiles() {
+		role, _ := c.profiles()[name].(string)
+		writers = append(writers, role)
+	}
+	slices.Sort(writers)
+	theirs := c.Chain(reviewer)
+	for _, writer := range slices.Compact(writers) {
+		ours := c.Chain(writer)
+		if len(ours) < 2 && len(theirs) < 2 || c.Models[writer].Provider != c.Models[reviewer].Provider {
+			continue
+		}
+		for i, name := range theirs {
+			if slices.Contains(ours, name) && !slices.Contains(theirs[:i], name) {
+				add("The reviewer %q and the writer %q share the model %s/%s, and no model may review its own work.", reviewer, writer, c.Models[writer].Provider, name)
+			}
+		}
+	}
+}
+
 // Panel holds the settings of the web panel.
 type Panel struct {
 	Login Login `json:"login"`
@@ -199,6 +267,9 @@ type Config struct {
 	Limits         Limits                `json:"limits"`
 	ExtraProtected []string              `json:"extra_protected_classes"`
 	Panel          Panel                 `json:"panel"`
+	// Further holds the models that a role tries after its first one, in order; see Chain. They stand in
+	// models.<role>.models of the file, and apart from Model here, so that two models compare with ==.
+	Further map[string][]string `json:"-"`
 	// AllowAutoMode says whether a project may merge without earning it first. Without it a file may do
 	// so for its own projects, and a file that extends a company file may not.
 	AllowAutoMode *bool              `json:"allow_auto_mode"`
@@ -414,6 +485,9 @@ func Load(path string, changes ...string) (*Config, error) {
 	if err := json.Unmarshal(js, c); err != nil {
 		return nil, err
 	}
+	if err := c.chains(js); err != nil {
+		return nil, err
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -528,6 +602,8 @@ func (c *Config) Problems() []string {
 		}
 	}
 	c.wayProblems(add)
+	c.rolloutProblems(add)
+	c.chainProblems(add)
 	table := c.Labels()
 	for _, label := range slices.Sorted(maps.Keys(table)) {
 		if _, ok := c.Models[table[label]]; !ok {

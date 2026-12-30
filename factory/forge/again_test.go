@@ -37,6 +37,7 @@ func TestRerun(t *testing.T) {
 		"github, an app":     {"github", m{"GET " + gh: runs()}, 0, true, true},
 		"github, no right":   {"github", m{"GET " + gh: runs("failure"), "POST " + gh + "/1/rerun-failed-jobs": done(403)}, 1, true, true},
 		"github, it is away": {"github", m{"GET " + gh: runs("failure"), "POST " + gh + "/1/rerun-failed-jobs": done(502)}, 1, false, true},
+		"github, not ended":  {"github", m{"GET " + gh: runs("failure", ""), "POST " + gh + "/1/rerun-failed-jobs": done(201)}, 0, false, true},
 		"gitlab":             {"gitlab", pipe("failed"), 1, false, false},
 		"gitea has no way":   {"gitea", m{}, 0, true, true},
 	} {

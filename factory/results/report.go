@@ -35,6 +35,8 @@ type Report struct {
 	Landed  Money  `json:"cost_merged"`  // of those that were merged
 	Wasted  Money  `json:"cost_stopped"` // of those that stopped or were closed
 	Stopped []Stop `json:"stopped"`      // they add up to the tickets that stopped
+
+	resumed []*Job // that went on after a kill, for Text; the JSON says it at each job
 }
 
 type Count struct {
@@ -130,6 +132,9 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 		r.Tickets++
 		n[j.Outcome]++
 		r.Cost.add(j)
+		if j.Resumed != "" {
+			r.resumed = append(r.resumed, j)
+		}
 		if j.How != "" {
 			r.Requested++
 			r.How[j.How]++
@@ -237,6 +242,16 @@ func (r Report) Text(w io.Writer) {
 			if n := r.How[x.How]; n > 0 {
 				line(x.Text, Share(n, r.Requested))
 			}
+		}
+	}
+	if len(r.resumed) > 0 {
+		fmt.Fprintln(w, "\nWent on after a restart")
+		for i, j := range r.resumed {
+			if i == Shown {
+				fmt.Fprintf(w, "  and %d more, see proofmill results --json\n", len(r.resumed)-Shown)
+				break
+			}
+			line(Plain(j.Key), "resumed at "+j.Resumed)
 		}
 	}
 	fmt.Fprintln(w, "\nTime and money")

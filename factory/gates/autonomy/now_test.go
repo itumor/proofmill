@@ -180,7 +180,7 @@ func TestAFailureTurnsItOff(t *testing.T) {
 	if Replay(recs, false).Locked(w.conf, elsewhere) != nil {
 		t.Error("another project is off too")
 	}
-	if err := TurnOn(w.record, w.conf, w.route); err != nil {
+	if err := TurnOn(w.record, w.conf, w.route, ByAdmin); err != nil {
 		t.Fatal(err)
 	}
 	if !w.merges(second) {
@@ -264,7 +264,7 @@ func TestALateFailureTurnsItOff(t *testing.T) {
 	if err := follow(Sweeper{}, map[string]string{"2": "failed"}); err == nil || main(1) != "failed" {
 		t.Error("an unanswered question hid a failure:", main(1), err)
 	}
-	if err := TurnOn(w.record, w.conf, w.route); err != nil {
+	if err := TurnOn(w.record, w.conf, w.route, ByAdmin); err != nil {
 		t.Fatal(err)
 	}
 	if err := follow(Sweeper{}, map[string]string{"1": "failed", "2": "failed"}); err != nil || main(0) != "failed" {
@@ -323,7 +323,7 @@ func TestAnotherFailureOfTheSameJob(t *testing.T) {
 	if !w.locked("team/app") {
 		t.Fatal("control: a broken release turns nothing off")
 	}
-	if err := TurnOn(w.record, w.conf, w.route); err != nil {
+	if err := TurnOn(w.record, w.conf, w.route, ByAdmin); err != nil {
 		t.Fatal(err)
 	}
 	broken()
@@ -445,13 +445,13 @@ func TestOnlyTheNamedRepoIsOnAgain(t *testing.T) {
 	if err := TurnOff(w.conf, nil, w.record, "J-1", "main", both, "the main branch of t/b failed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := TurnOn(w.record, w.conf, one); err != nil {
+	if err := TurnOn(w.record, w.conf, one, ByAdmin); err != nil {
 		t.Fatal(err)
 	}
 	if w.locked("t/a") || !w.locked("t/b") || !w.locked("t/a", "t/b") {
 		t.Errorf("a %v, b %v, both %v", w.locked("t/a"), w.locked("t/b"), w.locked("t/a", "t/b"))
 	}
-	if err := TurnOn(w.record, w.conf, both); err != nil || w.locked("t/a", "t/b") {
+	if err := TurnOn(w.record, w.conf, both, ByAdmin); err != nil || w.locked("t/a", "t/b") {
 		t.Error("control: both are named, and one stays off", err)
 	}
 }

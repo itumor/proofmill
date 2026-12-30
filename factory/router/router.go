@@ -61,6 +61,7 @@ type Router struct {
 	writer    ports.Sandbox // the sandbox, or another factory as the engine of the route
 	forge     ports.Forge
 	checks    []ports.Check
+	tests     []ports.Check // those of checks that run the acceptance checks
 	memory    ports.Memory
 	gates     ports.Gates
 	models    ports.Models
@@ -79,8 +80,11 @@ type Router struct {
 	data  string // the folder of the route
 	// Newest returns the settings of the next job. The same pointer means that nothing changed.
 	Newest func() *config.Config
-	turn   sync.Mutex
-	next   *Router // made from the newest settings, for the jobs that start now
+	// Rest tells that a job only waits, so that another one may work in its place. back waits until the job may
+	// work again. Nil: nobody counts.
+	Rest func() (back func(context.Context) error)
+	turn sync.Mutex
+	next *Router // made from the newest settings, for the jobs that start now
 
 	tickets sync.Map        // a *sync.Mutex for each key: a ticket has one job at a time
 	sore    map[string]bool // whose conflict could not be worked on in this run, so the next run tries again
@@ -174,6 +178,9 @@ func (r *Router) provide(env ports.Env) (err error) {
 		list, err := ports.Get[ports.Check](env, port)
 		if err != nil {
 			return err
+		}
+		if port == "tests" {
+			r.tests = list
 		}
 		r.checks = append(r.checks, list...)
 	}
@@ -280,6 +287,11 @@ func (r *Router) job(name string) *job {
 // work does run below the limits of the job, and stores and records its end. err is what went wrong before.
 func (j *job) work(ctx context.Context, err error, run func(context.Context) (string, error)) (domain.TokenUsage, error) {
 	r := j.top
+	defer func() { // whoever started the job takes its place back, so it must have one, but nothing is left to do in it
+		ended, end := context.WithCancel(ctx)
+		end()
+		j.wake(ended)
+	}()
 	defer func() {
 		if j.tmp != "" {
 			os.RemoveAll(j.tmp)
@@ -333,6 +345,9 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 				err = r.ledger.Save(j.res.Ticket, j.print, state, j.res.Reason, worked)
 			}
 			if err != nil {
+				return used, err
+			}
+			if err := r.dropStep(j.res.Ticket); err != nil { // after the result, or a crash in between would give new tries
 				return used, err
 			}
 			if j.done { // only now, or a crash before the lines above would lose the result
@@ -425,14 +440,21 @@ type job struct {
 	stale   *box           // finished work for an earlier text of the ticket
 	tries   int            // how often a step was tried again, all steps together
 	box     *box           // the finished work, once it is on disk
+	saving  bool           // a writer ran, so the tries are on disk before there is finished work
 	mending bool           // its requests are open since an earlier run, and one of them has a conflict
 	ruled   bool           // a rule allowed the plan, so no person looked at it
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
+	apart   bool           // the acceptance checks wait until every repo is written
 	update  *update        // of a bot, which the change has to contain
 	held    bool           // an open request held it in the run before, and nothing is new so far
 	unsaid  []func() error // the records of what was allowed since then
+
+	back func(context.Context) error // set while the job rests
+
+	// For each repo the sums of its refused patches, one for each try; see repeated.
+	seen map[string][]string
 }
 
 // unit is the part of a job in one repo.
@@ -489,13 +511,23 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts, route.HoldOverlap, route.Bots = false, false, nil // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.HoldOverlap, route.RepeatStop, route.Bots = false, false, false, nil // none makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
 	if j.Seen != nil {
 		first, _ := j.Seen.LoadOrStore(j.route.From.Connection+"\x00"+j.ticket.Key, j.data)
 		j.second = first != j.data
+	}
+	last, err := j.savedStep(j.ticket.Key) // first, because finished work takes the place of the whole folder
+	if err != nil {
+		return "failed", err
+	}
+	if last != nil && last.Print != j.print {
+		last = nil // for another text or other settings, which get new tries
+	}
+	if last != nil {
+		j.tries = max(j.tries, *last.Tries) // a restart gives no new tries, and takes none
 	}
 	ready, err := j.unpacked()
 	if errors.Is(err, errOther) {
@@ -573,6 +605,16 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	if j.requested(ctx) {
 		return "exists", nil
 	}
+	if last != nil {
+		resume := func() error { // no name with "job.", which ends a job
+			return j.record("resume", j.ticket.Key, map[string]any{"step": last.Step, "tries": *last.Tries})
+		}
+		if j.held { // recorded when the work goes on, as in allowed
+			j.unsaid = append(j.unsaid, resume)
+		} else if err := resume(); err != nil {
+			return "failed", err
+		}
+	}
 	for {
 		state, err := j.change(ctx, given)
 		if state != replan {
@@ -602,6 +644,10 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if level == "observe" {
 		return "planned", errors.New("autonomy is observe, so the job ends with the plan")
 	}
+	together, err := j.together()
+	if err != nil {
+		return "refused", err // before anybody is asked and a writer costs money
+	}
 	if state, err := j.approved(ctx, j.ticket); state != "" {
 		return state, err
 	}
@@ -620,8 +666,16 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if state, err := j.prepare(ctx); state != "" {
 		return state, err
 	}
+	j.apart = len(together) > 0
+	defer func() { j.apart = false }()
 	for _, u := range j.units {
 		if state, err := j.write(ctx, u, "", given == nil && j.ruled && j.plans < maxPlans); state != "" {
+			return state, err
+		}
+	}
+	j.apart = false // a repair of an open request is about one repo
+	if len(together) > 0 {
+		if state, err := j.joint(ctx, together); state != "" {
 			return state, err
 		}
 	}
@@ -629,6 +683,99 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 		return "checked", errors.New("feature request is off, so nothing was pushed")
 	}
 	return j.publish(ctx, level)
+}
+
+// together returns the providers that run the acceptance checks with all repos of the plan side by
+// side. None: each repo is checked alone.
+func (j *job) together() (out []ports.Together, err error) {
+	f := j.cfg.Feature("tests")
+	if on, _ := f.Settings["together"].(bool); !on || !f.On || len(j.plan.Changes) < 2 {
+		return nil, nil
+	}
+	for i, c := range j.tests {
+		t, ok := c.(ports.Together)
+		if !ok {
+			return nil, fmt.Errorf("refused: features.tests.together is on, and the provider %s of tests cannot check several repos together", f.Names()[i])
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// joint runs the acceptance checks once with the patched copies of all repos, before anything is stored
+// or pushed. An empty state means that every one passed. Its evidence belongs to the repo of each check.
+func (j *job) joint(ctx context.Context, providers []ports.Together) (string, error) {
+	w, err := j.worker()
+	if err != nil {
+		return "failed", err
+	}
+	var in []ports.CheckIn
+	var secrets []string // the output of one check can show a file of any repo
+	for _, u := range j.units {
+		in = append(in, j.checkIn(u, w))
+		secrets = append(secrets, u.secrets...)
+	}
+	why := ""
+	for _, t := range providers {
+		var all [][]contract.Evidence
+		if err := j.attempt(ctx, "checks", func() (err error) {
+			var used contract.Usage
+			all, used, err = t.Together(ctx, in)
+			return j.spent(ctx, used, err)
+		}); err != nil {
+			return "failed", err
+		}
+		if len(all) != len(j.units) {
+			return "failed", fmt.Errorf("the joint check answered for %d of %d repos", len(all), len(j.units))
+		}
+		for i, u := range j.units {
+			if why = u.add(all[i], secrets); why != "" {
+				break
+			}
+		}
+		if why != "" {
+			break
+		}
+	}
+	for _, u := range j.units {
+		bad := ""
+		if slices.ContainsFunc(u.evidence, bars) {
+			bad = why
+		}
+		if err := j.record("round", j.ticket.Key, map[string]any{"repo": u.repo, "round": u.round, "patch_sha256": patch.Sum(u.patch),
+			"files": u.files, "evidence": u.evidence, "refused": bad, "same": false}); err != nil {
+			return "failed", err
+		}
+		if bad != "" {
+			return "refused", errors.New(why)
+		}
+		u.proof = slices.Clone(u.evidence)
+	}
+	return "", nil
+}
+
+// bars reports whether a piece of evidence holds the change back.
+func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result != "skipped" }
+
+// add takes evidence without secrets, up to the first piece that failed, and returns why the patch is refused, or "".
+func (u *unit) add(list []contract.Evidence, secrets []string) string {
+	for _, e := range list {
+		if kind := patch.FindSecret([]byte(e.Log+"\n"+e.Summary), secrets); kind != "" {
+			e.Log, e.Summary = "", "[text withheld: it contains a "+kind+"]"
+		}
+		if u.evidence = append(u.evidence, e); bars(e) {
+			return fmt.Sprintf("refused: check %q failed with %s", e.Name, e.Summary)
+		}
+	}
+	return ""
+}
+
+// checkIn is what a check of one repo gets.
+func (j *job) checkIn(u *unit, w ports.Worker) ports.CheckIn {
+	own := j.plan
+	own.AcceptanceChecks = own.ChecksOf(u.repo)
+	return ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
+		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart}
 }
 
 // mayStart chooses the writer by the labels of the ticket and asks the policy whether this person may
@@ -658,7 +805,33 @@ func (j *job) lease(ctx context.Context) (release func(), err error) {
 	for _, c := range j.plan.Changes {
 		all = append(all, areas(c.Repo, c.Files)...)
 	}
-	return j.scheduler.Acquire(ctx, j.ticket.Key, all)
+	j.rest()
+	if release, err = j.scheduler.Acquire(ctx, j.ticket.Key, all); err != nil {
+		return nil, err
+	}
+	if err := j.wake(ctx); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// rest is called before the job waits for something that takes no work here.
+func (j *job) rest() {
+	if j.back == nil && j.top.Rest != nil {
+		j.back = j.top.Rest()
+	}
+}
+
+// wake is called before a worker or a check runs. Until then a job rests on, because after the CI there is
+// often nothing left to do.
+func (j *job) wake(ctx context.Context) error {
+	if j.back == nil {
+		return nil
+	}
+	back := j.back
+	j.back = nil
+	return back(ctx)
 }
 
 // overlaps ends the reason of a job that waits for an open request. The package results knows it too.
@@ -1072,6 +1245,11 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 		if len(u.evidence) == 0 {
 			step = "build"
 		}
+		if stop, err := j.repeated(ctx, u, step, why); err != nil {
+			return "failed", err
+		} else if stop != "" { // not refused, which would say that the ticket is at fault
+			return "failed", errors.New(stop)
+		}
 		if ok, err := j.again(ctx, step, u.repo, why); err != nil { // without a pause: the writer has something new to go on
 			return "failed", err
 		} else if !ok {
@@ -1127,6 +1305,15 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 	if err != nil {
 		return "", err
 	}
+	if err := j.wake(ctx); err != nil {
+		return "", err
+	}
+	if j.box == nil { // before the writer, or a kill would lose the tries
+		if err := j.saveStep(); err != nil {
+			return "", err
+		}
+		j.saving = true
+	}
 	var steps []trace.Step // of the try before
 	err = j.retry(ctx, step, func() (last string, err error) {
 		told := reached(feedback, steps)
@@ -1156,6 +1343,9 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 // judge computes the patch, applies it to the clean clone and runs every check.
 // It returns why the patch is refused, or "".
 func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error) {
+	if err := j.wake(ctx); err != nil {
+		return "", err
+	}
 	u.files, u.evidence = nil, nil
 	for _, args := range [][]string{{"reset", "--quiet", "--hard", "HEAD"}, {"clean", "--quiet", "-ffdx"}} {
 		if _, err := patch.Git(ctx, u.clone, nil, nil, args...); err != nil {
@@ -1193,26 +1383,17 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 		return "", nil
 	}
 	u.evidence = []contract.Evidence{{Name: "patch", Result: "passed", Summary: fmt.Sprintf("%d files in scope, no secret found, within size limits", len(u.files))}}
-	own := j.plan
-	own.AcceptanceChecks = own.ChecksOf(u.repo)
 	for _, c := range j.checks {
 		var ev []contract.Evidence
 		if err := j.attempt(ctx, "checks", func() (err error) {
 			var used contract.Usage
-			ev, used, err = c.Check(ctx, ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
-				Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models})
+			ev, used, err = c.Check(ctx, j.checkIn(u, w))
 			return j.spent(ctx, used, err)
 		}); err != nil {
 			return "", err
 		}
-		for _, e := range ev {
-			if kind := patch.FindSecret([]byte(e.Log+"\n"+e.Summary), u.secrets); kind != "" {
-				e.Log, e.Summary = "", "[text withheld: it contains a "+kind+"]"
-			}
-			u.evidence = append(u.evidence, e)
-			if e.Result != "passed" && e.Result != "skipped" {
-				return fmt.Sprintf("refused: check %q failed with %s", e.Name, e.Summary), nil
-			}
+		if why := u.add(ev, u.secrets); why != "" {
+			return why, nil
 		}
 	}
 	return "", nil
@@ -1842,6 +2023,7 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 			}
 			return s, nil
 		}
+		j.rest()
 		select {
 		case <-ctx.Done():
 			return s, ctx.Err()

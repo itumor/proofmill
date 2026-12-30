@@ -272,8 +272,9 @@ func (s *server) automationChange(v *visit) {
 
 // locked says why a merge has turned merging at once off for this project, or "".
 func (s *server) locked(v *visit, c *config.Config, n int) string {
-	if off := autonomy.Replay(v.recs, false).Locked(c, c.Routes[n]); off != nil {
-		return capital(off.Why)
+	state := autonomy.Replay(v.recs, false)
+	if off := state.Locked(c, c.Routes[n]); off != nil {
+		return capital(off.Why) + ". A person merges " + state.Until(c, c.Routes[n])
 	}
 	return ""
 }
@@ -286,7 +287,7 @@ func (s *server) mergeAgain(v *visit, c *config.Config, n int) {
 		if err := autonomy.TurnOn(func(action, job string, detail any) error {
 			_, err := s.log.Append(v.who.ID, action, job, detail)
 			return err
-		}, c, c.Routes[n]); err != nil {
+		}, c, c.Routes[n], autonomy.ByAdmin); err != nil {
 			s.fail(v.w, err)
 			return
 		}

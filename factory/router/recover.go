@@ -88,6 +88,10 @@ func (j *job) next(ctx context.Context, step, repo, cause, last string) (bool, e
 		if err := j.store(j.box); err != nil {
 			return false, err
 		}
+	} else if j.saving {
+		if err := j.saveStep(); err != nil {
+			return false, err
+		}
 	}
 	detail := map[string]any{"step": step, "try": j.tries, "limit": limit, "cause": j.withheld(cause)}
 	if repo != "" {

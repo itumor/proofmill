@@ -102,6 +102,29 @@ settings changed can lose its older tickets to "unknown project".
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
 
+## Print a roadmap
+
+`proofmill roadmap` prints the jobs of the factory as a roadmap in Markdown. Like `results` it reads only
+the audit log. It writes no file and changes no ticket, so send its output where you want it:
+
+```
+proofmill roadmap                        the tickets that began in the last 30 days
+proofmill roadmap --days 90 > ROADMAP.md
+```
+
+| Section | Which jobs |
+|---|---|
+| Next | those that wait for a person: a plan to approve, a request to merge, or something else that holds them back |
+| In progress | those that a run works on |
+| Shipped | those that are merged, also when nobody checked the target branch or the merge broke something |
+
+- Each line has the key of the job, the title of the ticket and the links of its merged requests. The title is
+  missing when the log has none, such as before the job has a plan.
+- Jobs that were reverted, closed without a merge or stopped are left out. `proofmill results` counts them.
+- Tickets that the factory has not begun are not in the log, so they are not here either.
+- The job with the newest record comes first in its section. That is no priority: a person decides the order of
+  the roadmap. No date is printed, because the log does not promise one.
+
 ## Look at the target branch after a merge
 
 This needs no settings and no timer. When `run` or the panel looks at the requests, it also asks the forge
@@ -170,13 +193,24 @@ features:
     targets:
       team/shop:
         - { kind: pipeline, ref: main }
-        - { kind: http, ref: "https://shop.example.com/healthz" }
+        - { kind: http, ref: "https://shop.example.com/healthz", expect: "ready" }  # expect is optional
         - { kind: argocd, ref: "https://argocd.example.com/api/v1/applications/shop" }
         - { kind: terraform_state, ref: "./plans/shop.json" }
 ```
 
 `proofmill after-merge` looks at every merged job once and ends. Run it from a timer. `proofmill
-after-merge <job>` looks at one job.
+after-merge <job>` looks at one job. After its usual lines it prints the revision that Argo CD last
+called healthy and synced for that job, or that none is known:
+
+```text
+last healthy revision of factory-shop-1: 3f786850e387550fdab836ed7e6dc881de23001b
+no healthy revision is known for factory-shop-1
+```
+
+The revision comes from the audit log, so it is also printed after the watch of the job has ended. Every
+healthy and synced answer of an `argocd` target is stored there as `release.healthy`, also before
+`settle_minutes` are over, so it can be the version before the merge. An external watcher stores none.
+The factory proposes and runs no rollback to it.
 
 A job has the name that `run` prints as `ticket`. For a tracker with numbers that is project and number,
 such as `factory-shop-1` for issue 1 of `factory/shop`. Every command here needs that name. With the
@@ -187,7 +221,7 @@ number alone it stops and says which job you may mean.
 | healthy, and `settle_minutes` are over | the watch of this job ends for good |
 | pending: no pipeline result yet, old plan, forge or Argo CD away | nothing; the next run asks again |
 | broken: the pipeline failed | at once a **draft** request that reverts the merge, with the reason in it |
-| broken: three tries at an `http` address without a 2xx status, a degraded or failed Argo CD application, a plan with errors or changes | the same draft, but only when it is still so after `settle_minutes` |
+| broken: three tries at an `http` address without a 2xx status or without the text in `expect`, a degraded or failed Argo CD application, a plan with errors or changes | the same draft, but only when it is still so after `settle_minutes` |
 
 - `pipeline` means the pipelines or statuses of the merged commit. `ref` is only its name in the
   output. On GitLab only pipelines of the default branch count. Gitea and GitHub cannot tell them
@@ -202,6 +236,10 @@ number alone it stops and says which job you may mean.
   Terraform here and needs no cloud login.
 - `http` and `argocd` need a whole address with `http://` or `https://`, and each repo in `targets` must be
   a repo of a route. `doctor` says so when it is not.
+- `expect` is for `http` only: text that must appear in the answer, exactly as written, with capitals and spaces.
+  When a 2xx answer lacks it, the target fails, and its detail line shows the expected text and the seen text, each on
+  one line and cut after 500 bytes. A known token is replaced, and a text with something else that looks like a secret
+  is withheld. Without `expect` any 2xx status is good.
 - `argocd` with a release in another repo: set `settle_minutes` longer than Argo CD needs to notice it.
 
 `proofmill undo <job>` drafts the same reverts because you ask, for every repo of the job and in
@@ -219,6 +257,43 @@ only a hint: the order in time can point at the wrong change, so read the change
 The command reads the audit log and nothing else. It changes nothing, opens no revert and needs no
 setting. For a job with no broken record, or with no merge before it, it says that there is no suspect
 and ends with an error.
+
+## Approve recovery steps in a runbook
+
+Runbooks are off unless a person adds one. A runbook is a file in your policy repo. It lists what may be done
+when a release is broken, for each kind of signal, and who approved it:
+
+```yaml
+- name: shop does not answer
+  kind: http                # pipeline, http, argocd or terraform_state, as in targets
+  approver: Dana Reyes
+  steps: [restart_service, previous_release, notify_person]
+```
+
+```
+proofmill runbook <file>           check the file and print the steps of all kinds
+proofmill runbook <file> http      the same, for one kind
+```
+
+The command only reads the file. It runs no step, and no other part of the factory reads a runbook. Like most
+commands it needs a `factory.yaml` that can be read.
+
+| Step | What it means |
+|---|---|
+| `rerun_pipeline` | run the failed pipeline once more |
+| `restart_service` | restart the service, with the same release |
+| `pause_rollout` | stop the rollout where it is |
+| `previous_release` | put the release before this one back |
+| `draft_revert` | draft a request that reverts the merge |
+| `notify_person` | tell the person on call |
+
+One bad entry refuses the whole file, and the error names the entry and the reason: an approver that is missing
+or blank, a field that is not in the example, two entries with one name, or any other step. So a runbook cannot
+hold a shell command, delete data, force push, destroy or drop anything, and it cannot change the policy, the
+checks or the sandbox.
+
+The approver is a name in the file, and the factory does not check who wrote it. Protect the policy repo, so that
+a second person reviews each change.
 
 ## Memory
 

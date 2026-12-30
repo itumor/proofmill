@@ -142,7 +142,7 @@ func TestTheOrchestratorFollowsTheLimits(t *testing.T) {
 	before := agentOf(t, flow)
 	ctx, end := context.WithCancel(t.Context())
 	over := make(chan struct{})
-	go func() { defer close(over); follow(ctx, l, l.c, flow) }()
+	go func() { defer close(over); follow(ctx, l, l.c, flow, func() int { return 0 }) }()
 	os.WriteFile(file, []byte(strings.Replace(modelled, "usd_per_run: 3", "usd_per_run: 1, usd_per_day: 50, parallel: 9", 1)), 0o600)
 	for stop := time.Now().Add(20 * time.Second); agentOf(t, flow)["max_concurrent_agents"] != 9.0; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(stop) {
@@ -168,11 +168,11 @@ func TestTheOrchestratorFollowsTheLimits(t *testing.T) {
 
 func TestLimitNeedsItsOwnFile(t *testing.T) {
 	flow := filepath.Join(t.TempDir(), "WORKFLOW.md")
-	if err := limit(flow, &config.Config{}); !errors.Is(err, os.ErrNotExist) {
+	if err := limit(flow, &config.Config{}, 0); !errors.Is(err, os.ErrNotExist) {
 		t.Error(err)
 	}
 	os.WriteFile(flow, []byte("---\nnot json\n---\n"), 0o600)
-	if err := limit(flow, &config.Config{}); err == nil {
+	if err := limit(flow, &config.Config{}, 0); err == nil {
 		t.Error("changed a file that it cannot read")
 	}
 }
@@ -188,7 +188,7 @@ func TestNoLimitForTheOrchestrator(t *testing.T) {
 		t.Fatal("control:", a)
 	}
 	for _, c := range []*config.Config{free, {}} {
-		if err := limit(flow, c); err != nil {
+		if err := limit(flow, c, 0); err != nil {
 			t.Fatal(err)
 		}
 		if a := agentOf(t, flow); a["max_concurrent_agents"] != float64(places(c)) || a["max_cost_usd"] != 0.0 || a["max_daily_cost_usd"] != 0.0 {

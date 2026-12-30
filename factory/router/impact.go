@@ -28,9 +28,10 @@ const (
 	impactText  = 4000            // bytes of names in a request, whose text has a limit on every forge
 )
 
-// withoutImpact returns the features without the switch for the line. It changes no result, so it
-// makes no new work out of a finished ticket.
+// withoutImpact returns the features without the switch for the line and without the breaker. They
+// change no result, so they make no new work out of a finished ticket.
 func withoutImpact(features map[string]config.Feature) map[string]config.Feature {
+	features = withoutBreaker(features)
 	f, ok := features["request"]
 	if _, set := f.Settings["impact"]; !ok || !set {
 		return features
@@ -39,6 +40,19 @@ func withoutImpact(features map[string]config.Feature) map[string]config.Feature
 	delete(f.Settings, "impact")
 	features = maps.Clone(features)
 	features["request"] = f
+	return features
+}
+
+// withoutBreaker returns the features without the thresholds that stop the whole factory. They change
+// no result of a job, so they make no new work out of a finished ticket.
+func withoutBreaker(features map[string]config.Feature) map[string]config.Feature {
+	if _, set := features["breaker"]; !set {
+		return features
+	}
+	features = maps.Clone(features)
+	if delete(features, "breaker"); len(features) == 0 {
+		return nil // the same as a file without features
+	}
 	return features
 }
 

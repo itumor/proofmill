@@ -38,8 +38,8 @@ var causes = map[string]*Cause{
 	"program":    {Trouble, "a program of your own failed", "Read the reason on the page of the job, and repair the program." + again},
 	"unread":     {Trouble, "the checks of the request could not be read", "Look at the request. The next run asks again."},
 	"half":       {Trouble, "only some of the requests exist", "Look at the requests of this ticket, and close or finish them."},
-	"ended":      {Trouble, "the run was ended before the job was done", "Start a run, which begins this ticket again."},
-	"cut off":    {Trouble, "the log ends in the middle of the job, so the factory was stopped", "Start a run, which begins this ticket again."},
+	"ended":      {Trouble, "the run was ended before the job was done, so the next run goes on with it", "Nothing, while the factory keeps running. Otherwise start a run."},
+	"cut off":    {Trouble, "the log ends in the middle of the job, so the next run goes on with it", "Nothing, while the factory keeps running. Otherwise start a run."},
 	"run money":  {Limit, "the money for one job was used up", "Raise the limit for one job under Setup, Limits, or make the ticket smaller." + again},
 	"day money":  {Limit, "the money for the day was used up", "Start a run tomorrow (the day ends at 00:00 UTC), or raise the limit of the day under Setup, Limits."},
 	"no price":   {Limit, "a model has no price, so the money cannot be counted", "Choose a model with a price, or set the limits on money to none." + again},
@@ -68,12 +68,18 @@ var stalled = &Cause{Trouble, "the worker stalled: it printed nothing for longer
 // wordless is the reason of such a job. The money may stand before it, and the model or the tries behind it.
 var wordless = regexp.MustCompile(`(^|[;:]\s)the worker printed nothing for \d+ (minutes|seconds)\b`)
 
+// repeat is the cause of a job that repeat_stop ended. The reason goes on with what refused the patch.
+var repeat = &Cause{Change, "the writer made the same refused change again, so the job stopped early", "Read on the page of the job why the change was refused, and make the ticket clearer." + again}
+
+var twice = regexp.MustCompile(`^repeat_stop: `)
+
 // rules are asked in this order, and the first one that fits counts. The worker and the forge come
 // before the money, because a worker that dies costs money too.
 var rules = []struct {
 	cause string
 	fits  *regexp.Regexp
 }{
+	{"repeat", twice},
 	{"rejected", regexp.MustCompile(`^the plan was rejected by `)},
 	{"secret", regexp.MustCompile(`^refused: (a file name|the patch|the ticket or plan) (contains|adds) a `)},
 	{"memory", regexp.MustCompile(`^refused: check ".*" failed with exit code 137\b`)},
@@ -102,7 +108,7 @@ var rules = []struct {
 	{"unread", regexp.MustCompile(`but its CI cannot be read`)},
 	{"server", regexp.MustCompile(`(?i)connection (refused|reset)|no such host|timeout|\bEOF\b|deadline exceeded|\b(429|50[0234]) |returned error: 5\d\d|could ?n.t resolve|cannot resolve|could not resolve|rate limit|too many requests`)},
 	{"missing", regexp.MustCompile(`(?i)the forge has no repo|not found\b|^no ticket `)},
-	{"ended", regexp.MustCompile(`context canceled|the run was cancelled|signal: `)},
+	{"ended", regexp.MustCompile(`context canceled|the run was cancelled|signal: |signal received`)},
 	{"worker", regexp.MustCompile(`^the (worker|planner|reviewer) ended with exit code |^worker returned `)},
 }
 
@@ -112,14 +118,39 @@ func match(reason string) *Cause {
 			if r.fits == wordless {
 				return stalled
 			}
+			if r.fits == twice {
+				return repeat
+			}
 			return causes[r.cause]
 		}
 	}
 	return nil
 }
 
+// joint fits a check that ran with all repos of a plan together. Its name begins with its repo.
+var joint = regexp.MustCompile(`^refused: check "plan of ([^\s"\\]+): `)
+
+// ofRepo names the repo whose check stopped a job that changes several repos. The name of a check is
+// free text, so only the memory is asked for as another cause.
+func ofRepo(reason string) *Cause {
+	m := joint.FindStringSubmatch(reason)
+	if m == nil {
+		return nil
+	}
+	c := *causes["check"]
+	c.Text = "a check of " + m[1] + " did not pass"
+	if match(reason) == causes["memory"] {
+		c = *causes["memory"]
+		c.Text += " (a check of " + m[1] + ")"
+	}
+	return &c
+}
+
 // why finds the cause of a job that stopped. What the log does not say stays unknown.
 func (j *Job) why() *Cause {
+	if c := ofRepo(j.reason); c != nil {
+		return c
+	}
 	c := match(j.reason)
 	if c == causes["run money"] { // the money may only be what a failure cost
 		if j.only() {

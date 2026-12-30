@@ -85,6 +85,8 @@ func TestEveryResult(t *testing.T) {
 		"no room":               {[]string{start, `job.waiting {"result":{"reason":"limit open_requests is 1"}}`}, cfg, late, Waiting, "close some open requests"},
 		"request open":          {done, cfg, late, Waiting, "merge or close it"},
 		"it merges by itself":   {with(`autonomy.opened {"level":"auto_now"}`), &alone, late, Waiting, "The factory merges it"},
+		"merging is locked":     {with(`autonomy.opened {"level":"auto_now"}`, `autonomy.held {"why":"merging without a person is off for this project until an admin turns it on again: x"}`), &alone, late, Waiting, "An admin turns it on again"},
+		"main is broken":        {with(`autonomy.opened {"level":"auto_now"}`, `autonomy.held {"why":"merging without a person is off for this project until the checks of the main branch pass again: x"}`), &alone, late, Waiting, "goes on when its checks pass again"},
 		"a protected class":     {with(`autonomy.opened {"level":"propose"}`), &alone, late, Waiting, "merge or close it"},
 		"switched back":         {with(`autonomy.opened {"level":"auto_now"}`), cfg, late, Waiting, "merge or close it"},
 		"request conflict":      {with(`request.state {"url":"` + url + `","state":"open","conflict":true}`), cfg, late, Waiting, "Solve it, or close"},
@@ -115,6 +117,7 @@ func TestEveryResult(t *testing.T) {
 		"ticket closed at work": {[]string{start, plan, `job.failed {"result":{"reason":"stopped: issue reached terminal state"}}`}, cfg, late, Closed, "closed the ticket"},
 		"label taken at work":   {[]string{start, plan, `job.failed {"result":{"reason":"stopped: issue left the active states"}}`}, cfg, late, Closed, "took its label"},
 		"cut off":               {done[:4], cfg, late, Stopped, "the log ends"},
+		"ended by a restart":    {[]string{start, plan, `job.failed {"result":{"reason":"stopped: terminated signal received"}}`}, cfg, late, Stopped, "the next run goes on"},
 		"started again":         {[]string{start, `job.failed {"result":{"reason":"EOF"}}`, start, plan}, cfg, soon, Running, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -168,6 +171,7 @@ func TestEveryCause(t *testing.T) {
 		{cause: "unread", reason: "the request is open, but its CI cannot be read: x"},
 		{cause: "half", reason: "1 of 2 requests exist already, so a person has to look"},
 		{cause: "ended", reason: "context canceled"},
+		{cause: "ended", reason: "stopped: terminated signal received\nstopped: terminated signal received"},
 		{cause: "ci", state: "refused", reason: "the CI of [x] fails, and no repair round is left"},
 		{cause: "review", state: "refused", reason: `refused: check "review" failed with exit code 1: no`},
 		{cause: "check", state: "refused", reason: `refused: check "test" failed with exit code 1: connection refused, 401 Unauthorized`},

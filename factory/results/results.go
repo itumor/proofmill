@@ -64,6 +64,16 @@ const (
 	atMerge    = "Merge"
 )
 
+// station is the name of a step of the router, or "" for one that has no station.
+func station(step string) string {
+	for _, s := range []string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest} {
+		if strings.EqualFold(s, step) {
+			return s
+		}
+	}
+	return ""
+}
+
 // Check is what the factory saw on the target branch after the merge, for one repo.
 type Check struct {
 	Repo   string    `json:"repo"`
@@ -85,6 +95,7 @@ type Job struct {
 	Cause    *Cause   `json:"cause,omitempty"`     // only when it stopped
 	Reason   string   `json:"reason,omitempty"`    // the words of the log
 	LastStep string   `json:"last_step,omitempty"` // of the last writer that failed in this run and was tried again: text of a model
+	Resumed  string   `json:"resumed,omitempty"`   // the step where this run went on after an earlier one was killed
 	Next     string   `json:"next,omitempty"`      // the next step of a person, when one is needed
 	Link     string   `json:"link,omitempty"`      // where that step is done, when it is not the page of the job
 	Requests []string `json:"requests,omitempty"`
@@ -109,6 +120,7 @@ type Job struct {
 	ended         bool
 	repos         []string // of the plan
 	class         string   // the risk class of the plan
+	title         string   // of the ticket, when the log has it: text of others
 	seen          map[string]followed
 	outcomes      map[string]bool // of older logs, by request: merged or not
 	merges        time.Time       // the last one that an older log knows
@@ -120,6 +132,7 @@ type Job struct {
 	restarted     bool
 	red           bool
 	atOnce        bool            // the request was opened to merge without a person and without trust
+	locked        string          // it does not, because a merge went wrong, and this says until when
 	guess         float64         // the part of USD that is an estimate
 	lost          float64         // booked for the last worker, which did not say what it used
 	kept          map[string]bool // the requests whose conflict the factory leaves to a person
@@ -190,17 +203,25 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		if !j.ended && j.ran() || j.ended && (j.state == "refused" || j.state == "failed") {
 			j.restarted = j.restarted || !j.ready
 		}
-		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.LastStep, j.at = "running", "", false, 0, "", "", "", atStart
+		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.LastStep, j.Resumed, j.at = "running", "", false, 0, "", "", "", "", atStart
 		if d.Allow {
 			j.at = atPlan
 		}
+	case "resume":
+		var s struct{ Step string }
+		read(&s)
+		j.Resumed = station(s.Step)
 	case "publish.resume":
 		j.at = atRequest
 	case "plan":
 		var p struct {
-			Plan contract.Plan `json:"plan"`
+			Plan   contract.Plan `json:"plan"`
+			Ticket struct {
+				Title string `json:"title"`
+			} `json:"ticket"`
 		}
 		read(&p)
+		j.title = cmp.Or(p.Ticket.Title, j.title)
 		j.repos, j.class = nil, p.Plan.RiskClass
 		for _, c := range p.Plan.Changes {
 			j.repos = append(j.repos, c.Repo)
@@ -247,9 +268,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		j.LastStep = cmp.Or(t.LastStep, j.LastStep)
 		if t.Repo == "" {
 			j.recovered, j.tried = true, t.Cause
-			if at := slices.IndexFunc([]string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest}, func(s string) bool { return strings.EqualFold(s, t.Step) }); at >= 0 {
-				j.at = []string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest}[at]
-			}
+			j.at = cmp.Or(station(t.Step), j.at)
 		} else { // the writer goes on with the log of the failure
 			j.repaired, j.at = true, atBuild
 		}
@@ -301,8 +320,15 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	case "autonomy.opened":
 		var o struct{ Level string }
 		read(&o)
-		j.atOnce = o.Level == "auto_now"
+		j.atOnce, j.locked = o.Level == "auto_now", ""
 		return false // the request itself is in another record
+	case "autonomy.held":
+		var h struct{ Why string }
+		read(&h)
+		if j.locked = ""; strings.HasPrefix(h.Why, "merging without a person is off for this project") {
+			j.locked = h.Why
+		}
+		return false
 	case "autonomy.outcome":
 		var o struct {
 			Repo, ID string
@@ -420,7 +446,6 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.landed(c, forge, now)
 	case live && quiet >= silence(c):
 		j.Outcome, j.Step, j.Cause = Stopped, j.at, causes["cut off"]
-		j.Next = j.Cause.Next
 	case live:
 		j.Outcome, j.Step = Running, j.at
 	case (j.state == "refused" || j.state == "failed") && len(j.Requests) == 0 && (j.gone != "" || Withdrawn(j.reason)):
@@ -430,7 +455,9 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		if j.Cause = j.why(); j.label {
 			j.Cause = wrongLabel
 		}
-		j.Next = j.Cause.Next
+		if !j.goesOn() {
+			j.Next = j.Cause.Next
+		}
 	default:
 		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
 		j.waits(c)
@@ -562,6 +589,12 @@ func (j *Job) waits(c *config.Config) {
 		j.Next = "Read the request, and merge or close it."
 		if j.atOnce && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.MayMerge() == 2 }) {
 			j.Next = "The factory merges it when everything passes. The page of the job says what speaks against that."
+			switch {
+			case strings.Contains(j.locked, " until the checks of the main branch pass again"):
+				j.Next = "Merging without a person is off since a merge broke the main branch. The factory goes on when its checks pass again."
+			case j.locked != "":
+				j.Next = "Merging without a person is off since a merge went wrong. An admin turns it on again on the page Automation, and then the factory merges this."
+			}
 		}
 		if len(j.Requests) == 0 {
 			return
@@ -602,8 +635,11 @@ func (j *Job) waits(c *config.Config) {
 
 // Needs says whether a person has to do something for this job.
 func (j *Job) Needs() bool {
-	return j.Outcome == Waiting || j.Outcome == Stopped || j.Outcome == Broke && !j.Healing
+	return j.Outcome == Waiting || j.Outcome == Stopped && !j.goesOn() || j.Outcome == Broke && !j.Healing
 }
+
+// goesOn says that only the end of the run stopped the job, so the next one goes on with its ticket.
+func (j *Job) goesOn() bool { return j.Cause == causes["ended"] || j.Cause == causes["cut off"] }
 
 // Need returns the jobs that need a person, what is broken first and then the newest. A job that has
 // been quiet for longer than age is left out.

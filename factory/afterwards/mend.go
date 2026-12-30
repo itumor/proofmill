@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	proofmill "github.com/itumor/proofmill"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/internal/domain"
 )
@@ -99,6 +102,9 @@ func (l *look) mend(ctx context.Context, forge ports.Forge, key string, q reques
 		if x, can := forge.(Rerunner); can {
 			err = x.Rerun(ctx, q.repo, tip)
 		}
+		if errors.Is(err, ports.ErrRunning) {
+			return nil // the next look asks again
+		}
 		if err != nil && !errors.Is(err, ports.ErrNoRerun) {
 			return err
 		}
@@ -139,6 +145,86 @@ func (l *look) mend(ctx context.Context, forge ports.Forge, key string, q reques
 	}
 	l.repairs[m.URL] = true
 	return did("ticket", m)
+}
+
+// unlock lets a project in auto mode merge without a person again, when only a broken target branch had ended
+// that and the checks of its newest commit pass. It waits a while first, because a slow check can still begin.
+func (l *look) unlock(ctx context.Context) error {
+	recs, err := l.log.Records()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	green := map[string]Asked{}
+	for i, r := range l.Config.Routes {
+		repos := autonomy.Replay(recs, false).Broken(l.Config, r)
+		if r.MayMerge() != 2 || len(repos) == 0 {
+			continue
+		}
+		good := true
+		var commits []string
+		for _, repo := range repos {
+			name := "main " + r.To.Connection + " " + repo
+			commit, err := l.green(ctx, i, repo)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("the target branch of %s: %w", repo, err))
+			}
+			if commit == "" {
+				good = false
+				continue
+			}
+			a := l.asked[name]
+			if a.Commit != commit {
+				a = Asked{At: time.Now().UTC(), Commit: commit}
+			}
+			green[name] = a
+			good = good && time.Since(a.At) >= settle
+			commits = append(commits, repo+" "+commit[:12])
+		}
+		if !good {
+			continue
+		}
+		// Another process may have taken a change back while the forge was asked, and that needs an admin.
+		if recs, err = l.log.Records(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if !slices.Equal(autonomy.Replay(recs, false).Broken(l.Config, r), repos) {
+			continue
+		}
+		if err := autonomy.TurnOn(l.Record, l.Config, r, "the checks of the target branch pass again: "+strings.Join(commits, ", ")); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		if recs, err = l.log.Records(); err != nil { // another project may share the repo
+			return errors.Join(append(errs, err)...)
+		}
+	}
+	for name, a := range l.asked { // a branch that failed again starts from the beginning
+		if a.Commit != "" {
+			delete(l.asked, name)
+		}
+	}
+	maps.Copy(l.asked, green)
+	return errors.Join(errs...)
+}
+
+// green returns the newest commit of the target branch when its checks passed, and "" otherwise.
+func (l *look) green(ctx context.Context, route int, repo string) (string, error) {
+	f, err := l.forge(route)
+	if err != nil {
+		return "", err
+	}
+	ci, tells := f.Forge.(CommitCI)
+	if !tells {
+		return "", nil
+	}
+	commit, err := l.tip(ctx, f, repo)
+	if err != nil {
+		return "", err
+	}
+	if state, _, err := ci.CommitCI(ctx, repo, commit); err != nil || state != "passed" {
+		return "", err
+	}
+	return commit, nil
 }
 
 // tip returns the newest commit of the target branch.

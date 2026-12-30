@@ -34,6 +34,8 @@ type gate struct {
 
 	mu      sync.Mutex
 	working int
+	resting int   // jobs that wait for a forge or for the files of another job, and so work on nothing
+	waking  int   // those of them that want to go on, before any new job
 	over    error // no job starts any more
 }
 
@@ -77,11 +79,42 @@ func (g *gate) try() (in, over bool) {
 	if g.over != nil {
 		return false, true
 	}
-	if g.places != nil && g.working >= g.places() {
+	if g.places != nil && g.working+g.waking >= g.places() {
 		return false, false
 	}
 	g.working++
 	return true, false
+}
+
+// rest gives the place of a job to another one while it only waits. back waits until it has a place again.
+// When ctx ends first, the job counts as working too, because it comes to its end now.
+func (g *gate) rest() (back func(ctx context.Context) error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.working--
+	g.resting++
+	return func(ctx context.Context) error {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.waking++
+		for ctx.Err() == nil && g.places != nil && g.working >= g.places() {
+			g.mu.Unlock()
+			sleep(ctx, glance)
+			g.mu.Lock()
+		}
+		g.waking--
+		g.resting--
+		g.working++
+		return ctx.Err()
+	}
+}
+
+// extra is how many more jobs than places the orchestrator may start, because others rest. It is never more
+// than the places, so that jobs do not pile up behind a slow forge.
+func (g *gate) extra() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return min(g.resting, g.places())
 }
 
 func (g *gate) shut(why error) {
@@ -102,7 +135,7 @@ func (g *gate) closed() error {
 func (g *gate) empty() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.over != nil && g.working == 0
+	return g.over != nil && g.working == 0 && g.resting == 0
 }
 
 // failedSince reports whether a job failed after record n. A ticket that failed for good is told in

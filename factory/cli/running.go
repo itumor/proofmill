@@ -78,12 +78,12 @@ func (l *running) newest() *config.Config {
 	reason := broken
 	if err == nil {
 		with := l.c.Follow(c)
-		if with == l.c && maps.Equal(c.Models, l.c.Models) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
+		if with == l.c && c.SameModels(l.c) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
 			l.said = ""
 			return l.c
 		}
 		next := *with
-		next.Models, next.Limits, next.Features = c.Models, c.Limits, l.c.WithWays(c)
+		next.Models, next.Further, next.Limits, next.Features = c.Models, c.Further, c.Limits, l.c.WithWays(c)
 		if err = usable(&next, l.c); err == nil {
 			// A change that is not in the log must not count.
 			if _, err = l.log.Append(l.who, "config.used", "", shown(&next)); err == nil {
@@ -123,7 +123,7 @@ func shown(c *config.Config) map[string]any {
 		}
 	}
 	for role, m := range c.Models {
-		models[role] = m.Harness + " " + m.Provider + "/" + m.Model
+		models[role] = strings.Join(append([]string{m.Harness + " " + m.Provider + "/" + m.Model}, c.Further[role]...), ", then ")
 	}
 	automation := map[string]config.Automation{}
 	for i, r := range c.Routes {
@@ -138,7 +138,7 @@ func usable(c, old *config.Config) error {
 	if p := c.Problems(); len(p) > 0 {
 		return errors.New(strings.TrimSuffix(p[0], "."))
 	}
-	if maps.Equal(c.Models, old.Models) && maps.Equal(c.Ways(), old.Ways()) || len(c.Routes) == 0 {
+	if c.SameModels(old) && maps.Equal(c.Ways(), old.Ways()) || len(c.Routes) == 0 {
 		return nil
 	}
 	m, ok, err := ports.One[ports.Models](ports.Env{Config: c, Route: c.Routes[0]}, "model_choice")
@@ -163,23 +163,24 @@ func usable(c, old *config.Config) error {
 var look = 5 * time.Second
 
 // follow gives the orchestrator of one route the new limits. It reads its file again before it
-// starts a job, so more places are filled while other jobs still work.
-func follow(ctx context.Context, l *running, c *config.Config, flow string) {
-	for {
+// starts a job, so more places are filled while other jobs still work. extra is how many jobs it may start
+// above the limit, because others only wait.
+func follow(ctx context.Context, l *running, c *config.Config, flow string, extra func() int) {
+	for had := 0; ; {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(look):
 		}
-		n := l.newest()
-		if n == c {
+		n, more := l.newest(), extra()
+		if n == c && more == had {
 			continue
 		}
-		if err := limit(flow, n); err != nil {
+		if err := limit(flow, n, more); err != nil {
 			fmt.Fprintln(os.Stderr, "the new limits do not reach the orchestrator, and the next look tries again:", err)
 			continue
 		}
-		c = n
+		c, had = n, more
 	}
 }
 
@@ -237,7 +238,7 @@ func ceiling(c *config.Config, name string) float64 {
 // limit writes the limits of c into the orchestrator's own config. The router enforces the money, for
 // each job with the limits that it began with. The orchestrator only stands behind that, so its
 // amounts never go down while jobs from before may still run.
-func limit(flow string, c *config.Config) error {
+func limit(flow string, c *config.Config, extra int) error {
 	b, err := os.ReadFile(flow)
 	if err != nil {
 		return err
@@ -254,7 +255,7 @@ func limit(flow string, c *config.Config) error {
 	if !ok {
 		return errors.New("the orchestrator's config has no agent")
 	}
-	agent["max_concurrent_agents"] = places(c)
+	agent["max_concurrent_agents"] = places(c) + extra
 	for key, name := range map[string]string{"max_cost_usd": "usd_per_run", "max_daily_cost_usd": "usd_per_day"} {
 		was, _ := agent[key].(float64)
 		if now := ceiling(c, name); was == 0 || now == 0 {

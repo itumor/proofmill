@@ -76,7 +76,7 @@ func (s Sweeper) now(ctx context.Context, u *Unit, st ports.RequestState) (strin
 // against returns the first thing in the log or on the forge that speaks against a merge, or "".
 func (s Sweeper) against(state State, u *Unit, st ports.RequestState) string {
 	if off := state.Locked(s.Config, s.Route); off != nil {
-		return "merging without a person is off for this project until an admin turns it on again: " + off.Why
+		return "merging without a person is off for this project " + state.Until(s.Config, s.Route) + ": " + off.Why
 	}
 	if why := Speaks(u, st); why != "" {
 		return why
@@ -203,9 +203,13 @@ func TurnOff(c *config.Config, recs []audit.Record, record Record, job, cause st
 	return record("autonomy.off", job, o)
 }
 
-// TurnOn lets the repos of a route merge at once again, and no others. Only an admin may ask for it.
-func TurnOn(record Record, c *config.Config, r config.Route) error {
+// ByAdmin is why a route merges at once again when an admin asked for it.
+const ByAdmin = "an admin turned it on again"
+
+// TurnOn lets the repos of a route merge at once again, and no others. Only an admin may ask for it, or
+// the factory itself where Broken allows that.
+func TurnOn(record Record, c *config.Config, r config.Route, why string) error {
 	o := off(c, r)
-	o.Why = "an admin turned it on again"
+	o.Why = why
 	return record("autonomy.on", "", o)
 }

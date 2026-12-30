@@ -46,6 +46,7 @@ Which tickets go to which repos.
 | `close_ticket` | `true` or `false` | `true` | Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`. |
 | `resolve_conflicts` | `true` or `false` | `false` | Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`. |
 | `hold_overlap` | `true` or `false` | `false` | Let a job wait while an open request of another ticket changes a file or folder of its plan. The job writes nothing, names that request, and starts in a later run once it is merged or closed. Single Markdown files and the files in `features.scheduler.shared` do not count. |
+| `repeat_stop` | `true` or `false` | `false` | End a job as `failed` when its writer makes a patch again that was refused before, also when only whitespace differs, instead of starting the writer once more. The reason names the earlier try. The ticket stays as it is, and repairs of an open request do not count. |
 | `repair_main` | `true` or `false` | `false` | Repair the target branch when its checks fail after a merge of the factory: run the failed checks once more, and when they fail again, write one ticket that a job of this project repairs. It works in `run --watch`, for tickets on GitHub, GitLab and Gitea, and without `targets`. |
 | `auto_mode` | `true` or `false` | `false` | Do everything that the factory can do without a person: solve conflicts, repair the target branch after a merge that broke it, and merge as soon as every check passes. Protected classes still wait for a person. |
 | `recover` | whole number, 0 to 5 |  | How often a job of this project may try again after a failure, all steps together. `0` turns it off. Without it, `limits.repair_rounds` counts, which is 3 when nothing is set. |
@@ -127,6 +128,7 @@ Runs the acceptance checks and the tests of the pack. Off means that neither run
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `images` | entries |  | Other images for the image names in the packs. |
+| `together` | `true` or `false` | `false` | When a plan changes several repos, run its acceptance checks once with the patched copies of all of them in `repos/<name>`, before any request opens. A check that fails stops the whole job. Only the provider `builtin` can do it. |
 | `scenarios` | `true` or `false` | `false` | Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`. |
 
 ### review_agent
@@ -209,6 +211,7 @@ How each role reaches its model: harness, model, access and price.
 | `prices.<name>.output` | number, 0 or more | **required** | Tokens that the model writes. |
 | `prices.<name>.cache_read` | number, 0 or more |  | Tokens read from the cache. Without it `input` counts. |
 | `prices.<name>.cache_write` | number, 0 or more |  | Tokens written to the cache. Without it `input` counts. |
+| `failover` | `true` or `false` | `false` | Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, or when no answer begins within 3 minutes, and never after 400, 401 or 403. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model. |
 
 ### clarify
 
@@ -227,6 +230,16 @@ Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON lis
 | `on` | `true` or `false` | `false` | Whether detected tickets may be written. This version only prints them, so it changes nothing yet. |
 | `sources` | list of text |  | The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is. |
 
+### rollout
+
+The steps of traffic in which a change is released, such as 10, 50 and 100 percent. `proofmill doctor` prints each step and names the mistakes in them. This version moves no traffic and calls no deployment controller. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | `false` | Whether a release goes out in these steps. This version starts nothing, also when it is `true`: it only checks the steps. `true` needs `steps`. |
+| `steps` | list of entries |  | The steps in their order. Each share is above the one before, and the last one is 100. They are checked also while `on` is `false`. |
+| `steps[].share` | number | **required** | Percent of the traffic that gets the change, above 0 and at most 100. |
+
 ### after_labels
 
 Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or has a merged request. Without this block it is off, and such labels are ignored.
@@ -234,6 +247,17 @@ Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
+
+### breaker
+
+Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. This version only reports: nothing stops the factory on its own yet, also not with `on: true`. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the breaker may stop the factory. This version only reports, so it changes nothing yet. |
+| `window_minutes` | whole number, 1 or more | `60` | How many minutes back from now failures count. |
+| `failed_jobs` | whole number, 1 or more | `5` | The breaker trips at so many failed jobs in the window. A job that fails more than once counts once. |
+| `broken_mains` | whole number, 1 or more | `2` | The breaker trips at so many main branches in the window that broke after a merge of the factory. The same job and repo count once. |
 
 ## models
 
@@ -244,6 +268,7 @@ The roles that a model has, and which one. The usual roles are `planner`, `write
 | `<name>.harness` | `claude-code`, `codex`, `opencode`, `stub` | **required** | The program that drives the model. |
 | `<name>.provider` | `anthropic`, `bedrock`, `vertex`, `openai`, `openai-compatible`, `stub` | **required** | Whose API the model server speaks. The harness must know it: Claude Code speaks anthropic, bedrock and vertex, Codex speaks openai and openai-compatible, OpenCode speaks all. |
 | `<name>.model` | text | **required** | Name of the model, as the server calls it. |
+| `<name>.models` | list of text |  | Further models in the order in which failover tries them after `model`, such as `[model-b]`. They belong to the same provider, `url` and `key`. Each needs a known price, and none may be a model of both the reviewer and a writer. `proofmill doctor` prints the chain of each role and names such mistakes. Only `model_choice.failover` puts the list to use. |
 | `<name>.url` | text |  | Address of the model server. Needed for `openai-compatible` with its `/v1`, for `bedrock` and for `vertex`; there it also holds the region. |
 | `<name>.key` | text |  | The key or login for the model server. The proxy adds it, and the worker never sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
 

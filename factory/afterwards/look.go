@@ -50,6 +50,23 @@ type Followed struct {
 type Asked struct {
 	At      time.Time `json:"at"`
 	Problem string    `json:"problem,omitempty"`
+	Commit  string    `json:"commit,omitempty"` // the newest one of a target branch, whose checks passed at that time
+}
+
+// lastHealthy says which revision of the job Argo CD last called healthy and synced. It reads the log
+// again, because the watch may just have added one.
+func (s Session) lastHealthy(key string) (string, error) {
+	recs, err := s.log.Records()
+	if err != nil {
+		return "", err
+	}
+	for _, r := range slices.Backward(recs) {
+		var d release
+		if r.Job == key && r.Action == healthyAction && json.Unmarshal(r.Detail, &d) == nil && d.Revision != "" {
+			return "last healthy revision of " + key + ": " + d.Revision, nil
+		}
+	}
+	return "no healthy revision is known for " + key, nil
 }
 
 func askedFile(data string) string { return filepath.Join(data, "asked.json") }
@@ -94,6 +111,9 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 	l := &look{Session: s, Options: o, asked: AskedOf(e.Data), forges: map[int]*remembering{}}
 	var errs []error
 	if o.Job == "" && e.Config.Feature("gates").On && slices.ContainsFunc(e.Config.Routes, trusting) {
+		if o.Merge {
+			errs = append(errs, l.unlock(ctx))
+		}
 		_, err := l.sweep(ctx, o.Merge)
 		errs = append(errs, err)
 	}
@@ -109,6 +129,11 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 		}
 	}
 	known := map[string]Asked{}
+	for name, a := range l.asked {
+		if a.Commit != "" {
+			known[name] = a
+		}
+	}
 	for key, f := range all {
 		if !f.stuck() {
 			continue
@@ -462,7 +487,7 @@ func (l *look) job(ctx context.Context, recs []audit.Record, key string, f *fact
 	}
 	trouble := func(err error) {
 		for _, u := range pending {
-			l.asked[u] = Asked{l.asked[u].At, short(err, nil)} // nobody was asked, so the old time stays
+			l.asked[u] = Asked{At: l.asked[u].At, Problem: short(err, nil)} // nobody was asked, so the old time stays
 		}
 	}
 	j, err := findJob(l.Config, recs, key)
@@ -496,12 +521,12 @@ func (l *look) request(ctx context.Context, forge *remembering, key string, q re
 	s, err := forge.State(ctx, q.repo, q.id)
 	if err != nil {
 		_, _, secrets := forge.Remote(q.repo)
-		l.asked[q.url] = Asked{l.asked[q.url].At, short(err, secrets)}
+		l.asked[q.url] = Asked{At: l.asked[q.url].At, Problem: short(err, secrets)}
 	}
 	if s.State == "" {
 		return err
 	}
-	l.asked[q.url] = Asked{time.Now().UTC(), l.asked[q.url].Problem}
+	l.asked[q.url] = Asked{At: time.Now().UTC(), Problem: l.asked[q.url].Problem}
 	old := f.state[q.url]
 	now := Followed{Repo: q.repo, URL: q.url, State: s.State, Reverts: reverts}
 	switch {
@@ -565,7 +590,7 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 	detail := map[string]any{"url": f.ticket.URL, "requests": links}
 	if err != nil {
 		reason := short(err, secrets)
-		l.asked[key] = Asked{time.Now().UTC(), reason}
+		l.asked[key] = Asked{At: time.Now().UTC(), Problem: reason}
 		var t *domain.TrackerError
 		refused := errors.As(err, &t) && slices.Contains([]domain.TrackerErrorKind{domain.ErrTrackerAuth, domain.ErrTrackerPayload, domain.ErrTrackerNotFound}, t.Kind)
 		if reason = "cannot " + what + " the ticket: " + reason; refused && f.failed != reason {
@@ -606,7 +631,7 @@ func (l *look) stopped(ctx context.Context, key string, f *facts) error {
 		}
 		if err != nil {
 			token, _ := config.Secret(conn.Token)
-			l.asked[key] = Asked{l.asked[key].At, short(err, []string{token})}
+			l.asked[key] = Asked{At: l.asked[key].At, Problem: short(err, []string{token})}
 			return err
 		}
 		l.asked[key] = Asked{At: time.Now().UTC()}
