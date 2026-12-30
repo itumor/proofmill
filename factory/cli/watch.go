@@ -138,6 +138,13 @@ func (g *gate) empty() bool {
 	return g.over != nil && g.working == 0 && g.resting == 0
 }
 
+// idle reports whether every job that runs only waits.
+func (g *gate) idle() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.working == 0
+}
+
 // failedSince reports whether a job failed after record n. A ticket that failed for good is told in
 // every round and is no new failure.
 func failedSince(log *audit.Log, n int) bool {
@@ -150,6 +157,7 @@ func failedSince(log *audit.Log, n int) bool {
 var (
 	glance = time.Second      // how soon a stop reaches a run
 	most   = 15 * time.Minute // the longest pause after failures
+	mercy  = 10 * time.Second // what a step at the time limit of a drain has to end in
 )
 
 // pause is the time to the next round. It doubles with each failure in a row.
@@ -162,7 +170,8 @@ func pause(every time.Duration, failures int) time.Duration {
 	return every
 }
 
-// keep does one round after the other until ctx ends. Nothing that goes wrong in a round ends it.
+// keep does one round after the other until ctx ends or somebody drains it. Nothing that goes wrong in a
+// round ends it.
 func keep(ctx context.Context, c *config.Config, load func() (*config.Config, error), data, logFile, who, role string, engine Engine, every time.Duration) error {
 	if every <= 0 {
 		return errors.New("--every must be positive")
@@ -188,6 +197,10 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 	}
 	fmt.Fprintln(os.Stderr, "the factory keeps running")
 	for failures, told := 0, false; ctx.Err() == nil; {
+		if d := control.Draining(data); d != nil {
+			fmt.Fprintf(os.Stderr, "the run ends, because %s asked for it; the next one needs no start\n", d.By)
+			return nil
+		}
 		if o := control.Stopped(data); o != nil {
 			if !told {
 				fmt.Fprintln(os.Stderr, o)
@@ -199,7 +212,14 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		}
 		told = false
 		say(func(w *control.Watch) { w.Working, w.Next = true, time.Time{} })
-		err := turn(ctx, now, data, role, engine)
+		err, left := bounded(ctx, data, func(ctx context.Context) error { return turn(ctx, now, data, role, engine) })
+		if left {
+			fmt.Fprintln(os.Stderr, "the time limit of the drain is over, and a step does not end, so the run leaves it behind")
+			return nil
+		}
+		if control.Draining(data) != nil {
+			continue
+		}
 		if o := (*control.Order)(nil); ctx.Err() != nil || control.Stopped(data) != nil || errors.As(err, &o) {
 			continue // a stop is no failure, also when somebody has taken it back already
 		}
@@ -213,11 +233,37 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		say(func(w *control.Watch) {
 			w.Working, w.Next, w.Failures, w.Problem = false, next.UTC(), failures, strings.ToValidUTF8(router.Visible(problem), "")
 		})
-		for ctx.Err() == nil && control.Stopped(data) == nil && time.Now().Before(next) {
+		for ctx.Err() == nil && control.Stopped(data) == nil && control.Draining(data) == nil && time.Now().Before(next) {
 			sleep(ctx, min(glance, time.Until(next)))
 		}
 	}
 	return nil // whoever ends it wanted that
+}
+
+// bounded does work until the time limit of a drain. Shortly before it, the context of work ends. left says
+// that work goes on all the same, and nobody waits for it.
+func bounded(ctx context.Context, data string, work func(context.Context) error) (err error, left bool) {
+	ctx, end := context.WithCancel(ctx)
+	defer end()
+	done := make(chan error, 1)
+	go func() { done <- work(ctx) }()
+	for {
+		select {
+		case err := <-done:
+			return err, false
+		case <-time.After(glance):
+		}
+		d := control.Draining(data)
+		if d == nil {
+			continue
+		}
+		switch rest := time.Until(d.Until); {
+		case rest <= 0:
+			return nil, true
+		case rest <= min(mercy, d.Until.Sub(d.At)/4):
+			end()
+		}
+	}
 }
 
 var errSpent = errors.New("the money for today is used up, so no job starts before midnight UTC")
@@ -289,16 +335,47 @@ func sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-// order stops the factory or lets it go on. It needs no login and no healthy settings, because
-// whoever has this terminal can also end the process.
-func order(c *config.Config, data, logFile, what, who, role string, now bool) error {
+// mayOrder asks the policy whether somebody may do this to the whole factory.
+func mayOrder(c *config.Config, who, role, action string) error {
 	p, err := policy.Load(c)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "the policy cannot be read, so only the role counts:", err)
 		p = &policy.File{}
 	}
-	if d := p.Authorize(ports.AuthRequest{Actor: who, Role: role, Action: map[string]string{"stop": "cancel", "start": "start"}[what]}); !d.Allow {
+	if d := p.Authorize(ports.AuthRequest{Actor: who, Role: role, Action: action}); !d.Allow {
 		return errors.New("refused: " + d.Reason)
+	}
+	return nil
+}
+
+// drain asks the run of now to end soon. As a stop, it needs no healthy settings.
+func drain(c *config.Config, data, logFile, who, role string, limit time.Duration) error {
+	if err := mayOrder(c, who, role, "cancel"); err != nil {
+		return err
+	}
+	if limit <= 0 {
+		return errors.New("--within must be positive")
+	}
+	if control.Watching(data) == nil { // before the log, which a wrong folder would get
+		return control.ErrNoKeeper
+	}
+	log, err := audit.Open(logFile)
+	if err != nil {
+		return err
+	}
+	d, err := control.DrainKeeper(log, data, who, limit)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("The run ends when each job has ended the step that it is in, at %s at the latest. The next run needs no start.\n", d.Until.Local().Format("15:04:05"))
+	return nil
+}
+
+// order stops the factory or lets it go on. It needs no login and no healthy settings, because
+// whoever has this terminal can also end the process.
+func order(c *config.Config, data, logFile, what, who, role string, now bool) error {
+	if err := mayOrder(c, who, role, map[string]string{"stop": "cancel", "start": "start"}[what]); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return err

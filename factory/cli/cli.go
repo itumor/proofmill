@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -50,6 +51,8 @@ const usage = `usage: proofmill [flags] <command>
   run                handle every waiting ticket once; --watch keeps running
   stop               no job starts and nothing merges until start; --now ends running jobs too
   start              let a stopped factory work again
+  drain              the running run --watch ends soon: each job ends after the step that it is in, and the
+                     next run goes on there, without start; --within is the time limit
   detect             print the ticket that each entry of --findings would make; writes nothing
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash
@@ -83,6 +86,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	watch := fs.Bool("watch", false, "run: keep running until somebody ends it, and merge where a project allows it")
 	every := fs.Duration("every", time.Minute, "run --watch: the pause between two rounds, and between two looks for new tickets while a job works")
 	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
+	limit := fs.Duration("within", 30*time.Minute, "drain: after this time the run ends in any case, also when a step still works")
 	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
 	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
 	queue := fs.Bool("queue", false, "autonomy: only print the open requests of each repo in their order and why each one waits; merges nothing")
@@ -98,7 +102,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
 	cmd, what, path := fs.Arg(0), "", ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks", "cleanup", "restore"}, cmd) {
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "drain", "detect", "tasks", "cleanup", "restore"}, cmd) {
 		rest := fs.Args()[1:]
 		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
@@ -191,11 +195,14 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return fmt.Errorf("the config has problems, run doctor: %s", p[0])
 		}
 		return keep(ctx, c, again, *data, logFile, actor(), *role, engine, *every)
-	case "stop", "start":
+	case "stop", "start", "drain":
 		c, err := again()
 		if err != nil { // a file with a mistake must not keep anybody from stopping
 			fmt.Fprintln(os.Stderr, "the settings cannot be read:", err)
 			c = &config.Config{}
+		}
+		if cmd == "drain" {
+			return drain(c, *data, logFile, actor(), *role, *limit)
 		}
 		return order(c, *data, logFile, cmd, actor(), *role, *end)
 	case "detect":
@@ -621,6 +628,16 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role, Load: now.load}, watch, func() bool { return total > 0 })()
 	bad, seen := 0, &sync.Map{}
 	first, _ := log.Checkpoint()
+	var order atomic.Pointer[control.Drain] // a job that is left behind at the time limit still has to know it
+	draining := func() error {
+		if d := control.Draining(data); watch && d != nil {
+			order.Store(d)
+		}
+		if d := order.Load(); d != nil {
+			return d
+		}
+		return nil
+	}
 	one := func(i int) error {
 		dir := filepath.Join(data, c.Folder(i))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -642,12 +659,15 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			if err := control.Check(data); err != nil {
 				return err
 			}
+			if err := draining(); err != nil {
+				return err
+			}
 			if !now.newest().Routes[i].SameSwitches(route) {
 				return errSwitched
 			}
 			return nil
 		}, places: func() int { return places(now.newest()) }}
-		r.Rest = g.rest
+		r.Rest, r.Drain = g.rest, draining
 		factoryjob.Active = g
 		orchestrator.First, orchestrator.Again = afterwards.Urgent, nil
 		if watch {
@@ -667,6 +687,11 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 				}
 				if o := control.Stopped(data); o != nil {
 					if g.shut(o); o.Now {
+						end()
+					}
+				}
+				if d := draining(); d != nil {
+					if g.shut(d); g.idle() { // the jobs that rest have nothing to finish
 						end()
 					}
 				}
@@ -747,7 +772,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		for errors.Is(err, errSwitched) && ctx.Err() == nil {
 			err = one(i) // the jobs that did not start yet, with the new switches
 		}
-		if o := (*control.Order)(nil); errors.As(err, &o) {
+		if o, d := (*control.Order)(nil), (*control.Drain)(nil); errors.As(err, &o) || errors.As(err, &d) {
 			return total, err
 		}
 		if err != nil {

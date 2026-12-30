@@ -65,6 +65,7 @@ type Router struct {
 	forge     ports.Forge
 	checks    []ports.Check
 	tests     []ports.Check // those of checks that run the acceptance checks
+	named     []string      // port and provider of each one in checks
 	memory    ports.Memory
 	gates     ports.Gates
 	models    ports.Models
@@ -86,8 +87,10 @@ type Router struct {
 	// Rest tells that a job only waits, so that another one may work in its place. back waits until the job may
 	// work again. Nil: nobody counts.
 	Rest func() (back func(context.Context) error)
-	turn sync.Mutex
-	next *Router // made from the newest settings, for the jobs that start now
+	// Drain says why no job may start another step of a model, or nil. Nil itself: nobody ever asks for that.
+	Drain func() error
+	turn  sync.Mutex
+	next  *Router // made from the newest settings, for the jobs that start now
 
 	tickets sync.Map        // a *sync.Mutex for each key: a ticket has one job at a time
 	sore    map[string]bool // whose conflict could not be worked on in this run, so the next run tries again
@@ -187,6 +190,9 @@ func (r *Router) provide(env ports.Env) (err error) {
 			r.tests = list
 		}
 		r.checks = append(r.checks, list...)
+		for i := range list {
+			r.named = append(r.named, port+" "+env.Config.Feature(port).Names()[i])
+		}
 	}
 	return nil
 }
@@ -318,6 +324,15 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			err = limit // it says more than "context canceled"
 		}
 	}
+	drained := err != nil && j.isDrained(ctx, err)
+	if drained {
+		if state = "waiting"; !errors.As(err, new(drain)) { // the time limit ended the step, or somebody the wait
+			err = drain{j.draining()}
+		}
+		if bad := j.saveWork(context.WithoutCancel(ctx)); bad != nil {
+			err = errors.Join(err, bad)
+		}
+	}
 	j.res.State = state
 	if err != nil {
 		j.res.Reason = patch.Hide(err.Error(), j.known()) // a git server can repeat what it was sent
@@ -337,7 +352,7 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 		}
 		// A job that somebody stopped has no result, one that reached its cost limit has. Without a
 		// print the job did not come as far as its ticket.
-		stopped := ctx.Err() != nil && audit.Limit(ctx) == nil
+		stopped := drained || ctx.Err() != nil && audit.Limit(ctx) == nil
 		if !stopped && !j.open && j.print != "" {
 			if j.held && state == "failed" { // the log ends with a failure now, so the next look has to say again that the job waits
 				if err := r.ledger.Hold(j.res.Ticket, j.print, j.made, "", j.kept); err != nil {
@@ -444,6 +459,7 @@ type job struct {
 	done    bool           // the finished work is not needed any more
 	stale   *box           // finished work for an earlier text of the ticket
 	tries   int            // how often a step was tried again, all steps together
+	owed    bool           // the last of these tries has not begun
 	box     *box           // the finished work, once it is on disk
 	saving  bool           // a writer ran, so the tries are on disk before there is finished work
 	mending bool           // its requests are open since an earlier run, and one of them has a conflict
@@ -458,6 +474,9 @@ type job struct {
 	unsaid  []func() error // the records of what was allowed since then
 
 	back func(context.Context) error // set while the job rests
+
+	did  map[string]*effort // the last finished writer of each repo
+	left *saved             // what a drain left of an earlier run and this one has not taken up yet
 
 	// For each repo the sums of its refused patches, one for each try; see repeated.
 	seen map[string][]string
@@ -484,6 +503,10 @@ type unit struct {
 	given             bool   // the files in tree did not come from the writer, so judge them before it runs
 	calm              bool   // the forge tells of a conflict, but the base has nothing new
 	update            []byte // of a bot, which the patch has to contain
+
+	merging *Conflict // that the work in hand solves
+	back    *effort   // the finished writer of an earlier run, whose files are in tree
+	known   *effort   // back, when its evidence is about the same patch on the same base
 }
 
 func (j *job) branch() string { return branchOf(j.ticket.Key) }
@@ -535,6 +558,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	}
 	if last != nil {
 		j.tries = max(j.tries, *last.Tries) // a restart gives no new tries, and takes none
+		j.left = last
 	}
 	ready, err := j.unpacked()
 	if errors.Is(err, errOther) {
@@ -614,7 +638,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	}
 	if last != nil {
 		resume := func() error { // no name with "job.", which ends a job
-			return j.record("resume", j.ticket.Key, map[string]any{"step": last.Step, "tries": *last.Tries})
+			return j.record("resume", j.ticket.Key, map[string]any{"step": last.next(), "tries": *last.Tries})
 		}
 		if j.held { // recorded when the work goes on, as in allowed
 			j.unsaid = append(j.unsaid, resume)
@@ -635,6 +659,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		if err != nil {
 			return "failed", err
 		}
+		j.did = nil // it belongs to the plan that is gone
 	}
 }
 
@@ -1123,6 +1148,9 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	if j.kept != nil {
 		p = *j.kept
 	} else {
+		if err := j.ask(); err != nil {
+			return "failed", err
+		}
 		if err := j.attempt(ctx, "plan", func() (err error) {
 			var used contract.Usage
 			p, used, err = j.planner.Plan(ctx, in)
@@ -1256,42 +1284,64 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 		u.tree = u.clone
 	}
 	u.findings = "" // those of an earlier call are not about this feedback
+	if u.back == nil {
+		if err := j.takeUp(ctx, u); err != nil {
+			return "failed", err
+		}
+	}
+	back := u.back // only the first round goes on from it
+	u.back = nil
 	for ; ; u.round++ {
-		if !u.given {
+		if back == nil && !u.given {
 			if u.tree, err = j.build(ctx, u, w, "build", u.tree, feedback); err != nil {
 				return "failed", err
 			}
 		}
 		u.given, u.findings = false, ""
-		why, err := j.judge(ctx, u, w)
-		if err != nil {
-			return "failed", err
+		why, paid, lost := "", false, false
+		if back != nil && back.Why != "" { // it was judged before the drain
+			why, paid, lost = back.Why, back.Paid, back.Lost
+		} else {
+			if why, err = j.judge(ctx, u, w); err != nil {
+				return "failed", err
+			}
+			same := why == "" && u.good == patch.Sum(u.patch) // the checks of an earlier round count
+			if back == nil || !back.Passed {                  // or the log has this round already
+				if err := j.record("round", j.ticket.Key, map[string]any{"repo": u.repo, "round": u.round, "patch_sha256": patch.Sum(u.patch),
+					"files": u.files, "evidence": u.evidence, "refused": why, "same": same}); err != nil {
+					return "failed", err
+				}
+			}
+			did := j.did[u.repo]
+			did.Evidence = slices.Clone(u.evidence)
+			if why == "" {
+				did.Passed = true
+				u.good, u.proof = patch.Sum(u.patch), slices.Clone(u.evidence)
+				return "", nil
+			}
+			if u.leak {
+				return "refused", errors.New(why)
+			}
+			did.Why, did.By, did.Times = why, u.by, u.times
 		}
-		same := why == "" && u.good == patch.Sum(u.patch) // the checks of an earlier round count
-		if err := j.record("round", j.ticket.Key, map[string]any{"repo": u.repo, "round": u.round, "patch_sha256": patch.Sum(u.patch),
-			"files": u.files, "evidence": u.evidence, "refused": why, "same": same}); err != nil {
-			return "failed", err
-		}
-		if why == "" {
-			u.good, u.proof = patch.Sum(u.patch), slices.Clone(u.evidence)
-			return "", nil
-		}
-		if u.leak {
-			return "refused", errors.New(why)
-		}
+		back = nil
 		step := "checks"
 		if len(u.evidence) == 0 {
 			step = "build"
 		}
-		if stop, err := j.repeated(ctx, u, step, why); err != nil {
-			return "failed", err
-		} else if stop != "" { // not refused, which would say that the ticket is at fault
-			return "failed", errors.New(stop)
+		if !lost { // else there are no files to compare
+			if stop, err := j.repeated(ctx, u, step, why); err != nil {
+				return "failed", err
+			} else if stop != "" { // not refused, which would say that the ticket is at fault
+				return "failed", errors.New(stop)
+			}
 		}
-		if ok, err := j.again(ctx, step, u.repo, why); err != nil { // without a pause: the writer has something new to go on
-			return "failed", err
-		} else if !ok {
-			return "refused", errors.New(why + j.used())
+		if !paid {
+			if ok, err := j.again(ctx, step, u.repo, why); err != nil { // without a pause: the writer has something new to go on
+				return "failed", err
+			} else if !ok {
+				return "refused", errors.New(why + j.used())
+			}
 		}
 		feedback = why
 		secret := strings.HasPrefix(why, "refused: the patch adds a ") || strings.HasPrefix(why, "refused: a file name contains a ")
@@ -1347,6 +1397,17 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 	if err := j.wake(ctx); err != nil {
 		return "", err
 	}
+	if err := j.ask(); err != nil {
+		return "", err
+	}
+	if did := j.did[u.repo]; did != nil {
+		did.Paid = true // the try after it begins now
+	}
+	if j.box != nil {
+		if err := j.dropStep(j.ticket.Key); err != nil { // what a drain left is older than this writer
+			return "", err
+		}
+	}
 	if j.box == nil { // before the writer, or a kill would lose the tries
 		if err := j.saveStep(); err != nil {
 			return "", err
@@ -1385,7 +1446,8 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	if err := j.wake(ctx); err != nil {
 		return "", err
 	}
-	u.files, u.evidence = nil, nil
+	known := u.known
+	u.files, u.evidence, u.known = nil, nil, nil
 	for _, args := range [][]string{{"reset", "--quiet", "--hard", "HEAD"}, {"clean", "--quiet", "-ffdx"}} {
 		if _, err := patch.Git(ctx, u.clone, nil, nil, args...); err != nil {
 			return "", err
@@ -1395,6 +1457,7 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	if u.patch, err = patch.Diff(ctx, u.clone, u.tree); err != nil {
 		return "", err
 	}
+	did := j.finished(u)
 	if u.files, err = patch.Apply(ctx, u.clone, u.patch, u.scope, append(slices.Clone(u.secrets), j.known()...)); err != nil {
 		var secret patch.SecretError
 		u.leak = errors.As(err, &secret) && secret.Own
@@ -1422,10 +1485,24 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	}
 	if u.good == patch.Sum(u.patch) {
 		u.evidence = slices.Clone(u.proof) // each check passed for exactly this patch, on the same base
+		did.Checks = j.checkNames()
 		return "", nil
 	}
 	u.evidence = []contract.Evidence{{Name: "patch", Result: "passed", Summary: fmt.Sprintf("%d files in scope, no secret found, within size limits", len(u.files))}}
-	for _, c := range j.checks {
+	before := 0 // checks that passed before a drain
+	if names := j.checkNames(); known != nil && len(known.Checks) <= len(names) && slices.Equal(known.Checks, names[:len(known.Checks)]) {
+		before, u.evidence = len(known.Checks), slices.Clone(known.Evidence)
+		did.Checks, did.Evidence = slices.Clone(known.Checks), slices.Clone(known.Evidence)
+	}
+	for i, c := range j.checks {
+		if i < before {
+			continue
+		}
+		if j.asksModel(i) {
+			if err := j.ask(); err != nil {
+				return "", err
+			}
+		}
 		var ev []contract.Evidence
 		if err := j.attempt(ctx, "checks", func() (err error) {
 			var used contract.Usage
@@ -1437,6 +1514,7 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 		if why := u.add(ev, u.secrets); why != "" {
 			return why, nil
 		}
+		did.Checks, did.Evidence = append(did.Checks, j.checkName(i)), slices.Clone(u.evidence)
 	}
 	return "", nil
 }
@@ -1665,7 +1743,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 
 // deliver pushes every repo and opens the requests in merge order. It skips what an earlier run did.
 func (j *job) deliver(ctx context.Context, b *box) (string, error) {
-	j.box = b
+	j.box, j.did = b, nil
 	dir := j.ledger.Outbox(j.ticket.Key)
 	later := len(j.units) == 0 // a later run delivers what an earlier one finished
 	leased := !later           // the writer may run again
@@ -1850,7 +1928,7 @@ func (j *job) late(ctx context.Context, b *box, i int, id string, hold func() er
 		j.done = true
 		return nil, "refused", false, fmt.Errorf("the CI of %s fails, and somebody else changed or closed the request, so nobody repairs it", j.res.Requests)
 	}
-	if j.tries >= j.cfg.Tries(j.route) {
+	if j.tries >= j.cfg.Tries(j.route) && j.leftOf(u.Repo, u.Commit, false) == nil { // the last try may have a finished writer
 		j.done = true
 		return nil, "refused", false, j.red()
 	}
@@ -1919,6 +1997,7 @@ func (j *job) keep(ctx context.Context, b *box, i int, mine *unit) error {
 		return err
 	}
 	u.Commit, u.Patch, u.Files, u.Evidence = mine.pushed, mine.patch, mine.files, mine.evidence
+	delete(j.did, mine.repo)
 	return j.store(b)
 }
 
@@ -1952,17 +2031,20 @@ func (j *job) ci(ctx context.Context, u *unit, id string, b *box, i int) (state 
 			u.evidence = append(u.evidence, e)
 			return "", false, nil
 		}
-		if ok, err := j.again(ctx, "checks", u.repo, "the CI of the request fails"); err != nil {
-			return "failed", false, err
-		} else if !ok {
-			return "refused", false, j.red()
+		begun := j.leftOf(u.repo, u.pushed, false) != nil // a writer finished this repair before a drain, and its try is taken
+		if !begun {
+			if ok, err := j.again(ctx, "checks", u.repo, "the CI of the request fails"); err != nil {
+				return "failed", false, err
+			} else if !ok {
+				return "refused", false, j.red()
+			}
 		}
 		// Before the writer runs, or a job that is killed in each repair would never end.
 		u.red, b.Units[i].Red = true, true
 		if err := j.store(b); err != nil {
 			return "failed", false, err
 		}
-		if !j.pause(ctx) {
+		if !begun && !j.pause(ctx) {
 			return "failed", false, ctx.Err()
 		}
 		log := s.CILog

@@ -41,7 +41,7 @@ func mayPass(ctx context.Context, err error) bool {
 			return false
 		}
 	}
-	return ctx.Err() == nil && !ports.IsFinal(err) && (!hopeless.MatchString(err.Error()) || slower.MatchString(err.Error()))
+	return ctx.Err() == nil && !errors.As(err, new(drain)) && !ports.IsFinal(err) && (!hopeless.MatchString(err.Error()) || slower.MatchString(err.Error()))
 }
 
 // attempt runs a step of the job, and again while its error may pass and a try is left. do must be
@@ -65,6 +65,9 @@ func (j *job) retry(ctx context.Context, step string, do func() (last string, er
 		if !j.pause(ctx) {
 			return err
 		}
+		if bad := j.ask(); bad != nil {
+			return errors.Join(err, bad)
+		}
 	}
 }
 
@@ -83,7 +86,11 @@ func (j *job) next(ctx context.Context, step, repo, cause, last string) (bool, e
 	if j.tries >= limit {
 		return false, nil
 	}
+	if err := j.ask(); err != nil {
+		return false, err
+	}
 	j.tries++
+	j.owed = true
 	if j.box != nil { // before the step, or a job that breaks or is killed each time would never end
 		if err := j.store(j.box); err != nil {
 			return false, err
@@ -120,13 +127,21 @@ func reached(feedback string, steps []trace.Step) string {
 	return feedback
 }
 
-// pause waits before a try, a little longer each time. It says no when the job was stopped.
+// pause waits before a try, a little longer each time. It says no when the job was stopped. A drain ends
+// the wait, and whoever begins the try asks for it.
 func (j *job) pause(ctx context.Context) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(recoverWait << min(max(j.tries-1, 0), 5)):
-		return true
+	over := time.After(recoverWait << min(max(j.tries-1, 0), 5))
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-over:
+			return true
+		case <-time.After(drainLook):
+			if j.draining() != nil {
+				return true
+			}
+		}
 	}
 }
 

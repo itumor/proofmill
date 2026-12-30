@@ -173,6 +173,18 @@ The stop stays after a restart of the program and of the machine, and it also ho
 Only **Start again** or `proofmill start` ends it. Both are in the log, as `factory.stopped` and
 `factory.started`. Use the same `--data` as the factory.
 
+## Update the program
+
+Put the new program in the place of the old one, and then run:
+
+```bash
+proofmill drain
+```
+
+Each job ends after the step that it is in, so no work of a model is lost, and `run --watch` exits with code 0, after 30 minutes at the
+latest. The services above start it again by themselves, with the new program, and the jobs go on where they left off. It needs no
+`proofmill start`. What sets a drain apart from a stop is in [Stop or drain the factory](../govern/README.md#stop-or-drain-the-factory).
+
 ## Breaker for the whole factory
 
 When many jobs fail or main branches break in a short time, something is wrong with more than one ticket. `proofmill doctor`

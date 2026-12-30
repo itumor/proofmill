@@ -77,6 +77,7 @@ leases work on one machine, so do not share the data folder between machines.
 
 `proofmill run` handles what waits and ends. `proofmill run --watch` does that again and again until somebody
 stops it, see [Auto mode](../guides/auto-mode.md#keep-it-running). `proofmill stop` and `proofmill start` hold for both.
+`proofmill drain` lets a `run --watch` end soon without losing work, see [Stop or drain the factory](../govern/README.md#stop-or-drain-the-factory).
 While the factory is stopped, a run from a timer or a CronJob ends with an error that names who stopped it.
 
 `features.scheduler.on: false` lets jobs run without leases.
@@ -165,6 +166,18 @@ stored plan and starts the writer. The restart itself uses no try, so after try 
 
 The record `resume` in the audit log has the step and the tries. `proofmill results` lists the job below **Went on after a restart**,
 and `--json` has the step as `resumed` of the job.
+
+### After a drain
+
+[`proofmill drain`](../govern/README.md#stop-or-drain-the-factory) ends each job after the step that it is in. What a finished planner made is
+stored anyway. For a finished writer, `step.json` has the step `checks`: the patch of each repo and the commit it belongs to, the checks that
+passed since, and, when one refused the patch, what the next writer has to hear.
+
+- The next run puts the patch on the newest base and goes on with the first check that is missing, or with the next writer.
+- When the base has moved, every check runs again, also a review. When the patch does not fit there any more, the writer starts again.
+- A patch in which the factory finds a possible secret is not stored. The next writer only hears where it was.
+- A changed ticket, plan or setting makes another job, as above, and the saved work does not count for it.
+- A repair of the CI and a solved merge conflict are kept in the same way, next to the `job.json` of the finished work.
 
 ### A new plan
 
