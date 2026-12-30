@@ -10,6 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
+- `proofmill run --watch` tells a person when a job needs one. With the address of a webhook in `PROOFMILL_ALARM_WEBHOOK`, it sends one JSON object with a `text` field for each new reason, and again after 24 hours while the reason holds. A message holds the job, the project, the result and the station, and no text of a ticket or a log. A webhook that does not answer delays no job. Still open: messages for a pause of the breaker, the fall back from merging without a person, the disk and the money, and a daily summary.
 - `proofmill dark check <project>` says whether a project is ready to run without people. It prints one line for each of eight conditions of the settings and of the last 30 days: met, not met or not known, and what to do. It only reads the settings and the audit log, and fails unless all are met. The targets are fixed for now.
 - A usage limit of a model costs waiting time and no try. After a 429 all jobs leave that model alone until the time in `Retry-After` or in the reset headers of the provider, or ask again every 15 minutes when there is none, and then go on at the same step. With `failover` on, they use the next model instead of waiting. The panel does not show the wait yet.
 - `proofmill lesson draft <job>` prints a lesson from the cause of a stopped job and the checks that failed last, without text of the ticket. It writes nothing and opens no request: a person finishes the text and passes it to `lesson propose`.

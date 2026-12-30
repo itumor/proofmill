@@ -11,12 +11,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itumor/proofmill/factory/alarm"
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/internal/domain"
 )
@@ -222,6 +224,42 @@ func pause(every time.Duration, failures int) time.Duration {
 	return every
 }
 
+// alarmEvery is how often the factory looks for something that a person has to hear of.
+var alarmEvery = time.Minute
+
+// call starts the alarm beside the rounds, so that a slow webhook delays none of them. The returned function
+// ends it. Without an address in the environment it does nothing.
+func call(ctx context.Context, now *running, data string) (end func()) {
+	say := func(err error) { fmt.Fprintln(os.Stderr, "the alarm:", err) }
+	a, err := alarm.New(data, os.Getenv(alarm.Variable))
+	if err != nil {
+		say(err)
+	}
+	if a == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		a.Watch(ctx, alarmEvery, func(at time.Time) ([]*results.Job, error) {
+			recs, err := now.log.Records()
+			if err != nil {
+				return nil, err
+			}
+			return results.Need(results.Of(recs, now.last(), at), at, results.Recent), nil
+		}, say)
+	}()
+	return func() { cancel(); <-over }
+}
+
+// last returns the settings in use without a look at the file.
+func (l *running) last() *config.Config {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.c
+}
+
 // keep does one round after the other until ctx ends. Nothing that goes wrong in a round ends it.
 func keep(ctx context.Context, c *config.Config, load func() (*config.Config, error), data, logFile, who, role string, engine Engine, every time.Duration) error {
 	if every <= 0 {
@@ -241,6 +279,7 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 	}
 	defer free()
 	now.every = every
+	defer call(ctx, now, data)()
 	say := func(change func(w *control.Watch)) {
 		if err := k.Say(change); err != nil {
 			fmt.Fprintln(os.Stderr, "the panel cannot see what this process does:", err)
