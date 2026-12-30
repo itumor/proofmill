@@ -4,6 +4,7 @@ package all
 import (
 	_ "github.com/itumor/proofmill/factory/afterwards"
 	_ "github.com/itumor/proofmill/factory/checks"
+	_ "github.com/itumor/proofmill/factory/feedback"
 	_ "github.com/itumor/proofmill/factory/forge"
 	_ "github.com/itumor/proofmill/factory/gates"
 	_ "github.com/itumor/proofmill/factory/intake"
