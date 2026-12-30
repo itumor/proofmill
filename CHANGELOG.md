@@ -103,6 +103,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - "What needs a person now" no longer lists a request that the factory is about to merge, or whose conflict it solves by itself. When the factory says nothing about it for a day, the request is listed.
 - A switch that auto mode covers anyway no longer keeps a running round from starting new jobs when somebody changes it. `repair_main` also no longer makes a job throw its finished work away.
 - A job that ended only because the factory was stopped or restarted is no longer listed under "What needs a person now". The next run goes on with it. A finished request that waits because merging without a person is off now says so, and where an admin turns it on again.
+- A check whose run without the change was killed twice (exit code 137) no longer counts as one that failed before the change. It has to fail in an empty folder or with nonsense in every file, and a killed run there is no failure either. Before, a check that can never fail counted as proof on a busy machine.
 - On a machine without a network each `git` step of a job no longer waits five seconds for the DNS.
 - Ten jobs at the same time no longer use up the 5000 calls that GitHub allows in an hour. With more than four jobs the factory looks at the tracker less often, and it asks a long CI less often.
 - A job over `usd_per_day` or `usd_per_run` starts no further model call. Before, its worker went on calling the model until its container was removed, which on a busy machine could cost much more than the limit.

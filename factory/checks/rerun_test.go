@@ -216,3 +216,57 @@ func TestFailedRunsOnce(t *testing.T) {
 		wants(t, line(t, packed(t, b), "p: one with the new tests"), "failed", "exit code 1", b, "new", 1)
 	})
 }
+
+// probed is a sandbox that also tells the two folders apart in which nothing works.
+type probed struct {
+	ports.Sandbox
+	exits map[string][]int // for "base", "new", "nonsense" and "empty"
+	ran   map[string]int
+	mu    sync.Mutex
+}
+
+func (p *probed) Run(_ context.Context, r ports.Run) (ports.Outcome, error) {
+	tree := "empty"
+	if b, err := os.ReadFile(filepath.Join(r.Source, "a.txt")); err == nil {
+		if tree = "base"; string(b) == nonsense {
+			tree = "nonsense"
+		}
+	}
+	if _, err := os.Stat(filepath.Join(r.Source, "done.txt")); err == nil {
+		tree = "new"
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := p.ran[tree]
+	p.ran[tree]++
+	list := p.exits[tree]
+	return ports.Outcome{ExitCode: list[min(n, len(list)-1)]}, nil
+}
+
+// A run that was killed is no failure, so it does not show that a check can fail.
+func TestAKilledRunProvesNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		base, nonsense, empty []int
+		want, says            string
+		probes                int // runs with nonsense
+	}{
+		"base killed, passes everywhere":   {[]int{killed}, []int{0}, []int{0}, "skipped", "proves nothing: memory or time ran out before it", 1},
+		"base killed, fails with nonsense": {[]int{killed}, []int{1}, []int{0}, "passed", "before the change 137", 1},
+		"base killed, fails when empty":    {[]int{killed}, []int{0}, []int{1}, "skipped", "says nothing about the change", 1},
+		"nonsense killed, passes empty":    {[]int{0}, []int{killed}, []int{0}, "skipped", "proves nothing: it passes before it", 2},
+		"nonsense killed once, then fails": {[]int{0}, []int{killed, 1}, []int{0}, "passed", "before the change 0", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &probed{ran: map[string]int{}, exits: map[string][]int{"base": c.base, "new": {0}, "nonsense": c.nonsense, "empty": c.empty}}
+			clone := patched(t, map[string]string{"a.txt": "a\n"}, map[string]string{"done.txt": "done\n"})
+			r := tests{runner: &runner{limits: contract.Limits{CPU: 2, MemoryMB: 300, TimeoutS: 60}, base: map[string]outcome{}}}
+			out, _, err := r.Check(t.Context(), ports.CheckIn{Clone: clone, Image: "i", Sandbox: p, Plan: contract.Plan{AcceptanceChecks: []contract.Check{{Name: "one", Command: "one"}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e := line(t, out, "plan: one"); e.Result != c.want || !strings.Contains(e.Summary, c.says) || p.ran["nonsense"] != c.probes {
+				t.Errorf("%+v, runs %v; want %s with %q", e, p.ran, c.want, c.says)
+			}
+		})
+	}
+}
