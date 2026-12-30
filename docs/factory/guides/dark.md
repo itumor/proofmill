@@ -7,16 +7,16 @@ that needs nobody. It is off by default.
 > **The risk:** as in auto mode, nobody looks at a change before it is on the main branch. The numbers say how good the
 > last 30 days were, not whether the next change is right.
 
-> **Not usable yet:** this version has no check that compares the numbers with their targets, so nobody can turn a
-> project dark. The command and the page answer `This version cannot tell whether a project is ready to run without
-> people.` The rest of this page says what happens once that check is there.
-
 ## Before you turn it on
 
 1. Set up everything that [auto mode](auto-mode.md#what-to-set-up-first) needs.
-2. Let the project work with a person or in auto mode until its numbers are good. The page Automation lists every
-   condition that is still open, with what to do about it.
-3. Decide who looks when it ends. A project that fell back waits for a person from then on.
+2. Let the project work with a person or in auto mode until its numbers are good. The conditions are the eight of
+   [`proofmill dark check`](auto-mode.md#what-to-set-up-first), and the page Automation lists every one that is still open,
+   with what to do about it. The numbers need 20 merged tickets that began in the last 30 days, 20 of them merged at least
+   7 days ago. `not known` counts as open.
+3. Give each project its own name. The log knows the numbers by the name, so two projects with the same one stay with a
+   person.
+4. Decide who looks when it ends. A project that fell back waits for a person from then on.
 
 ## Turn it on
 
@@ -60,7 +60,7 @@ Requests that are open when you turn it on stay with a person. That is so each t
 | Another model takes over after an outage, when the role has further models | `features.model_choice.failover` | the whole factory |
 
 All but the first stay on as long as `mode: dark` stands in the file, also after the project fell back. The file cannot
-turn them off beside it. The breaker does only what your version of it can do, see its section.
+turn them off beside it. `dark check` counts the scenarios as on when the file says `mode: dark` and `features.tests` is on.
 
 ## What still waits for a person
 
@@ -87,6 +87,8 @@ or connection. Putting the old line back does not bring it back.
 The factory writes the end down when it looks: with `run`, `run --watch`, `autonomy`, a saved change on a page, and
 before each merge. A line that you take out by hand and put back before that changes nothing, and neither does a number
 that is low only between two looks.
+
+**A quiet month ends it too.** With fewer than 20 merged tickets in the last 30 days nobody knows the numbers any more.
 
 A broken main branch is not the end of the dark. Then merging stops until the branch is green again, as in
 [auto mode](auto-mode.md#after-a-merge-that-broke-the-main-branch).

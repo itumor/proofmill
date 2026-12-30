@@ -45,7 +45,7 @@ It prints one line for each condition, `met`, `not met` or `not known`, and what
 The last three are the numbers of `proofmill results` for the tickets that began in the last 30 days. With fewer than 20
 merged tickets they are `not known`, and the last one also with fewer than 20 that are old enough. The targets are fixed.
 
-The command only reads the settings and the audit log, and turns nothing on. It ends with the exit code 0 only when every
+The command only reads the settings and the audit log, and turns nothing on. [Dark](dark.md) asks the same conditions. It ends with the exit code 0 only when every
 condition is met: `not known` never counts as met. It does not check the points 2, 3 and 7 above, so look at them yourself.
 
 ## Turn it on

@@ -259,4 +259,5 @@ One job can take hours, and until now a ticket that came in the meantime waited 
 - **Below a target is the end, not a pause.** A number that moves around its target would turn the dark on and off, and nobody would learn of it. A broken main branch stays a pause, because the factory can repair that and see that it did.
 - **The fall goes to `propose`, also with `auto_mode: true` beside it.** Otherwise bad results would lead to auto mode, which merges as much and asks for less.
 - **The protections stay after a fall.** They only hold work back. The breaker and failover belong to the whole factory, so one dark project turns them on for all.
-- **A version that cannot check the conditions runs nothing dark.** `autonomy.OpenConditions` is the one place that asks, and its default says that nobody knows.
+- **A version that cannot check the conditions runs nothing dark.** `autonomy.OpenConditions` is the one place that asks, and its default says that nobody knows. The package of `dark check` sets it, so the command, the page and the switch give the same answer.
+- **Not known is open.** A project with too few tickets has no numbers, and two projects with one name have numbers that nobody can tell apart. Both stay with a person.

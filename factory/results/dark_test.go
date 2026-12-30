@@ -1,6 +1,7 @@
 package results
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 )
 
 // The conditions, in the order of their lines.
@@ -282,5 +284,69 @@ func TestDarkCommand(t *testing.T) {
 	}
 	if after, err := os.ReadFile(audit.File(data)); err != nil || string(before) != string(after) {
 		t.Errorf("the command changed the audit log: %v", err)
+	}
+}
+
+// The switch asks the same conditions as the command: a project with good numbers goes dark, and one ticket
+// too many that broke something ends it for good.
+func TestDarkSwitchAsksTheConditions(t *testing.T) {
+	c := darkConfig()
+	c.Routes[0].Mode = "dark"
+	c.Features["gates"], c.Features["audit"] = config.Feature{On: true}, config.Feature{On: true}
+	c.Features["tests"] = config.Feature{On: true} // the mode turns the scenarios on
+	recs := tickets(20, darkNow)
+	record := func(action, job string, detail any) error {
+		b, err := json.Marshal(detail)
+		recs = append(recs, audit.Record{Seq: len(recs) + 1, At: darkNow.Format(time.RFC3339Nano), Actor: "admin", Action: action, Job: job, Detail: b})
+		return err
+	}
+	if open, err := autonomy.GoDark(c, 0, recs, record, darkNow); err != nil || len(open) > 0 {
+		t.Fatal("a project that meets every condition cannot go dark:", open, err)
+	}
+	if autonomy.Darken(c, recs, darkNow); !c.Routes[0].Dark {
+		t.Fatal("it is not dark")
+	}
+
+	good := len(recs)
+	recs = append(recs, ticket(21, false, darkNow.Add(-Proven), broken)...)
+	recs = append(recs, ticket(22, false, darkNow.Add(-Proven), broken)...)
+	if autonomy.Darken(c, recs, darkNow); c.Routes[0].Dark {
+		t.Error("it stays dark with 20 of 22 still good")
+	}
+	did, err := autonomy.Fall(c, recs, record, darkNow)
+	if err != nil || len(did) != 1 || !strings.Contains(did[0], "20 of 22 (90.91 %), and the target is 95 %") {
+		t.Error("the end does not name the number:", did, err)
+	}
+	recs = append(recs[:good:good], recs[len(recs)-1]) // the numbers are good again
+	if autonomy.Darken(c, recs, darkNow); c.Routes[0].Dark {
+		t.Error("it turned itself on again")
+	}
+}
+
+func TestDarkOpenConditions(t *testing.T) {
+	for name, x := range map[string]struct {
+		change func(*config.Config)
+		recs   []audit.Record
+		want   []string
+	}{
+		"ready":              {func(*config.Config) {}, tickets(20, darkNow), nil},
+		"not known":          {func(*config.Config) {}, tickets(19, darkNow), []string{"only 19 tickets", "only 19 tickets", "only 19 tickets"}},
+		"a setting":          {func(c *config.Config) { c.Features["after_merge"] = config.Feature{} }, tickets(20, darkNow), []string{"after_merge: it is off. Set `features.after_merge.on: true`."}},
+		"tests are off":      {func(c *config.Config) { c.Features["tests"] = config.Feature{} }, tickets(20, darkNow), []string{"scenarios: they are off"}},
+		"two with this name": {func(c *config.Config) { c.Routes = append(c.Routes, route("SHOP", "a/other")) }, tickets(20, darkNow), []string{"Two projects are called"}},
+	} {
+		c := darkConfig()
+		c.Routes[0].Mode = "dark"
+		x.change(c)
+		got := autonomy.OpenConditions(c, 0, x.recs, darkNow)
+		if len(got) != len(x.want) {
+			t.Errorf("%s: %q", name, got)
+			continue
+		}
+		for i := range got {
+			if !strings.Contains(got[i], x.want[i]) {
+				t.Errorf("%s: %q does not say %q", name, got[i], x.want[i])
+			}
+		}
 	}
 }
