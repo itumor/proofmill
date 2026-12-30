@@ -561,7 +561,7 @@ func peopleHiddenCheck(t *testing.T) {
 	peopleSeed(t, dir, w)
 	p := peopleStart(t, dir, peopleQuiet(""))
 	_, page := p.do(p.login("paul"), "GET", "/approvals", nil)
-	files := regexp.MustCompile(`(?s)<dt>Files</dt>.*?</dd>`).FindString(page)
+	files := regexp.MustCompile(`(?s)<dt>Files it may change</dt>.*?</dd>`).FindString(page)
 	checks := regexp.MustCompile(`(?s)<dt>Checks</dt>.*?</dd>`).FindString(page)
 	if !strings.Contains(files, "team/lib") || !strings.Contains(checks, "smoke") {
 		t.Fatal("control: the page shows files and checks:", page)

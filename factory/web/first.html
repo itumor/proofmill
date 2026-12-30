@@ -1,7 +1,7 @@
 {{define "first"}}{{template "top" .}}
 <div class="onboarding">
 <p class="lead">Connect a tracker, choose a project and set up a model. You can review the file before writing it.</p>
-<p>The first <code>factory.yaml</code> will go to <code class="path">{{t .Where}}</code>.</p>
+<p>There is no factory.yaml yet. This page writes the first one to <code class="path">{{t .Where}}</code>.</p>
 <p>A person merges every request of this project. Everything here can change later on the setup page, where you also add more projects, trackers such as Jira, and a second model that reviews.</p>
 {{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
 <form method="post" action="/setup/first" class="fields">
