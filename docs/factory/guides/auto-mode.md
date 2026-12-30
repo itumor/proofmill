@@ -152,6 +152,33 @@ The stop stays after a restart of the program and of the machine, and it also ho
 Only **Start again** or `proofmill start` ends it. Both are in the log, as `factory.stopped` and
 `factory.started`. Use the same `--data` as the factory.
 
+## Breaker for the whole factory
+
+When many jobs fail or main branches break in a short time, something is wrong with more than one ticket. `proofmill doctor`
+counts both over all routes from the audit log and says whether a breaker with your thresholds would trip now:
+
+```text
+breaker: failed_jobs 5 of 5 in 60 minutes, would trip
+breaker: broken_mains 0 of 2 in 60 minutes, would not trip
+```
+
+The thresholds stand in `factory.yaml`. These are the defaults, which also count without the block:
+
+```yaml
+features:
+  breaker: { on: false, window_minutes: 60, failed_jobs: 5, broken_mains: 2 }
+```
+
+| Setting | What it counts |
+|---|---|
+| `window_minutes` | how many minutes back from now the other two look |
+| `failed_jobs` | jobs that failed; a job that fails twice counts once |
+| `broken_mains` | main branches that broke after a merge of the factory; the same job and repo count once |
+
+**This version only reports.** The breaker does not stop the factory yet, also not with `on: true`, and `doctor` says so.
+Until it does, stop the factory yourself when a line says `would trip`: run `proofmill stop`, find the cause, and then run
+`proofmill start`. A stopped factory works again only after that.
+
 ## Undo a merge
 
 1. Stop the factory, so that nothing more is built on the mistake.

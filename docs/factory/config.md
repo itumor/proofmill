@@ -247,6 +247,17 @@ Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or 
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 
+### breaker
+
+Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. This version only reports: nothing stops the factory on its own yet, also not with `on: true`. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the breaker may stop the factory. This version only reports, so it changes nothing yet. |
+| `window_minutes` | whole number, 1 or more | `60` | How many minutes back from now failures count. |
+| `failed_jobs` | whole number, 1 or more | `5` | The breaker trips at so many failed jobs in the window. A job that fails more than once counts once. |
+| `broken_mains` | whole number, 1 or more | `2` | The breaker trips at so many main branches in the window that broke after a merge of the factory. The same job and repo count once. |
+
 ## models
 
 The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A plan may name a profile from `model_choice.profiles`, and then the job uses the role of that profile in place of the writer. Without a name it uses `writer`. A profile adds no provider, key, price or image: its role must stand here. A run that is under way takes a new model for its next job.

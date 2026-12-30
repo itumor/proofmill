@@ -901,6 +901,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	for i, share := range c.Rollout() {
 		fmt.Printf("rollout step %d: %v%%\n", i+1, share)
 	}
+	for _, line := range breakerLines(c, data) {
+		fmt.Println(line)
+	}
 	problems := problems(ctx, c, data, offline)
 	login, wrong := web.LoginNote(c, data, offline)
 	if login != "" {
@@ -953,6 +956,27 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	}
 	fmt.Println("no problems found")
 	return nil
+}
+
+// breakerLines says for each threshold of the breaker whether it would have tripped now. It changes
+// nothing in the data folder, and it is no problem when one would.
+func breakerLines(c *config.Config, data string) (lines []string) {
+	f := c.Feature("breaker")
+	recs, err := audit.Read(audit.File(data))
+	var all []control.Reading
+	if err == nil {
+		all, err = control.BreakerOf(f.Settings).Read(recs, time.Now())
+	}
+	if err != nil {
+		lines = append(lines, fmt.Sprintf("breaker: nothing can be counted: %v", err))
+	}
+	for _, r := range all {
+		lines = append(lines, "breaker: "+r.String())
+	}
+	if f.On {
+		lines = append(lines, "note: features.breaker is on, but this version only reports. The breaker does not stop the factory yet.")
+	}
+	return lines
 }
 
 // stored looks for what would stop a run in the data folder. It changes nothing there.
