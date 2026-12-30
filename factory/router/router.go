@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -474,6 +475,7 @@ type unit struct {
 	pushed            string // the last commit for the branch
 	good              string // the sum of the last patch that passed every check, and what they said
 	proof             []contract.Evidence
+	findings          string // what the review that refused the last patch found, as JSON
 	leak              bool   // the last patch holds a credential of this factory
 	by                string // what refused the last patch, and how often in a row
 	times             int
@@ -765,13 +767,33 @@ func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result !=
 func (u *unit) add(list []contract.Evidence, secrets []string) string {
 	for _, e := range list {
 		if kind := patch.FindSecret([]byte(e.Log+"\n"+e.Summary), secrets); kind != "" {
-			e.Log, e.Summary = "", "[text withheld: it contains a "+kind+"]"
+			e.Log, e.Summary, e.Findings = "", "[text withheld: it contains a "+kind+"]", ""
+		}
+		if patch.FindSecret([]byte(plain(e.Findings)), secrets) != "" {
+			e.Findings = "" // the log stays, because it was looked at above
 		}
 		if u.evidence = append(u.evidence, e); bars(e) {
 			return fmt.Sprintf("refused: check %q failed with %s", e.Name, e.Summary)
 		}
 	}
 	return ""
+}
+
+// plain returns the texts in a JSON value, one below the other, because the escapes of JSON can hide a
+// secret. What is no JSON comes back as it is.
+func plain(raw string) string {
+	var b strings.Builder
+	for d := json.NewDecoder(strings.NewReader(raw)); ; {
+		t, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return b.String()
+		} else if err != nil {
+			return raw
+		}
+		if s, ok := t.(string); ok {
+			b.WriteString(s + "\n")
+		}
+	}
 }
 
 // checkIn is what a check of one repo gets.
@@ -1222,13 +1244,14 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 	if u.tree == "" {
 		u.tree = u.clone
 	}
+	u.findings = "" // those of an earlier call are not about this feedback
 	for ; ; u.round++ {
 		if !u.given {
 			if u.tree, err = j.build(ctx, u, w, "build", u.tree, feedback); err != nil {
 				return "failed", err
 			}
 		}
-		u.given = false
+		u.given, u.findings = false, ""
 		why, err := j.judge(ctx, u, w)
 		if err != nil {
 			return "failed", err
@@ -1267,6 +1290,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 		for _, e := range u.evidence {
 			if e.Result == "failed" {
 				feedback += "\n\n" + e.Name + ": " + e.Summary + "\n" + e.Log
+				u.findings = e.Findings
 			}
 		}
 		if by := blocker(why); by == u.by {
@@ -1328,7 +1352,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 			return "", err
 		}
 		heard, ended := trace.Listen(ctx, j.profile)
-		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Guide: j.guide,
+		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Findings: u.findings, Guide: j.guide,
 			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, ModelRole: role, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {
