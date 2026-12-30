@@ -46,6 +46,7 @@ var Ranges = []Range{
 	{"worker_quiet_minutes", "Minutes without a word of a worker", true, 0, 480, false},
 	{"check_cpus", "CPUs of a check", false, 0.1, 256, false},
 	{"check_memory_mb", "Memory of a check in MB", true, 256, 1_048_576, false},
+	{"check_minutes", "Minutes of a check", true, 1, 480, false},
 	{"transcript_days", "Days to keep transcripts", true, 0, 3650, false},
 }
 

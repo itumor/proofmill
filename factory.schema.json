@@ -1408,6 +1408,13 @@
           "default": 2048,
           "description": "Memory of one check in MB."
         },
+        "check_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 480,
+          "default": 10,
+          "description": "Minutes after which one check is stopped and counts as failed, up to 480. A large test suite on a busy machine needs more than the default."
+        },
         "transcript_days": {
           "type": "integer",
           "minimum": 0,

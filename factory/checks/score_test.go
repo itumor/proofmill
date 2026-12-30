@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,11 +17,12 @@ import (
 
 // reviewer answers each case with a function of its number. Cases 1 to 10 have a defect in line 20.
 type reviewer struct {
-	mu     sync.Mutex
-	answer func(n int) string
+	mu       sync.Mutex
+	answer   func(n int) string
+	notReady error
 }
 
-func (r *reviewer) Ready(context.Context, string) error { return nil }
+func (r *reviewer) Ready(context.Context, string) error { return r.notReady }
 func (r *reviewer) Worker(role string) (ports.Worker, error) {
 	return ports.Worker{Image: "i", Command: []string{"c"}, Model: "m/" + role}, nil
 }
@@ -46,7 +48,7 @@ func TestScore(t *testing.T) {
 		os.Mkdir(c, 0o700)
 		text := "title: t\nbody: b\n"
 		if n <= 10 {
-			text += "defect: { file: a.go, from: 20, to: 22, what: w, also: [other.go] }\n"
+			text += "defect: { file: a.go, from: 20, to: 22, what: w, also: [other.go, \"a.go:60\"] }\n"
 		}
 		os.WriteFile(filepath.Join(c, "case.yaml"), []byte(text), 0o600)
 		os.WriteFile(filepath.Join(c, "change.diff"), []byte(fmt.Sprintf("+case %d\n", n)), 0o600)
@@ -99,6 +101,18 @@ func TestScore(t *testing.T) {
 			}
 			return approve
 		}, 10, 0, true},
+		{"points to the other line that shows the cause", func(n int) string {
+			if n <= 10 {
+				return finding("./a.go", 60)
+			}
+			return approve
+		}, 10, 0, true},
+		{"points beside the other line", func(n int) string {
+			if n <= 10 {
+				return finding("a.go", 61)
+			}
+			return approve
+		}, 0, 0, false},
 		{"never answers", func(int) string { return "" }, 0, 10, false},
 	} {
 		r := &reviewer{answer: c.answer}
@@ -109,6 +123,10 @@ func TestScore(t *testing.T) {
 		if s.Found != c.found || s.Alarms != c.alarms || s.OK() != c.ok || s.Usage.InputTokens < 20 {
 			t.Errorf("%s: %+v", c.name, s)
 		}
+	}
+	r := &reviewer{answer: good, notReady: errors.New("no image")}
+	if _, err := score(context.Background(), review{env: reviewEnv(true)}, r, r, dir); err == nil || err.Error() != "no image" {
+		t.Error("a missing image must stop the measurement before the first case:", err)
 	}
 	if _, err := score(context.Background(), review{env: reviewEnv(true)}, &reviewer{}, &reviewer{}, t.TempDir()); err == nil || !strings.Contains(err.Error(), "no cases") {
 		t.Error("an empty folder must not pass:", err)

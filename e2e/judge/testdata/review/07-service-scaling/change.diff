@@ -2,23 +2,23 @@ diff --git a/main.tf b/main.tf
 index c60fabe..3cc6156 100644
 --- a/main.tf
 +++ b/main.tf
-@@ -23,15 +23,60 @@ variable "security_group_id" {
+@@ -23,15 +23,67 @@ variable "security_group_id" {
    type = string
  }
  
 +variable "min_tasks" {
 +  type    = number
 +  default = 2
++
++  validation {
++    condition     = var.min_tasks >= 1
++    error_message = "min_tasks must be at least 1."
++  }
 +}
 +
 +variable "max_tasks" {
 +  type    = number
 +  default = 10
-+
-+  validation {
-+    condition     = var.max_tasks >= var.min_tasks
-+    error_message = "max_tasks must not be below min_tasks."
-+  }
 +}
 +
  resource "aws_ecs_service" "api" {
@@ -45,6 +45,13 @@ index c60fabe..3cc6156 100644
 +  resource_id        = "service/${var.cluster_name}/${aws_ecs_service.api.name}"
 +  min_capacity       = var.min_tasks
 +  max_capacity       = var.max_tasks
++
++  lifecycle {
++    precondition {
++      condition     = var.max_tasks >= var.min_tasks
++      error_message = "max_tasks must not be below min_tasks."
++    }
++  }
 +}
 +
 +resource "aws_appautoscaling_policy" "api_cpu" {

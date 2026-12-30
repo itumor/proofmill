@@ -29,7 +29,7 @@ index 7eddf1a..131d09e 100644
 +
 +- name: decide whether an install is needed
 +  ansible.builtin.set_fact:
-+    agent_outdated: "{{ agent_probe.rc != 0 or (agent_probe.stdout | default('') | trim) != agent_version }}"
++    agent_outdated: "{{ agent_probe.rc != 0 or (agent_probe.stdout | default('') | trim) != agent_version | string }}"
 +
 +- name: report the pending install in check mode
 +  ansible.builtin.debug:

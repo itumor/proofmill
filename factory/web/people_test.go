@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,41 @@ func TestUnclassifiedNeverMergesAlone(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("no %q in %s", want, page)
 		}
+	}
+}
+
+// The page must not promise a person who looks at each merge when the factory merges at once.
+func TestThePageSaysWhoMergesAtOnce(t *testing.T) {
+	p := newPanel(t)
+	c := p.s.env.Config
+	r := config.Route{Name: "Shop", AutoMode: true}
+	r.To.Connection, r.To.Repos = "forge", []string{"team/app"}
+	c.Routes = []config.Route{r}
+	vera, _, _ := p.login("vera@example.com", nil, nil)
+	merge := func() string {
+		_, page := p.get(vera, "/autonomy")
+		return regexp.MustCompile(`(?s)<tr><th scope="row">code<code>.*?</tr>`).FindString(page)
+	}
+	if got := merge(); !strings.Contains(got, "<b>Yes, as soon as everything passes.</b>") {
+		t.Errorf("a project in auto mode: %s", got)
+	}
+	recs, err := p.s.log.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(action, job string, detail any) error {
+		_, err := p.s.log.Append("x", action, job, detail)
+		return err
+	}
+	if err := autonomy.TurnOff(c, recs, record, "J-1", "broken team/app", r, "the release is degraded"); err != nil {
+		t.Fatal(err)
+	}
+	if got := merge(); !strings.Contains(got, "Not now, because of J-1: the release is degraded") {
+		t.Errorf("after a merge that went wrong: %s", got)
+	}
+	c.Routes[0].AutoMode = false
+	if got := merge(); !strings.Contains(got, "no, a person merges") {
+		t.Errorf("control, a project whose requests a person merges: %s", got)
 	}
 }
 

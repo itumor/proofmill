@@ -29,7 +29,7 @@ type event struct {
 	below []string
 }
 
-// timeline prints the merges, the checks after them and the reverts of one job. It only reads the audit log.
+// timeline prints the merges, the checks after them, the repairs and the reverts of one job. It only reads the audit log.
 func timeline(_ context.Context, e command.Env, args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: proofmill timeline <job>")
@@ -69,7 +69,8 @@ func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err 
 			continue
 		}
 		state, check := strings.CutPrefix(r.Action, "after.")
-		if !check && r.Action != "request.state" && r.Action != "revert" {
+		step, repair := strings.CutPrefix(r.Action, "main.")
+		if !check && !repair && r.Action != "request.state" && r.Action != "revert" {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, r.At)
@@ -88,6 +89,22 @@ func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err 
 				e.at, e.order = drafted, -1
 			}
 			e.text, e.below = "check   "+clean(x.Repo)+" is "+clean(state), x.evidence()
+		case repair: // of the target branch, by the factory itself
+			var x Mended
+			if err := json.Unmarshal(r.Detail, &x); err != nil {
+				return nil, false, fmt.Errorf("audit record %d: %w", r.Seq, err)
+			}
+			what := map[string]string{"rerun": "a rerun of the failed checks was tried", "ticket": "a ticket orders the repair", "kept": "the factory does not repair it"}[step]
+			if step == "rerun" && x.Reason == waiting {
+				what = "the rerun of the failed checks waits"
+			}
+			e.text = "repair  " + clean(x.Repo) + ": " + cmp.Or(what, clean(step))
+			if x.URL != "" {
+				e.below = append(e.below, clean(x.URL))
+			}
+			if x.Reason != "" {
+				e.below = append(e.below, "reason: "+clean(x.Reason))
+			}
 		case r.Action == "revert":
 			var x struct {
 				Reverts   []Reverted

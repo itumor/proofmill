@@ -237,7 +237,7 @@ func (g gitlab) reviews(ctx context.Context, repo string, r request) ([]string, 
 		return nil, nil, err
 	}
 	against := map[string]bool{}
-	if err != nil { // the other levels do not need the answer, so only a merge at once stops here
+	if err != nil { // the other answers of the request count all the same, so only a merge without a person stops here
 		against["nobody knows whether anybody"] = true
 	}
 	for _, a := range asked {

@@ -1,27 +1,31 @@
 # The seven stations
 
-Proofmill moves work through seven stations. The board should let someone follow one job across the page or look down a column to see what has stopped there. The same numbers, names and signs appear on the job page so a reader can find the evidence for that step.
+Proofmill moves work through seven stations. A reader can follow a job across the board or look down a column to find a delay. The job page uses the same numbers, names and signs to lead from a result to its evidence.
 
 ## Colour and type
 
-The ground is a cool grey (`#f2f5f7`), with white for active work and dark blue ink (`#13242e`). In dark mode the ground is `#10171c` and the ink is `#eaf2f6`. A deep blue strip carries the station numbers and names. A check signs off a step. A blue ring marks work in progress, an amber diamond marks a wait and a red cross marks a failure. The row states the result in words.
+The ground is cool grey (`#f2f5f7`), with white for active work and dark blue ink (`#13242e`). In dark mode the ground is `#10171c` and the ink is `#eaf2f6`. A deep blue strip carries the station names. A check signs off a step. A blue ring marks work in progress, an amber diamond marks a wait and a red cross marks a failure. Words explain each result.
 
-The opening sentence uses the system sans family at a heavy weight, with close spacing and a slightly condensed width where available. Its size follows the screen. The rest of the page uses the same family at reading size. Job keys, station numbers and commands use the system monospace face.
+The opening sentence uses a heavy system sans face with close spacing. The same family carries the instructions and controls at reading size. Job keys, station numbers and commands use system monospace. Times and costs use equal-width figures.
 
-## Reading the board
+## Work and decisions
 
-The headline counts recent jobs that need a person. The list starts with broken merges and gives a next step for each job. The approval link counts plans awaiting review. The filters below count jobs by their factory state.
+Jobs leads with the number of recent jobs that need a person. The approval link counts plans awaiting review. Active work keeps its stations. Ordinary merged and closed jobs take one short row on a desktop and two lines on a phone. A red cross at Merge with “Broken after merge” means the change landed and the target branch failed its checks.
 
-Jobs in progress and jobs needing attention keep their stations. A red cross at Merge with “Broken after merge” means the change landed and the target branch failed its checks. The job page keeps the merge time and the evidence from the branch.
+The job page shows the scope, state and reason together. Failed output opens with the attempt. The plan follows the evidence on a phone. A single line opens the records.
 
-Ordinary merged and closed jobs use one short row on a desktop and two lines on a phone. Rework counts stay visible. A job key opens the full history and request links.
+Approvals starts with the risk and the files the plan may change. The ticket sits in a labelled quotation so the reader can distinguish outside instructions from the proposed work. The buttons name the job. Autonomy explains who can merge each class, whether trust matters and which conditions remain. Automation shows how the project is configured.
 
-## Reading the proof
+## Results and cost
 
-The job starts with its scope, state and reason. The stations lead to attempts and their evidence. Failed output opens immediately. The plan sits beside the evidence on a wide screen and follows it on a phone. Cost and model use share a separate row below. Reporting a revert is a secondary action with its consequence beside it. One line gives the record count and opens the audit history.
+Results compares tickets confirmed good after merge with all merged tickets. The station counts use all tickets that started in the period. The outcome table separates failures, reversions and unchecked merges. Time and cost share a row so the reader can compare effort with the result.
 
-## Open questions
+Cost shows today’s use against a finite daily limit. The chart covers 30 days. The tables cover the recorded history and show notes where estimates or missing prices affect the figures. Jobs follow the latest activity first. Log puts filters above aligned records and opens one record at a time on request.
 
-Each queue row needs the outcome after merge and the current repair status. The attention list supplies at most five recent jobs and is absent on filtered views. A job also needs its ticket title before planning and a short local time or age from the server.
+## Setup and access
 
-Check the station numbers at intermediate widths, the two-line rows with long keys and reworks, and the space around short attempts. In dark mode, check whether a broken Merge stands out on both pages.
+Setup and the project form trace a route from tracker through factory to repository. Model settings line up by role. Each limit sits beside its value and explanation. Features open when any are off. First start leads to a file review. Login and refusal pages keep the next action near the message.
+
+## What remains open
+
+Approvals needs the recorded reason for each hold to explain custom rules. Autonomy needs the current reason for any pause on immediate merges. Ranking jobs by cost requires sorting before pagination. Check long names, narrow tables, the chart at phone width and the distinction between covered and active settings in both colour schemes.
