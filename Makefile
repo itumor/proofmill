@@ -176,6 +176,31 @@ openapi-compat: ## Fail on an incompatible change to docs/openapi.json since the
 template-compat: ## Fail on an incompatible change to docs/notification-templates.json since the latest release tag
 	@$(GO) run ./tools/templatecompat
 
+.PHONY: schema-compat
+schema-compat: ## Print what factory.schema.json lost since the latest release tag; findings do not fail
+	@tags=$$(git tag --list 'v*' --sort=-version:refname) || exit 1; \
+	tag=$$(printf '%s\n' "$$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | head -n 1); \
+	if [ -z "$$tag" ]; then \
+		printf 'this clone holds no release tag; git fetch --tags fetches them\n' >&2; \
+		exit 1; \
+	fi; \
+	entry=$$(git ls-tree --name-only "$$tag" -- factory.schema.json) || exit 1; \
+	if [ -z "$$entry" ]; then \
+		printf '%s holds no factory.schema.json; nothing to compare\n' "$$tag" >&2; \
+		exit 0; \
+	fi; \
+	old=''; bin=''; \
+	trap 'rm -f "$$old" "$$bin"' EXIT; \
+	trap 'exit 1' HUP INT TERM; \
+	old=$$(mktemp "$${TMPDIR:-/tmp}/schema_compat_old.XXXXXX") && \
+	bin=$$(mktemp "$${TMPDIR:-/tmp}/schema_compat_bin.XXXXXX") && \
+	git show "$$tag:factory.schema.json" >"$$old" && \
+	$(GO) build -o "$$bin" ./tools/schemacompat || exit 1; \
+	printf 'comparing factory.schema.json with its copy at %s\n' "$$tag" >&2; \
+	status=0; \
+	"$$bin" "$$old" factory.schema.json || status=$$?; \
+	if [ "$$status" -gt 1 ]; then exit "$$status"; fi
+
 .PHONY: check
 check: lint lint-no-tests lint-gopls lint-shell lint-docs test test-shell generate-check openapi-compat template-compat ui-check lint-tools lint-tools-no-tests test-tools ## Run the CI gates; shell lint covers all tracked scripts
 
