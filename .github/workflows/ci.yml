@@ -20,11 +20,13 @@ jobs:
         with: { go-version-file: go.mod }
       - run: go vet ./cmd/sortie ./factory/... ./e2e/...
       # The factory never pulls an image itself, so the tests need them here first, as a user does.
+      # A registry can be away for a moment, so each image gets three tries.
       - if: startsWith(matrix.part, './e2e')
         run: |
           set -o pipefail
           { echo alpine:3.25; echo gitea/gitea:1.24-rootless; echo ghcr.io/dexidp/dex:v2.44.0
-            sed -n 's/^[a-z]*: //p' packs/images.yaml | grep -v '^proofmill/'; } | xargs -n1 -P4 docker pull -q
+            sed -n 's/^[a-z]*: //p' packs/images.yaml | grep -v '^proofmill/'; } |
+            xargs -n1 -P4 sh -c 'for wait in 10 30 0; do docker pull -q "$0" && exit; sleep $wait; done; exit 1'
           echo "PROOFMILL_DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
       - run: go test -count=1 -timeout 30m ${{ matrix.part }}
   contracts:
