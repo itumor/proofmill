@@ -84,13 +84,13 @@ func (r tests) settle(ctx context.Context, in ports.CheckIn, key, base, tree str
 		e.Summary += "; no run was good: exit codes " + runs
 	case before == "flaky":
 		e.Result = "skipped"
-		e.Summary += "; flaky, also before the change: exit codes "+runs
+		e.Summary += "; flaky, also before the change: exit codes " + runs
 	case before == "":
 		e.Result = "skipped"
-		e.Summary += "; flaky: exit codes "+runs
+		e.Summary += "; flaky: exit codes " + runs
 	default:
 		e.Result = "skipped"
-		e.Summary += "; flaky, and it was not before the change, so the change may be the reason: exit codes "+runs
+		e.Summary += "; flaky, and it was not before the change, so the change may be the reason: exit codes " + runs
 	}
 	return now[max(good, 0)], nil
 }

@@ -53,6 +53,7 @@ func flakily(t *testing.T, b *busy) []contract.Evidence {
 
 func TestFlakyInAJob(t *testing.T) {
 	t.Run("the change passes and fails", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0}, "original": {1, 1, 0, 1}, "new": {0}}}
 		out := flakily(t, b)
 		e := line(t, out, "p: one")
@@ -66,17 +67,20 @@ func TestFlakyInAJob(t *testing.T) {
 		}
 	})
 	t.Run("the base too", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0, 1, 0}, "original": {1, 0}, "new": {0}}}
 		wants(t, line(t, flakily(t, b), "p: one"), "skipped", "flaky, also before the change", b, "original", 1+repeats)
 	})
 	// The first run passed 3 tests, a lucky one 5 and the others 4. With the new tests 4 pass, as before the change.
 	t.Run("a lucky run sets no mark", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0}, "original": {1, 0, 0, 0}, "new": {0}}, passed: map[string][]int{"base": {4}, "original": {3, 5, 4, 4}, "new": {4}}}
 		out := judged(t, b, tests{flaky: true}, []packs.Pack{{Name: "p", Tests: []packs.Test{{Name: "one", Run: "one", Passed: "ok"}}}}, contract.Plan{})
 		wants(t, line(t, out, "p: one"), "skipped", "exit code 1; flaky, and it was not before the change", b, "original", 1+repeats)
 		wants(t, line(t, out, "p: one with the new tests"), "passed", "4 tests passed", b, "new", 1)
 	})
 	t.Run("only with the new tests", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0}, "original": {0}, "new": {1, 0}}}
 		out := flakily(t, b)
 		wants(t, line(t, out, "p: one"), "passed", "exit code 0", b, "original", 1)
@@ -87,6 +91,7 @@ func TestFlakyInAJob(t *testing.T) {
 // What must not count as flaky: the writer has to repair it, as without the setting.
 func TestNotFlaky(t *testing.T) {
 	t.Run("fails every time", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0}, "original": {1}, "new": {0}}}
 		out := flakily(t, b)
 		wants(t, line(t, out, "p: one"), "failed", "exit code 1; no run was good", b, "original", 1+repeats)
@@ -95,22 +100,27 @@ func TestNotFlaky(t *testing.T) {
 		}
 	})
 	t.Run("fails in more than one way", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0}, "original": {1, 2, 1, 2}, "new": {0}}}
 		wants(t, line(t, flakily(t, b), "p: one"), "failed", "no run was good", b, "original", 1+repeats)
 	})
 	t.Run("fails every time, and the base is flaky", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0, 1, 0}, "original": {1}, "new": {0}}}
 		wants(t, line(t, flakily(t, b), "p: one"), "failed", "although it is flaky before the change", b, "original", 1+repeats)
 	})
 	t.Run("out of time or memory", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0}, "original": {killed, killed, 0}, "new": {0}}}
 		wants(t, line(t, flakily(t, b), "p: one"), "failed", twice, b, "original", 2)
 	})
 	t.Run("passes at once", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {0}, "original": {0, 1}, "new": {0, 1}}}
 		wants(t, line(t, flakily(t, b), "p: one"), "passed", "exit code 0", b, "original", 1)
 	})
 	t.Run("a check of the plan", func(t *testing.T) {
+		t.Parallel()
 		b := &busy{exits: map[string][]int{"base": {1}, "new": {1, 0}}}
 		out := judged(t, b, tests{flaky: true}, nil, contract.Plan{AcceptanceChecks: []contract.Check{{Name: "one", Command: "one"}}})
 		e := line(t, out, "plan: one")
