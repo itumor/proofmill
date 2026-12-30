@@ -229,6 +229,11 @@
             "expected_result": {
               "type": "string",
               "minLength": 1
+            },
+            "profile": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Name from model_choice.profiles: whose model the writer of this plan uses. Without it, the writer's own."
             }
           }
         },

@@ -3,6 +3,7 @@
 package router
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -909,7 +910,9 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 			var used contract.Usage
 			p, used, err = j.planner.Plan(ctx, in)
 			return j.spent(ctx, used, err)
-		}); err != nil {
+		}); errors.Is(err, config.ErrProfile) {
+			return "refused", err
+		} else if err != nil {
 			return "failed", err
 		}
 	}
@@ -918,6 +921,9 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	}
 	if err := contract.ValidatePlan(p); err != nil {
 		return "refused", err
+	}
+	if _, err := j.cfg.ProfileRole(p.Profile); err != nil { // also from an external planner, or a plan that waited
+		return "refused", fmt.Errorf("refused: %w", err)
 	}
 	seen := map[string]bool{}
 	for _, c := range p.Changes {
@@ -1020,7 +1026,9 @@ func (j *job) prepare(ctx context.Context) (string, error) {
 // what is wrong: when the same check refuses the change twice in a row, write answers replan.
 func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (string, error) {
 	w, err := j.worker()
-	if err != nil {
+	if errors.Is(err, config.ErrProfile) { // the settings changed since the plan was made
+		return "refused", fmt.Errorf("refused: %w", err)
+	} else if err != nil {
 		return "failed", err
 	}
 	if u.tree == "" {
@@ -1079,8 +1087,22 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 	}
 }
 
+// chosen is the role in models of the profile that the plan names, or empty. A label of the ticket
+// comes from a person, so it counts more than this proposal of a model.
+func (j *job) chosen() (string, error) {
+	role, err := j.cfg.ProfileRole(j.plan.Profile)
+	if err != nil || j.plan.Profile == "" || j.profile != "writer" {
+		return "", err
+	}
+	return role, nil
+}
+
 func (j *job) worker() (ports.Worker, error) {
-	w, err := j.models.Worker(j.profile)
+	role, err := j.chosen()
+	if err != nil {
+		return ports.Worker{}, err
+	}
+	w, err := j.models.Worker(cmp.Or(role, j.profile))
 	if strings.HasPrefix(j.route.Engine, "exec:") {
 		w.Model = j.route.Engine
 	}
@@ -1090,6 +1112,10 @@ func (j *job) worker() (ports.Worker, error) {
 // build runs the writer once with the files of source and returns the folder with its answer.
 // When the writer fails, the next one starts anew and gets the last steps of the failed one as text.
 func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, feedback string) (result string, err error) {
+	role, err := j.chosen()
+	if err != nil {
+		return "", err
+	}
 	var steps []trace.Step // of the try before
 	err = j.retry(ctx, step, func() (last string, err error) {
 		told := reached(feedback, steps)
@@ -1101,7 +1127,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 		}
 		heard, ended := trace.Listen(ctx, j.profile)
 		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Guide: j.guide,
-			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, Result: result})
+			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, ModelRole: role, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {
 			err = fmt.Errorf("the worker ended with exit code %d", o.ExitCode)

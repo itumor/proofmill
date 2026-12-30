@@ -29,8 +29,9 @@ type Key struct {
 }
 
 // RouteID names a route by what it connects and by who writes. A route that reads or writes
-// elsewhere starts again, and so does one with another engine, pack or model. With a table of labels,
-// the table and every model that it selects count too, so that none uses the trust of another one.
+// elsewhere starts again, and so does one with another engine, pack or model. With a table of labels
+// or profiles, the table and every model that it selects count too, so that none uses the trust of
+// another one.
 func RouteID(c *config.Config, r config.Route) string {
 	w := c.Models["writer"]
 	parts := []any{r.From, r.To.Connection, r.To.Repos, r.Engine, r.Pack, w.Harness, w.Provider, w.Model}
@@ -41,6 +42,15 @@ func RouteID(c *config.Config, r config.Route) string {
 			models[profile] = []string{m.Harness, m.Provider, m.Model}
 		}
 		parts = append(parts, table, models)
+	}
+	if names := c.Profiles(); len(names) > 0 { // a plan may choose one of them, so they count in the same way
+		profiles := map[string][]string{}
+		for _, name := range names {
+			role, _ := c.ProfileRole(name)
+			m := c.Models[role]
+			profiles[name] = []string{role, m.Harness, m.Provider, m.Model}
+		}
+		parts = append(parts, "profiles", profiles)
 	}
 	b, _ := json.Marshal(parts)
 	return string(b)

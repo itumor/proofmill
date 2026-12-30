@@ -66,6 +66,7 @@ type Plan struct {
 	RiskClass        string   `json:"risk_class"`
 	AcceptanceChecks []Check  `json:"acceptance_checks"`
 	ExpectedResult   string   `json:"expected_result"`
+	Profile          string   `json:"profile,omitempty"` // a name in model_choice.profiles; empty: the writer
 }
 
 type Evidence struct {

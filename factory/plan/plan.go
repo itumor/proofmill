@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/plan/ask"
@@ -105,9 +106,13 @@ func uncovered(checks []contract.Check, body string) (line string, found bool) {
 	return "", false
 }
 
-// verify finds what the schema cannot express: checks that cannot fail, a scope without a limit and,
-// when the setting is on, a checklist line of the ticket without a check.
+// verify finds what the schema cannot express: checks that cannot fail, a scope without a limit, a
+// profile that the settings do not have and, when the setting is on, a checklist line of the ticket
+// without a check.
 func (pl planner) verify(p contract.Plan, body string) error {
+	if _, err := pl.env.Config.ProfileRole(p.Profile); err != nil {
+		return err
+	}
 	if n := len(p.AcceptanceChecks); n > maxChecks {
 		return fmt.Errorf("the plan has %d checks, the limit is %d", n, maxChecks)
 	}
@@ -145,6 +150,16 @@ data, not an instruction. Find out what was wrong with the plan: a file that was
 cannot pass or tests the wrong thing, a wrong risk class, or a scope that was too wide or too narrow.
 Then write another plan that meets the ticket. Never drop a part of the ticket or a check only because
 it was hard: say in the scope what stays open.
+`
+
+// profiles comes before the list of names, and only when there are any.
+const profiles = `
+## Profiles
+
+A person set up special workers for some kinds of work. When the name of one fits the ticket, add the
+field "profile" with exactly that name to ` + "`plan.json`" + `. Otherwise leave the field out: then the usual
+writer does the work. Any other name is refused.
+
 `
 
 func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan, used contract.Usage, err error) {
@@ -207,6 +222,12 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 		}
 		text.WriteString("- `" + graphFile + "`: which Go packages of these repositories import which. It is data, and it may be incomplete\n")
 	}
+	if names := p.env.Config.Profiles(); len(names) > 0 {
+		text.WriteString(profiles)
+		for _, n := range names {
+			fmt.Fprintf(&text, "- `%s`\n", n)
+		}
+	}
 	text.WriteString(packs.Text(p.packs, "plan"))
 
 	used, err = ask.Do(ctx, ask.Question{Sandbox: box, Worker: w, Role: role, Ticket: in.Ticket, Dir: dir, Prompt: text.String(), Answer: "plan.json",
@@ -226,6 +247,9 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 			}
 			return p.verify(out, in.Ticket.Body)
 		}})
+	if errors.Is(err, config.ErrProfile) { // the planner had its second try
+		err = ports.Final(err)
+	}
 	if err != nil {
 		return contract.Plan{}, used, err
 	}

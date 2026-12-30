@@ -404,6 +404,8 @@ features:
 - The table and the models that it selects belong to the trust of a route. When one of them changes,
   [autonomy](../govern/README.md) at the levels `shadow` and `auto` starts to count again.
 - The transcript of a profile has its name: `proofmill open JOB --role docs`.
+- A plan can propose a writer too, with the field `profile` and a name from `features.model_choice.profiles`. A
+  label counts more than the plan, because a person set it. This table belongs to the trust of a route as well.
 - The router does not check who set a label. Whoever may label a ticket, also a program with such a right,
   chooses among the profiles in the table, and nothing else.
 
