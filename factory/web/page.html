@@ -109,6 +109,7 @@
 {{define "queue"}}{{template "top" .}}
 <div class="queue">
 {{template "state" .State}}
+{{with .Near}}<p class="missing">{{range $i, $l := .}}{{if $i}} {{end}}<b>{{t $l.Provider}}: {{$l.Percent}} % of the limit for {{t $l.Window}} is used</b>{{if not $l.Reset.IsZero}}, starts again <time datetime="{{stamp $l.Reset}}">{{when (stamp $l.Reset)}}</time>{{end}}.{{end}} <a href="/cost">All limits</a></p>{{end}}
 <div class="bar filters">
 <div class="tabs" role="group" aria-label="Which jobs">{{range .Tabs}}<a href="/?show={{.Group}}&amp;q={{$.Query}}"{{if eq .Group $.Group}} aria-current="true"{{end}}>{{.Name}} <span>{{.N}}</span></a>{{end}}</div>
 <form method="get" action="/" role="search"><input type="hidden" name="show" value="{{.Group}}"><label for="q">Find a job</label> <input id="q" type="search" name="q" value="{{.Query}}"></form>
@@ -284,6 +285,14 @@
 <td class="n">{{.Calls}}</td><td class="n">{{usd .USD}}</td>{{if $notes}}<td>{{if .NoPrice}}some calls have no price{{end}}{{if .Guess}}{{if .NoPrice}}, {{end}}{{.Guess}}{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table>{{end}}
 
+{{define "quota"}}<table><caption>{{index . 0}}</caption>
+<thead><tr><th scope="col">Limit</th><th scope="col">Used</th><th scope="col">Starts again</th><th scope="col">Last seen</th></tr></thead>
+<tbody>{{range index . 1}}<tr><th scope="row">{{t .Provider}}{{with .Window}}, {{t .}}{{end}}</th>
+{{if .Reported}}<td>{{if lt .Percent 0}}not reported{{else}}{{.Percent}}&nbsp;%{{if .Old}} before it started again{{else}}<progress aria-label="Used share" max="100" value="{{.Percent}}"></progress>{{end}}{{end}}</td>
+<td>{{if .Reset.IsZero}}not reported{{else}}<time datetime="{{stamp .Reset}}">{{when (stamp .Reset)}}</time>{{end}}</td>
+<td><time datetime="{{stamp .Seen}}" title="{{when (stamp .Seen)}}">{{.Age}}</time></td>{{else}}<td colspan="3">not reported</td>{{end}}</tr>
+{{end}}</tbody></table>{{end}}
+
 {{define "cost"}}{{template "top" .}}
 <div class="spending">
 {{/* The chart ends with today, including days with no calls. */}}
@@ -291,6 +300,11 @@
 {{if and $today (not (endless .PerDay)) (gt .PerDay 0.0)}}<progress aria-label="Today's spending against the daily limit" max="{{.PerDay}}" value="{{$today.USD}}"></progress>{{end}}
 {{if and $today $today.NoPrice}}<p class="missing">Some calls today have no price.</p>{{end}}
 <p>{{if endless .PerRun}}A single job has no limit{{else}}A job stops at {{usd .PerRun}} US dollars{{end}}, and {{if endless .PerDay}}all jobs of a day (UTC) have no limit{{else}}all jobs of a day (UTC) stop at {{usd .PerDay}} US dollars{{end}}.{{if .Guess}} An estimate counts too, although nobody sends a bill for it.{{end}}</p>
+<div class="cost-grid"><section><h2>Limits of the providers</h2>
+{{if .Unread}}<p class="missing">They cannot be read now. The output of the panel says why.</p>{{else}}{{template "quota" (list "Subscriptions" .Plans)}}{{end}}
+<p>The numbers are what a provider reported during a normal job. The factory asks for none and guesses none.</p></section>
+{{if .Keys}}<section>{{template "quota" (list "API keys" .Keys)}}
+<p>These limits are for a short time, such as a minute, and say nothing about a week.</p></section>{{end}}</div>
 {{if .Days}}<div class="cost-grid"><section><h2>Daily cost in US dollars</h2>{{with .Chart}}<div class="scroll" tabindex="0" role="group" aria-label="Chart of the cost by day. The table below has the same numbers.">
 <svg class="chart" viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" aria-hidden="true" focusable="false">
 {{range .Ticks}}<line class="grid" x1="48" x2="750" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="42" y="{{.Y}}" dy="4">{{usd .USD}}</text>{{end}}

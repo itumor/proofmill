@@ -297,6 +297,8 @@ progress { display: block; width: 100%; height: .95rem; accent-color: var(--act)
 .cost-grid .chart .limit { stroke: var(--stop); stroke-width: 2; }
 .cost-grid .limit + text { fill: var(--stop); font-weight: 650; }
 .cost-grid td.n { white-space: nowrap; }
+.cost-grid :is(thead th, td) { overflow-wrap: break-word; }
+.cost-grid td:has(progress) { min-width: 3.5rem; }
 .cost-grid .n + td:not(.n) { padding-left: .35rem; font-size: .85rem; }
 
 .scroll { overflow-x: auto; margin-bottom: 1.5rem; }

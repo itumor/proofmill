@@ -500,6 +500,44 @@ What scenarios do not do:
 
 A path is relative to the root of the repo and names one file, without patterns. It does not begin with `-`, and no path is there twice. A pack cannot have `scenarios`.
 
+## Stand-ins for other services: `twins check`
+
+A change that calls the API of another service can be tested without that service, when a person has recorded its answers. The recorded routes are JSON files in `.proofmill/twins/` of the repo. `hosts.json` declares the hosts that may have a stand-in:
+
+```json
+["api.example.com"]
+```
+
+Every other `*.json` file there, up to 100, is a route file for one of these hosts, such as `rates.json`. Files with another ending are not read.
+
+```json
+{"host": "api.example.com", "routes": [
+  {"path": "/v1/rates?day=1", "status": 200, "content_type": "application/json", "body": "{\"eur\": 1.1}"},
+  {"method": "POST", "path": "/v1/orders", "status": 201}
+]}
+```
+
+`method` is `GET` when it is missing. `path` holds the query too, and counts exactly as it is written. `body` is the text of the answer. Check the files from the top folder of the repo:
+
+```bash
+proofmill twins check .
+```
+
+```
+api.example.com GET /v1/rates?day=1 200
+api.example.com POST /v1/orders 201
+```
+
+The command reads the files and nothing else. For each file that it refuses it prints a line with the reason, and then it ends with exit code 1. It refuses a host that is not declared, text that is not valid JSON, an unknown field, the same route twice, a file above 1 MiB, a symbolic link, and an answer that holds something like a password or a token. It never prints such a value.
+
+What a stand-in does not do:
+
+- No job uses it yet. The command checks the files, and the part that answers is tested, but nothing starts it beside a sandbox.
+- It shows only what was recorded. The real service can answer differently, so a person keeps the files current.
+- A request without a recorded route gets a 404 and is counted. It never goes on to the real service.
+- It answers with the status, the content type and the body. Other headers and answers that are not text cannot be recorded.
+- The scan for tokens knows usual forms only, and it does not know customer data. Put neither into a route file.
+
 ## Packs
 
 A pack is a folder: `pack.yaml` (same form, plus `name` and `when`), `prompts/{plan,write,review}.md` and `skills/<name>/SKILL.md`. Copy one from [packs/](../../../packs) to start.
@@ -546,6 +584,23 @@ example.com/shop.BenchmarkOld-8  not compared: only in the first file
 - **An error**, also with exit code 1, is a missing, negative or infinite threshold, a file that cannot be read or has no benchmark, a result without `B/op` and `allocs/op` (use `-benchmem`), a benchmark that failed or has no result, and two files with no benchmark in common. Other units, such as `MB/s`, are ignored, and so is what a benchmark prints or logs while it runs.
 
 Timing on a shared machine is noisy. A marked line is a proposal for a person to look at, not a verdict.
+
+## Compare two screenshots: `visual diff`
+
+`proofmill visual diff` shows where a page changed between two PNG files. No job runs it yet: a person takes both screenshots, with the same browser on the same machine, because fonts differ between machines. It needs no `factory.yaml` and writes no file.
+
+```bash
+proofmill visual diff --threshold 1 before.png after.png
+```
+
+```text
+block at x=30 y=40, size 50x20: 1000 pixels changed
+1000 of 20000 pixels changed, 5%
+```
+
+- **The threshold** is the share of all changed pixels in percent, 1 without the flag. Above it the command exits with 1. A small button can be less than 1 percent of a page, so read the blocks too, or set a lower threshold. Write the flag behind `visual`: before it, it belongs to `bench compare` and is ignored.
+- **An error**, also with exit code 1, is two sizes that differ, a picture of more than 50 million pixels or with a side above 100000, and a file that is no PNG.
+- **A new baseline** is accepted by a person, after the merge. The command never replaces a picture, and what it finds is a proposal that merges and rejects nothing.
 
 ## Measure a reviewer
 

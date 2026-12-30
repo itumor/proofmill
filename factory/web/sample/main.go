@@ -20,6 +20,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/quota"
 )
 
 const settings = `# Invented settings for the look of the panel. No server of this file exists.
@@ -216,6 +217,18 @@ func run(dir string) error {
 		return err
 	}
 	story()
+	now := time.Now()
+	for _, l := range []quota.Limit{
+		{Provider: quota.Claude, Window: quota.FiveHours, Used: new(0.86), Reset: now.Add(100 * time.Minute), Seen: now.Add(-4 * time.Minute)},
+		{Provider: quota.Claude, Window: quota.Week, Used: new(0.41), Reset: now.Add(76 * time.Hour), Seen: now.Add(-4 * time.Minute)},
+		{Provider: quota.Claude, Window: "week, Opus", Used: new(0.93), Reset: now.Add(-2 * time.Hour), Seen: now.Add(-30 * time.Hour)},
+		{Provider: quota.Model("anthropic", "claude-opus-5-6"), Window: "input tokens", Key: true, Used: new(0.12), Reset: now.Add(-3 * time.Minute), Seen: now.Add(-4 * time.Minute)},
+		{Provider: quota.Model("anthropic", "claude-opus-5-6"), Window: "requests", Key: true, Used: new(0.02), Reset: now.Add(-3 * time.Minute), Seen: now.Add(-4 * time.Minute)},
+	} {
+		if err := quota.Save(filepath.Join(dir, "data"), l); err != nil {
+			return err
+		}
+	}
 	return write(audit.File(filepath.Join(dir, "data")))
 }
 

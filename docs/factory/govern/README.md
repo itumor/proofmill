@@ -145,7 +145,7 @@ See the panel first with sample jobs, without a factory or a login: `make ui-dem
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
 | Results | [what became of the tickets](../learn/README.md#see-whether-the-factory-works): how many were merged and are still good, time, cost, and where the others stopped |
-| Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
+| Cost | today against the limit, [how much of the limits of Claude, Codex and the API keys is used](../run/README.md#how-much-of-a-limit-is-left), a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
 | Setup | projects, connections, how models are reached, features, models and limits, without secrets. An admin changes all of them but the features here |
 | Automation | the switches of a project for what the factory does without a person, from the setup page or the first page. An admin changes them here, see [Auto mode](../guides/auto-mode.md) |

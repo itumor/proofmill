@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,7 @@ import (
 	"github.com/itumor/proofmill/factory/router"
 )
 
-const help = "propose <job> <repo> <file> | replay <repo> [lesson.md]"
+const help = "draft <job> | propose <job> <repo> <file> | replay <repo> [lesson.md]"
 
 func init() {
 	command.All["lesson"] = command.Command{Help: help, Run: lesson}
@@ -44,6 +45,12 @@ func lesson(ctx context.Context, e command.Env, args []string) error {
 		return err
 	}
 	switch {
+	case len(args) == 2 && args[0] == "draft":
+		text, err := Draft(e, args[1])
+		if err == nil {
+			fmt.Print(cmp.Or(text, "no failure to learn from\n"))
+		}
+		return err
 	case len(args) == 4 && args[0] == "propose":
 		b, err := os.ReadFile(args[3])
 		if err != nil {
