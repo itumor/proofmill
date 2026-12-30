@@ -271,6 +271,35 @@ The command reads the audit log and nothing else. It changes nothing, opens no r
 setting. For a job with no broken record, or with no merge before it, it says that there is no suspect
 and ends with an error.
 
+## See which alerts fire now
+
+This is off by default. Name one source of alerts to use it:
+
+```yaml
+features:
+  incidents: { on: true, source: "https://alerts.example.com/api/v2/alerts" }
+```
+
+`proofmill incidents` asks this address once, without a token, and prints one line for each alert: the time since
+which it fires, in UTC, and its name.
+
+```text
+2026-12-30T08:15:00Z  ShopDown
+```
+
+| The source | What the command prints |
+|---|---|
+| lists alerts | the lines, as a fenced block of plain text, because the text of an alert comes from outside |
+| answers with an empty list | `no alert is firing` |
+| does not answer, sends a redirect or any other status than 2xx, or sends no JSON list | a line that starts with `unknown`, and the command ends with an error |
+| is not asked, because the feature is off | that it is off, and the command ends without an error |
+
+The answer must be a JSON list in the form of Alertmanager, with `labels.alertname` and `startsAt`. Alertmanager also
+lists silenced and inhibited alerts, unless the address ends in `?silenced=false&inhibited=false`.
+
+The command only reads. It creates no ticket, pages nobody, and writes nothing to the audit log. It does not read
+metrics, logs or traces.
+
 ## Approve recovery steps in a runbook
 
 Runbooks are off unless a person adds one. A runbook is a file in your policy repo. It lists what may be done
