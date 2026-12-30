@@ -10,6 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
+- The panel has a new look. The first page opens with the jobs that need a person, and a job that broke the target branch shows it at its last station.
 - With `run --watch`, a new ticket starts while other jobs still run, as soon as a place is free. The factory looks for new tickets at the interval of `--every`, at most every ten seconds. Before, a ticket waited until the slowest job of the round had ended. A ticket that already ran waits for the next round, and `run` without `--watch` still takes only the tickets that wait when it begins.
 - In auto mode the factory merges without a person again by itself, when only a broken main branch had ended that and the checks of its newest commit have passed for ten minutes. Before, an admin had to turn it on each time. After a change that was taken back, that stays so. The request that repairs the broken branch is the only one that is merged before that.
 - Intake from Jira Cloud and Data Center, GitHub, GitLab, Gitea, Linear, files, a schedule and a signed webhook. The same event three times is one job.
@@ -135,7 +136,6 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Changed
 
-- The panel has a new look. The first page opens with the jobs that need a person, and a job that broke the target branch shows it at its last station.
 - Every route of the JSON API and the health endpoints, with its parameters, status codes, and response bodies, is now described in `docs/openapi.json`, an OpenAPI 3.2 document that replaces the JSON Schema file of response bodies. ([#1493](https://github.com/sortie-ai/sortie/issues/1493))
 - `agent-client-protocol.model` now selects the model on an agent that lists a model choice, so a model that agent does not offer, or refuses, fails the session start with an error saying so, where it was previously ignored for selection. An agent that lists no model choice keeps the model its launch selects and logs a warning. ([#1711](https://github.com/sortie-ai/sortie/issues/1711))
 
