@@ -54,15 +54,15 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 	if err != nil {
 		return []contract.Evidence{failed("repo checks", "%v", err)}, contract.Usage{}, nil
 	}
-	patterns := append(all(list, func(p packs.Pack) []string { return append(p.Restore, p.Config...) }), packs.UsualTests...)
+	patterns := testFiles(list)
 	edited, added := c.touched(patterns)
 	withNew, err := c.export(ctx, dir, "new", c.restored(patterns, true))
 	if err != nil {
 		return nil, contract.Usage{}, err
 	}
-	original := withNew
+	without := withNew
 	if len(added) > 0 {
-		if original, err = c.export(ctx, dir, "original", c.restored(patterns, false)); err != nil {
+		if without, err = c.export(ctx, dir, "original", c.restored(patterns, false)); err != nil {
 			return nil, contract.Usage{}, err
 		}
 	}
@@ -70,63 +70,21 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		out = append(out, contract.Evidence{Name: "changed tests", Result: "skipped",
 			Summary: clean("judged with the files of the base, so a person has to read the edits of " + short(edited))})
 	}
-	note := func() string {
-		if len(edited) > 0 {
-			return ", with the original version of " + short(edited)
-		}
-		return ""
-	}
+	note := original(edited)
 
-	real := 0
-	for _, k := range in.Plan.AcceptanceChecks {
-		cmd := shell{run: k.Command}
-		was, o, err := r.pair(ctx, in, c.baseID+"\x00"+in.Image+"\x00"+k.Command, base, withNew, cmd)
-		if err != nil {
+	if !in.Apart {
+		ev, ok, err := r.accept(ctx, in, state{id: c.baseID, base: base, now: withNew, note: note, none: "acceptance checks",
+			name:   func(check string) string { return "plan: " + check },
+			broken: func(text string) (string, error) { return c.broken(ctx, dir, text) }})
+		if out = append(out, ev...); err != nil || !ok {
 			return out, contract.Usage{}, err
 		}
-		e := contract.Evidence{Name: "plan: " + k.Name, Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s", o.exit, was.exit, note())), Log: o.log}
-		if o.exit != 0 {
-			e.Result = "failed"
-			return append(out, e), contract.Usage{}, nil
-		}
-		if real++; was.exit == 0 {
-			// It passed before, so ask whether it can fail at all: with nonsense in every file, and
-			// in an empty folder. A check that only the empty folder stops looks whether a file is
-			// there. That is no reason to refuse the change, but it says nothing about it.
-			can, tried := false, 0
-			for _, text := range []string{nonsense, ""} {
-				tried++
-				none, err := r.before(c.baseID+"\x00"+text+"\x00"+in.Image+"\x00"+k.Command, func() (outcome, error) {
-					tree, err := c.broken(ctx, dir, text)
-					if err != nil {
-						return outcome{}, err
-					}
-					return r.run(ctx, in, tree, cmd)
-				})
-				if err != nil {
-					return out, contract.Usage{}, err
-				}
-				if can = none.exit != 0; can {
-					break
-				}
-			}
-			if can && tried > 1 {
-				e.Result, e.Summary = "skipped", "says nothing about the change: it passes before it, and with nonsense in every file"
-			} else if !can {
-				real--
-				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"
-			}
-		}
-		out = append(out, e)
-	}
-	if real == 0 {
-		return append(out, failed("acceptance checks", "no check of the plan can fail; every one passes in an empty folder and with nonsense in every file")), contract.Usage{}, nil
 	}
 
 	for _, p := range list {
 		for i, k := range p.Tests {
 			cmd := shell{image: k.Image, run: k.Run, passed: k.Passed, pack: p.FS}
-			was, o, err := r.pair(ctx, in, fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), base, original, cmd)
+			was, o, err := r.pair(ctx, in, fmt.Sprintf("%s\x00%s\x00%s\x00test %d", c.baseID, in.Image, p.Name, i), base, without, cmd)
 			if err != nil {
 				return out, contract.Usage{}, err
 			}
@@ -149,7 +107,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			default:
 				e.Summary = fmt.Sprintf("%d tests passed, before the change %d", o.passed, was.passed)
 			}
-			e.Summary = clean(e.Summary + note())
+			e.Summary = clean(e.Summary + note)
 			if out = append(out, e); e.Result == "failed" {
 				return out, contract.Usage{}, nil
 			}
@@ -182,6 +140,80 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		}
 	}
 	return out, contract.Usage{}, nil
+}
+
+// testFiles are the patterns of what comes from the base when tests run.
+func testFiles(list []packs.Pack) []string {
+	return append(all(list, func(p packs.Pack) []string { return append(p.Restore, p.Config...) }), packs.UsualTests...)
+}
+
+// original says in a summary that the edits of these files did not count.
+func original(edited []string) string {
+	if len(edited) == 0 {
+		return ""
+	}
+	return ", with the original version of " + short(edited)
+}
+
+// state is what the acceptance checks of a plan run against: one repo, or all repos of the plan.
+type state struct {
+	id, base, now string                            // the name of the base, and the folders before and after the change
+	start         string                            // what goes before each command
+	note          string                            // for each summary
+	none          string                            // the name of the failure when no check can fail
+	name          func(check string) string         // of the evidence
+	broken        func(text string) (string, error) // makes a folder in which nothing works
+}
+
+// accept runs the acceptance checks of the plan in in, up to the first one that fails. ok says that
+// none failed and that at least one of them can fail.
+func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []contract.Evidence, ok bool, err error) {
+	real := 0
+	for _, k := range in.Plan.AcceptanceChecks {
+		cmd := shell{run: s.start + k.Command}
+		was, o, err := r.pair(ctx, in, s.id+"\x00"+in.Image+"\x00"+cmd.run, s.base, s.now, cmd)
+		if err != nil {
+			return out, false, err
+		}
+		e := contract.Evidence{Name: s.name(k.Name), Result: "passed", Summary: clean(fmt.Sprintf("exit code %d, before the change %d%s", o.exit, was.exit, s.note)), Log: o.log}
+		if o.exit != 0 {
+			e.Result = "failed"
+			return append(out, e), false, nil
+		}
+		if real++; was.exit == 0 {
+			// It passed before, so ask whether it can fail at all: with nonsense in every file, and
+			// in an empty folder. A check that only the empty folder stops looks whether a file is
+			// there. That is no reason to refuse the change, but it says nothing about it.
+			can, tried := false, 0
+			for _, text := range []string{nonsense, ""} {
+				tried++
+				none, err := r.before(s.id+"\x00"+text+"\x00"+in.Image+"\x00"+cmd.run, func() (outcome, error) {
+					tree, err := s.broken(text)
+					if err != nil {
+						return outcome{}, err
+					}
+					return r.run(ctx, in, tree, cmd)
+				})
+				if err != nil {
+					return out, false, err
+				}
+				if can = none.exit != 0; can {
+					break
+				}
+			}
+			if can && tried > 1 {
+				e.Result, e.Summary = "skipped", "says nothing about the change: it passes before it, and with nonsense in every file"
+			} else if !can {
+				real--
+				e.Result, e.Summary = "skipped", "proves nothing: it passes before the change, in an empty folder and with nonsense in every file"
+			}
+		}
+		out = append(out, e)
+	}
+	if real == 0 {
+		return append(out, failed(s.none, "no check of the plan can fail; every one passes in an empty folder and with nonsense in every file")), false, nil
+	}
+	return out, true, nil
 }
 
 var testName = regexp.MustCompile(`(?i)(^|[._-])(test|spec)s?[._-][^/]*$`)

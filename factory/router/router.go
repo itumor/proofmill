@@ -59,6 +59,7 @@ type Router struct {
 	writer    ports.Sandbox // the sandbox, or another factory as the engine of the route
 	forge     ports.Forge
 	checks    []ports.Check
+	tests     []ports.Check // those of checks that run the acceptance checks
 	memory    ports.Memory
 	gates     ports.Gates
 	models    ports.Models
@@ -169,6 +170,9 @@ func (r *Router) provide(env ports.Env) (err error) {
 		list, err := ports.Get[ports.Check](env, port)
 		if err != nil {
 			return err
+		}
+		if port == "tests" {
+			r.tests = list
 		}
 		r.checks = append(r.checks, list...)
 	}
@@ -407,6 +411,7 @@ type job struct {
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
+	apart   bool           // the acceptance checks wait until every repo is written
 }
 
 // unit is the part of a job in one repo.
@@ -548,6 +553,10 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if level == "observe" {
 		return "planned", errors.New("autonomy is observe, so the job ends with the plan")
 	}
+	together, err := j.together()
+	if err != nil {
+		return "refused", err // before anybody is asked and a writer costs money
+	}
 	if state, err := j.approved(ctx, j.ticket); state != "" {
 		return state, err
 	}
@@ -561,8 +570,16 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if state, err := j.prepare(ctx); state != "" {
 		return state, err
 	}
+	j.apart = len(together) > 0
+	defer func() { j.apart = false }()
 	for _, u := range j.units {
 		if state, err := j.write(ctx, u, "", given == nil && j.ruled && j.plans < maxPlans); state != "" {
+			return state, err
+		}
+	}
+	j.apart = false // a repair of an open request is about one repo
+	if len(together) > 0 {
+		if state, err := j.joint(ctx, together); state != "" {
 			return state, err
 		}
 	}
@@ -570,6 +587,99 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 		return "checked", errors.New("feature request is off, so nothing was pushed")
 	}
 	return j.publish(ctx, level)
+}
+
+// together returns the providers that run the acceptance checks with all repos of the plan side by
+// side. None: each repo is checked alone.
+func (j *job) together() (out []ports.Together, err error) {
+	f := j.cfg.Feature("tests")
+	if on, _ := f.Settings["together"].(bool); !on || !f.On || len(j.plan.Changes) < 2 {
+		return nil, nil
+	}
+	for i, c := range j.tests {
+		t, ok := c.(ports.Together)
+		if !ok {
+			return nil, fmt.Errorf("refused: features.tests.together is on, and the provider %s of tests cannot check several repos together", f.Names()[i])
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// joint runs the acceptance checks once with the patched copies of all repos, before anything is stored
+// or pushed. An empty state means that every one passed. Its evidence belongs to the repo of each check.
+func (j *job) joint(ctx context.Context, providers []ports.Together) (string, error) {
+	w, err := j.worker()
+	if err != nil {
+		return "failed", err
+	}
+	var in []ports.CheckIn
+	var secrets []string // the output of one check can show a file of any repo
+	for _, u := range j.units {
+		in = append(in, j.checkIn(u, w))
+		secrets = append(secrets, u.secrets...)
+	}
+	why := ""
+	for _, t := range providers {
+		var all [][]contract.Evidence
+		if err := j.attempt(ctx, "checks", func() (err error) {
+			var used contract.Usage
+			all, used, err = t.Together(ctx, in)
+			return j.spent(ctx, used, err)
+		}); err != nil {
+			return "failed", err
+		}
+		if len(all) != len(j.units) {
+			return "failed", fmt.Errorf("the joint check answered for %d of %d repos", len(all), len(j.units))
+		}
+		for i, u := range j.units {
+			if why = u.add(all[i], secrets); why != "" {
+				break
+			}
+		}
+		if why != "" {
+			break
+		}
+	}
+	for _, u := range j.units {
+		bad := ""
+		if slices.ContainsFunc(u.evidence, bars) {
+			bad = why
+		}
+		if err := j.record("round", j.ticket.Key, map[string]any{"repo": u.repo, "round": u.round, "patch_sha256": patch.Sum(u.patch),
+			"files": u.files, "evidence": u.evidence, "refused": bad, "same": false}); err != nil {
+			return "failed", err
+		}
+		if bad != "" {
+			return "refused", errors.New(why)
+		}
+		u.proof = slices.Clone(u.evidence)
+	}
+	return "", nil
+}
+
+// bars reports whether a piece of evidence holds the change back.
+func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result != "skipped" }
+
+// add takes evidence without secrets, up to the first piece that failed, and returns why the patch is refused, or "".
+func (u *unit) add(list []contract.Evidence, secrets []string) string {
+	for _, e := range list {
+		if kind := patch.FindSecret([]byte(e.Log+"\n"+e.Summary), secrets); kind != "" {
+			e.Log, e.Summary = "", "[text withheld: it contains a "+kind+"]"
+		}
+		if u.evidence = append(u.evidence, e); bars(e) {
+			return fmt.Sprintf("refused: check %q failed with %s", e.Name, e.Summary)
+		}
+	}
+	return ""
+}
+
+// checkIn is what a check of one repo gets.
+func (j *job) checkIn(u *unit, w ports.Worker) ports.CheckIn {
+	own := j.plan
+	own.AcceptanceChecks = own.ChecksOf(u.repo)
+	return ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
+		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart}
 }
 
 // mayStart chooses the writer by the labels of the ticket and asks the policy whether this person may
@@ -971,26 +1081,17 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 		return "", nil
 	}
 	u.evidence = []contract.Evidence{{Name: "patch", Result: "passed", Summary: fmt.Sprintf("%d files in scope, no secret found, within size limits", len(u.files))}}
-	own := j.plan
-	own.AcceptanceChecks = own.ChecksOf(u.repo)
 	for _, c := range j.checks {
 		var ev []contract.Evidence
 		if err := j.attempt(ctx, "checks", func() (err error) {
 			var used contract.Usage
-			ev, used, err = c.Check(ctx, ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
-				Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models})
+			ev, used, err = c.Check(ctx, j.checkIn(u, w))
 			return j.spent(ctx, used, err)
 		}); err != nil {
 			return "", err
 		}
-		for _, e := range ev {
-			if kind := patch.FindSecret([]byte(e.Log+"\n"+e.Summary), u.secrets); kind != "" {
-				e.Log, e.Summary = "", "[text withheld: it contains a "+kind+"]"
-			}
-			u.evidence = append(u.evidence, e)
-			if e.Result != "passed" && e.Result != "skipped" {
-				return fmt.Sprintf("refused: check %q failed with %s", e.Name, e.Summary), nil
-			}
+		if why := u.add(ev, u.secrets); why != "" {
+			return why, nil
 		}
 	}
 	return "", nil
