@@ -2,10 +2,12 @@
 package plan
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -30,15 +32,18 @@ func init() { ports.Register("plan", "builtin", newPlanner) }
 func newPlanner(e ports.Env) (ports.Planner, error) {
 	p, err := packs.Load(e.Config.Dir, e.Route.Pack)
 	role, _ := e.Settings["model"].(string)
-	return planner{env: e, role: role, packs: p}, err
+	coverage, _ := e.Settings["coverage"].(map[string]any)
+	covered, _ := coverage["on"].(bool)
+	return planner{env: e, role: role, packs: p, covered: covered}, err
 }
 
 // planner takes the plan that a person wrote in the ticket. Without one it asks the model with the
 // role "planner", or the role in features.plan.model.
 type planner struct {
-	env   ports.Env
-	role  string
-	packs []packs.Pack
+	env     ports.Env
+	role    string
+	packs   []packs.Pack
+	covered bool // features.plan.coverage.on: each checklist line of the ticket needs a check
 }
 
 func (p planner) Plan(ctx context.Context, in ports.PlanIn) (contract.Plan, contract.Usage, error) {
@@ -49,7 +54,7 @@ func (p planner) Plan(ctx context.Context, in ports.PlanIn) (contract.Plan, cont
 	if contract.ValidatePlan(given) != nil {
 		return given, contract.Usage{}, nil // the router refuses it and names the field
 	}
-	if err := verify(given); err != nil {
+	if err := p.verify(given, in.Ticket.Body); err != nil {
 		return given, contract.Usage{}, ports.Final(fmt.Errorf("refused: %w", err))
 	}
 	// A person said something that is not true, so a person has to correct it.
@@ -80,8 +85,26 @@ const maxChecks = 50
 // anyName is a name that no honest plan means. A pattern that matches it matches everything.
 const anyName = "Q7zx0-proofmill_9"
 
-// verify finds what the schema cannot express: checks that cannot fail and a scope without a limit.
-func verify(p contract.Plan) error {
+// open matches one open line of a checklist, and its group is the text. An empty box asks for nothing.
+var open = regexp.MustCompile(`(?m)^[ \t]*- \[ \][ \t]+(\S.*)$`)
+
+// uncovered returns the first open checklist line of the ticket that holds the name of no check.
+func uncovered(checks []contract.Check, body string) (line string, found bool) {
+	for _, m := range open.FindAllStringSubmatch(body, -1) {
+		line := strings.TrimSpace(m[1])
+		if !slices.ContainsFunc(checks, func(c contract.Check) bool {
+			name := strings.TrimSpace(c.Name)
+			return name != "" && strings.Contains(strings.ToLower(line), strings.ToLower(name))
+		}) {
+			return line, true
+		}
+	}
+	return "", false
+}
+
+// verify finds what the schema cannot express: checks that cannot fail, a scope without a limit and,
+// when the setting is on, a checklist line of the ticket without a check.
+func (pl planner) verify(p contract.Plan, body string) error {
 	if n := len(p.AcceptanceChecks); n > maxChecks {
 		return fmt.Errorf("the plan has %d checks, the limit is %d", n, maxChecks)
 	}
@@ -100,6 +123,11 @@ func verify(p contract.Plan) error {
 			if strings.TrimSuffix(f, "/") != clean {
 				return fmt.Errorf("the scope %q matches no file, write %q", f, clean)
 			}
+		}
+	}
+	if pl.covered {
+		if line, found := uncovered(p.AcceptanceChecks, body); found {
+			return fmt.Errorf("not covered: %s", line)
 		}
 	}
 	return nil
@@ -141,6 +169,15 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	if err := p.clone(ctx, dir, in.Repos); err != nil {
 		return out, used, err
 	}
+	if p.env.Config.Feature("clarify").On {
+		term, err := openTerm(ctx, filepath.Join(dir, "repos"), terms(in.Ticket.Title+"\n"+in.Ticket.Body))
+		if err != nil {
+			return out, used, err
+		}
+		if term != "" {
+			return out, used, ports.Final(fmt.Errorf("open term: %s", term))
+		}
+	}
 	if err := os.Mkdir(filepath.Join(dir, "lessons"), 0o700); err != nil {
 		return out, used, err
 	}
@@ -178,7 +215,7 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 					return fmt.Errorf("repo %q is not in the list", c.Repo)
 				}
 			}
-			return verify(out)
+			return p.verify(out, in.Ticket.Body)
 		}})
 	if err != nil {
 		return contract.Plan{}, used, err
@@ -186,6 +223,82 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	class, _ := classOf(out)
 	out.RiskClass = risk.Stricter(out.RiskClass, class)
 	return out, used, nil
+}
+
+// ticks matches a run of backticks.
+var ticks = regexp.MustCompile("`+")
+
+// terms lists what text writes in single backticks, in order. Fenced blocks hold examples and not
+// terms, and a pair of longer runs may hold a backtick, so both are left out.
+func terms(text string) (out []string) {
+	fence := ""
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		mark := line[:len(line)-len(strings.TrimLeft(line, "`"))]
+		if mark == "" {
+			mark = line[:len(line)-len(strings.TrimLeft(line, "~"))]
+		}
+		if fence != "" {
+			if mark == line && strings.HasPrefix(mark, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if len(mark) >= 3 && (mark[0] == '~' || !strings.Contains(line[len(mark):], "`")) {
+			fence = mark
+			continue
+		}
+		runs := ticks.FindAllStringIndex(line, -1)
+		for i := 0; i < len(runs); i++ {
+			size := runs[i][1] - runs[i][0]
+			for j := i + 1; j < len(runs); j++ {
+				if runs[j][1]-runs[j][0] != size {
+					continue
+				}
+				if term := strings.TrimSpace(line[runs[i][1]:runs[j][0]]); size == 1 && term != "" {
+					out = append(out, term)
+				}
+				i = j
+				break
+			}
+		}
+	}
+	return out
+}
+
+// openTerm returns the first term that no file below dir contains, or nothing. It follows no link,
+// because a link in a repo can lead to a file of the host.
+func openTerm(ctx context.Context, dir string, open []string) (string, error) {
+	if len(open) == 0 {
+		return "", nil
+	}
+	err := filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return fs.SkipDir
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		b, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		open = slices.DeleteFunc(open, func(term string) bool { return bytes.Contains(b, []byte(term)) })
+		if len(open) == 0 {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil || len(open) == 0 {
+		return "", err
+	}
+	return open[0], nil
 }
 
 // clone fetches each repo. The sandbox leaves out .git, so no address or credential goes in.
