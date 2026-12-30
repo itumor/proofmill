@@ -152,6 +152,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A merge that the forge did although its answer was an error 500, 502 or 504 counts as a merge. On GitHub a list of checks with a part missing is no longer read as the whole list, and an open request keeps its place among `open_requests` while the token cannot see its repo.
 - GitHub: the tracker now works with Enterprise Server 3.19 and 3.20, which do not list the API version it asked for, and a deleted issue no longer hides the state of the others.
 - Jira: line breaks made with Shift+Enter, mentions, emoji, status lozenges and pasted links stay in the text of a Cloud issue. A deleted issue no longer makes Data Center refuse the state of the others, and the state of a Cloud issue is current right after a transition.
+- A forge that is away or busy while a job waits for the CI of its request no longer uses up the tries of the writer. The job waits up to 60 minutes for it, and its page says so. Before, three failed answers were enough, and a red CI after them ended the ticket as refused without a repair. When the forge does not come back, the run ends as failed and the next one goes on with the finished work.
 
 ## [1.33.0] - 2026-12-17
 

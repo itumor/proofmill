@@ -268,6 +268,8 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	if err := j.landed(ctx, b, i, id); errors.Is(err, errMoved) {
 		return err.Error(), nil
+	} else if errors.Is(err, errAway) {
+		return "", err // nobody can ask it now
 	} else if err != nil {
 		if there, unknown := j.tip(ctx, u.repo, j.branch()); unknown == nil && there != c.Head && there != c.Commit {
 			return errForeign.Error(), nil
@@ -753,7 +755,7 @@ func (r *Router) mend(ctx context.Context, b *box) (state string) {
 	r.busy(1)
 	defer r.busy(-1)
 	j := r.job(b.Ticket.Key)
-	j.ticket, j.print, j.mending = b.Ticket, b.Print, true
+	j.ticket, j.print, j.mending, j.public = b.Ticket, b.Print, true, true
 	j.work(ctx, nil, func(ctx context.Context) (string, error) {
 		if state, err := j.mayStart(); state != "" {
 			return state, err

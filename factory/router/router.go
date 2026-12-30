@@ -448,6 +448,8 @@ type job struct {
 	done    bool           // the finished work is not needed any more
 	stale   *box           // finished work for an earlier text of the ticket
 	tries   int            // how often a step was tried again, all steps together
+	public  bool           // all its requests were open when it began
+	away    time.Duration  // how long it waited for a forge that was away
 	box     *box           // the finished work, once it is on disk
 	saving  bool           // a writer ran, so the tries are on disk before there is finished work
 	mending bool           // its requests are open since an earlier run, and one of them has a conflict
@@ -550,9 +552,11 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	missing := []string{} // repos of finished work that have no request yet
 	if ready != nil {
 		j.tries = max(j.tries, ready.Tries) // a restart gives no new tries
+		left := j.tries
 		if err = j.attempt(ctx, "request", func() (err error) { missing, err = j.missing(ctx, ready); return }); err != nil {
 			return "failed", err
 		}
+		j.tries, j.public = left, len(missing) == 0 // a forge that was away takes no try from the writer
 		// A ticket with a request gets no second one. Without a request, the new text counts.
 		if ready.Print != j.print && len(missing) == len(ready.Units) {
 			ready, j.stale = nil, ready
@@ -2033,12 +2037,16 @@ func (j *job) lateCI(ctx context.Context, dir string, u *boxUnit, id string) (e 
 		s, err := j.shown(ctx, &unit{repo: u.Repo, pushed: u.Commit}, id)
 		return e, false, s.Conflict, err
 	}
-	s, err := j.forge.State(ctx, u.Repo, id)
-	if err == nil {
+	var s ports.RequestState
+	// Its own attempt, or a wait for the forge would seem to last until the end of the CI.
+	if err = j.attempt(ctx, "request", func() (err error) { s, err = j.forge.State(ctx, u.Repo, id); return }); err == nil {
 		// A repair is stored before it is pushed. It follows what is on the branch, or somebody else pushed.
 		if before, bad := patch.Git(ctx, git, []string{"GIT_DIR=" + git}, nil, "rev-parse", "--verify", "--quiet", u.Commit+"^1"); bad == nil && s.State == "open" && strings.TrimSpace(string(before)) == s.Head {
 			url, env, _ := j.forge.Remote(u.Repo)
-			if _, err := patch.Git(ctx, git, append([]string{"GIT_DIR=" + git}, env...), nil, "push", "--quiet", url, u.Commit+":refs/heads/"+j.branch()); err != nil {
+			if err := j.attempt(ctx, "request", func() error {
+				_, err := patch.Git(ctx, git, append([]string{"GIT_DIR=" + git}, env...), nil, "push", "--quiet", url, u.Commit+":refs/heads/"+j.branch())
+				return err
+			}); err != nil {
 				return e, false, false, err
 			}
 			s.Head = u.Commit
@@ -2056,13 +2064,13 @@ func (j *job) lateCI(ctx context.Context, dir string, u *boxUnit, id string) (e 
 }
 
 func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestState, error) {
-	for begin := time.Now(); ; {
+	for begin, before := time.Now(), j.away; ; {
 		var s ports.RequestState
 		if err := j.attempt(ctx, "request", func() (err error) { s, err = j.forge.State(ctx, u.repo, id); return }); err != nil {
 			return s, err
 		}
-		old := s.Head != "" && s.Head != u.pushed // the forge still shows the commit before
-		waited := time.Since(begin)
+		old := s.Head != "" && s.Head != u.pushed                  // the forge still shows the commit before
+		waited := time.Since(begin) - min(j.away-before, forgeEnd) // the CI stands still too while the forge is away
 		s.Conflict = j.inConflict(u, s)
 		switch {
 		case s.Conflict && (!old || waited > ciBegin):
