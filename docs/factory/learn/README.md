@@ -148,8 +148,16 @@ for the checks of each merged commit, until they pass or 7 days are over.
 | passed, and `settle_minutes` (10) are over | good. This ends the watch for good |
 | failed | broken, with the link and the end of the log |
 | failed, and those of the commit before failed too | not checked: nobody can tell whether this change broke something |
-| still running, cancelled, or none | waiting, and after 7 days "not checked" |
+| still running, cancelled, or none | good when a newer commit passed (see below). Otherwise waiting, and after 7 days "not checked" |
 
+- Many CI systems cancel the run of a commit when a newer one arrives. When the merged commit has no result after
+  `settle_minutes`, or its run is not done an hour after the merge, the factory looks at the
+  newest commit of the target branch that contains it. When the checks of that commit passed, and still pass
+  `settle_minutes` after the factory first saw that, the job is good, and its record names that commit. When the
+  branch gets another commit in that time, the time starts again. When the checks failed or are not done, that says
+  nothing about this change alone, and the job keeps waiting, until 7 days are over. A clone proves that the merge
+  is in that commit, so a commit on another branch or after a force push does not count. A result of the merged
+  commit itself always comes first.
 - A broken result is recorded and shown. The factory reverts nothing, and takes no right away from the class of
   the job. When the checks pass in a new run, the job becomes good.
 - With `repair_main: true` in the project the factory also [repairs the branch](#repair-the-main-branch).
@@ -161,7 +169,8 @@ for the checks of each merged commit, until they pass or 7 days are over.
   `after_merge` is a program of your own.
 - The token needs the right to read checks. On GitHub a fine-grained token cannot read check runs; use the
   token that the [guide](../guides/github.md) describes.
-- For the commit before, the factory clones the repo once, only after a failure.
+- For the commit before, the factory clones the repo once, only after a failure. For a newer commit it clones the
+  repo only when the checks of that commit passed and `settle_minutes` are over.
 - After a fast-forward on Gitea and GitHub the checks of the request count for the target branch too.
 
 ### Repair the main branch
