@@ -410,29 +410,30 @@ type job struct {
 	plan    contract.Plan
 	units   []*unit
 
-	kept    *contract.Plan // the plan of an earlier run for the same text
-	asked   string         // the answer that was given to it so far
-	gated   bool           // the policy or a person refused the plan, and may say something else later
-	print   string         // what the result depends on
-	made    string         // what the plan depends on
-	settled bool           // the ledger knew the answer
-	open    bool           // the answer depends on who asks or on another ticket, so the ledger must not keep it
-	named   bool           // the answer comes from an after label
-	worked  bool           // a worker ran
-	second  bool           // another route had this ticket before, in the same run
-	place   bool           // it holds one of the places of open_requests
-	done    bool           // the finished work is not needed any more
-	stale   *box           // finished work for an earlier text of the ticket
-	tries   int            // how often a step was tried again, all steps together
-	box     *box           // the finished work, once it is on disk
-	mending bool           // its requests are open since an earlier run, and one of them has a conflict
-	ruled   bool           // a rule allowed the plan, so no person looked at it
-	plans   int            // how many plans of this run did not work
-	refused string         // these plans, and why their changes were refused
-	profile string         // the entry in models that writes, chosen by the labels of the ticket
-	update  *update        // of a bot, which the change has to contain
-	held    bool           // an open request held it in the run before, and nothing is new so far
-	unsaid  []func() error // the records of what was allowed since then
+	kept    *contract.Plan      // the plan of an earlier run for the same text
+	asked   string              // the answer that was given to it so far
+	gated   bool                // the policy or a person refused the plan, and may say something else later
+	print   string              // what the result depends on
+	made    string              // what the plan depends on
+	settled bool                // the ledger knew the answer
+	open    bool                // the answer depends on who asks or on another ticket, so the ledger must not keep it
+	named   bool                // the answer comes from an after label
+	worked  bool                // a worker ran
+	second  bool                // another route had this ticket before, in the same run
+	place   bool                // it holds one of the places of open_requests
+	done    bool                // the finished work is not needed any more
+	stale   *box                // finished work for an earlier text of the ticket
+	tries   int                 // how often a step was tried again, all steps together
+	box     *box                // the finished work, once it is on disk
+	mending bool                // its requests are open since an earlier run, and one of them has a conflict
+	ruled   bool                // a rule allowed the plan, so no person looked at it
+	plans   int                 // how many plans of this run did not work
+	refused string              // these plans, and why their changes were refused
+	profile string              // the entry in models that writes, chosen by the labels of the ticket
+	update  *update             // of a bot, which the change has to contain
+	held    bool                // an open request held it in the run before, and nothing is new so far
+	unsaid  []func() error      // the records of what was allowed since then
+	seen    map[string][]string // for each repo the sums of its refused patches, one for each try; see repeated
 }
 
 // unit is the part of a job in one repo.
@@ -489,7 +490,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts, route.HoldOverlap, route.Bots = false, false, nil // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.HoldOverlap, route.RepeatStop, route.Bots = false, false, false, nil // none makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
@@ -1071,6 +1072,11 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 		step := "checks"
 		if len(u.evidence) == 0 {
 			step = "build"
+		}
+		if stop, err := j.repeated(ctx, u, step, why); err != nil {
+			return "failed", err
+		} else if stop != "" { // not refused, which would say that the ticket is at fault
+			return "failed", errors.New(stop)
 		}
 		if ok, err := j.again(ctx, step, u.repo, why); err != nil { // without a pause: the writer has something new to go on
 			return "failed", err

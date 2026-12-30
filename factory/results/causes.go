@@ -68,12 +68,18 @@ var stalled = &Cause{Trouble, "the worker stalled: it printed nothing for longer
 // wordless is the reason of such a job. The money may stand before it, and the model or the tries behind it.
 var wordless = regexp.MustCompile(`(^|[;:]\s)the worker printed nothing for \d+ (minutes|seconds)\b`)
 
+// repeat is the cause of a job that repeat_stop ended. The reason goes on with what refused the patch.
+var repeat = &Cause{Change, "the writer made the same refused change again, so the job stopped early", "Read on the page of the job why the change was refused, and make the ticket clearer." + again}
+
+var twice = regexp.MustCompile(`^repeat_stop: `)
+
 // rules are asked in this order, and the first one that fits counts. The worker and the forge come
 // before the money, because a worker that dies costs money too.
 var rules = []struct {
 	cause string
 	fits  *regexp.Regexp
 }{
+	{"repeat", twice},
 	{"rejected", regexp.MustCompile(`^the plan was rejected by `)},
 	{"secret", regexp.MustCompile(`^refused: (a file name|the patch|the ticket or plan) (contains|adds) a `)},
 	{"memory", regexp.MustCompile(`^refused: check ".*" failed with exit code 137\b`)},
@@ -111,6 +117,9 @@ func match(reason string) *Cause {
 		if r.fits.MatchString(reason) {
 			if r.fits == wordless {
 				return stalled
+			}
+			if r.fits == twice {
+				return repeat
 			}
 			return causes[r.cause]
 		}
