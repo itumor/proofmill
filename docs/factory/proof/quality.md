@@ -54,6 +54,7 @@ requests, and a review of the fixes found 11 more gaps, of which 10 are fixed. W
 ## Not proven, and what it needs
 
 - **How good a real reviewer is.** It needs a second model with a key in `models.reviewer.key`, and then `proofmill review-score e2e/judge/testdata/review`.
+- **Quality of a model in real jobs.** `proofmill results` shows calls and cost for each role and model. Real-run quality per model is still measured only by `review-score`, on planted defects and for a reviewer.
 - **Terraform plans with a cloud provider.** The image has none, so the check says `skipped`. It needs an image with the provider and a test account.
 - **A second attacker on the final code.** The attacker worked on the state before `5f95c655`. Its findings became tests by kind; its 129 cases did not run again one by one. After it came only a code review. Not closed: a new test that replaces an assert function, a check that a person writes too weak, a Dockerfile with root and port 22 as class `code`.
 
