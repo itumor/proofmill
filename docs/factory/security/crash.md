@@ -1,5 +1,62 @@
 # Attacks across crashes and outages
 
+## What can break, and how a job ends
+
+`proofmill faults` prints this list, and `proofmill faults NAME` one line of it. The command runs nothing and needs no
+settings. The table is `Faults` in `factory/router/faults.go`; the tests read it too, and one of them compares it with
+the list here.
+
+```bash
+go test ./factory/router -run TestFault
+```
+
+"Run" is the run in which the fault happens. "Next run" is the one after it, when everything works again. After both
+the audit log has to be whole, and there is never more than one request for a ticket. "Failed" is the state of one run:
+the next run tries the ticket again, up to three times when a writer worked.
+
+| Case | What breaks | Run | Next run | What holds | Shown by |
+|---|---|---|---|---|---|
+| `forge-down` | The forge refuses every connection when the request should open. | failed | opened | The writer ran once. Its work was kept and got one request. | `factory/router TestFaultTable` |
+| `forge-slow` | Two answers of the forge do not come in time. | opened | opened | One request. | `factory/router TestFaultTable` |
+| `forge-500` | The forge answers each question about the CI with error 500. | failed | opened | The request is open, but nobody calls it a success before its CI was read. | `factory/router TestFaultTable` |
+| `forge-429` | The forge asks twice to slow down. | opened | opened | One request. | `factory/router TestFaultTable` |
+| `forge-half` | Two answers of the forge stop in the middle. | opened | opened | Half an answer is an error and never a "no", so there is one request. | `factory/router TestFaultTable` |
+| `forge-old-state` | The forge still shows the commit before the repair, with its red CI. | opened | opened | The old result does not count for the new commit, so the writer repairs once. | `factory/router TestFaultTable` |
+| `push-cut` | The network goes away while the branch is pushed. | failed | opened | The writer ran once. Its work was kept and got one request. | `factory/router TestFaultTable` |
+| `answer-lost` | The forge opens the request, and its answer does not arrive. | opened | opened | The factory finds the request and opens no second one. | `factory/router TestFaultTable` |
+| `merge-answer-lost` | The forge merges, and its answer does not arrive. | merged | merged | The factory asks for the state and does not merge again. | `factory/forge TestLostAnswerToAMerge` |
+| `merge-old-state` | The state of the request was read before the factory merged it. | merged | merged | The answer from before the merge does not count, and the ticket closes once. | `factory/afterwards TestItsOwnMergeCountsAtOnce` |
+| `killed-at-the-merge` | The factory is killed after the order to merge and before the answer. | not known | as the forge says | Until the forge said how it ended, nothing else merges. | `factory/gates/autonomy TestAnUnclearMergeHoldsTheOthers` |
+| `merge-unproven` | The CI is red, not finished or missing when the factory may merge by itself. | not merged | a person decides | Nothing merges without its checks. | `factory/gates/autonomy TestWhatStopsAMergeAtOnce` |
+| `model-timeout` | Two calls to the model end without an answer in time. | opened | opened | One request. | `factory/router TestFaultTable` |
+| `model-empty` | The model answers nothing, so the writer changes nothing. | refused | refused | No request, and the reason says that nothing was changed. | `factory/router TestFaultTable` |
+| `model-cut` | The model stops in the middle of its answer, twice. | opened | opened | The work of a writer that broke is not used. | `factory/router TestFaultTable` |
+| `model-limit` | The model refuses each call, because a limit is reached. | failed or waiting | opened | No writer ran without a plan. | `factory/router TestFaultTable` |
+| `docker-down` | Docker does not answer. | failed or waiting | opened | It costs the ticket no try. | `factory/router TestFaultTable` |
+| `sandbox-killed` | The container of the writer dies. | opened | opened | Another writer begins from the start. | `factory/router TestFaultTable` |
+| `disk-full` | The disk is full, so the audit log cannot be written. | failed | opened | No step runs without its record, and the log stays whole. | `factory/router TestFaultTable` |
+| `killed-in-the-log` | The factory is killed in the middle of a line of the audit log. | failed | opened | The next run removes the half line, and the chain stays whole. | `factory/router TestFaultTable` |
+| `killed-at-the-plan` | The factory is stopped while the model plans. | failed | opened | One request. | `factory/router TestFaultTable` |
+| `killed-at-the-writer` | The factory is stopped while the writer works. | failed | opened | One request. | `factory/router TestFaultTable` |
+| `killed-at-the-request` | The factory is stopped after the push and before the request is open. | failed | opened | The writer ran once, and there is one request. | `factory/router TestFaultTable` |
+| `killed-at-the-ci` | The factory is stopped while it waits for the CI. | failed | opened | The next run reads the CI. The writer ran once. | `factory/router TestFaultTable` |
+| `clock-jump` | The clock of the machine jumps over midnight and back. | opened | opened | The money of the day stays counted, so the limit of the day holds. | `factory/audit TestAClockThatJumpsGivesNoNewBudget` |
+| `two-factories` | A second factory starts on the same data folder. | the second one ends with an error | the first one goes on | Only one process writes the audit log. | `e2e/run TestSecondRouterStopAndRole` |
+
+`TestFaultTable` works with fake ports: a repo on disk, no model and no container. There a "stopped" factory is one
+whose job was cancelled. `TestTheDiskGetsFullAtEachPoint` fills the disk at each point of such a job.
+
+`TestFaults` in `e2e/run` runs whole jobs of the real program against a Git server in a container, for `forge-down`,
+`forge-429`, `forge-half`, `push-cut`, `answer-lost`, `sandbox-killed`, `killed-at-the-writer` and `disk-full`, and
+`TestCrashWhilePublishing` kills the process before the push, before the request and after it. A full disk is a limit on
+the size of files, so the disk of the machine stays as it is. No case touches a real forge, a tracker or the repo of a customer, and no job
+reads the table.
+
+Not covered: a clock that jumps in the middle of a whole job, a Docker that stops for real, Kubernetes, and a machine that
+loses its power before the disk has stored what was written.
+
+## The attacks
+
 Branch `security/crash`, router of commit `0a7b5757`. The attacks are in `e2e/run/crash_attack_test.go`:
 
 ```bash
