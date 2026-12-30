@@ -184,6 +184,20 @@ func (t *tracker) Close(ctx context.Context, e ports.Ended) (string, error) {
 	return "", a.TransitionIssue(ctx, now.ID, t.status["done"])
 }
 
+// Comment writes text below the ticket and leaves its status alone.
+func (t *tracker) Comment(ctx context.Context, ticket contract.Ticket, text string) error {
+	a, err := t.adapter(t.status["todo"], t.status["review"])
+	if err != nil {
+		return err
+	}
+	now, err := t.now(ctx, a, ticket)
+	if err != nil {
+		return err
+	}
+	_, err = a.CommentIssue(ctx, now.ID, text)
+	return err
+}
+
 // unmoved says that the ticket still has the label with which the job took it: the run ended before the
 // orchestrator moved it on. On Jira and Linear the log does not hold the status, so there nobody can tell.
 func (t *tracker) unmoved(state string, e ports.Ended) bool {

@@ -38,6 +38,9 @@ Rules:
    `secrets`, `identity_access` (users, roles, permissions),
    `network_exposure` (ports, firewalls, load balancers, ingress),
    `ci_config`, `dependency` (libraries), `code`, `docs` (text only).
-5. If the ticket cannot be solved with a change in these repositories, write no file.
+5. If no change in these repositories can solve the ticket, for example because the code that it names is not
+   there, write `plan.json` with only this field: `{"no_plan": "the reason in one short sentence"}`. The job then
+   ends, and people read the reason on the ticket. Never do this because the ticket is only unclear, large or
+   hard: then write the best plan that you can, and say in the scope what you assumed.
 6. If the ticket has a checklist, lines that begin with `- [ ]`, write a check for each of these lines and copy
    the text of the line, without `- [ ]`, word for word into the `name` of its check.
