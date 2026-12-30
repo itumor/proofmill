@@ -163,6 +163,36 @@ ticket is still open, as often as it [looks at merges](../learn/README.md#see-th
 ticket is closed, the job leaves the list of what needs a person (record `ticket.gone`). A job that stopped before it had a
 plan is not asked for, and neither is an intake of your own.
 
+## Branches that are left behind
+
+When a person closes a request of the factory without a merge, its branch stays on the forge. This command lists
+such branches:
+
+```bash
+proofmill cleanup
+```
+
+It deletes nothing, on the forge or anywhere else, and has no flag to do so. It also writes no audit record. Each
+branch is one line with its repo and its request:
+
+```text
+candidate  acme/website  proofmill/acme-website-7  https://github.com/acme/website/pull/12
+kept       acme/website  proofmill/acme-website-9  https://github.com/acme/website/pull/15  commit 1f0c2d3e4a5b is by somebody else
+```
+
+- **candidate**: every commit that is on the branch and not on the default branch is by the factory. Look at the
+  request, and delete the branch on the forge yourself when nobody needs it.
+- **kept**: the branch has a commit with another author or committer, or its commits could not be read. The reason
+  is at the end of the line.
+
+The names come from the audit log only, for changes and for [reverts](../learn/README.md), so a branch that the log
+does not know is never in the list. Neither is a branch that is gone, or one with an open or a merged request, also
+when a person opened that request. When a repo or a request cannot be read, the command prints the rest, names what
+is missing and ends with an error. It needs the audit log of the factory, so name its folder with `--data`, and the
+token of the project.
+
+Sandboxes that a stopped factory left are not in the list, see [Self-host](#self-host).
+
 ## Merge conflicts
 
 When the base branch moves on, an open request can get a conflict. The factory solves it when the project says so.
