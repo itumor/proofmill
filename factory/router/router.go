@@ -470,8 +470,9 @@ type job struct {
 	held    bool           // an open request held it in the run before, and nothing is new so far
 	unsaid  []func() error // the records of what was allowed since then
 
-	wrote  *testsFor // by the tester
-	probes []probe   // those of its tests that did not pass before the change
+	wrote  *testsFor     // by the tester
+	probes []probe       // those of its tests that did not pass before the change
+	hung   time.Duration // how long its tests ran that were killed
 
 	back func(context.Context) error // set while the job rests
 
@@ -1536,6 +1537,8 @@ type box struct {
 	Tries int `json:",omitempty"` // how many tries the job used, so that a restart gives no new ones
 	// Tests are those of the tester, for a later run that repairs the change. No request shows them.
 	Tests []probe `json:",omitempty"`
+	// Hung is how much of the time for tests that hang is gone, so that a later run gets no new one.
+	Hung time.Duration `json:",omitempty"`
 	// Origin is the one of Ticket, whose JSON is what the writer reads and does not hold it.
 	Origin *contract.Origin `json:",omitempty"`
 }
@@ -1704,7 +1707,7 @@ func (j *job) text(p contract.Plan, u *unit, seq int, hash string) string {
 
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title(), Tests: j.probes}
+	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title(), Tests: j.probes, Hung: j.hung}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
@@ -1749,7 +1752,10 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 
 // deliver pushes every repo and opens the requests in merge order. It skips what an earlier run did.
 func (j *job) deliver(ctx context.Context, b *box) (string, error) {
-	j.box, j.probes = b, b.Tests
+	j.box, j.probes, j.hung = b, nil, b.Hung
+	if j.cfg.Tester() { // else somebody switched it off since the work was finished
+		j.probes = b.Tests
+	}
 	dir := j.ledger.Outbox(j.ticket.Key)
 	later := len(j.units) == 0 // a later run delivers what an earlier one finished
 	leased := !later           // the writer may run again
