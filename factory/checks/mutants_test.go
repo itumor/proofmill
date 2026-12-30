@@ -319,3 +319,21 @@ func TestSurvivorsForTheReviewer(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// The reviewer gets a file and a paragraph about the mistakes that survived, and neither without one.
+func TestTheReviewerGetsSurvivors(t *testing.T) {
+	for fate, want := range map[string]string{survived: "a.go:4: a < b -> a >= b: survived\n", noticed: ""} {
+		s := &stub{answers: []string{approve}, model: "m2"}
+		in := ports.CheckIn{Patch: []byte("+a < b\n"), WriterModel: "m1", Sandbox: s, Models: s,
+			Before: []contract.Evidence{{Name: "plan: unit", Result: "passed", Log: "the words of a test"}, {Name: plantedName, Log: "a.go:4: a < b -> a >= b: " + fate}}}
+		if _, _, err := (review{env: reviewEnv(false)}).Check(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+		if _, there := s.files["survivors.txt"]; s.files["survivors.txt"] != want || there != (want != "") {
+			t.Errorf("%s: the reviewer sees %q", fate, s.files)
+		}
+		if p := s.files["PROMPT.md"]; strings.Contains(p, "survivors.txt") != (want != "") || strings.Contains(p, "a < b") || strings.Contains(p, "words of a test") {
+			t.Errorf("%s: the prompt is %q", fate, p)
+		}
+	}
+}
