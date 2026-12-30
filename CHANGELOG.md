@@ -54,6 +54,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - One binary, one image, a Compose file and a Helm chart.
 - The chart takes the name of the image and its `version` as two values, and the Compose file takes `PROOFMILL_VERSION` as the tag of its default image. A full name in `image` or `PROOFMILL_IMAGE` works as before. The README has a draft of the way without a build; no release exists yet.
 - A quickstart without an account or a key, guides for GitHub, GitLab, Jira and closed networks, a signed release build that gives the same bytes twice, and a copy of the data folder before each change of its layout.
+- `make schema-compat` prints each required property and enum value of `factory.schema.json` that the latest release has and the working copy no longer has. It only prints; `make check` does not run it.
 
 ### Fixed
 
