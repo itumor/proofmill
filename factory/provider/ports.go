@@ -948,7 +948,7 @@ func (f *forge) Merge(ctx context.Context, repo, id, expectedHead string) error 
 	}
 	err := f.p.Call(ctx, "request", "merge", Key("merge", in), in, &out)
 	if err == nil && !out.Merged {
-		err = errors.New("not merged: " + out.Reason)
+		err = ports.Refused(errors.New("not merged: " + out.Reason))
 	}
 	return err
 }

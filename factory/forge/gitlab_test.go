@@ -172,14 +172,20 @@ func TestGitLabMergeAndFind(t *testing.T) {
 			}
 			return 200, gitlabMR(nil)
 		},
-		"PUT " + mrPath + "/merge": func(in m) (int, any) { sent = in["sha"]; return 200, gitlabMR(m{"state": after}) },
+		"GET " + mrPath + "/approvals": m{},
+		"GET " + mrPath + "/reviewers": []m{},
+		"PUT " + mrPath + "/merge":     func(in m) (int, any) { sent = in["sha"]; return 200, gitlabMR(m{"state": after}) },
 		"GET /projects/g%2Fsub%2Fp/merge_requests": []m{gitlabMR(m{"iid": 9, "source_project_id": 2}), gitlabMR(m{"iid": 4, "state": "closed"}),
 			gitlabMR(m{"iid": 3, "state": "locked"})},
 		"GET /projects/g%2Fsub%2Fp/merge_requests/4": gitlabMR(m{"iid": 4, "state": "closed"}),
 		"GET /projects/g%2Fsub%2Fp/merge_requests/3": gitlabMR(m{"iid": 3, "state": "locked"}),
 		"GET /projects/g%2Fsub%2Fp":                  m{"default_branch": "main", "permissions": m{"group_access": m{"access_level": 20}}},
 	})
-	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); err != nil || sent != shaA || reads != 3 {
+	if _, err := f.State(t.Context(), "g/sub/p", "1"); err != nil { // everybody who merges asks for the state first
+		t.Fatal(err)
+	}
+	reads = 0
+	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); err != nil || sent != shaA || reads != 4 { // three for the check, and one after the wait
 		t.Error("the merge must wait for GitLab's check and send the judged head:", err, sent, reads)
 	}
 	after = "opened"
@@ -330,13 +336,14 @@ func TestLocate(t *testing.T) {
 func TestMergeRefusesBeforeItCalls(t *testing.T) {
 	pull := m{"number": 1, "state": "open", "mergeable": true, "mergeable_state": "clean", "head": m{"sha": shaA}}
 	calls, notReady := 0, 0
-	a := m{"GET /repos/o/a": m{"allow_merge_commit": true}, "PUT /repos/o/a/pulls/1/merge": func(m) (int, any) {
-		if calls++; notReady > 0 {
-			notReady--
-			return 405, m{"message": "not mergeable"}
-		}
-		return 200, m{"merged": true}
-	}}
+	a := m{"GET /repos/o/a": m{"allow_merge_commit": true}, "GET /repos/o/a/commits/" + shaA + "/check-runs": m{}, "GET /repos/o/a/commits/" + shaA + "/status": m{},
+		"GET /repos/o/a/pulls/1/reviews": []m{}, "PUT /repos/o/a/pulls/1/merge": func(m) (int, any) {
+			if calls++; notReady > 0 {
+				notReady--
+				return 405, m{"message": "not mergeable"}
+			}
+			return 200, m{"merged": true}
+		}}
 	f := answers(t, "github", a)
 	try := func(id, head string, change m) error {
 		p := m{}
@@ -364,8 +371,123 @@ func TestMergeRefusesBeforeItCalls(t *testing.T) {
 		t.Error("it must give up at some point", calls)
 	}
 	a["PUT /repos/o/a/pulls/1/merge"] = m{"merged": false}
-	if try("1", shaA, nil) == nil {
+	if !errors.Is(try("1", shaA, nil), ports.ErrRefused) {
 		t.Error("GitHub did not merge, but the call succeeded")
+	}
+}
+
+// The forge can make Merge wait, because it still calculates. What was judged before the wait is old then.
+func TestAWaitReadsTheChecksAgain(t *testing.T) {
+	const pull, commit = "/repos/o/a/pulls/1", "/repos/o/a/commits/"
+	check := func(name, conclusion string) m {
+		return m{"name": name, "status": "completed", "conclusion": conclusion}
+	}
+	type world struct {
+		checks  []m
+		reviews []m
+		broken  bool
+		base    string
+	}
+	for name, c := range map[string]struct {
+		during func(w *world)
+		why    string // "" for a merge
+	}{
+		"nothing":                {func(*world) {}, ""},
+		"a check turns red":      {func(w *world) { w.checks[0] = check("ci", "failure") }, "the CI is failed"},
+		"a check runs again":     {func(w *world) { w.checks[0] = m{"name": "ci", "status": "in_progress"} }, "the CI is pending"},
+		"a new check, and green": {func(w *world) { w.checks = append(w.checks, check("late", "success")) }, "late"},
+		"another check instead":  {func(w *world) { w.checks[0] = check("other", "success") }, "other"},
+		"a check is gone":        {func(w *world) { w.checks = w.checks[:1] }, "lint"},
+		"all checks are gone":    {func(w *world) { w.checks = nil }, "the CI is none"},
+		"another target branch":  {func(w *world) { w.base = "release" }, "target branch"},
+		"nobody can read them":   {func(w *world) { w.broken = true }, "cannot be read again"},
+		"somebody asks for changes": {func(w *world) {
+			w.reviews = []m{{"state": "CHANGES_REQUESTED", "commit_id": shaA, "user": m{"login": "ann"}}}
+		}, "ann asked for changes"},
+	} {
+		for _, way := range []string{"mergeable is not known", "405", "no wait"} {
+			w := &world{checks: []m{check("ci", "success"), check("lint", "success")}, reviews: []m{}, base: "main"}
+			asked, merges, wait, known := 0, 0, 2, true
+			p := func() m {
+				out := m{"number": 1, "state": "open", "mergeable": true, "mergeable_state": "clean", "head": m{"sha": shaA}, "base": m{"ref": w.base}}
+				if !known {
+					out["mergeable"] = nil
+				}
+				return out
+			}
+			f := answers(t, "github", m{"GET /repos/o/a": m{"allow_merge_commit": true},
+				"GET " + pull: func(m) (int, any) {
+					if way == "mergeable is not known" && !known {
+						if wait--; wait == 0 {
+							known = true
+							c.during(w)
+						}
+					}
+					return 200, p()
+				},
+				"GET " + commit + shaA + "/check-runs": func(m) (int, any) {
+					if asked++; w.broken {
+						return 500, m{}
+					}
+					return 200, m{"total_count": len(w.checks), "check_runs": w.checks}
+				},
+				"GET " + commit + shaA + "/status":            m{"statuses": []m{}},
+				"GET " + pull + "/reviews":                    func(m) (int, any) { return 200, w.reviews },
+				"GET /repos/o/a/collaborators/ann/permission": m{"permission": "write"},
+				"PUT " + pull + "/merge": func(m) (int, any) {
+					if merges++; way == "405" && merges == 1 {
+						c.during(w)
+						return 405, m{"message": "still calculating"}
+					}
+					return 200, m{"merged": true}
+				}})
+			st, err := f.State(t.Context(), "o/a", "1")
+			if err != nil || st.CI != "passed" {
+				t.Fatal("setup:", st, err)
+			}
+			known, asked = way != "mergeable is not known", 0
+			err = f.Merge(t.Context(), "o/a", "1", shaA)
+			if way == "no wait" {
+				if err != nil || asked != 0 || merges != 1 {
+					t.Errorf("control: %v, asked for the checks %d times, %d merges", err, asked, merges)
+				}
+				continue
+			}
+			if c.why == "" {
+				if err != nil {
+					t.Errorf("control, %s: %v", way, err)
+				}
+				continue
+			}
+			if tried := merges - map[string]int{"405": 1}[way]; err == nil || tried != 0 || !strings.Contains(err.Error(), c.why) || !errors.Is(err, ports.ErrNotAsked) {
+				t.Errorf("%s, %s: %d merges, %v", name, way, tried, err)
+			}
+		}
+	}
+}
+
+// A busy forge makes every question wait and come again. Before a merge that would be a wait too, so Merge does not
+// wait there: the next look reads the checks anew.
+func TestMergeDoesNotWaitForABusyForge(t *testing.T) {
+	const pull = "/repos/o/a/pulls/1"
+	for busy, want := range map[string]int{"GET " + pull: 0, "GET /repos/o/a": 0, "nothing": 1} { // the last one is the control
+		merges := 0
+		a := m{"GET /repos/o/a": m{"allow_merge_commit": true}, "GET " + pull: m{"number": 1, "state": "open", "mergeable": true, "mergeable_state": "clean", "head": m{"sha": shaA}},
+			"PUT " + pull + "/merge": func(m) (int, any) { merges++; return 200, m{"merged": true} }}
+		if ok, there := a[busy]; there {
+			first := true
+			a[busy] = func(m) (int, any) {
+				if first {
+					first = false
+					return 503, m{}
+				}
+				return 200, ok
+			}
+		}
+		err := answers(t, "github", a).Merge(t.Context(), "o/a", "1", shaA)
+		if merges != want || (err == nil) != (want == 1) || errors.Is(err, ports.ErrRefused) {
+			t.Errorf("%s is busy: %d merges, %v", busy, merges, err)
+		}
 	}
 }
 
@@ -556,6 +678,40 @@ func TestStatusesWithoutAnEnd(t *testing.T) {
 }
 
 // The answer to a merge can get lost. Then the state of the request decides.
+// Only what the forge says about the request is a refusal. A forge that is away or busy says nothing about it.
+func TestWhatIsARefusal(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer  func(m) (int, any)
+		refused bool
+	}{
+		"a conflict":            {func(m) (int, any) { return 409, m{} }, true},
+		"no right to merge":     {func(m) (int, any) { return 403, m{"message": "not allowed"} }, true},
+		"not mergeable":         {func(m) (int, any) { return 422, m{} }, true},
+		"it stays open":         {func(m) (int, any) { return 200, m{"state": "opened"} }, true},
+		"gone":                  {func(m) (int, any) { return 404, m{} }, true},
+		"it took too long":      {func(m) (int, any) { return 408, m{} }, false},
+		"too many calls":        {func(m) (int, any) { return 429, m{} }, false},
+		"too many calls as 403": {func(m) (int, any) { return 403, m{"message": "You have exceeded a secondary rate limit"} }, false},
+		"broken":                {func(m) (int, any) { return 500, m{} }, false},
+		"away":                  {func(m) (int, any) { return 503, m{} }, false},
+		"cut":                   {func(m) (int, any) { panic(http.ErrAbortHandler) }, false},
+	} {
+		f := answers(t, "gitlab", m{"GET " + mrPath: gitlabMR(nil), "PUT " + mrPath + "/merge": c.answer})
+		err := f.Merge(t.Context(), "g/sub/p", "1", shaA)
+		if err == nil || errors.Is(err, ports.ErrRefused) != c.refused || strings.Contains(err.Error(), "did not answer") == c.refused {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	f := answers(t, "gitlab", m{"GET " + mrPath: gitlabMR(m{"state": "closed"})})
+	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); !errors.Is(err, ports.ErrRefused) {
+		t.Error("a closed request:", err)
+	}
+	f = answers(t, "gitlab", m{"GET " + mrPath: func(m) (int, any) { return 500, m{} }})
+	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); err == nil || errors.Is(err, ports.ErrRefused) {
+		t.Error("a question before the merge has no answer:", err)
+	}
+}
+
 func TestLostAnswerToAMerge(t *testing.T) {
 	for _, merged := range []bool{true, false} {
 		one := gitlabMR(nil)

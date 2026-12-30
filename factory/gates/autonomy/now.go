@@ -81,8 +81,8 @@ func (s Sweeper) against(state State, u *Unit, st ports.RequestState) string {
 	if why := Speaks(u, st); why != "" {
 		return why
 	}
-	if u.Failed() {
-		return fmt.Sprintf("the forge refused the merge %d times", tries)
+	if why := u.failed(); why != "" {
+		return why
 	}
 	if wait := s.Quiet - time.Since(u.Since); wait > 0 {
 		return "a check may still appear, so the factory waits a moment after the last new one"
@@ -90,7 +90,7 @@ func (s Sweeper) against(state State, u *Unit, st ports.RequestState) string {
 	for _, o := range state.Units { // one merge at a time, or a second one could follow a broken first one
 		switch {
 		case !o.Ours || o.Seq == u.Seq || !o.on(Server(s.Config, s.Route), s.Route.To.Connection, u.Repo):
-		case !o.Done && !o.Failed():
+		case !o.Done && o.begun && !o.Failed():
 			return "nobody knows yet whether the merge of " + o.Job + " worked"
 		case state.watched(o) && o.Main == "":
 			return "the CI of the main branch has not finished after the merge of " + o.Job

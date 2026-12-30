@@ -106,6 +106,11 @@ type (
 		Head   string `json:"head,omitempty"`
 		Why    string `json:"why,omitempty"`
 
+		// Of a merge that did not work: it was no refusal by the forge. Older records do not have it.
+		Unanswered bool `json:"unanswered,omitempty"`
+		NotAsked   bool `json:"not_asked,omitempty"` // the factory itself held it back before the call
+		GaveUp     bool `json:"gave_up,omitempty"`   // with "held": the forge shows it open, a day after a try without an answer
+
 		Reasons []string `json:"reasons,omitempty"` // why the factory may merge at once
 		Checks  []string `json:"checks,omitempty"`  // of the forge, for this head
 		CI      string   `json:"ci,omitempty"`      // of the main branch after the merge
@@ -121,13 +126,16 @@ type Unit struct {
 	Opened
 	Job      string
 	Seq      int
-	Ready    bool   // the job ended, so all its requests are known
-	Would    *bool  // the shadow decision
-	decided  int    // its record number
-	Ours     bool   // the factory merged it, or tried to
-	last     string // the commit of its last try
-	refusals int    // how often the forge refused the merge
-	Done     bool   // merged or closed
+	Ready    bool      // the job ended, so all its requests are known
+	Would    *bool     // the shadow decision
+	decided  int       // its record number
+	Ours     bool      // the factory merged it, or tried to
+	last     string    // the commit of its last try
+	refusals int       // how often the forge refused the merge
+	silent   time.Time // when a try to merge got no answer for the first time
+	gaveUp   bool      // the factory does not try again after silence
+	begun    bool      // a call to merge may be under way, or its end is not known
+	Done     bool      // merged or closed
 	Merged   bool
 	Siblings int // requests of the same job, this one included
 
@@ -141,8 +149,21 @@ type Unit struct {
 // A forge can refuse for a moment, for example while it computes whether a request has conflicts.
 const tries = 3
 
+// patience is how long the factory asks again when the forge says nothing about a request.
+const patience = 24 * time.Hour
+
 // Failed says that the factory gave up and a person takes over.
-func (u *Unit) Failed() bool { return u.refusals >= tries }
+func (u *Unit) Failed() bool { return u.failed() != "" }
+
+func (u *Unit) failed() string {
+	switch {
+	case u.refusals >= tries:
+		return fmt.Sprintf("the forge refused the merge %d times", tries)
+	case u.gaveUp:
+		return "the merge did not work for a day, because the forge gave no clear answer"
+	}
+	return ""
+}
 
 type Trust struct {
 	Streak    int
@@ -376,7 +397,7 @@ func Replay(recs []audit.Record, test bool) State {
 		judged := e.Head == u.Head
 		switch kind {
 		case "held":
-			u.Held = e.Why
+			u.Held, u.gaveUp = e.Why, u.gaveUp || judged && e.GaveUp
 		case "checks":
 			if judged {
 				u.Checks, u.Since = append(u.Checks, e.Checks...), at
@@ -388,10 +409,17 @@ func Replay(recs []audit.Record, test bool) State {
 				u.Would, u.decided = &e.Would, r.Seq
 			}
 		case "merging":
-			u.Ours, u.last = u.Ours || judged, e.Head
+			u.Ours, u.last, u.begun = u.Ours || judged, e.Head, true
 		case "merge_failed":
-			if judged {
+			if e.NotAsked { // nothing began, but the end of an earlier try can still be open
+				u.begun = !u.silent.IsZero()
+			}
+			switch {
+			case !judged || e.NotAsked:
+			case !e.Unanswered:
 				u.refusals++
+			case u.silent.IsZero():
+				u.silent = at
 			}
 		case "outcome":
 			if !u.Done {
@@ -415,8 +443,8 @@ func (s State) count(u *Unit, same bool) {
 	switch {
 	case u.Would == nil || u.decided < t.since:
 		return // nothing was predicted, or before the last revert
-	case u.Ours && !u.Failed() && same:
-		return // the factory agrees with itself
+	case u.Ours && u.refusals < tries && same:
+		return // the factory agrees with itself, perhaps with a merge whose answer got lost
 	case *u.Would && same:
 		t.Streak++
 	case !*u.Would && !u.Merged:
@@ -572,6 +600,12 @@ func (s Sweeper) one(ctx context.Context, u *Unit) (string, error) {
 	if u.Route != RouteID(s.Config, s.Route) {
 		return "", nil // only its own route may merge it
 	}
+	// The forge shows it open, so no try worked. The record says why a person has to merge, and frees the others.
+	if !u.Failed() && !u.silent.IsZero() && time.Since(u.silent) > patience {
+		u.gaveUp = true
+		e.Head, e.Why, e.GaveUp = u.Head, u.failed(), true
+		return "held back: " + e.Why, s.Record("autonomy.held", u.Job, e)
+	}
 	if u.Level == "auto_now" && !s.Watch && s.Route.Level(u.Class, s.Protected) == "auto_now" {
 		return s.now(ctx, u, st)
 	}
@@ -632,8 +666,13 @@ func (s Sweeper) merge(ctx context.Context, u *Unit, reasons []string) (string, 
 	}
 	ev.Reasons = nil
 	if err := s.Forge.Merge(ctx, u.Repo, u.ID, u.Head); err != nil {
-		ev.Why = err.Error()
-		return "merge refused by the forge", errors.Join(err, s.Record("autonomy.merge_failed", u.Job, ev))
+		ev.Why, ev.NotAsked = err.Error(), errors.Is(err, ports.ErrNotAsked)
+		ev.Unanswered = !ev.NotAsked && !errors.Is(err, ports.ErrRefused)
+		line := "merge refused by the forge"
+		if ev.NotAsked || ev.Unanswered {
+			line = "not merged, the next look tries again"
+		}
+		return line, errors.Join(err, s.Record("autonomy.merge_failed", u.Job, ev))
 	}
 	ev.Merged = true
 	return "merged", s.Record("autonomy.outcome", u.Job, ev)
