@@ -371,7 +371,9 @@ program, and the approval stays when something stops the merge in the last momen
 **After a merge** the factory watches the CI of the main branch for two hours. When it fails, when `after-merge` finds a broken
 release, or when the change is taken back with `undo`, `reverted` or the button, the project goes back to
 `propose` for every class, and so does every other project that writes to one of its repos. The config stays as it is.
-Only an admin turns it on again, with the button on the page Automation or with:
+In [auto mode](../guides/auto-mode.md) `run --watch` turns it on again by itself, when nothing but a broken main
+branch had turned it off, and the checks of its newest commit have passed for ten minutes. A project outside auto mode that merges at once in the
+same repo prevents that. Only the request that repairs the broken branch is merged while it is off. In every other case only an admin turns it on again, with the button on the page Automation or with:
 
 ```bash
 proofmill --role admin merge-again acme/app

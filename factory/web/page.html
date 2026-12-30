@@ -72,7 +72,7 @@
 {{if gt (len .Projects) 1}}<div class="tabs" role="group" aria-label="Which project">{{range .Projects}}<a href="/setup/automation?n={{.N}}"{{if eq .N $.N}} aria-current="true"{{end}}>{{t .Name}}{{if .Auto}} <span>auto</span>{{end}}</a>{{end}}</div>{{end}}
 {{template "state" .State}}
 {{if .Base}}<p>This project comes from the base, so it can only change there.</p>{{else if not .MayChange}}<p>Only an admin changes these switches.</p>{{end}}
-{{if .Locked}}<div class="wrong" role="alert"><p><b>This project does not merge at once now.</b> {{t .Locked}}. A person merges until an admin turns it on again.</p>
+{{if .Locked}}<div class="wrong" role="alert"><p><b>This project does not merge at once now.</b> {{t .Locked}}.</p>
 {{if .MayUnlock}}<form method="post" action="/setup/automation"><input type="hidden" name="n" value="{{.N}}"><button name="step" value="merge-again">Merge without a person again</button></form>{{end}}</div>{{end}}
 <form method="post" action="/setup/automation" class="fields narrow"><input type="hidden" name="n" value="{{.N}}"><input type="hidden" name="revision" value="{{.Revision}}">
 <fieldset{{if not .MayChange}} disabled{{end}}><legend>Auto mode</legend>

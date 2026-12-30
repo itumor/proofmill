@@ -128,6 +128,22 @@ func TestAutoModeOffGivesBackTheSwitches(t *testing.T) {
 	}
 }
 
+// A run takes no new ticket after a change of the switches, so one without any effect must not count.
+func TestASwitchBelowAutoModeChangesNothing(t *testing.T) {
+	no, two, three := false, 2, 3
+	auto := Route{AutoMode: true, Recover: &two}
+	below := auto
+	below.RepairMain, below.ResolveConflicts, below.CloseTicket, below.Autonomy = true, true, &no, "auto"
+	if !auto.SameSwitches(below) {
+		t.Error("auto mode covers these switches")
+	}
+	tries, off := auto, below
+	tries.Recover, off.AutoMode = &three, false
+	if auto.SameSwitches(tries) || below.SameSwitches(off) || off.SameSwitches(Route{Recover: &two}) {
+		t.Error("control: a change with an effect counts")
+	}
+}
+
 func TestAutoModeTurnsRecoveryOn(t *testing.T) {
 	none := 0
 	c := &Config{}

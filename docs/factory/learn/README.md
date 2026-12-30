@@ -87,12 +87,25 @@ These eight add up to all tickets. The other numbers:
 | from request to merge | the median. It measures people more than the factory |
 | cost for each merged change | what the merged tickets cost, divided by their number. What failed is not in it |
 | cost of what stopped or was closed | money without a merged change |
+| model calls of the last days | one line for each role and model: the calls and their cost in US dollars, see below |
 | where the others stopped | the step, the cause, how often, the newest job, and one next step |
 
 A cause belongs to one of four groups: the change was not good enough, the factory had trouble, a limit
 was reached, or a person or a rule said no. A reason that the factory does not know is shown as not known.
 A percentage appears from 20 tickets on. Dollars that are an estimate say so. "The highest possible price"
 means that a worker did not say what it used, so the most that it could have used was counted.
+
+The lines for each role and model, such as `writer, claude-sonnet-5-5   12 calls, 3.40 US dollars`, are in
+`proofmill results` and in the list `roles` of `--json`, and not in the panel.
+
+- A call is one usage record of the log. It counts by its own time, also when its ticket began before the
+  period. So these lines can add up to more or less than "cost of all these tickets".
+- A call whose price nobody knows is never shown as 0.00. A line with only such calls says "no price", and
+  another line shows the known sum and how many calls have no price. In the JSON, `no_price` is that number,
+  and `usd` is without them.
+- The role `rest` is what a worker reported only at its end. The log names no model for it, so the line says
+  "model not known".
+- They only show what was spent. No route, limit or stop uses them, and they do not say how good a model is.
 
 **What the numbers do not prove.** They count the work of the factory. "Good" says that your checks passed
 after the merge, and no more: a mistake that no check finds counts as good. They do not say whether the
@@ -101,6 +114,29 @@ settings changed can lose its older tickets to "unknown project".
 
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
+
+## Print a roadmap
+
+`proofmill roadmap` prints the jobs of the factory as a roadmap in Markdown. Like `results` it reads only
+the audit log. It writes no file and changes no ticket, so send its output where you want it:
+
+```
+proofmill roadmap                        the tickets that began in the last 30 days
+proofmill roadmap --days 90 > ROADMAP.md
+```
+
+| Section | Which jobs |
+|---|---|
+| Next | those that wait for a person: a plan to approve, a request to merge, or something else that holds them back |
+| In progress | those that a run works on |
+| Shipped | those that are merged, also when nobody checked the target branch or the merge broke something |
+
+- Each line has the key of the job, the title of the ticket and the links of its merged requests. The title is
+  missing when the log has none, such as before the job has a plan.
+- Jobs that were reverted, closed without a merge or stopped are left out. `proofmill results` counts them.
+- Tickets that the factory has not begun are not in the log, so they are not here either.
+- The job with the newest record comes first in its section. That is no priority: a person decides the order of
+  the roadmap. No date is printed, because the log does not promise one.
 
 ## Look at the target branch after a merge
 
@@ -149,8 +185,8 @@ there as a job of its own.
 - Each merged commit gets one repeat and one ticket. Merges that fail while a repair is under way share its ticket
   for a day.
 - A log that holds a secret is not copied. The ticket then says so and has the link only.
-- The factory merges the repair only where it merges other changes too. A repair of the CI or of another protected
-  class waits for a person.
+- The factory merges the repair only where it merges other changes too. In auto mode it does so while the broken
+  branch holds back every other merge. A repair of the CI or of another protected class waits for a person.
 - The token must be allowed to write issues with labels, and on GitHub to run Actions again. Without the second
   right the repeat is left out.
 - `proofmill stop` stops this too. To switch it off, take `repair_main` out. A ticket that is written already stays:
@@ -226,6 +262,14 @@ already merged or closed, is left out, and the output says why. It never forces 
 a branch that exists. As soon as a draft is open, the class of the job loses its right to merge alone.
 For a planned exercise, use `proofmill undo --practised <job>`, which counts as the practised revert
 instead.
+
+`proofmill suspects <job>` helps you to decide what to take back. It lists the merged requests of the
+job that came before its first broken record, newest first, each with its repo, address and time of the
+merge. When the forge did not say that time, the time of the record in the audit log counts. The list is
+only a hint: the order in time can point at the wrong change, so read the changes before you revert one.
+The command reads the audit log and nothing else. It changes nothing, opens no revert and needs no
+setting. For a job with no broken record, or with no merge before it, it says that there is no suspect
+and ends with an error.
 
 ## See which alerts fire now
 

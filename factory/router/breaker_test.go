@@ -4,7 +4,25 @@ import (
 	"testing"
 
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/internal/domain"
 )
+
+// Neither does a switch that is about the time after the merge.
+func TestRepairMainMakesNoNewWork(t *testing.T) {
+	p := &plant{refused: "no", cfg: &config.Config{Limits: map[string]float64{"repair_rounds": 0}}}
+	p.start(t)
+	for i, c := range []struct {
+		change func(*config.Route)
+		runs   int
+	}{{func(*config.Route) {}, 1}, {func(r *config.Route) { r.RepairMain = true }, 1},
+		{func(r *config.Route) { r.Pack = []string{"other"} }, 2}} { // the last one is the control
+		r := p.router(t)
+		c.change(&r.route)
+		if r.Do(t.Context(), domain.Issue{Identifier: "1"}); len(p.fed) != c.runs {
+			t.Errorf("%d: %d runs of the writer, wanted %d", i, len(p.fed), c.runs)
+		}
+	}
+}
 
 // A refused ticket runs again when the config changed, so the runs of the writer show what counts as a change.
 func TestBreakerMakesNoNewWork(t *testing.T) {

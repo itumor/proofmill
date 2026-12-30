@@ -120,6 +120,7 @@ type Job struct {
 	ended         bool
 	repos         []string // of the plan
 	class         string   // the risk class of the plan
+	title         string   // of the ticket, when the log has it: text of others
 	seen          map[string]followed
 	outcomes      map[string]bool // of older logs, by request: merged or not
 	merges        time.Time       // the last one that an older log knows
@@ -131,6 +132,7 @@ type Job struct {
 	restarted     bool
 	red           bool
 	atOnce        bool            // the request was opened to merge without a person and without trust
+	locked        string          // it does not, because a merge went wrong, and this says until when
 	guess         float64         // the part of USD that is an estimate
 	lost          float64         // booked for the last worker, which did not say what it used
 	kept          map[string]bool // the requests whose conflict the factory leaves to a person
@@ -140,6 +142,13 @@ type Job struct {
 	mended        time.Time
 	unmended      string // why a person has to do it
 	label         bool   // an after label gave the last answer
+	spends        []spend
+}
+
+// spend is one usage record of a job with its own time.
+type spend struct {
+	audit.Spend
+	at time.Time
 }
 
 type followed struct {
@@ -213,9 +222,13 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		j.at = atRequest
 	case "plan":
 		var p struct {
-			Plan contract.Plan `json:"plan"`
+			Plan   contract.Plan `json:"plan"`
+			Ticket struct {
+				Title string `json:"title"`
+			} `json:"ticket"`
 		}
 		read(&p)
+		j.title = cmp.Or(p.Ticket.Title, j.title)
 		j.repos, j.class = nil, p.Plan.RiskClass
 		for _, c := range p.Plan.Changes {
 			j.repos = append(j.repos, c.Repo)
@@ -289,6 +302,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	case "usage":
 		var s audit.Spend
 		read(&s)
+		j.spends = append(j.spends, spend{s, at})
 		u := s.Usage
 		if u.USD > 0 {
 			j.USD += u.USD
@@ -314,8 +328,15 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	case "autonomy.opened":
 		var o struct{ Level string }
 		read(&o)
-		j.atOnce = o.Level == "auto_now"
+		j.atOnce, j.locked = o.Level == "auto_now", ""
 		return false // the request itself is in another record
+	case "autonomy.held":
+		var h struct{ Why string }
+		read(&h)
+		if j.locked = ""; strings.HasPrefix(h.Why, "merging without a person is off for this project") {
+			j.locked = h.Why
+		}
+		return false
 	case "autonomy.outcome":
 		var o struct {
 			Repo, ID string
@@ -433,7 +454,6 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.landed(c, forge, now)
 	case live && quiet >= silence(c):
 		j.Outcome, j.Step, j.Cause = Stopped, j.at, causes["cut off"]
-		j.Next = j.Cause.Next
 	case live:
 		j.Outcome, j.Step = Running, j.at
 	case (j.state == "refused" || j.state == "failed") && len(j.Requests) == 0 && (j.gone != "" || Withdrawn(j.reason)):
@@ -443,7 +463,9 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		if j.Cause = j.why(); j.label {
 			j.Cause = wrongLabel
 		}
-		j.Next = j.Cause.Next
+		if !j.goesOn() {
+			j.Next = j.Cause.Next
+		}
 	default:
 		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
 		j.waits(c)
@@ -575,6 +597,12 @@ func (j *Job) waits(c *config.Config) {
 		j.Next = "Read the request, and merge or close it."
 		if j.atOnce && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.MayMerge() == 2 }) {
 			j.Next = "The factory merges it when everything passes. The page of the job says what speaks against that."
+			switch {
+			case strings.Contains(j.locked, " until the checks of the main branch pass again"):
+				j.Next = "Merging without a person is off since a merge broke the main branch. The factory goes on when its checks pass again."
+			case j.locked != "":
+				j.Next = "Merging without a person is off since a merge went wrong. An admin turns it on again on the page Automation, and then the factory merges this."
+			}
 		}
 		if len(j.Requests) == 0 {
 			return
@@ -615,8 +643,11 @@ func (j *Job) waits(c *config.Config) {
 
 // Needs says whether a person has to do something for this job.
 func (j *Job) Needs() bool {
-	return j.Outcome == Waiting || j.Outcome == Stopped || j.Outcome == Broke && !j.Healing
+	return j.Outcome == Waiting || j.Outcome == Stopped && !j.goesOn() || j.Outcome == Broke && !j.Healing
 }
+
+// goesOn says that only the end of the run stopped the job, so the next one goes on with its ticket.
+func (j *Job) goesOn() bool { return j.Cause == causes["ended"] || j.Cause == causes["cut off"] }
 
 // Need returns the jobs that need a person, what is broken first and then the newest. A job that has
 // been quiet for longer than age is left out.

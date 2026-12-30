@@ -50,6 +50,20 @@ What has to be true for a merge at once, and what a second account for approvals
 In a file that `extends` a company file, `auto_mode` and `auto_now` are refused until the company file says
 `allow_auto_mode: true`. In a file on its own, `allow_auto_mode: false` forbids them to every project.
 
+## After a merge that broke the main branch
+
+The project merges nothing without a person as long as the main branch is broken. When the checks of its newest
+commit have passed for ten minutes, the factory goes back to merging by itself, and nobody looks at it first. The log
+says so as `autonomy.on`, with the commit.
+
+One request may be merged while the branch is broken: the one for the ticket that the factory wrote to
+[repair it](../learn/README.md#repair-the-main-branch). It needs the same as every other merge without a person: its
+own checks, the review of a second model, the CI of its request and an unprotected class. When the branch is still
+broken after that, a person merges until it is green.
+
+After a change that was taken back, or a release that broke, only an admin turns merging on again. To decide that
+after each broken branch too, turn auto mode off and use the single switches.
+
 ## What it never does
 
 These changes always wait for a person, and no switch changes that: deleting data or infrastructure, identity
