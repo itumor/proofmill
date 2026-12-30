@@ -136,8 +136,8 @@ machine that restarts during the watch looks like a version without a sign of li
 
 ## Who may change the updater
 
-No job of the factory. Its folder `cmd/proofmill-update/` has the protected class `factory_policy`, so a change of it
-always waits for a person. The updater replaces the program of the factory and never itself: a new updater runs only when
+No job of the factory. Its folders `cmd/proofmill-update/` and `factory/selfupdate/` have the protected class
+`factory_policy`, so a change of them always waits for a person. The updater replaces the program of the factory and never itself: a new updater runs only when
 a person builds it and puts it in place. It uses the packages `factory/audit` and `factory/control`, so read what
 changed there before you build a new one. When the format of the audit log changes, build the new updater first.
 An old one cannot read such a log, and takes the version back.
