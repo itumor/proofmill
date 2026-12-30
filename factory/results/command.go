@@ -16,7 +16,7 @@ import (
 )
 
 func init() {
-	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--json], and what the project used today", Run: run}
+	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--target 0.05] [--json], and what the project used today", Run: run}
 	command.All["roadmap"] = command.Command{Help: "print a roadmap in Markdown: next, in progress and shipped [--days 30]", Run: roadmap}
 }
 
@@ -25,6 +25,7 @@ func run(_ context.Context, e command.Env, args []string) error {
 	days := fs.Int("days", 30, "tickets that began in the last days")
 	project := fs.String("project", "", "only the tickets of this project, and what it used today (UTC)")
 	asJSON := fs.Bool("json", false, "for a program: the numbers and every ticket")
+	target := targetFlag(fs)
 	if err := parse(fs, args, days); err != nil {
 		return err
 	}
@@ -50,6 +51,9 @@ func run(_ context.Context, e command.Env, args []string) error {
 	}
 	if !*asJSON {
 		r.Text(os.Stdout)
+		if b := r.budget(*target, jobs, recs); b != nil {
+			fmt.Printf("\n%s\n", b)
+		}
 		return nil
 	}
 	jobs = slices.DeleteFunc(jobs, func(j *Job) bool {
@@ -60,9 +64,10 @@ func run(_ context.Context, e command.Env, args []string) error {
 	}
 	return json.NewEncoder(os.Stdout).Encode(struct {
 		Report
-		Note string `json:"note"`
-		Jobs []*Job `json:"jobs"`
-	}{r, Is, jobs})
+		Budget *Budget `json:"broken_target,omitempty"`
+		Note   string  `json:"note"`
+		Jobs   []*Job  `json:"jobs"`
+	}{r, r.budget(*target, jobs, recs), Is, jobs})
 }
 
 // parse reads the flags of a command that looks at the last days.
