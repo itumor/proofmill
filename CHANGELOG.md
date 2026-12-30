@@ -117,6 +117,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - On a machine without a network each `git` step of a job no longer waits five seconds for the DNS.
 - A forge that takes the connection of a `git` step and then says nothing no longer holds the job until its time is up. The step ends after five minutes without a byte and is tried again, and a job that a person stops ends at once.
 - Ten jobs at the same time no longer use up the 5000 calls that GitHub allows in an hour. With more than four jobs the factory looks at the tracker less often, and it asks a long CI less often.
+- The search for secrets also finds a value under names such as `secret_key`, `api-key` and `AWS_SECRET_ACCESS_KEY`, and in a line `NAME=value` without quotes. Before, only `password`, `secret`, `token` and `api_key` with a value in quotes counted.
 - A job over `usd_per_day` or `usd_per_run` starts no further model call. Before, its worker went on calling the model until its container was removed, which on a busy machine could cost much more than the limit.
 - A full disk no longer leaves the lease of a finished job behind, which kept other jobs away from the same files. A lease that a factory took before its clock was set back, and that nobody holds any more, ends too.
 - After the factory merged a request by itself, the panel shows it as merged and the ticket is closed in the same round. Before, both could wait up to five minutes, and the page asked a person to merge.
