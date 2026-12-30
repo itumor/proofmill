@@ -130,7 +130,7 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | The plan holds something that looks like a secret | The planner makes a new plan before any writer starts, see [A secret in the plan](#a-secret-in-the-plan). |
 | The planner says that no plan is possible | The job ends, see [No plan is possible](#no-plan-is-possible). |
 | The writer makes the same refused patch again, and the project has `repeat_stop` | The job ends, see [Stop a repeated patch](#stop-a-repeated-patch). |
-| The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
+| The CI of the request | When the base branch has moved, the newest base is joined first, see [A red CI on an older base](#a-red-ci-on-an-older-base). The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
 | The factory is killed while the writer works | The next run goes on from the step `build`, with the tries that are left, see [After a restart](#after-a-restart). |
 | A merge conflict of an open request, when the project allows it | See [Merge conflicts](#merge-conflicts). |
@@ -332,7 +332,8 @@ one of the places of `limits.parallel`. When it could not work on a conflict, th
    newest base. It has to stay inside the files and the risk class of the plan.
 4. Only then the merge commit is pushed, and the CI of the request has to pass again.
 
-Each attempt is one try of the job, also when git solves it alone, and what the writer costs counts for
+Each attempt to solve a conflict of the request is one try of the job, also when git solves it alone. The clean join
+after [a red CI](#a-red-ci-on-an-older-base) uses no try and needs no switch. What the writer costs counts for
 `usd_per_day` and for `usd_per_run` of that run. With `recover: 0` no conflict is solved. A try stays used when the
 writer breaks, a check refuses the result or the factory is killed.
 
@@ -353,6 +354,19 @@ a conflict but the base has nothing new, no job starts.
 
 It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
 person.
+
+### A red CI on an older base
+
+A forge tests a request together with the newest base. When the CI of an open request fails and the base branch has
+moved since, the factory first joins the newest base into the work, as above. The local checks run on the result
+before the writer starts, and the writer gets their output together with the log of the CI. The repair is pushed as
+a commit that has the old head and the newest base as parents, never with force.
+
+- When git joins the two without a conflict, this uses no try beyond the one for the failed CI, and it needs no switch:
+  it works without `resolve_conflicts` too.
+- When there is a conflict, it is solved as described above if the project allows that. Otherwise the repair stays on the old
+  base, as it does when the newest base moved files of the change or holds the change already.
+- When the base branch has not moved, the writer repairs the change on the base that it has.
 
 ### Keep both sides
 
