@@ -87,7 +87,7 @@ func TestScan(t *testing.T) {
 		"go that is too old":           {[]string{"go.mod", "module example.com/m\n\ngo 1.999\n", "a.go", good}, "", "failed: "},
 		"broken go.mod":                {[]string{"go.mod", "nonsense\n", "a.go", good}, "", "failed: "},
 		"nothing to check":             {[]string{"go.mod", module, "a.go", good, "b/go.mod", module, "b/x_plan9.go", bad}, "", "failed: go vet did not check all of b/go.mod"},
-		"a name that lies":             {[]string{"go.mod", module, "a.go", good, "b/go.mod", module, "b/z\nno packages to vet\n.go", bad}, `"b/z\nno packages to vet\n.go"` + ":6: fmt.Printf format %d has arg \"x\" of wrong type string\n", "failed: go vet did not check all of b/go.mod"},
+		"a name that lies":             {[]string{"go.mod", module, "a.go", good, "b/go.mod", module, "b/z\nno packages to vet\n.go", bad}, `"b/z\nno packages to vet\n.go"` + ":6: fmt.Printf format %d has arg \"x\" of wrong type string\n", "go vet findings: 1"},
 		"does not compile":             {[]string{"go.mod", module, "a.go", good, "b/b.go", "package b\n\nvar x int = \"a\"\n"}, "", "b/b.go:3:"},
 		"import that does not compile": {[]string{"go.mod", module, "a/a.go", "package a\n\nvar X int = \"s\"\n", "b/b.go", "package b\n\nimport \"example.com/m/a\"\n\nvar Y = a.X\n", "c/c.go", bad}, "c/c.go:6: fmt.Printf format %d has arg \"x\" of wrong type string\n", "go vet findings: 1\nfailed: go vet did not check all of go.mod"},
 		"line comment":                 {[]string{"go.mod", module, "gen.go", strings.Replace(bad, "func", "//line gen.y:100\nfunc", 1)}, "gen.y:101: fmt.Printf format %d has arg \"x\" of wrong type string\n", "go vet findings: 1"},
