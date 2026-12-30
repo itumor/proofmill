@@ -24,7 +24,7 @@ var rules = []struct {
 	path, line *regexp.Regexp
 }{
 	{"ci_config", regexp.MustCompile(`(?i)(^|/)(\.github|\.gitea|\.forgejo|\.circleci|\.gitlab|\.buildkite|\.woodpecker|\.drone|\.travis|\.tekton)|(^|/)(jenkinsfile|azure-pipelines|bitbucket-pipelines|atlantis\.ya?ml|renovate|\.pre-commit)`), nil},
-	{"factory_policy", regexp.MustCompile(`(?i)(^|/)(factory\.ya?ml|policy\.ya?ml|\.proofmill/|codeowners$|agents\.md$|claude\.md$)`), nil},
+	{"factory_policy", regexp.MustCompile(`(?i)(^|/)(factory\.ya?ml|policy\.ya?ml|\.proofmill/|codeowners$|agents\.md$|claude\.md$|cmd/proofmill-update/)`), nil},
 	{"secrets", regexp.MustCompile(`(?i)(^|/)\.env|secret|credential|vault|\.(pem|key|p12|pfx|jks|kdbx)$`),
 		regexp.MustCompile(`(?i)kind:\s*["']?(sealed|external)?secret|_authtoken|secretsmanager|secret_key|private_key|aws_kms|key_?vault`)},
 	{"identity_access", regexp.MustCompile(`(?i)(^|[/_.-])(iam|rbac|sudoers|permissions?|authorized_keys)([/_.-]|$)`),

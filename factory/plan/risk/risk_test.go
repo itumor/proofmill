@@ -76,6 +76,7 @@ func TestOfPatch(t *testing.T) {
 		{"nested pipeline", "sub/.gitlab-ci.yml", "", "a: b", "ci_config"},
 		{"own rules", ".proofmill/checks.yaml", "", "tests: []", "factory_policy"},
 		{"factory config", "ops/factory.yaml", "", "a: b", "factory_policy"},
+		{"the program that updates the factory", "cmd/proofmill-update/main.go", "", "// harmless", "factory_policy"},
 	} {
 		got, why := OfPatch([]string{c.file}, []byte(diff(c.file, c.minus, c.plus)))
 		if got != c.want {
