@@ -304,6 +304,8 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 	defer free()
 	now.every = every
 	defer call(ctx, now, data)()
+	// Not before begin: a factory that cannot start gives no sign. The alarm runs beside the rounds and gets none.
+	ctx = signing(ctx, k.Sign)
 	say := func(change func(w *control.Watch)) {
 		if err := k.Say(change); err != nil {
 			fmt.Fprintln(os.Stderr, "the panel cannot see what this process does:", err)
@@ -312,6 +314,7 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 	fmt.Fprintln(os.Stderr, "the factory keeps running")
 	paused := "" // what was told about the pause of the breaker
 	for failures, told := 0, false; ctx.Err() == nil; {
+		sign(ctx)
 		if o := control.Stopped(data); o != nil {
 			if !told {
 				fmt.Fprintln(os.Stderr, o)
@@ -343,6 +346,7 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 			w.Working, w.Next, w.Failures, w.Problem = false, next.UTC(), failures, strings.ToValidUTF8(router.Visible(problem), "")
 		})
 		for ctx.Err() == nil && control.Stopped(data) == nil && time.Now().Before(next) {
+			sign(ctx)
 			sleep(ctx, min(glance, time.Until(next)))
 		}
 	}
@@ -558,6 +562,7 @@ func (l *lessons) wait(ctx context.Context) bool {
 		if ctx.Err() != nil || !l.may() {
 			return false
 		}
+		sign(ctx)
 		sleep(ctx, min(glance, time.Until(next)))
 	}
 	return ctx.Err() == nil

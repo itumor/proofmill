@@ -81,6 +81,26 @@ While the factory is stopped, a run from a timer or a CronJob ends with an error
 
 `features.scheduler.on: false` lets jobs run without leases.
 
+### Is it alive
+
+`proofmill alive` ends with 0 when the factory gave a sign of life in the last 10 minutes, and with 1 and the reason
+when it did not or when no run ever gave one. It reads only the data folder: `proofmill --data /data alive`. It needs no
+`factory.yaml`, takes no lock and writes nothing.
+
+- The sign is a time in `watch.json` in the data folder. The loop that starts jobs writes it, at most once a minute. So
+  a loop that hangs gives none, while a long job that takes every place does not matter.
+- After the last ticket a run can still wait for a merge conflict or the update of a bot. It then gives signs only while such a
+  job writes to the log. The job may be silent for two hours, or for twice `worker_minutes` or `check_minutes` when that is
+  longer. After that it counts as hanging, the signs end, and 10 minutes later the factory is not alive.
+- A factory that a person stopped is alive. So is one that waits for tickets, that the breaker pauses, or that
+  `run --watch` keeps waiting after a failed round.
+- A tracker, forge or model that is down does not make the factory dead, because a new start would not help.
+- A run without `--watch` leaves its last sign behind for the time until the next run. A run that fails at its start, because
+  it cannot use the data folder or start the orchestrator, does not renew it. After 10 minutes of such runs the factory is not alive.
+- `run --watch` takes its sign away when it ends.
+
+Compose and the chart use the command as their [health check](#self-host).
+
 ### What waits
 
 At its end `proofmill run` prints a waiting block. It has one line for each ticket that the log knows and that waits without
@@ -687,6 +707,15 @@ name it in `images`.
 - **Kubernetes:** `helm install factory deploy/helm/proofmill -f values.yaml`. Put the content of
   `factory.yaml` under `config`, and the variables in a Secret that `secretName` names. The service
   account can only start pods and network policies in its own namespace.
+
+Both ask [`proofmill alive`](#is-it-alive) once a minute, and three bad answers in a row count. The first 10 minutes
+after a start do not count, so that a new run can replace an old sign of life.
+
+- **Compose** marks the container as `unhealthy` in `docker ps`. Docker Compose does not start such a container again by
+  itself, so watch that state or restart it with a tool of your own. `PROOFMILL_POLL_SECONDS`, the pause between two runs, must
+  stay well below 10 minutes (600), or a healthy factory looks dead between its runs. The panel container of the command above
+  comes from the same service, so it shows the health of the factory and not its own.
+- **Kubernetes** ends a run that hangs, and the next one of `schedule` starts. The pod of the panel has no such probe.
 
 Both use `proofmill:latest`, the image that you built, until you name another one:
 
