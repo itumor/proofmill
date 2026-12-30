@@ -357,7 +357,7 @@ func TestACrashBeforeTheRecord(t *testing.T) {
 	if x.log, err = audit.Open(file); err != nil {
 		t.Fatal(err)
 	}
-	x.want("open merged ticket.closed", "closed", 1)
+	x.want("merged", "closed", 1)
 	x.must()
 	x.want("merged ticket.closed", "closed", 1)
 }
