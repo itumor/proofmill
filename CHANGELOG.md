@@ -118,6 +118,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- A forge that takes a question and never answers no longer keeps the requests on other forges from being looked at. After two questions without an answer in time, a look skips the other requests on that forge and names it as their problem. The next look asks again.
 - When the forge makes the factory wait before a merge, the factory reads the checks and the reviews once more. Before, it merged with what it had read before the wait, so a check that turned red in that time was not seen.
 - An outage of the forge does not count as a refused merge any more. Before, three tries while the forge was away left a finished request to a person for good. Now the factory reads all checks again and tries again, for a day at most. Three real refusals still end it.
 - A check that a busy machine killed (exit code 137) runs once more, alone among the checks of its job and with the same limits, before the writer has to repair it. Its summary says that it needed a second run, or that memory or time ran out twice. A check with any other exit code runs once, as before.

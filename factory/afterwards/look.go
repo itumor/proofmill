@@ -243,11 +243,21 @@ func alone(ctx context.Context, data string) (func(), error) {
 	return func() { f.Close() }, nil
 }
 
+// late counts the questions of this look that a connection did not answer in time. After the first one, which can
+// take minutes, the next has soon. After the second one it is the forge and not a request, and nobody asks any more.
+type late struct {
+	times int
+	err   error
+}
+
+const soon = 20 * time.Second
+
 // remembering asks its forge once about each request.
 type remembering struct {
 	ports.Forge
 	got  map[string]remembered
 	down bool                        // it gave no answer about the checks of a commit
+	late *late                       // shared by all routes of the connection
 	may  func() error                // directly before a merge
 	off  func(repo, id string) error // the same for a lock, which another process can write during a sweep
 }
@@ -259,8 +269,21 @@ type remembered struct {
 
 func (r *remembering) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
 	a, ok := r.got[repo+" "+id]
+	if !ok && r.late.times > 1 {
+		return a.state, fmt.Errorf("not asked in this look, because %w", r.late.err)
+	}
 	if !ok {
+		if r.late.times > 0 {
+			short, cancel := context.WithTimeout(ctx, soon)
+			defer cancel()
+			ctx = short
+		}
 		a.state, a.err = r.Forge.State(ctx, repo, id)
+		var slow interface{ Timeout() bool }
+		if errors.As(a.err, &slow) && slow.Timeout() {
+			a.err = fmt.Errorf("the forge did not answer: %w", a.err)
+			r.late.times, r.late.err = r.late.times+1, a.err
+		}
 		if a.state.State == "merged" || a.state.State == "closed" {
 			a.err = nil // whatever could not be read, for example the CI, does not matter any more
 		}
@@ -312,7 +335,13 @@ func (l *look) forge(route int) (*remembering, error) {
 		if err != nil {
 			return nil, err
 		}
-		l.forges[route] = &remembering{Forge: f, got: map[string]remembered{}, may: func() error {
+		shared := &late{}
+		for i, o := range l.forges {
+			if l.Config.Routes[i].To.Connection == l.Config.Routes[route].To.Connection {
+				shared = o.late
+			}
+		}
+		l.forges[route] = &remembering{Forge: f, got: map[string]remembered{}, late: shared, may: func() error {
 			now, ok := settled(l.Env)
 			if err := control.Check(l.Data); err != nil { // the last question before the merge
 				return err
