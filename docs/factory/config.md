@@ -131,6 +131,7 @@ Runs the acceptance checks and the tests of the pack. Off means that neither run
 | `images` | entries |  | Other images for the image names in the packs. |
 | `together` | `true` or `false` | `false` | When a plan changes several repos, run its acceptance checks once with the patched copies of all of them in `repos/<name>`, before any request opens. A check that fails stops the whole job. Only the provider `builtin` can do it. |
 | `scenarios` | `true` or `false` | `false` | Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`. |
+| `flaky` | `true` or `false` | `false` | A test command of a pack or of the repo that fails with the change runs three more times with the change and three more times before it. When one of the runs with the change does not fail, the command is `skipped` with the word "flaky", the writer does not have to repair it, and a person has to decide. A command that fails every time stays `failed`. The checks of the plan never run again. Only the provider `builtin` can do it. |
 
 ### review_agent
 

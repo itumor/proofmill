@@ -656,6 +656,11 @@
               "type": "boolean",
               "description": "Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`.",
               "default": false
+            },
+            "flaky": {
+              "type": "boolean",
+              "default": false,
+              "description": "A test command of a pack or of the repo that fails with the change runs three more times with the change and three more times before it. When one of the runs with the change does not fail, the command is `skipped` with the word \"flaky\", the writer does not have to repair it, and a person has to decide. A command that fails every time stays `failed`. The checks of the plan never run again. Only the provider `builtin` can do it."
             }
           },
           "description": "Runs the acceptance checks and the tests of the pack. Off means that neither runs."

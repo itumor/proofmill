@@ -61,7 +61,51 @@ A check that ends with exit code 137 ran out of time or memory, and maybe the ma
 
 - When the second run passes, the check passed, and its summary says that it needed a second run.
 - When it is killed again, the check fails, and its summary says that memory or time ran out twice.
-- Any other exit code gets no second run, so a test that failed is never tried again. Scenarios and deeper checks run once.
+- Any other exit code gets no second run, so a test that failed is never tried again, unless [`flaky`](#a-test-that-passes-and-fails) is on. Scenarios and deeper checks run once.
+
+### A test that passes and fails
+
+A flaky test passes and fails for the same code. Without a setting, one failure of it sends the writer back to repair something that may not be broken. With `features.tests.flaky: true`, off by default, a test command of a pack or of the repo that fails with the change runs three more times with the change, and three more times before it:
+
+```yaml
+features:
+  tests: { on: true, flaky: true }   # flaky is off by default
+```
+
+| Runs with the change | Evidence | What happens |
+|---|---|---|
+| one of them does not fail | `skipped`, with `flaky` and the exit code of every run | the job goes on, the request shows it, and a person decides, because no machine merges a change with a `skipped` check |
+| all four fail | `failed`, as without the setting | the writer repairs it, also when the command is flaky before the change |
+
+- Repeating never makes a check pass. The best that a flaky command gets is `skipped`.
+- When the command was not flaky before the change, the summary says that the change may be the reason. Read the diff for a race, a fixed port or a sleep.
+- The checks of the plan never run again, and neither do scenarios and deeper checks. A command that was [killed](#a-check-that-was-killed) gets its one second run and no more: a busy machine is not a flaky test.
+- A failure costs up to six more runs, two at a time, each with the limits of a check. The runs before the change are kept for the other rounds of the job.
+- The exit code of the whole command counts, and the number of passed tests when the pack counts them. Which of its tests is the flaky one is in the output. The factory keeps no list of flaky tests and puts none aside.
+
+### Look for a flaky test by hand
+
+`proofmill flaky` runs a command several times and compares the runs. It works in the folder of a repo, with the sandbox, the limits and the packs of the first route of your `factory.yaml`:
+
+```bash
+proofmill --config ~/factory/factory.yaml flaky --runs 5 -- go test -count=1 ./...
+```
+
+```text
+run 1: exit code 0, 0 tests passed
+run 2: exit code 1, 0 tests passed
+run 3: exit code 0, 0 tests passed
+run 4: exit code 0, 0 tests passed
+run 5: exit code 0, 0 tests passed
+flaky
+```
+
+- **`flaky`** means that the exit code or the number of passed tests differs, and the command exits with 1. **`stable`** means that all runs agree, also when all of them fail.
+- **The number of passed tests** comes from the patterns of the packs. `go test` prints a line for each test only with `-v`, so without it the number is 0.
+- **`--runs`** is 3 when it is missing, and from 2 to 20. A run that ran out of memory or time does not count.
+- **`--image`** names the image. Without it the one of the writer is used. The sandbox has no network, so the image needs everything that the tests need.
+- Each run starts with a fresh copy of the committed and staged files. Nothing in your folder changes, and `.proofmill` neither.
+- One word after `--` is a command line for the shell, such as `-- 'make test | tail'`. More words are one command.
 
 ### Regression checks for a refactoring
 
@@ -134,7 +178,7 @@ features:
 
 ## Evidence that says "skipped"
 
-`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, new test files that bring no test that passes, and a [scenario](#scenarios) while the setting is off. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
+`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a [flaky test](#a-test-that-passes-and-fails), a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, new test files that bring no test that passes, and a [scenario](#scenarios) while the setting is off. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
 
 A missing acceptance check blocks auto merge: each check of the plan needs a `passed` entry `plan: <name>` in the evidence, or a person merges and the reason names the first check without one.
 
@@ -146,7 +190,7 @@ routes:
 features:
   plan:          { on: true, model: planner }     # role in models; only used when the ticket has no plan
   clarify:       { on: true }                     # off by default
-  tests:         { on: true }                     # scenarios: true runs the scenarios of the repo too
+  tests:         { on: true }                     # scenarios: true runs the scenarios of the repo too, flaky: true repeats a failed test
   review_agent:  { on: true, model: reviewer }    # must not be the writer's model
   deeper_checks: { on: true, provider: builtin, images: { opentofu: registry.example.com/tofu-with-providers:1 } }
 ```

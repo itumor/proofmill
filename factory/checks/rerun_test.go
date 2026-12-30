@@ -71,8 +71,14 @@ func packed(t *testing.T, b *busy) []contract.Evidence {
 
 func evidence(t *testing.T, b *busy, list []packs.Pack, plan contract.Plan) []contract.Evidence {
 	t.Helper()
+	return judged(t, b, tests{}, list, plan)
+}
+
+// judged is evidence with the settings of r.
+func judged(t *testing.T, b *busy, r tests, list []packs.Pack, plan contract.Plan) []contract.Evidence {
+	t.Helper()
 	clone := patched(t, map[string]string{"a.txt": "a\n"}, map[string]string{"done.txt": "done\n", "new_test.sh": "true\n"})
-	r := tests{runner: &runner{packs: list, limits: contract.Limits{CPU: 2, MemoryMB: 300, TimeoutS: 60}, base: map[string]outcome{}}}
+	r.runner = &runner{packs: list, limits: contract.Limits{CPU: 2, MemoryMB: 300, TimeoutS: 60}, base: map[string]outcome{}}
 	in := ports.CheckIn{Clone: clone, Image: "i", Sandbox: b, Plan: plan, Apart: len(list) > 0}
 	out, _, err := r.Check(t.Context(), in)
 	if err != nil {
