@@ -49,7 +49,8 @@ const usage = `usage: proofmill [flags] <command>
   detect             print the ticket that each entry of --findings would make; writes nothing
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash
-  tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket`
+  tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket
+  cleanup            list the branches that are left of closed requests; deletes nothing`
 
 // Engine starts the orchestrator with its own arguments and returns its exit code.
 type Engine func(ctx context.Context, args []string, stdout, stderr io.Writer) int
@@ -87,7 +88,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
 	cmd, what, drafts := fs.Arg(0), "", ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks"}, cmd) {
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks", "cleanup"}, cmd) {
 		rest := fs.Args()[1:]
 		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
@@ -192,6 +193,15 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			fmt.Println("valid")
 			return nil
 		}
+	case "cleanup":
+		if _, err := os.Stat(logFile); err != nil { // without the log nothing would look left behind
+			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
+		}
+		c, err := load()
+		if err != nil {
+			return err
+		}
+		return cleanup(ctx, command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again})
 	case "tasks":
 		if what == "check" {
 			if drafts == "" {
@@ -254,6 +264,22 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return fmt.Errorf("unknown command %q", cmd+" "+what)
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// cleanup prints one line for each branch that is left of a closed request. It only reads.
+func cleanup(ctx context.Context, e command.Env) error {
+	list, err := afterwards.Cleanup(ctx, e)
+	for _, b := range list {
+		state, why := "candidate", ""
+		if b.Kept != "" {
+			state, why = "kept", "  "+b.Kept
+		}
+		fmt.Printf("%-9s  %s  %s  %s%s\n", state, b.Repo, b.Branch, b.URL, why)
+	}
+	if err != nil {
+		return fmt.Errorf("not every branch could be looked at: %w", err)
+	}
+	return nil
 }
 
 // checkTasks prints one line for each draft task of a file. It only reads.
