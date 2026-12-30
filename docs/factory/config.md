@@ -71,6 +71,7 @@ Turns a ticket into a plan with a scope, a risk class and checks. A plan in the 
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `model` | text | `planner` | The role below `models` that writes plans. |
+| `graph` | `true` or `false` | `false` | Give the planner `graph.json`, which says which Go packages of the repos import which, also from one repo to another. It reads every Go file of the repos, and it may be incomplete. |
 
 ### scheduler
 

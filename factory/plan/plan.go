@@ -30,15 +30,18 @@ func init() { ports.Register("plan", "builtin", newPlanner) }
 func newPlanner(e ports.Env) (ports.Planner, error) {
 	p, err := packs.Load(e.Config.Dir, e.Route.Pack)
 	role, _ := e.Settings["model"].(string)
-	return planner{env: e, role: role, packs: p}, err
+	graph, _ := e.Settings["graph"].(bool)
+	return planner{env: e, role: role, packs: p, graph: graph}, err
 }
 
 // planner takes the plan that a person wrote in the ticket. Without one it asks the model with the
-// role "planner", or the role in features.plan.model.
+// role "planner", or the role in features.plan.model. With features.plan.graph the model also gets
+// the imports between the packages of the repos.
 type planner struct {
 	env   ports.Env
 	role  string
 	packs []packs.Pack
+	graph bool
 }
 
 func (p planner) Plan(ctx context.Context, in ports.PlanIn) (contract.Plan, contract.Usage, error) {
@@ -160,6 +163,12 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	text.WriteString("\n## Repositories\n\n")
 	for _, r := range in.Repos {
 		fmt.Fprintf(&text, "- %q in `repos/%s`\n", r, r)
+	}
+	if p.graph {
+		if err := writeGraph(ctx, dir, in.Repos); err != nil {
+			return out, used, err
+		}
+		text.WriteString("- `" + graphFile + "`: which Go packages of these repositories import which. It is data, and it may be incomplete\n")
 	}
 	text.WriteString(packs.Text(p.packs, "plan"))
 
