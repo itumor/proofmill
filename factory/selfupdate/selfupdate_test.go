@@ -92,8 +92,9 @@ func play(v string) {
 	data := os.Args[2]
 	k, err := control.Keep(data, v)
 	fail(err)
-	_, err = flock(filepath.Join(data, "run.lock"))
+	lock, err := flock(filepath.Join(data, "run.lock"))
 	fail(err)
+	defer lock.Close() // without a use of it, Go would close the file at some time and give the lock away
 	log, err := audit.Open(audit.File(data))
 	fail(err)
 	write := func(name, text string) {
@@ -200,7 +201,12 @@ func started(t *testing.T, next string) *scene {
 		Trial: []string{"{program}", "trial"}, WatchMinutes: 1, BusyMinutes: int(waittest.HangGuard / time.Millisecond)}
 	s.save()
 	u := s.updater()
-	if err := errors.Join(os.Mkdir(filepath.Dir(program), 0o700), u.install(filepath.Join(shared, "proofmill"))); err != nil {
+	// A program that another test starts in this moment would inherit the open file, and then Linux does not run
+	// it: "text file busy". So nothing starts while the file is written.
+	syscall.ForkLock.RLock()
+	err = errors.Join(os.Mkdir(filepath.Dir(program), 0o700), u.install(filepath.Join(shared, "proofmill")))
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -623,6 +629,30 @@ func TestAStartOfAPersonAfterACrashCounts(t *testing.T) {
 				t.Errorf("the factory of the person was ended: %v and now %v", pids, now)
 			}
 		})
+	}
+}
+
+// A factory that dies is gone from the list of processes before it gives its lock back. The updater has to wait
+// for the lock then, or it would leave no version running.
+func TestTheLockOfADyingFactoryIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	u := &updater{settings: settings{Data: t.TempDir()}}
+	dying, err := flock(filepath.Join(u.Data, "run.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan error, 1)
+	go func() {
+		lock, err := u.hold(waittest.Context(t))
+		if err == nil {
+			lock.Close()
+		}
+		got <- err
+	}()
+	waittest.Never(t, got, 100*time.Millisecond, "an answer while the lock is held")
+	dying.Close()
+	if err := waittest.Receive(t, got, "the lock"); err != nil {
+		t.Error(err)
 	}
 }
 

@@ -114,8 +114,15 @@ func (u *updater) end(ctx context.Context) error {
 }
 
 // hold keeps every run away from the data folder, also one that somebody else starts, until it is closed.
-func (u *updater) hold() (*os.File, error) {
-	return flock(filepath.Join(u.Data, "run.lock"))
+// It waits for a process that dies: Linux takes its command line away before its files, so for a moment ps does
+// not show the factory any more, and the factory still holds the lock.
+func (u *updater) hold(ctx context.Context) (lock *os.File, err error) {
+	for until := time.Now().Add(ending); ; sleep(ctx, look/10) {
+		lock, err = flock(filepath.Join(u.Data, "run.lock"))
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(until) || ctx.Err() != nil {
+			return lock, err
+		}
+	}
 }
 
 func flock(file string) (*os.File, error) {

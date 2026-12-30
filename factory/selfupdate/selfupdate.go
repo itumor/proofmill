@@ -277,7 +277,7 @@ func (u *updater) stop(ctx context.Context) error {
 		return putOff(err.Error())
 	}
 	at("ended")
-	lock, err := u.hold()
+	lock, err := u.hold(ctx)
 	if err != nil { // a run that somebody started in the panel, for example
 		return putOff(err.Error())
 	}
@@ -335,7 +335,7 @@ func (u *updater) exchange(ctx context.Context, program string, do func() error)
 	if err := u.end(ctx); err != nil {
 		return err
 	}
-	lock, err := u.hold()
+	lock, err := u.hold(ctx)
 	if err != nil {
 		return err
 	}
