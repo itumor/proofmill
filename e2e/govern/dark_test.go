@@ -85,13 +85,13 @@ func TestADarkProjectOnGitea(t *testing.T) {
 	}
 	l.watch(func() bool {
 		green()
-		return l.issue(n) == "closed" && l.last(guarded, "autonomy.opened") != "" && passed[l.request(guarded).Head.SHA]
+		return l.issue(n) == "closed" && l.last(guarded, "job.opened") != "" && passed[l.request(guarded).Head.SHA]
 	})
 	if p := l.request(n); !p.Merged || l.last(n, "autonomy.merging") == "" || l.last(n, "ticket.closed") == "" {
 		t.Errorf("the ticket is closed, and the factory did not merge its request: %+v", p)
 	}
-	if p := l.request(guarded); p.State != "open" || !passed[p.Head.SHA] || !strings.Contains(l.last(guarded, "autonomy.opened"), `"level":"propose"`) || l.issue(guarded) != "open" {
-		t.Errorf("a protected class did not wait for a person: %+v %s", p, l.last(guarded, "autonomy.opened"))
+	if p := l.request(guarded); p.State != "open" || !passed[p.Head.SHA] || l.last(guarded, "autonomy.merging") != "" || l.issue(guarded) != "open" {
+		t.Errorf("a protected class did not wait for a person: %+v", p)
 	}
 
 	// A number falls while a request is open. It stays with a person, also when the number is good again and
