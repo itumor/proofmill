@@ -135,6 +135,7 @@ web/list.go:31: err != nil -> err == nil: survived
 - **The reviewer** gets the survivors in the file `survivors.txt` beside the diff, as places to look at with care. A weak test alone is no finding.
 - **A survivor is a question, not a defect.** Some planted mistakes change nothing that a user can see, and a test of the pack may notice what the checks of the plan do not.
 - **Limits:** at most 8 mistakes, taken evenly from all places and the same ones for the same change, one after the other, all together with the memory and the ten minutes of one check. They share one sandbox, so that only the first run builds everything. That run has no mistake in it, and when it fails, nothing is planted and the evidence says so.
+- Test files that the change edits count as they were before it, as in every check. A mistake that only the edited tests notice survives; new test files do count.
 - Only the checks of the plan with the evidence `passed` are asked. Nothing is planted after a check that failed, into test files, `testdata` and `vendor`, and in a plan whose checks run with several repos together. A change without a place for a mistake gets no such evidence.
 - A check that fails now and then can still kill a mistake by chance. See [flaky tests](#a-test-that-passes-and-fails).
 
