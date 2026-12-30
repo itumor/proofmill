@@ -45,11 +45,12 @@ proofmill: go vet findings: 1
 ```
 
 - The exit code is 0 only when every module was checked and nothing was found. Then it prints `clean`.
-- A module that could not be checked in full is reported as `failed` with the reason, never as clean. The usual reason is a library that is not on this machine, because the scan downloads nothing: run `go mod download` in that module first.
+- A module that could not be checked in full is reported as `failed` with the reason, never as clean. The usual reason is a library that is not on this machine, because the scan downloads nothing: run `go mod download` in that module first. Code that does not compile, and a module without a Go package for this system, are reported as `failed` too.
+- A folder that an `ignore` line of a `go.mod` leaves out is printed as `left out`.
 - `proofmill scan --json DIR` prints one finding for each file for [`detect`](../config.md#detect), which needs `scan` in `features.detect.sources` and prints the ticket that each one would make. Nothing becomes a ticket by itself: choose one, and create it in your tracker.
 - Nothing in the repo can add or change a command. Go code of the repo is compiled and never started, and no C compiler, git or other program runs. The command runs on your machine and not in a sandbox, and it needs Go there. The image of the factory has no Go.
 
-Known limits: only Go, and only the files for the system of this machine. Files with cgo are left out. `go.work` is not used, so a module that needs an unpublished module next to it, without a `replace`, is reported as `failed`.
+Known limits: only Go, and only the files for the system of this machine. Files with cgo are left out, so a package that needs one can be reported as `failed`. Go code that belongs to no module is not checked. `go.work` is not used, so a module that needs an unpublished module next to it, without a `replace`, is reported as `failed`.
 
 ## Hand-back
 

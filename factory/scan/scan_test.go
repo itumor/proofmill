@@ -50,17 +50,19 @@ func TestParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, rest := parse("tools", string(text))
+	found, rest := parse("/repo", "tools", string(text))
 	want := []finding{
-		{"tools/bad/c.go", "3", "undefined: undefinedName"},
 		{"tools/sub/b.go", "7", "L passes lock by value: example.com/m/sub.T contains sync.Mutex"},
 		{"tools/a.go", "6", `fmt.Printf format %d has arg "x" of wrong type string`},
+		{"tools/gen.y", "7", `fmt.Printf format %d has arg "x" of wrong type string`},
 	}
 	if !reflect.DeepEqual(found, want) {
 		t.Errorf("got  %q\nwant %q", found, want)
 	}
-	if len(rest) != 2 || !strings.HasPrefix(rest[0], "/etc/passwd") || !strings.HasPrefix(rest[1], "miss/d.go") {
-		t.Errorf("the lines that are no finding: %q", rest)
+	for i, start := range []string{"vet: bad/c.go", "/etc/passwd", "../../b.go", "miss/d.go", " go get"} {
+		if len(rest) != 5 || !strings.HasPrefix(rest[i], start) {
+			t.Fatalf("the lines that are no finding: %q", rest)
+		}
 	}
 }
 
@@ -75,7 +77,12 @@ func TestScan(t *testing.T) {
 		"missing module":     {[]string{"go.mod", module, "a.go", good, "b/go.mod", module, "b/x.go", "package m\n\nimport _ \"example.com/none\"\n"}, "", "failed: go vet did not check all of b/go.mod"},
 		"go that is too old": {[]string{"go.mod", "module example.com/m\n\ngo 1.999\n", "a.go", good}, "", "failed: "},
 		"broken go.mod":      {[]string{"go.mod", "nonsense\n", "a.go", good}, "", "failed: "},
-		"nothing to check":   {[]string{"go.mod", module}, "", "nothing was checked"},
+		"nothing to check":   {[]string{"go.mod", module, "a.go", good, "b/go.mod", module, "b/x_plan9.go", bad}, "", "failed: go vet did not check all of b/go.mod"},
+		"a name that lies":   {[]string{"go.mod", module, "a.go", good, "b/go.mod", module, "b/z\nno packages to vet\n.go", bad}, "b/.go:6: fmt.Printf format %d has arg \"x\" of wrong type string\n", "failed: go vet did not check all of b/go.mod"},
+		"does not compile":   {[]string{"go.mod", module, "a.go", good, "b/b.go", "package b\n\nvar x int = \"a\"\n"}, "", "vet: b/b.go:3:"},
+		"line comment":       {[]string{"go.mod", module, "gen.go", strings.Replace(bad, "func", "//line gen.y:100\nfunc", 1)}, "gen.y:101: fmt.Printf format %d has arg \"x\" of wrong type string\n", "go vet findings: 1"},
+		"import cycle":       {[]string{"go.mod", module, "a/a.go", "package a\n\nimport _ \"example.com/m/b\"\n", "b/b.go", "package b\n\nimport _ \"example.com/m/a\"\n"}, "", "import cycle not allowed"},
+		"left out":           {[]string{"go.mod", module + "\nignore ./svc\n", "a.go", good, "svc/x.go", bad}, "left out: ./svc by go.mod\nclean, modules checked: 1\n", ""},
 		"no module":          {[]string{"a.go", good}, "", "no go.mod"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -98,6 +105,39 @@ func TestSilentFailure(t *testing.T) {
 	out, failed := try(t, repo(t, "go.mod", module, "a.go", good), false)
 	if strings.Contains(out, "clean") || !strings.Contains(failed, "failed") {
 		t.Errorf("got %q and the error %q", out, failed)
+	}
+}
+
+// The command gets the settings of the pack and no other variable of this machine.
+func TestEnvironment(t *testing.T) {
+	root := repo(t, "bin/go", "#!/bin/sh\n[ \"$1\" != env ] || { echo \"$FAKE\"; exit 0; }\necho \"$*\" > \"$0.log\"\n/usr/bin/env >> \"$0.log\"\n")
+	if err := os.Chmod(filepath.Join(root, "bin/go"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE", root)
+	t.Setenv("MY_TOKEN", "x")
+	t.Setenv("PATH", filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
+	if out, failed := try(t, repo(t, "go.mod", module, "a.go", good), false); failed != "" {
+		t.Fatalf("got %q and the error %q", out, failed)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "bin/go.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if lines[0] != "vet ./..." {
+		t.Errorf("the command is %q", lines[0])
+	}
+	for _, want := range []string{"GOTOOLCHAIN=local", "GOPROXY=off", "GOFLAGS=-buildvcs=false", "CGO_ENABLED=0", "GOWORK=off"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("%s is missing in %q", want, lines)
+		}
+	}
+	for _, l := range lines[1:] {
+		k, _, _ := strings.Cut(l, "=")
+		if !slices.Contains(append([]string{"GOTOOLCHAIN", "GOPROXY", "GOFLAGS", "CGO_ENABLED", "GOWORK", "PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"}, kept...), k) {
+			t.Errorf("the command got %s", k)
+		}
 	}
 }
 

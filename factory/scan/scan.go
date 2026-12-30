@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/upgrades"
 )
@@ -49,58 +51,68 @@ func run(ctx context.Context, _ command.Env, args []string) error {
 }
 
 func scan(ctx context.Context, w io.Writer, dir string, asJSON bool) error {
-	mods, err := upgrades.Files(dir)
+	dir, err := filepath.Abs(dir)
+	if err == nil {
+		dir, err = filepath.EvalSymlinks(dir) // go prints some places with the whole real path
+	}
 	if err != nil {
 		return err
+	}
+	mods, unread := upgrades.Files(dir)
+	if len(mods) == 0 {
+		return unread
 	}
 	goTool, err := tool(ctx)
 	if err != nil {
 		return err
 	}
 	var found []finding
-	var failed []string
-	checked := 0
+	var ignored []string
+	var problems []error
+	if unread != nil {
+		problems = append(problems, fmt.Errorf("failed: %w", unread))
+	}
 	for _, m := range mods {
-		sub := path.Dir(m.Name)
-		out, err := vet(ctx, goTool, filepath.Join(dir, filepath.FromSlash(sub)))
+		if f, err := modfile.Parse(m.Name, m.Text, nil); err == nil { // go says what is wrong with it otherwise
+			for _, i := range f.Ignore {
+				ignored = append(ignored, upgrades.Name(i.Path)+" by "+upgrades.Name(m.Name))
+			}
+		}
+		sub := filepath.FromSlash(path.Dir(m.Name))
+		out, err := vet(ctx, goTool, filepath.Join(dir, sub))
 		if ctx.Err() != nil {
-			return fmt.Errorf("failed: the scan was ended before it was complete: %w", ctx.Err())
+			problems = append(problems, fmt.Errorf("failed: the scan was ended before it was complete: %w", ctx.Err()))
+			break
 		}
 		if err == nil {
-			checked++
 			continue
 		}
-		if empty.MatchString(out) {
-			continue
-		}
-		some, rest := parse(sub, out)
+		some, rest := parse(dir, sub, out)
 		if found = append(found, some...); len(some) == 0 && len(rest) == 0 {
 			rest = []string{err.Error()}
 		}
 		if len(rest) > 0 {
-			failed = append(failed, fmt.Sprintf("failed: go vet did not check all of %s:\n  %s", upgrades.Plain(m.Name), strings.Join(rest, "\n  ")))
+			problems = append(problems, fmt.Errorf("failed: go vet did not check all of %s:\n  %s", upgrades.Name(m.Name), strings.Join(rest, "\n  ")))
 		}
 	}
 	if err := show(w, found, asJSON); err != nil {
 		return err
 	}
-	var problems []error
 	if len(found) > 0 {
-		problems = append(problems, fmt.Errorf("go vet findings: %d", len(found)))
-	}
-	if len(failed) > 0 {
-		problems = append(problems, errors.New(strings.Join(failed, "\n")))
-	}
-	if len(problems) > 0 {
-		return errors.Join(problems...)
-	}
-	if checked == 0 {
-		return errors.New("failed: no module here has a Go package for this system, so nothing was checked")
+		problems = append([]error{fmt.Errorf("go vet findings: %d", len(found))}, problems...)
 	}
 	if !asJSON {
-		_, err = fmt.Fprintf(w, "clean, modules checked: %d\n", checked)
+		for _, i := range ignored {
+			if _, err := fmt.Fprintln(w, "left out: "+i); err != nil {
+				return err
+			}
+		}
+		if len(problems) == 0 {
+			_, err = fmt.Fprintf(w, "clean, modules checked: %d\n", len(mods))
+			return err
+		}
 	}
-	return err
+	return errors.Join(problems...)
 }
 
 func show(w io.Writer, found []finding, asJSON bool) error {
@@ -130,9 +142,10 @@ func drafts(found []finding) []upgrades.Finding {
 		if i < 0 {
 			i = len(out)
 			out = append(out, upgrades.Finding{Source: "scan", Title: title,
-				Body: "`go vet ./...` has to pass for this file, and the behaviour stays the same.\n"})
+				Body: "The command go vet ./... has to pass for this file, and the behaviour stays the same.\n"})
 		}
-		out[i].Body += "\n- line " + f.line + ": " + f.text
+		// No backticks: features.clarify stops a ticket when a term in them stands in no file.
+		out[i].Body += "\n- line " + f.line + ": " + strings.ReplaceAll(f.text, "`", "'")
 	}
 	return out
 }
@@ -178,26 +191,42 @@ func vet(ctx context.Context, goTool, dir string) (string, error) {
 }
 
 var (
-	empty = regexp.MustCompile(`(?m)^no packages to vet$`)
-	place = regexp.MustCompile(`^(?:vet: )?(.+?):(\d+)(?::\d+)?: (.+)$`)
+	place = regexp.MustCompile(`^(.+?):(\d+)(?::\d+)?: (.+)$`)
 	// unloaded is an import that Go cannot find here. Then it checks nothing, which says nothing about the code.
 	unloaded = regexp.MustCompile(`module lookup disabled|no required module provides|missing go\.sum entry|cannot find module|inconsistent vendoring|updates to go\.mod needed|is not in std`)
 )
 
-// parse splits what go vet printed in the folder sub into findings, and lines that say why it could not
-// check something. A place outside the repo is no finding: a //line comment can name any file.
-func parse(sub, out string) (found []finding, rest []string) {
+// parse splits what go vet printed in the folder sub of dir into findings, and lines that say why it could
+// not check something. Code that does not compile, a line with "vet: ", is of the second kind: go leaves out
+// the rest of its package, and code that needs cgo only looks broken here. A place outside the repo is no
+// finding either: a //line comment can name any file.
+func parse(dir, sub, out string) (found []finding, rest []string) {
+	more := false // the line before went to rest, so its details do too
 	for l := range strings.Lines(out) {
 		l = strings.TrimRight(l, "\r\n")
-		if strings.TrimSpace(l) == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "\t") { // a package, or more about the line before
+		if strings.TrimSpace(l) == "" || strings.HasPrefix(l, "#") {
 			continue
 		}
-		m := place.FindStringSubmatch(l)
-		if m == nil || unloaded.MatchString(l) || !filepath.IsLocal(m[1]) || path.Base(m[1]) == "go.mod" {
+		if strings.HasPrefix(l, "\t") {
+			if more {
+				rest = append(rest, upgrades.Plain(l))
+			}
+			continue
+		}
+		file, m := "", place.FindStringSubmatch(l)
+		if m != nil {
+			file = m[1]
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(dir, sub, file)
+			}
+			file, _ = filepath.Rel(dir, file) // "" when there is no way, which is not local
+		}
+		more = !filepath.IsLocal(file) || strings.HasPrefix(l, "vet: ") || unloaded.MatchString(l) || filepath.Base(file) == "go.mod"
+		if more {
 			rest = append(rest, upgrades.Plain(l))
 			continue
 		}
-		found = append(found, finding{upgrades.Plain(path.Join(sub, filepath.ToSlash(m[1]))), m[2], upgrades.Plain(m[3])})
+		found = append(found, finding{upgrades.Name(filepath.ToSlash(file)), m[2], upgrades.Plain(m[3])})
 	}
 	return found, rest
 }

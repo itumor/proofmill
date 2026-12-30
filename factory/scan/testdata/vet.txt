@@ -5,6 +5,8 @@ vet: bad/c.go:3:23: undefined: undefinedName
 sub/b.go:7:9: L passes lock by value: example.com/m/sub.T contains sync.Mutex
 ./a.go:6:14: fmt.Printf format %d has arg "x" of wrong type string
 	more about the line before
+/repo/tools/gen.y:7: fmt.Printf format %d has arg "x" of wrong type string
 /etc/passwd:7: fmt.Printf format %d has arg "x" of wrong type string
+../../b.go:7:1: outside
 miss/d.go:3:8: no required module provides package example.com/none; to add it:
 	go get example.com/none
