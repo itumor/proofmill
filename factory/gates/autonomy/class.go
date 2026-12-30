@@ -51,6 +51,7 @@ func Detect(diff []byte) string {
 		return "unclassified"
 	}
 	found, inHunk := "", false
+	inTest := false
 	var made temps      // in a Go file
 	var schema []string // the lines of a schema that changed, and nil for every other file
 	inSchema := false
@@ -74,6 +75,7 @@ func Detect(diff []byte) string {
 			if inSchema = schemaFile.MatchString(name); !inSchema && (!plain.MatchString(name) || configText.MatchString(name) && !noConfig.MatchString(name)) {
 				found = "unclassified"
 			}
+			inTest = strings.HasSuffix(name, "_test.go")
 			if strings.HasSuffix(name, ".go") {
 				made = temps{}
 			}
@@ -104,7 +106,7 @@ func Detect(diff []byte) string {
 			schema = append(schema, l)
 		}
 		// A line that goes away makes no folder any more, and one that removed a folder is no danger less.
-		if made != nil && l != "" && l[0] != '-' && l[0] != '@' && made.cleans(l[1:]) {
+		if made != nil && l != "" && l[0] != '-' && l[0] != '@' && made.cleans(l[1:], inTest) {
 			continue
 		}
 		// Unchanged lines count too: a new size matters more when the line above says aws_db_instance.

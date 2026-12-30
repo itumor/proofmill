@@ -320,7 +320,7 @@ no proof: a deletion hidden in ordinary code is a matter for the review and the 
 Two changes look risky and are not, so they do not count as such:
 
 - A Go function that removes the temporary folder it made itself: `os.RemoveAll(tmp)` after `tmp, err := os.MkdirTemp(...)`
-  in the same block. Both lines have to be visible in the change. Every other deletion waits for a person.
+  in the same block, or after `dir := t.TempDir()` in the file of a test. Both lines have to be visible in the change. Every other deletion waits for a person.
 - A file that ends in `.schema.json` and only gets whole new settings that are off or empty when nobody sets them. A
   changed or removed line, a new value in a list, or a default that turns something on waits for a person.
 
