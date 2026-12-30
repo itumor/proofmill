@@ -103,6 +103,27 @@ With `features.plan.graph: true` the model that writes the plan also gets the fi
 - It misses calls by reflection, generated code that is not in the repo, configuration, other languages, and the folders that Go leaves out, such as `vendor` and `testdata`. Only the imports are read, so an error further down in a file is not noticed. Symbolic links are not followed.
 - It informs the planner. It decides nothing, and a file that cannot be read stops no plan. The reviewer does not get it.
 
+## Findings outside the diff
+
+A reviewer can name a file that the change does not touch. With `features.review_agent.unverified: true`, off by default, the factory compares the file of each finding with all files of the diff, also deleted, empty and binary ones. A finding on another file gets the word `unverified` in the log of the review:
+
+```yaml
+features:
+  review_agent: { on: true, model: reviewer, unverified: true }   # unverified is off by default
+```
+
+| Findings | Review |
+|---|---|
+| a serious one (`blocker` or `major`) on a file of the diff | `failed`, as without the setting |
+| serious ones, all unverified | `skipped`, also when the verdict is reject |
+| no serious one, and the review would pass, but a minor one is unverified | `skipped` |
+| anything else | as without the setting |
+
+- `skipped` means that a person reads the finding and decides. No machine merges such a change, and the writer cannot mark a finding.
+- Only the name of the file is compared, not the line. A leading `./`, `a/` or `b/` does not count, and a finding without a file name is never unverified.
+- An unverified finding can still be right, for example when the change breaks a caller in another file. That is why the review does not pass.
+- Only the provider `builtin` does this. `review-score` does not use the setting.
+
 ## Evidence that says "skipped"
 
 `skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, new test files that bring no test that passes, and a [scenario](#scenarios) while the setting is off. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
@@ -126,6 +147,7 @@ features:
 - `features.clarify` stops a ticket with an [open term](#open-terms) before a model is called.
 - `plan: { on: true, graph: true }` gives the planner the [import graph](#the-import-graph-for-the-planner) of the repos.
 - Without a model for the review, the review is `skipped`. If `review_agent` or the reviewer's model is written in `factory.yaml`, the job fails instead, and `proofmill doctor` says so before.
+- `features.review_agent.unverified: true` marks findings on files outside the diff, off by default. See [Findings outside the diff](#findings-outside-the-diff).
 - `provider: conftest` runs only the repo's rules in `.proofmill/policy`.
 - The factory never pulls images. Get them once, in the folder of your `factory.yaml`:
 
