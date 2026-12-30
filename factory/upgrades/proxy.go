@@ -124,6 +124,11 @@ func (p *proxy) look(ctx context.Context, r *require) error {
 	if len(all) == 0 {
 		r.note = unknown
 	}
+	prefix, inPath, ok := module.SplitPathVersion(r.path)
+	have := module.PathMajorPrefix(inPath) // of a path such as gopkg.in/check.v1, also when its version is v0.0.0 and a date
+	if have == "" {
+		have = semver.Major(r.version)
+	}
 	best := r.version
 	newerMajor := func(name string, v string) {
 		if semver.Compare(v, best) > 0 {
@@ -131,17 +136,16 @@ func (p *proxy) look(ctx context.Context, r *require) error {
 		}
 	}
 	for _, v := range all {
-		if semver.Major(v) != semver.Major(r.version) {
+		if inPath == "" && semver.Major(v) != have {
 			newerMajor(r.path, v)
 		} else if semver.Compare(v, r.version) > 0 && (r.newer == "" || semver.Compare(v, r.newer) > 0) {
 			r.newer = v
 		}
 	}
-	prefix, _, ok := module.SplitPathVersion(r.path)
 	if !ok {
 		return nil
 	}
-	n, _ := strconv.Atoi(strings.TrimPrefix(semver.Major(r.version), "v"))
+	n, _ := strconv.Atoi(strings.TrimPrefix(have, "v"))
 	sep := "/v"
 	if strings.HasPrefix(r.path, "gopkg.in/") {
 		sep = ".v"
