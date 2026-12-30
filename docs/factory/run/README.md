@@ -124,6 +124,7 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | A check, or a file outside the plan | The writer gets the output and repairs the change, without a pause. |
 | The change adds something that looks like a secret | The writer gets the file, the line and the kind, never the value, and takes it out. |
 | The same check refuses the change twice in a row | The planner makes a new plan, see [A new plan](#a-new-plan). |
+| The writer makes the same refused patch again, and the project has `repeat_stop` | The job ends, see [Stop a repeated patch](#stop-a-repeated-patch). |
 | The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
 | A merge conflict of an open request, when the project allows it | See [Merge conflicts](#merge-conflicts). |
@@ -154,6 +155,33 @@ ticket, the old plan and the reasons, and makes a new one. The work for the old 
 - The new plan goes through the same approval as the first one. A stricter risk class waits for a person.
 - A plan that a person wrote or approved is never replaced.
 - Each new plan is a record `replan`, and the page of the job shows it.
+
+### Stop a repeated patch
+
+A writer that makes the same refused patch again gets no further, and each run costs money. `repeat_stop: true` in a
+route ends such a job early. It is off by default, and `auto_mode` does not turn it on.
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    repeat_stop: true
+```
+
+After each refused patch the job compares it with its earlier refused ones in the same repo. When it made the same
+one before, the writer does not run again and no new plan is made. The job ends as `failed` with a reason such as
+`repeat_stop: try 2 made the same patch as try 1`, followed by what refused the patch. `proofmill results` shows it.
+The record `repeat` in the audit log has the step, the repo, both tries and the hash of the patch (`patch_sha256`).
+
+- A try is here one patch of the writer in that repo, counted from 1 and also over a new plan.
+- Whitespace does not count, so a patch that differs only in spaces or blank lines is the same one. A repair that
+  only changes the indentation, as in Python or YAML, therefore stops the job too.
+- The stop does not change the ticket, the plan or the policy, and the ticket is not marked as refused. A changed
+  ticket starts again, and an unchanged one may start again in a later run like any job that ended as `failed`.
+- An open request is spared: when its CI is red or it has a conflict, the same patch may come again, because a CI can
+  fail by chance.
+- A patch that passes every check is never a repeat, and the number of tries stays the hard limit.
+- Only patches of one run of the job are compared, and the output of the checks is not.
 
 ### A ticket that nobody wants any more
 

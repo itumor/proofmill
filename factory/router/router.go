@@ -448,6 +448,9 @@ type job struct {
 	unsaid  []func() error // the records of what was allowed since then
 
 	back func(context.Context) error // set while the job rests
+
+	// For each repo the sums of its refused patches, one for each try; see repeated.
+	seen map[string][]string
 }
 
 // unit is the part of a job in one repo.
@@ -504,7 +507,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts, route.HoldOverlap, route.Bots = false, false, nil // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.HoldOverlap, route.RepeatStop, route.Bots = false, false, false, nil // none makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
@@ -1217,6 +1220,11 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 		step := "checks"
 		if len(u.evidence) == 0 {
 			step = "build"
+		}
+		if stop, err := j.repeated(ctx, u, step, why); err != nil {
+			return "failed", err
+		} else if stop != "" { // not refused, which would say that the ticket is at fault
+			return "failed", errors.New(stop)
 		}
 		if ok, err := j.again(ctx, step, u.repo, why); err != nil { // without a pause: the writer has something new to go on
 			return "failed", err
