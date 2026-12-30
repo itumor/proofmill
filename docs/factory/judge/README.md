@@ -74,6 +74,40 @@ Nothing becomes a ticket by itself: choose one, and create it in your tracker. T
 
 Known limits: only Go modules. A `replace` in `go.work` is not read, and neither is a version that its author took back (`retract`). The checks of a job have no internet, so they can test an upgrade only when the new version is in `vendor/` or in the image of the check. Otherwise run the two `go` commands of the finding yourself.
 
+## Propose a design first: decision records
+
+For a larger change, a person may want to accept the design before anybody writes code. Such a proposal is a
+decision record: one JSON file, such as
+[this one](../decisions/decision-records.json).
+
+| Field | What stands in it |
+|---|---|
+| `title` | the decision in one line |
+| `status` | `proposed`. Only a person sets `accepted`, in the forge |
+| `context` | what is so today, and why that is a problem |
+| `decision` | what to do |
+| `alternatives` | at least one `option`, each with `why_not` |
+| `consequences` | at least one, also the bad ones |
+| `evidence` | the files of the repo that the context relies on, as paths from its top folder |
+
+The factory writes no record by itself. To get one, ask for it in a ticket: "Write a decision record for ... as
+a JSON file in `docs/decisions`. Change nothing else. `proofmill kit contract decision` prints its fields." An
+ordinary job writes the file and opens a request. The risk class of a JSON file in a folder `decisions` below
+`docs` is `factory_policy`, so the factory never merges it by itself, also not in auto mode. A plan that a person
+writes for it has to name that class. To accept the design, set the status to `accepted` in the request and
+merge it. To reject it, close the request.
+
+```bash
+proofmill decision check --repo path/to/repo record.json
+```
+
+It prints `ok`, or the reason why the record is refused: a field that is missing, empty or unknown, a status other
+than `proposed`, or evidence that the repo does not have. Without `--repo` it looks in the current folder. It
+needs a `factory.yaml` that loads, only reads, and changes no plan, router or policy. In this repo a test checks
+every file in `docs/factory/decisions` with each change; a record that a person accepted is history and may name files that are gone.
+
+The check knows that a file exists, and not that it supports the claim. That is for the person who reads it.
+
 ## Checks in a plan
 
 A check has to be able to fail. If a check passes before the change, it also runs in an empty folder and with nonsense in every file. If it passes in both, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true` and `sh test.sh || true` before the work starts, `sh test.sh | sort` and `test -d .` when the checks run. If it passes with nonsense and only the empty folder stops it, such as `test -f times.sh` for a file that was there before, it is `skipped` with "says nothing about the change", and the job goes on. How strict a check is stays the writer's choice: `sh -n times.sh` proves the syntax and no more.
