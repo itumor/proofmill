@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 	"unicode"
 
 	proofmill "github.com/itumor/proofmill"
@@ -31,8 +33,14 @@ func Git(ctx context.Context, dir string, env []string, stdin []byte, args ...st
 		"-c", "protocol.ext.allow=never", "-c", "gc.auto=0"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	// A helper of git talks to the server. It has to end with git, or a stopped job waits for the server.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LC_ALL=C",
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
+		// A server that works sends a sign of life every few seconds. One that is silent for five minutes is away.
+		"GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME=300",
 		// Without a name git asks the DNS for the one of this machine, also for a reset, and waits five
 		// seconds for it where there is no network.
 		"GIT_AUTHOR_NAME=" + proofmill.Name, "GIT_AUTHOR_EMAIL=proofmill@localhost",

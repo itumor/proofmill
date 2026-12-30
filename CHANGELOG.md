@@ -112,6 +112,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A switch that auto mode covers anyway no longer keeps a running round from starting new jobs when somebody changes it. `repair_main` also no longer makes a job throw its finished work away.
 - A job that ended only because the factory was stopped or restarted is no longer listed under "What needs a person now". The next run goes on with it. A finished request that waits because merging without a person is off now says so, and where an admin turns it on again.
 - On a machine without a network each `git` step of a job no longer waits five seconds for the DNS.
+- A forge that takes the connection of a `git` step and then says nothing no longer holds the job until its time is up. The step ends after five minutes without a byte and is tried again, and a job that a person stops ends at once.
 - Ten jobs at the same time no longer use up the 5000 calls that GitHub allows in an hour. With more than four jobs the factory looks at the tracker less often, and it asks a long CI less often.
 - A job over `usd_per_day` or `usd_per_run` starts no further model call. Before, its worker went on calling the model until its container was removed, which on a busy machine could cost much more than the limit.
 - After the factory merged a request by itself, the panel shows it as merged and the ticket is closed in the same round. Before, both could wait up to five minutes, and the page asked a person to merge.
