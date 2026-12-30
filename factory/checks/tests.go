@@ -20,7 +20,8 @@ func init() {
 		r, err := newRunner(e, e.Route.Pack)
 		on, _ := e.Settings["scenarios"].(bool)
 		again, _ := e.Settings["flaky"].(bool)
-		return tests{r, on, again}, err
+		plant, _ := e.Settings["mutants"].(bool)
+		return tests{r, on, again, plant}, err
 	})
 }
 
@@ -34,6 +35,7 @@ type tests struct {
 	*runner
 	scenarios bool // whether the scenarios of the repo run
 	flaky     bool // whether a test command that failed runs again, to see whether it always fails
+	mutants   bool // whether small mistakes are planted into the change, to see whether the checks of the plan notice them
 }
 
 func failed(name, format string, a ...any) contract.Evidence {
@@ -82,6 +84,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			Summary: clean("judged with the files of the base, so a person has to read the edits of " + short(edited))})
 	}
 	note := original(edited)
+	var real []shell // the checks of the plan that passed
 
 	if !in.Apart {
 		ev, ok, err := r.accept(ctx, in, state{id: c.baseID, base: base, now: withNew, note: note, none: "acceptance checks",
@@ -89,6 +92,11 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			broken: func(text string) (string, error) { return c.broken(ctx, dir, text) }})
 		if out = append(out, ev...); err != nil || !ok {
 			return out, contract.Usage{}, err
+		}
+		for i, k := range in.Plan.AcceptanceChecks {
+			if ev[i].Result == "passed" {
+				real = append(real, shell{run: k.Command})
+			}
 		}
 	}
 
@@ -174,7 +182,12 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		}
 	}
 	played, err := r.play(ctx, in, withNew, plays)
-	return append(out, played...), contract.Usage{}, err
+	out = append(out, played...)
+	if err != nil || !r.mutants || slices.ContainsFunc(played, func(e contract.Evidence) bool { return e.Result == "failed" }) {
+		return out, contract.Usage{}, err
+	}
+	ev, err := r.planted(ctx, in, c, withNew, patterns, real)
+	return append(out, ev...), contract.Usage{}, err
 }
 
 // testFiles are the patterns of what comes from the base when tests run.

@@ -807,7 +807,7 @@ func (j *job) checkIn(u *unit, w ports.Worker) ports.CheckIn {
 	own := j.plan
 	own.AcceptanceChecks = own.ChecksOf(u.repo)
 	return ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
-		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart}
+		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart, Before: u.evidence}
 }
 
 // mayStart chooses the writer by the labels of the ticket and asks the policy whether this person may

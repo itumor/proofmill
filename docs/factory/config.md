@@ -132,6 +132,7 @@ Runs the acceptance checks and the tests of the pack. Off means that neither run
 | `together` | `true` or `false` | `false` | When a plan changes several repos, run its acceptance checks once with the patched copies of all of them in `repos/<name>`, before any request opens. A check that fails stops the whole job. Only the provider `builtin` can do it. |
 | `scenarios` | `true` or `false` | `false` | Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`. |
 | `flaky` | `true` or `false` | `false` | A test command of a pack or of the repo that fails with the change runs three more times with the change and three more times before it. When one of the runs with the change does not fail, the command is `skipped` with the word "flaky", the writer does not have to repair it, and a person has to decide. A command that fails every time stays `failed`. The checks of the plan never run again. Only the provider `builtin` can do it. |
+| `mutants` | `true` or `false` | `false` | After the tests passed, the job plants up to 8 small mistakes into the added lines of Go files, one at a time and only in a copy, and runs the checks of the plan against each, for at most 10 minutes in all. A flipped comparison is one. The request shows which were killed and which survived, and the reviewer gets those that survived. The evidence is never `failed`. It is `skipped`, so that a person has to decide, when one survived or none was killed. Only the provider `builtin` can do it. |
 
 ### review_agent
 

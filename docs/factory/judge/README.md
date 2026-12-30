@@ -7,7 +7,7 @@ What happens to a change before anybody sees it, and how to add your own rules.
 1. **Plan.** A person writes it in the ticket, or the model with the role `planner` does. It names files, risk class, acceptance checks and the expected result.
 2. **Tests.** The acceptance checks, then the tests of the packs, then the repo's own tests, then its [scenarios](#scenarios).
 3. **Deeper checks.** Risk class of the patch, policy, infrastructure plan, manifests, browser, security scan.
-4. **Review.** Another model reads the ticket and the diff, and nothing else.
+4. **Review.** Another model reads the ticket and the diff, and nothing else but the [planted mistakes](#would-the-checks-notice-a-mistake) that survived, when that setting is on.
 
 The first check that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
 credential of the factory itself stops the job at once, because a worker cannot have it by accident.
@@ -107,6 +107,37 @@ flaky
 - Each run starts with a fresh copy of the committed and staged files. Nothing in your folder changes, and `.proofmill` neither.
 - One word after `--` is a command line for the shell, such as `-- 'make test | tail'`. More words are one command.
 
+### Would the checks notice a mistake?
+
+A check that passes can still look at nothing that matters. With `features.tests.mutants: true`, off by default, the job tries it: it plants small mistakes into the lines that the change adds, one at a time and only in a copy, and runs the checks of the plan against each one.
+
+```yaml
+features:
+  tests: { on: true, mutants: true }   # mutants is off by default
+```
+
+A mistake is one operator of a Go file that is turned around: `<` and `>=`, `>` and `<=`, `==` and `!=`, `&&` and `||`. The evidence `planted mistakes` shows each of them:
+
+```text
+planted mistakes: skipped (6 killed, 1 survived, 1 unclear, 0 not tried, of 21 places in the added lines; ...)
+web/list.go:12: i < len(all) -> i >= len(all): killed
+web/list.go:31: err != nil -> err == nil: survived
+```
+
+| Word | Meaning |
+|---|---|
+| `killed` | a check of the plan ran to its end and failed, so it noticed the mistake |
+| `survived` | every check of the plan passed with the mistake in the code |
+| `unclear` | the code did not build, or memory or time ran out. That says nothing about the checks, so it never counts as killed |
+| `not tried` | the time was over |
+
+- **It never fails a job, and it makes none pass.** The evidence is `passed` when a mistake was killed and none survived, and `skipped` otherwise. No machine merges a change with a `skipped` check, so a survivor needs a person.
+- **The reviewer** gets the survivors in the file `survivors.txt` beside the diff, as places to look at with care. A weak test alone is no finding.
+- **A survivor is a question, not a defect.** Some planted mistakes change nothing that a user can see, and a test of the pack may notice what the checks of the plan do not.
+- **Limits:** at most 8 mistakes, taken evenly from all places and the same ones for the same change, one after the other, each with the limits of a check, and 10 minutes in all. Each one builds the code anew.
+- Only the checks of the plan with the evidence `passed` are asked. Nothing is planted after a check that failed, into test files, `testdata` and `vendor`, and in a plan whose checks run with several repos together. A change without a place for a mistake gets no such evidence.
+- A check that fails now and then kills mistakes by chance. See [flaky tests](#a-test-that-passes-and-fails).
+
 ### Regression checks for a refactoring
 
 A change that only improves the code has no check that fails before it. Such a plan says `behaviour: unchanged` and marks at least one check with `regression: true`:
@@ -178,9 +209,41 @@ features:
 
 ## Evidence that says "skipped"
 
-`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a [flaky test](#a-test-that-passes-and-fails), a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, new test files that bring no test that passes, and a [scenario](#scenarios) while the setting is off. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
+`skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a [flaky test](#a-test-that-passes-and-fails), a [planted mistake](#would-the-checks-notice-a-mistake) that no check noticed, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, new test files that bring no test that passes, and a [scenario](#scenarios) while the setting is off. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
 
 A missing acceptance check blocks auto merge: each check of the plan needs a `passed` entry `plan: <name>` in the evidence, or a person merges and the reason names the first check without one.
+
+### List planted mistakes by hand
+
+`proofmill mutants` shows where a patch could hide a small mistake, and with `--run` whether a command notices it:
+
+```bash
+git diff main > change.diff
+```
+
+```bash
+proofmill --config ~/factory/factory.yaml mutants --patch change.diff
+```
+
+```text
+web/list.go:12: i < len(all) -> i >= len(all)
+web/list.go:31: err != nil -> err == nil
+```
+
+```bash
+proofmill --config ~/factory/factory.yaml mutants --patch change.diff --run 'go test ./web'
+```
+
+```text
+web/list.go:12: i < len(all) -> i >= len(all): killed
+web/list.go:31: err != nil -> err == nil: survived
+1 killed, 1 survived, 0 unclear, 0 not tried
+```
+
+- Only added lines of Go files count, without tests. The list stops at 50 and says how many it left out. Without any, it says `no mutants`.
+- `--run` works in the folder of the repo, on a copy of the last commit with the patch in it. The last commit may have the patch already. The command first runs without a mistake and has to pass. It uses the sandbox and the limits of the first route, and `--image` as in [`proofmill flaky`](#look-for-a-flaky-test-by-hand).
+- The exit code does not depend on survivors. Nothing in the repo changes, and `.proofmill` neither.
+- Without `--run` only the lines of the patch are read, so a part of it that begins inside a comment or a text of several lines can give a wrong line.
 
 ## Settings
 
@@ -190,7 +253,7 @@ routes:
 features:
   plan:          { on: true, model: planner }     # role in models; only used when the ticket has no plan
   clarify:       { on: true }                     # off by default
-  tests:         { on: true }                     # scenarios: true runs the scenarios of the repo too, flaky: true repeats a failed test
+  tests:         { on: true }                     # scenarios: true runs the scenarios of the repo too, flaky: true repeats a failed test, mutants: true plants mistakes
   review_agent:  { on: true, model: reviewer }    # must not be the writer's model
   deeper_checks: { on: true, provider: builtin, images: { opentofu: registry.example.com/tofu-with-providers:1 } }
 ```
