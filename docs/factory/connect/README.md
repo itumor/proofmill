@@ -100,6 +100,32 @@ routes:
 
 A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each week on Monday 03:00 UTC. Missed periods are not made up. The first ticket comes at the first such time after the file was written.
 
+## Read feedback by theme: `feedback`
+
+Feedback is not work by itself. `proofmill feedback DIR` helps a person to read a folder of it before anyone
+writes a ticket. It reads the `.txt` and `.md` files of the folder, one item for each file, and groups those
+that share words:
+
+```text
+items: 5, groups: 2, in no group: 1, refused: 1
+crash, login, phone  items: 2
+  cat.txt
+  dan.md
+csv, export, invoice  items: 2
+  ann.txt
+  bob.md
+in no group
+  eve.txt
+fay.txt refused: it has no text
+```
+
+- A group has the name of up to three words that most of its items share. All items of a group share at least one word, and each item is in one group at most.
+- A word that every item holds, such as the name of the product, is used last. It then makes one group of the items that no other word groups.
+- It counts words and understands nothing. Two people who say the same in different words end in different groups. The list of words that never count, such as "please", is English.
+- Folders inside the folder and hidden files are left out. An empty file, a link and a file over 1 MB are refused and named.
+- The command creates no ticket, writes no file, and sends nothing to a model or anywhere else. It prints file names and the words of the groups, so look at them before you share the output: a name that two people mention can be one of these words.
+- Do not put feedback into the folder of a connection of type `file` or send it to the webhook: what arrives there is work.
+
 ## Check draft tasks: `tasks check`
 
 `proofmill tasks check tasks.yaml` checks how a person split one objective into small tasks. It writes no ticket and no other file, asks no tracker and no forge, and calls no model. Read the list, and create the tickets by hand.
