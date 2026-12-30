@@ -84,7 +84,7 @@ func TestTimeline(t *testing.T) {
 		"check   acme/web is unclear", "reason: failed before too", "checks of the commit before: failed",
 		"check   acme/app is broken", "reason: the checks failed", "http not ok: status 500", "checks: https://ci.example.com/7",
 		"    | first line\n    | FAIL [2JTestCart\n    | last line\n",
-		"repair  acme/app: the failed checks run once more", "reason: the checks cannot be started again",
+		"repair  acme/app: a rerun of the failed checks was tried", "reason: the checks cannot be started again",
 		"repair  acme/app: a ticket orders the repair", "/issues/5\n",
 		"revert  asked for\n", "reason: broken after the merge of acme/app", "draft for acme/app: https://git.example.com/acme/app/pulls/9", "no draft for acme/web: it is not merged",
 		now.Add(time.Hour).Format(time.RFC3339)+"  merge   acme/app", "/pulls/9  (a revert)",

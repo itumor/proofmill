@@ -94,7 +94,7 @@ func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err 
 			if err := json.Unmarshal(r.Detail, &x); err != nil {
 				return nil, false, fmt.Errorf("audit record %d: %w", r.Seq, err)
 			}
-			what := map[string]string{"rerun": "the failed checks run once more", "ticket": "a ticket orders the repair", "kept": "the factory does not repair it"}[step]
+			what := map[string]string{"rerun": "a rerun of the failed checks was tried", "ticket": "a ticket orders the repair", "kept": "the factory does not repair it"}[step]
 			e.text = "repair  " + clean(x.Repo) + ": " + cmp.Or(what, clean(step))
 			if x.URL != "" {
 				e.below = append(e.below, clean(x.URL))
