@@ -45,6 +45,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A web panel that shows every job on its way from ticket to merge, live, with approvals, autonomy, cost, the log and the setup. `make ui-demo` shows it with sample jobs.
 - A login to the panel with a user name and a password, for one admin, when the policy file names no login server. The first start makes the password and prints it once, `panel password` sets another one, and `panel.login` in the settings can name one. Wrong tries have to wait, and a new password ends every open login. The chart runs the panel with it, without a policy file.
 - An audit log with a hash chain, a checkpoint outside, export, OpenTelemetry, and limits for each run and each day that stop a running job.
+- `detect --findings FILE` prints the ticket that each finding of a JSON list would make, with a key that is the same on every run, and writes nothing. A finding whose source is not in `features.detect.sources` is refused. `features.detect.on` is off by default; writing the tickets is not in this version.
 - External providers for all 13 ports, `kit` to check them, an MCP server and private overlays.
 - `tasks check FILE` reads an objective with draft tasks, refuses a cycle, a repo outside the route and a wait against its `order`, and prints the tasks in their order. It writes no ticket and calls no model.
 - One binary, one image, a Compose file and a Helm chart.

@@ -1006,6 +1006,27 @@
             }
           },
           "description": "Compares the ticket with the repos before a model writes the plan. A term in single backticks, in the title or the text, that stands in no file of the repos of the route stops the job with the reason `open term: <term>`, so that a person defines it or takes it out. A plan in the ticket is not checked. It has no provider."
+        },
+        "detect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether detected tickets may be written. This version only prints them, so it changes nothing yet."
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is."
+            }
+          },
+          "description": "Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. The flag `--write`, which will write the tickets only when `on` is `true`, is planned and not in this version."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."
