@@ -67,6 +67,8 @@ type Route struct {
 	Bots []string `json:"bots,omitempty"`
 	// ResolveConflicts lets the factory solve the merge conflicts of its own open requests.
 	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
+	// KeepBoth are files in which the lines that both sides of a conflict added are kept without the writer.
+	KeepBoth []string `json:"keep_both,omitempty"`
 	// HoldOverlap lets a job wait while an open request of another ticket changes a file of its plan.
 	HoldOverlap bool `json:"hold_overlap,omitempty"`
 	// RepeatStop ends a job when its writer makes a patch again that was refused before.
@@ -448,6 +450,18 @@ func recovers(doc any) error {
 	return nil
 }
 
+// inRepo checks that each file of keep_both is a path as git writes it. Any other spelling would never match.
+func (c *Config) inRepo() error {
+	for i, r := range c.Routes {
+		for _, f := range r.KeepBoth {
+			if !filepath.IsLocal(f) || filepath.ToSlash(filepath.Clean(f)) != f || f == "." || strings.Contains(f, "\\") {
+				return fmt.Errorf("factory.yaml: keep_both of route %d has %q, which must be the path of a file in the repo, from its root, such as CHANGELOG.md", i+1, f)
+			}
+		}
+	}
+	return nil
+}
+
 // Load reads and validates the file, with the changes from the panel laid over it. It resolves no
 // secret and opens no connection.
 func Load(path string, changes ...string) (*Config, error) {
@@ -483,6 +497,9 @@ func Load(path string, changes ...string) (*Config, error) {
 	}
 	c := &Config{}
 	if err := json.Unmarshal(js, c); err != nil {
+		return nil, err
+	}
+	if err := c.inRepo(); err != nil {
 		return nil, err
 	}
 	if err := c.chains(js); err != nil {
