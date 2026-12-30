@@ -18,6 +18,7 @@ func TestGreenNamesMissingCheck(t *testing.T) {
 		return append(slices.Clone(reviewedWell), more...)
 	}
 	checks := []string{"unit", "docs", "lint"}
+	flaky := contract.Evidence{Name: "go: tests", Result: "skipped", Summary: "flaky: exit codes with the change 1, 0"}
 	for name, c := range map[string]struct {
 		ev     []contract.Evidence
 		checks []string
@@ -31,6 +32,8 @@ func TestGreenNamesMissingCheck(t *testing.T) {
 		"another check of that name": {with(entry("unit", "passed"), entry("go: unit", "passed")), checks[:1], "plan: unit: no evidence"},
 		"a check called review":      {with(), []string{"review"}, "plan: review: no evidence"},
 		"a skipped check":            {with(entry("plan: unit", "skipped")), checks[:1], "plan: unit: skipped"},
+		"a flaky test":               {with(flaky), nil, "go: tests: skipped"},
+		"a flaky test beside passed": {with(entry("plan: unit", "passed"), flaky), checks[:1], "go: tests: skipped"},
 		"a failed check":             {with(entry("plan: unit", "failed")), checks, "plan: unit: failed"},
 	} {
 		for _, level := range []string{"shadow", "auto", "auto_now"} {
@@ -82,5 +85,22 @@ func TestAMissingCheckIsNotMerged(t *testing.T) {
 	open("2", append(slices.Clone(reviewedWell), contract.Evidence{Name: "plan: unit", Result: "passed"}))
 	if !w.merges("2") {
 		t.Error("control: every check passed, and it did not merge:", w.held())
+	}
+}
+
+// A test that passed and failed for the same code keeps the factory from merging alone. When it only
+// passed, the same request merges.
+func TestAFlakyTestIsNotMerged(t *testing.T) {
+	t.Parallel()
+	for result, merges := range map[string]bool{"skipped": false, "passed": true} {
+		w := atOnce(t)
+		id := w.open("code", append(slices.Clone(reviewedWell), contract.Evidence{Name: "go: tests", Result: result, Summary: "flaky: exit codes with the change 1, 0"}), safe)
+		w.forge.state[id].Checks = []string{"build"}
+		if w.merges(id) != merges {
+			t.Errorf("%s: merged %t, want %t", result, !merges, merges)
+		}
+		if why := w.held(); !merges && !strings.Contains(why, "go: tests: skipped") {
+			t.Errorf("the reason does not name the test: %q", why)
+		}
 	}
 }
