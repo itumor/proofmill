@@ -1405,6 +1405,12 @@ var (
 	ciEnd   = 30 * time.Minute
 )
 
+// ciPause is the time until the next look at a CI that already runs for this long. Each look costs some calls
+// of the forge, and nobody needs the result of a long CI to the second.
+func ciPause(waited time.Duration) time.Duration {
+	return max(ciPoll, min(waited/10, time.Minute))
+}
+
 // red says that the CI fails and that the job gives up.
 func (j *job) red() error {
 	return fmt.Errorf("the CI of %s fails, and no repair round is left%s", j.res.Requests, j.used())
@@ -1587,7 +1593,7 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 		select {
 		case <-ctx.Done():
 			return s, ctx.Err()
-		case <-time.After(ciPoll):
+		case <-time.After(ciPause(waited)):
 		}
 	}
 }
