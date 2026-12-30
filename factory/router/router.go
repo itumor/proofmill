@@ -406,6 +406,7 @@ type job struct {
 	ruled   bool           // a rule allowed the plan, so no person looked at it
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
+	profile string         // the entry in models that writes, chosen by the labels of the ticket
 }
 
 // unit is the part of a job in one repo.
@@ -571,8 +572,14 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	return j.publish(ctx, level)
 }
 
-// mayStart asks the policy whether this person may start a job. An empty state means yes.
+// mayStart chooses the writer by the labels of the ticket and asks the policy whether this person may
+// start a job. An empty state means yes.
 func (j *job) mayStart() (string, error) {
+	var err error
+	if j.profile, err = j.cfg.Writer(j.ticket.Labels); err != nil {
+		j.open = true // a label is not part of the print, and the ticket has to run once one is gone
+		return "refused", err
+	}
 	d := j.gates.Authorize(ports.AuthRequest{Actor: j.actor, Role: j.role, Action: "start", Job: j.ticket.Key})
 	if ok, err := j.allowed(d, "start"); err != nil {
 		return "failed", err
@@ -908,7 +915,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 }
 
 func (j *job) worker() (ports.Worker, error) {
-	w, err := j.models.Worker("writer")
+	w, err := j.models.Worker(j.profile)
 	if strings.HasPrefix(j.route.Engine, "exec:") {
 		w.Model = j.route.Engine
 	}
@@ -924,7 +931,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 			return err
 		}
 		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
-			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: "writer", Result: result})
+			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {
 			err = fmt.Errorf("the worker ended with exit code %d", o.ExitCode)
