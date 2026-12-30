@@ -26,6 +26,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/internal/domain"
@@ -161,7 +162,23 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 			}
 		}
 	}
-	return errors.Join(append(errs, ledger.Replace(askedFile(e.Data), known))...)
+	return errors.Join(append(errs, ledger.Replace(askedFile(e.Data), known), s.pick(o.Job))...)
+}
+
+// pick records which merged jobs a person looks at afterwards, each once. Everything that could merge has
+// merged by now, so nothing waits for it. The caller holds the lock of the look. An empty job means all.
+func (s Session) pick(job string) error {
+	recs, err := s.log.Records() // again, because this look may have seen the merge
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, j := range results.Due(recs, s.Config, time.Now()) {
+		if job == "" || job == j.Key {
+			errs = append(errs, s.Record("sample.picked", j.Key, map[string]any{"requests": j.Requests}))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Merge does what a look does with the levels, and nothing with the tickets. It says what it did.
@@ -184,7 +201,8 @@ func Merge(ctx context.Context, e command.Env) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return (&look{Session: s, forges: map[int]*remembering{}}).sweep(ctx, true)
+	did, err := (&look{Session: s, forges: map[int]*remembering{}}).sweep(ctx, true)
+	return did, errors.Join(err, s.pick(""))
 }
 
 func (l *look) sweep(ctx context.Context, merge bool) ([]string, error) {

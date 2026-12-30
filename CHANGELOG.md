@@ -10,6 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
+- About one in ten changes that merged without a person is picked for a look after the merge, by a hash of the job's name. The page Results lists them, and an operator or admin says once per job whether the change was right, or wrong with a kind of mistake. `results`, its `--json` and the page show how many of the judged samples were wrong. Wrong locks the class of the change like `reverted`. The records are `sample.picked` and `sample.judged`, and no merge waits for them.
 - `proofmill scan DIR` runs the `go vet` step of the Go pack over every Go module in a folder and prints each finding with file and line; `--json` prints them for `detect`. A module that could not be checked is reported as failed, not as clean. It changes no code and starts nothing.
 - `proofmill upgrades` lists what each `go.mod` below the current folder requires. `--latest` asks the module proxy of Go for newer versions, and `--json` prints them as findings for `detect`. It starts nothing, and a new major version or a module with a `replace` stays with a person.
 - The panel has a new look. The first page opens with the jobs that need a person, and a job that broke the target branch shows it at its last station. Approvals open with the risk, results with what still works after the merge, and a project reads as a way from the tracker to the repo.

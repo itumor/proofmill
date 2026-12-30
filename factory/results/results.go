@@ -105,6 +105,7 @@ type Job struct {
 	Revert   string   `json:"revert,omitempty"`  // the address of an open draft that takes the change back
 	Healing  bool     `json:"healing,omitempty"` // it broke the target branch, and the factory repairs that now
 	Repair   string   `json:"repair,omitempty"`  // the address of the ticket for it
+	Sample   *Sample  `json:"sample,omitempty"`  // only when it was picked for a look after the merge
 
 	Began     time.Time `json:"began,omitzero"`
 	Last      time.Time `json:"last,omitzero"`
@@ -367,6 +368,16 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		var o struct{ Practised bool }
 		read(&o)
 		j.reported = j.reported || !o.Practised
+	case "sample.picked":
+		if j.Sample == nil {
+			j.Sample = &Sample{}
+		}
+		return false // a look afterwards is no news about the work, like the next one
+	case "sample.judged":
+		var a struct{ Answer, Kind string }
+		read(&a)
+		j.judge(a.Answer, a.Kind)
+		return false
 	case "revert":
 		var o struct{ Reverts []struct{ URL string } }
 		read(&o)

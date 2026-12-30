@@ -291,6 +291,9 @@ func Replay(recs []audit.Record, test bool) State {
 				s.repairs[r.Job] = tickets[d.Ticket.URL]
 			}
 			continue
+		case "sample.judged":
+			s.judged(r)
+			continue
 		}
 		if state, ok := strings.CutPrefix(r.Action, "job."); ok && state == "opened" {
 			for _, u := range s.Units {
@@ -333,11 +336,10 @@ func Replay(recs []audit.Record, test bool) State {
 		if kind == "revert" {
 			var d revert
 			if json.Unmarshal(r.Detail, &d) == nil && (test || !d.Test) {
-				s.revert(r, d.Practised)
-				for _, u := range s.Units {
-					if u.Job == r.Job && u.Level == "auto_now" && !d.Practised {
-						s.Off = append(s.Off, Off{Connection: connection(u.Route), Server: u.Server, Repos: []string{u.Repo}, Job: r.Job, Why: "the change of " + r.Job + " was taken back"})
-					}
+				if d.Practised {
+					s.revert(r, true)
+				} else {
+					s.distrust(r, "the change of "+r.Job+" was taken back")
 				}
 			}
 			continue
