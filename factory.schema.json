@@ -382,6 +382,18 @@
               "minLength": 1,
               "default": "planner",
               "description": "The role below `models` that writes plans."
+            },
+            "coverage": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "on": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Whether a plan is refused when a `- [ ]` line of the ticket holds the name of no check. The reason is `not covered: <line>`."
+                }
+              },
+              "description": "Whether each line of the checklist in the ticket needs a check."
             }
           },
           "description": "Turns a ticket into a plan with a scope, a risk class and checks. A plan in the ticket is used as it is."

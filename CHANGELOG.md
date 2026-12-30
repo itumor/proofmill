@@ -12,6 +12,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 - Intake from Jira Cloud and Data Center, GitHub, GitLab, Gitea, Linear, files, a schedule and a signed webhook. The same event three times is one job.
 - A plan step with a risk class. A plan without checks that can fail is refused, and a protected class waits for a person.
+- `features.plan.coverage.on: true`, off by default, refuses a plan when a `- [ ]` line of the ticket holds the name of no check. The reason names the line: `not covered: <line>`.
 - A scheduler with leases, one writer for each area of a repo, and a store that delivers finished work after a crash. Jobs may write to the same Markdown file at the same time, because nearly every change adds a line to the changelog or a guide.
 - A job recovers by itself: a step that fails is tried again up to `recover` times (0 to 5, 3 by default) in each project, also after a restart. `limits.repair_rounds` is the default for all projects, and it is 3 now instead of 2. The setup page has a field for `recover` of a project.
 - Jobs heal themselves further. A change that adds a secret goes back to the writer, which gets the place and never the value. When the same check refuses a change twice in a row, the planner makes a new plan, up to two times. A stopped job whose ticket was closed needs nobody any more.
