@@ -10,6 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
+- The panel has a new look. The first page opens with the jobs that need a person, and a job that broke the target branch shows it at its last station.
 - With `run --watch`, a new ticket starts while other jobs still run, as soon as a place is free. The factory looks for new tickets at the interval of `--every`, at most every ten seconds. Before, a ticket waited until the slowest job of the round had ended. A ticket that already ran waits for the next round, and `run` without `--watch` still takes only the tickets that wait when it begins.
 - In auto mode the factory merges without a person again by itself, when only a broken main branch had ended that and the checks of its newest commit have passed for ten minutes. Before, an admin had to turn it on each time. After a change that was taken back, that stays so. The request that repairs the broken branch is the only one that is merged before that.
 - Intake from Jira Cloud and Data Center, GitHub, GitLab, Gitea, Linear, files, a schedule and a signed webhook. The same event three times is one job.

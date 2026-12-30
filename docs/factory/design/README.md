@@ -68,7 +68,7 @@ type, the layout and why. Open the request as a draft and stop. A person decides
 
 ## See your work
 
-Setup, with internet. It needs Go and Node:
+Setup, with internet. It needs Go and Node 20 or newer:
 
 ```bash
 go mod download
