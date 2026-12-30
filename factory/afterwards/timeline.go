@@ -1,6 +1,7 @@
 package afterwards
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ func init() {
 // event is one line of a timeline, with what belongs to it below.
 type event struct {
 	at    time.Time
+	order int // of two events at the same time, the lower one comes first
 	text  string
 	below []string
 }
@@ -61,6 +63,7 @@ func printTimeline(w io.Writer, key string, events []event) {
 // eventsOf returns the events of a job in time order, and whether one of them is a broken merge.
 func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err error) {
 	merged := map[string]int{} // address of a request to its place in events
+	var drafted time.Time      // when the factory last drafted a revert by itself
 	for _, r := range recs {
 		if r.Job != key {
 			continue
@@ -81,6 +84,9 @@ func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err 
 				return nil, false, fmt.Errorf("audit record %d: %w", r.Seq, err)
 			}
 			broke = broke || state == "broken"
+			if len(x.Reverts) > 0 && !drafted.IsZero() { // the look records what it saw only after the revert that it led to
+				e.at, e.order = drafted, -1
+			}
 			e.text, e.below = "check   "+clean(x.Repo)+" is "+clean(state), x.evidence()
 		case r.Action == "revert":
 			var x struct {
@@ -92,6 +98,9 @@ func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err 
 			if err := json.Unmarshal(r.Detail, &x); err != nil {
 				return nil, false, fmt.Errorf("audit record %d: %w", r.Seq, err)
 			}
+			if !x.Practised && strings.HasPrefix(x.Reason, brokenAfter) { // its check has no record when the draft failed
+				broke, drafted = true, at
+			}
 			e.text = "revert  asked for"
 			if x.Practised {
 				e.text += ", as a planned exercise"
@@ -100,10 +109,13 @@ func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err 
 				e.below = append(e.below, "reason: "+clean(x.Reason))
 			}
 			for _, d := range x.Reverts {
-				if d.URL != "" {
+				switch {
+				case d.URL != "":
 					e.below = append(e.below, "draft for "+clean(d.Repo)+": "+clean(d.URL))
-				} else {
+				case d.Skipped != "":
 					e.below = append(e.below, "no draft for "+clean(d.Repo)+": "+clean(d.Skipped))
+				default: // the error says why
+					e.below = append(e.below, "no draft for "+clean(d.Repo))
 				}
 			}
 			if x.Error != "" {
@@ -134,7 +146,7 @@ func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err 
 		}
 		events = append(events, e)
 	}
-	slices.SortStableFunc(events, func(a, b event) int { return a.at.Compare(b.at) })
+	slices.SortStableFunc(events, func(a, b event) int { return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.order, b.order)) })
 	return events, broke, nil
 }
 

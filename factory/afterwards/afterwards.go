@@ -441,6 +441,9 @@ func finished(recs []audit.Record) map[string]bool {
 	return final
 }
 
+// brokenAfter begins the reason of a revert that the factory drafts by itself.
+const brokenAfter = "broken after the merge of "
+
 func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]Seen, error) {
 	env := s.RouteEnv(j.route)
 	w, ok, err := ports.One[Watcher](env, "after_merge")
@@ -496,7 +499,7 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 			x.Signals = append(x.Signals, sig)
 		}
 		if x.State == "broken" {
-			why := "broken after the merge of " + q.repo
+			why := brokenAfter + q.repo
 			for _, sig := range x.Signals {
 				if !sig.OK {
 					why += "\n  " + sig.Kind + ": " + oneLine(sig.Detail)

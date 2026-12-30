@@ -55,6 +55,7 @@ func TestTimeline(t *testing.T) {
 	now := time.Now().UTC()
 	second := Followed{Repo: "acme/web", URL: "https://git.example.com/acme/web/pulls/2", State: "merged"}
 	add("request.state", "shop-1", Followed{Repo: "acme/app", URL: merge("1", now).URL, State: "open"})
+	add("request.state", "shop-1", Followed{Repo: "acme/app", URL: merge("7", now).URL, State: "closed"})
 	add("request.state", "shop-1", second) // without its time at first
 	add("request.state", "shop-1", merge("1", now.Add(-3*time.Hour)))
 	second.MergedAt = now.Add(-2 * time.Hour)
@@ -109,5 +110,41 @@ func TestTimelineRefuses(t *testing.T) {
 		if out, err := runTimeline(t, data, args...); err == nil || !strings.Contains(err.Error(), want) || out != "" {
 			t.Errorf("%v: %v, printed %q", args, err, out)
 		}
+	}
+}
+
+// With targets, the look drafts the revert first and records what it saw after that.
+func TestTimelineShowsTheCheckBeforeItsRevert(t *testing.T) {
+	data, add := suspectLog(t)
+	drafts := []Reverted{{Repo: "acme/app", URL: "https://git.example.com/acme/app/pulls/9"}}
+	add("request.state", "shop-1", merge("1", time.Now().Add(-time.Hour)))
+	add("revert", "shop-1", map[string]any{"reason": "a drill", "practised": true, "reverts": drafts})
+	add("revert", "shop-1", map[string]any{"reason": brokenAfter + "acme/app", "reverts": drafts})
+	add("after.broken", "shop-1", Seen{Repo: "acme/app", Reverts: drafts, Signals: []Signal{{Kind: "http", Detail: "status 500"}, {Kind: "pipeline", OK: true, Detail: "passed"}}, Commit: "abc"})
+	out, err := runTimeline(t, data, "shop-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inOrder(t, out, "merge   acme/app", "revert  asked for, as a planned exercise", "check   acme/app is broken", "http not ok: status 500", "pipeline ok: passed", "commit: abc", "revert  asked for\n", "draft for acme/app")
+}
+
+// When the draft fails, the look records no broken check, and the release broke all the same.
+func TestTimelineOfARevertThatFailed(t *testing.T) {
+	data, add := suspectLog(t)
+	add("revert", "shop-1", map[string]any{"reason": brokenAfter + "acme/app", "error": "the push was refused", "reverts": []Reverted{{Repo: "acme/app"}}})
+	add("revert", "shop-2", map[string]any{"reason": "requested by ann", "reverts": []Reverted{{Repo: "acme/app"}}})
+	out, err := runTimeline(t, data, "shop-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inOrder(t, out, "revert  asked for\n", "no draft for acme/app\n", "it stopped with an error: the push was refused")
+	if out, err := runTimeline(t, data, "shop-2"); err == nil || out != "" {
+		t.Errorf("a revert that a person asked for is no broken release: %v, printed %q", err, out)
+	}
+}
+
+func TestDraftsNameTheTimeline(t *testing.T) {
+	if body := revertBody(job{key: "shop-1"}, draft{}, "a reason", nil); !strings.Contains(body, " timeline shop-1 (only when a check saw it broken)\n") {
+		t.Error(body)
 	}
 }
