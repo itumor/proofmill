@@ -749,3 +749,28 @@ func TestAnExerciseBeforeTheSweepSaysSo(t *testing.T) {
 		t.Error("control:", err)
 	}
 }
+
+// Trust says how good the changes of a class were. A person who asked for changes speaks about this one.
+func TestAutoWaitsWhenSomebodyObjects(t *testing.T) {
+	for name, change := range map[string]func(*ports.RequestState){
+		"changes asked for": func(s *ports.RequestState) { s.Against = []string{"carl"} },
+		"a conflict":        func(s *ports.RequestState) { s.Conflict = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "auto")
+			w.agree(Needed)
+			w.practise()
+			id := w.open("code", good, safe)
+			before := *w.forge.state[id]
+			change(w.forge.state[id])
+			if w.merges(id) {
+				t.Error("merged against it")
+			}
+			*w.forge.state[id] = before
+			if !w.merges(id) {
+				t.Error("control: it does not merge after that is settled")
+			}
+		})
+	}
+}
