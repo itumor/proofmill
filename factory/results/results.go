@@ -80,12 +80,13 @@ type Job struct {
 	Key      string   `json:"job"`
 	Project  string   `json:"project"`
 	Outcome  Outcome  `json:"result"`
-	Note     string   `json:"note,omitempty"`   // what is known besides the result
-	Step     string   `json:"step,omitempty"`   // where it waits or stopped
-	Cause    *Cause   `json:"cause,omitempty"`  // only when it stopped
-	Reason   string   `json:"reason,omitempty"` // the words of the log
-	Next     string   `json:"next,omitempty"`   // the next step of a person, when one is needed
-	Link     string   `json:"link,omitempty"`   // where that step is done, when it is not the page of the job
+	Note     string   `json:"note,omitempty"`      // what is known besides the result
+	Step     string   `json:"step,omitempty"`      // where it waits or stopped
+	Cause    *Cause   `json:"cause,omitempty"`     // only when it stopped
+	Reason   string   `json:"reason,omitempty"`    // the words of the log
+	LastStep string   `json:"last_step,omitempty"` // of the last writer that failed in this run and was tried again: text of a model
+	Next     string   `json:"next,omitempty"`      // the next step of a person, when one is needed
+	Link     string   `json:"link,omitempty"`      // where that step is done, when it is not the page of the job
 	Requests []string `json:"requests,omitempty"`
 	How      string   `json:"how,omitempty"` // first, repaired, recovered, restarted or red, once there is a request
 	After    []Check  `json:"after,omitempty"`
@@ -127,6 +128,7 @@ type Job struct {
 	mend          string          // the last step to repair the target branch: rerun, ticket or kept
 	mended        time.Time
 	unmended      string // why a person has to do it
+	label         bool   // an after label gave the last answer
 }
 
 type followed struct {
@@ -188,7 +190,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		if !j.ended && j.ran() || j.ended && (j.state == "refused" || j.state == "failed") {
 			j.restarted = j.restarted || !j.ready
 		}
-		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.at = "running", "", false, 0, "", "", atStart
+		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.LastStep, j.at = "running", "", false, 0, "", "", "", atStart
 		if d.Allow {
 			j.at = atPlan
 		}
@@ -237,8 +239,12 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 			j.at, j.repaired = atChecks, true
 		}
 	case "recover":
-		var t struct{ Step, Repo, Cause string }
+		var t struct {
+			Step, Repo, Cause string
+			LastStep          string `json:"last_step"`
+		}
 		read(&t)
+		j.LastStep = cmp.Or(t.LastStep, j.LastStep)
 		if t.Repo == "" {
 			j.recovered, j.tried = true, t.Cause
 			if at := slices.IndexFunc([]string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest}, func(s string) bool { return strings.EqualFold(s, t.Step) }); at >= 0 {
@@ -371,9 +377,13 @@ func (j *Job) end(r audit.Record, state string, at time.Time) {
 			Requests []string
 			Reason   string
 		}
+		After bool // the answer comes from an after label
 	}
 	json.Unmarshal(r.Detail, &d)
 	j.state, j.ended = state, true
+	if j.label = d.After; j.label { // it did not begin, even when an earlier run had a plan
+		j.at = atStart
+	}
 	if d.Result.Reason != "" || state != "failed" { // a limit is known already
 		j.reason = d.Result.Reason
 	}
@@ -417,13 +427,18 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.Outcome, j.Note = Closed, cmp.Or(j.gone, "somebody closed the ticket or took its label while the factory worked on it")
 	case j.state == "refused" || j.state == "failed":
 		j.Outcome, j.Step, j.Reason = Stopped, j.at, j.reason
-		j.Cause = j.why()
+		if j.Cause = j.why(); j.label {
+			j.Cause = wrongLabel
+		}
 		j.Next = j.Cause.Next
 	default:
 		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
 		j.waits(c)
 	}
 }
+
+// wrongLabel is the cause of a job that an after label refused.
+var wrongLabel = &Cause{Person, "an after label of the ticket cannot work", "Read the reason, and correct or take away the label. The next run asks again."}
 
 // taken fits the reason of a run that ended because its ticket was closed, moved or lost its label.
 var taken = regexp.MustCompile(`^(stopped: )?issue (left the active states|reached terminal state)\b`)
@@ -530,6 +545,9 @@ func (j *Job) landed(c *config.Config, forge string, now time.Time) {
 	}
 }
 
+// address finds the request in the reason of a job that waits for it.
+var address = regexp.MustCompile(`https?://\S+`)
+
 // waits says what a person has to do.
 func (j *Job) waits(c *config.Config) {
 	switch j.state {
@@ -569,8 +587,13 @@ func (j *Job) waits(c *config.Config) {
 		switch {
 		case strings.Contains(j.reason, "limit open_requests"):
 			j.Next = "Merge or close some open requests. Then start a run."
+		case strings.Contains(j.reason, "(hold_overlap)"):
+			j.Next = "Merge or close the request that the reason names. A later run then starts the job."
+			j.Link = address.FindString(j.reason)
 		case strings.Contains(j.reason, "another route"):
 			j.Next = "Take away one label, so that only one project takes this ticket."
+		case strings.HasPrefix(j.reason, "waits for "):
+			j.Next = "Merge the request of " + strings.TrimPrefix(j.reason, "waits for ") + ", or close the ticket. The next run after that starts this one. To start it now, take away its after label."
 		default:
 			j.Next = "Read the plan, and approve or reject it."
 		}

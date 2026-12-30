@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +41,7 @@ type ticketFile struct {
 type files struct {
 	repos   []string
 	tickets map[string]ticketFile
+	all     map[string]ticketFile // also those without the labels of the route
 }
 
 func newFiles(e ports.Env, conn config.Connection) (*files, error) {
@@ -53,7 +55,7 @@ func newFiles(e ports.Env, conn config.Connection) (*files, error) {
 	} else if err != nil {
 		return nil, fmt.Errorf("cannot read the ticket folder: %w", err)
 	}
-	f := &files{repos: e.Route.To.Repos, tickets: map[string]ticketFile{}}
+	f := &files{repos: e.Route.To.Repos, tickets: map[string]ticketFile{}, all: map[string]ticketFile{}}
 	for _, entry := range list {
 		name := filepath.Join(dir, entry.Name())
 		if ext := filepath.Ext(name); ext != ".yaml" && ext != ".json" || strings.HasPrefix(entry.Name(), ".") {
@@ -78,7 +80,9 @@ func newFiles(e ports.Env, conn config.Connection) (*files, error) {
 			continue
 		}
 		if !slices.ContainsFunc(e.Route.From.Labels, func(l string) bool { return !slices.Contains(t.Labels, l) }) {
-			f.tickets[t.Key] = t
+			f.tickets[t.Key], f.all[t.Key] = t, t
+		} else if _, ok := f.all[t.Key]; !ok {
+			f.all[t.Key] = t
 		}
 	}
 	return f, nil
@@ -160,6 +164,23 @@ func (f *files) Ticket(_ context.Context, issue domain.Issue) (contract.Ticket, 
 	}
 	p, err := cmp.Or(t.Plan, written).plan(f.repos)
 	return out, p, ports.Final(err)
+}
+
+// FindTicket looks up a ticket that a label names. A file is never closed.
+func (f *files) FindTicket(_ context.Context, key string) (ports.Found, error) {
+	t, ok := f.all[key]
+	if !ok {
+		for _, k := range slices.Sorted(maps.Keys(f.all)) {
+			if strings.EqualFold(k, key) {
+				t, ok = f.all[k], true
+				break
+			}
+		}
+	}
+	if !ok {
+		return ports.Found{}, fmt.Errorf("%w: no ticket file has the key %s", ports.ErrNotFound, key)
+	}
+	return ports.Found{Key: t.Key, Labels: t.Labels}, nil
 }
 
 // schedule repeats a ticket. Times are UTC, and weeks start on Monday.

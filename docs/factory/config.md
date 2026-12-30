@@ -41,9 +41,11 @@ Which tickets go to which repos.
 | `to.order` | list of text |  | The same repos in the order in which their requests must be merged. Without it the order of `repos` counts. |
 | `pack` | list of text |  | Packs with checks, prompts and policy for the kind of repo: a name from `packs/`, or a folder next to this file. |
 | `engine` | text | `builtin` | What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply. |
+| `bots` | list of text |  | Accounts of bots, such as `renovate[bot]` and `dependabot[bot]`, whose open requests in `repos` become jobs when their CI fails. Off when it is missing. The name must be exactly the login on the forge. The factory opens a request of its own with the update and its repair, and never pushes to the branch of the bot. A new major version always waits for a person to merge. |
 | `autonomy` | `observe`, `propose`, `shadow`, `auto`, `auto_now` or entries | `propose` | What the factory may do on its own, for all changes or for each change class. `observe` only plans, `propose` opens a request that a person merges, `shadow` also records whether it would have merged, `auto` merges once it has earned that, `auto_now` merges as soon as every check passes. Some classes always stay at `propose`. |
 | `close_ticket` | `true` or `false` | `true` | Close the ticket when every request of its job is merged: status `done` with one comment, and open again when the change is taken back. With `false` the ticket stays in the status `review`. |
 | `resolve_conflicts` | `true` or `false` | `false` | Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`. |
+| `hold_overlap` | `true` or `false` | `false` | Let a job wait while an open request of another ticket changes a file or folder of its plan. The job writes nothing, names that request, and starts in a later run once it is merged or closed. Single Markdown files and the files in `features.scheduler.shared` do not count. |
 | `repair_main` | `true` or `false` | `false` | Repair the target branch when its checks fail after a merge of the factory: run the failed checks once more, and when they fail again, write one ticket that a job of this project repairs. It works in `run --watch`, for tickets on GitHub, GitLab and Gitea, and without `targets`. |
 | `auto_mode` | `true` or `false` | `false` | Do everything that the factory can do without a person: solve conflicts, repair the target branch after a merge that broke it, and merge as soon as every check passes. Protected classes still wait for a person. |
 | `recover` | whole number, 0 to 5 |  | How often a job of this project may try again after a failure, all steps together. `0` turns it off. Without it, `limits.repair_rounds` counts, which is 3 when nothing is set. |
@@ -73,6 +75,7 @@ Turns a ticket into a plan with a scope, a risk class and checks. A plan in the 
 | `model` | text | `planner` | The role below `models` that writes plans. |
 | `coverage` | entries |  | Whether each line of the checklist in the ticket needs a check. |
 | `coverage.on` | `true` or `false` | `false` | Whether a plan is refused when a `- [ ]` line of the ticket holds the name of no check. The reason is `not covered: <line>`. |
+| `graph` | `true` or `false` | `false` | Give the planner `graph.json`, which says which Go packages of the repos import which, also from one repo to another. It reads every Go file of the repos, and it may be incomplete. |
 
 ### scheduler
 
@@ -113,6 +116,7 @@ Pushes the branch and opens the pull or merge request.
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `impact` | `true` or `false` | `false` | Add a line `Impact:` to each request, with the Go packages of the same repo that import a changed one. It is information, and it may be incomplete. |
 
 ### tests
 
@@ -123,6 +127,7 @@ Runs the acceptance checks and the tests of the pack. Off means that neither run
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `images` | entries |  | Other images for the image names in the packs. |
+| `scenarios` | `true` or `false` | `false` | Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`. |
 
 ### review_agent
 
@@ -196,6 +201,7 @@ How each role reaches its model: harness, model, access and price.
 | `provider` | text or list of text | `builtin` | How the roles reach their models. `builtin`: through the API, with a key that the proxy adds. `exec:command`: a program of your own. An extension that is compiled in has a name of its own. |
 | `roles` | entries |  | Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`. |
 | `labels` | entries |  | Which entry of `models` writes for a ticket with a label, such as `"skill:docs": docs`. A ticket without such a label uses `writer`. |
+| `profiles` | entries |  | Names for the writers that a plan may choose with `profile`, each with a role in `models`, such as `docs: docs-writer`. Without the table no plan can name one. |
 | `programs` | list of text |  | Programs of your own that the setup page offers as well, although no role uses them now. |
 | `images` | entries |  | Image for each harness. |
 | `prices` | entries |  | US dollars for one million tokens of a model. They win over the builtin table. |
@@ -221,9 +227,17 @@ Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON lis
 | `on` | `true` or `false` | `false` | Whether detected tickets may be written. This version only prints them, so it changes nothing yet. |
 | `sources` | list of text |  | The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is. |
 
+### after_labels
+
+Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or has a merged request. Without this block it is off, and such labels are ignored.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | **required** | Whether the feature works. |
+
 ## models
 
-The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job.
+The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A plan may name a profile from `model_choice.profiles`, and then the job uses the role of that profile in place of the writer. Without a name it uses `writer`. A profile adds no provider, key, price or image: its role must stand here. A run that is under way takes a new model for its next job.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
@@ -249,6 +263,7 @@ What the factory may use. A run that is under way takes a new value for its next
 | `worker_cpus` | number, 0.1 or more | `1` | CPUs of one worker with a model: the planner, the writer or the reviewer. |
 | `worker_memory_mb` | whole number, 256 or more | `1024` | Memory of such a worker in MB. Half of it is the largest size of its `/tmp`. A writer that compiles a big repo needs more than the default. |
 | `worker_minutes` | whole number, 1 to 480 | `10` | Minutes after which such a worker is stopped, up to 480. |
+| `worker_quiet_minutes` | whole number, 0 to 480 | `0` | Minutes without any output on stderr after which such a worker is stopped as stalled, up to 480. 0 is off. Only the sandboxes `docker` and `kubernetes` apply it. Before you set it, check in one real run that the harness prints its steps to stderr. |
 | `check_cpus` | number, 0.1 or more | `2` | CPUs of one check. A job runs up to two checks side by side. |
 | `check_memory_mb` | whole number, 256 or more | `2048` | Memory of one check in MB. |
 | `transcript_days` | whole number, 0 or more | `14` | Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there. |

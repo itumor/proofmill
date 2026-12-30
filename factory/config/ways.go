@@ -27,6 +27,34 @@ func (c *Config) Way(role string) string {
 	return f.Names()[0]
 }
 
+// ErrProfile says that a plan names a profile that the settings do not offer.
+var ErrProfile = errors.New("which model_choice.profiles does not offer")
+
+func (c *Config) profiles() map[string]any {
+	all, _ := c.Feature("model_choice").Settings["profiles"].(map[string]any)
+	return all
+}
+
+// Profiles lists the names that a plan may choose.
+func (c *Config) Profiles() []string { return slices.Sorted(maps.Keys(c.profiles())) }
+
+// ProfileRole returns the role in models that the writer of a plan with this profile uses. Without a
+// name it is the writer. The name is only a proposal of the plan, so nothing outside the settings counts.
+func (c *Config) ProfileRole(name string) (string, error) {
+	if name == "" {
+		return "writer", nil
+	}
+	v, ok := c.profiles()[name]
+	if !ok {
+		return "", fmt.Errorf("the plan names profile %q, %w", name, ErrProfile)
+	}
+	role, _ := v.(string)
+	if _, ok := c.Models[role]; !ok {
+		return "", fmt.Errorf("the plan names profile %q, %w: its role %q is not in models", name, ErrProfile, role)
+	}
+	return role, nil
+}
+
 // Ways returns every way that is in use, by role and for EveryRole.
 func (c *Config) Ways() map[string]string {
 	out := map[string]string{EveryRole: c.Way(EveryRole)}
@@ -75,6 +103,13 @@ func (c *Config) wayProblems(add func(format string, a ...any)) {
 	for _, role := range slices.Sorted(maps.Keys(ways)) {
 		if key, _, _ := strings.Cut(ways[role], ":"); role != EveryRole && !slices.Contains(Built["model_choice"], key) {
 			add("The %s reaches its model with %q, which this version does not have.", role, ways[role])
+		}
+	}
+	profiles := c.profiles()
+	for _, name := range c.Profiles() {
+		role, _ := profiles[name].(string)
+		if _, ok := c.Models[role]; !ok {
+			add("Profile %s in model_choice.profiles uses the role %q, which is not in models.", name, role)
 		}
 	}
 }

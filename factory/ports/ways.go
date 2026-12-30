@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -134,7 +135,7 @@ func (b *boxes) of(role string) (Sandbox, Way, error) {
 }
 
 func (b *boxes) Run(ctx context.Context, r Run) (Outcome, error) {
-	s, w, err := b.of(r.Role)
+	s, w, err := b.of(cmp.Or(r.ModelRole, r.Role))
 	if err != nil {
 		return Outcome{}, fmt.Errorf("%w: %w", ErrNotStarted, err)
 	}

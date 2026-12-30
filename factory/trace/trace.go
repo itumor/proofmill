@@ -88,9 +88,38 @@ func Watch(ctx context.Context, data, name string, days int, secrets []string, r
 	}
 }
 
+type lastKey struct{}
+
+// last holds the steps of one run of a role after its end.
+type last struct {
+	role string
+
+	mu    sync.Mutex
+	steps []Step
+}
+
+func (l *last) set(s []Step) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.steps = slices.Clone(s)
+}
+
+// Listen is for one run of role with the context that it returns. When the run is over, steps gives
+// its last steps, the newest last, as cleaned and searched for secrets as the live ones. It gives none
+// when the role did not start, and never those of another run or role.
+func Listen(ctx context.Context, role string) (heard context.Context, steps func() []Step) {
+	l := &last{role: role}
+	return context.WithValue(ctx, lastKey{}, l), func() []Step {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return slices.Clone(l.steps)
+	}
+}
+
 // Worker is one role at work. Each method also works when nobody watches the job.
 type Worker struct {
 	job  *job
+	last *last // nil when nobody listens to this role
 	role string
 	line []byte
 	skip bool // the rest of a line that is too long
@@ -107,7 +136,14 @@ func Begin(ctx context.Context, role string) *Worker {
 	defer j.mu.Unlock()
 	j.live = Live{Role: role, Since: time.Now().UTC()}
 	j.show()
-	return &Worker{job: j, role: role}
+	l, _ := ctx.Value(lastKey{}).(*last)
+	if l != nil && l.role != role {
+		l = nil
+	}
+	if l != nil {
+		l.set(nil)
+	}
+	return &Worker{job: j, last: l, role: role}
 }
 
 // End says that the role stopped.
@@ -117,6 +153,9 @@ func (w *Worker) End() {
 	}
 	w.job.mu.Lock()
 	defer w.job.mu.Unlock()
+	if w.last != nil && w.job.live.Role == w.role { // a second End has nothing to add
+		w.last.set(w.job.live.Steps)
+	}
 	w.job.live = Live{}
 	os.Remove(liveFile(w.job.data, w.job.name))
 }

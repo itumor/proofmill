@@ -221,6 +221,16 @@ func (l *Leases) Acquire(ctx context.Context, job string, areas []string) (func(
 	}), nil
 }
 
+// Overlap tells whether two lists of areas touch, in the way in which Acquire decides it. sharedFiles is
+// the setting features.scheduler.shared.
+func Overlap(sharedFiles any, a, b []string) (bool, error) {
+	free, err := shared(sharedFiles)
+	if err != nil {
+		return false, err
+	}
+	return (&Leases{shared: free}).overlap(a, b), nil
+}
+
 func (l *Leases) overlap(a, b []string) bool {
 	for _, x := range a {
 		for _, y := range b {

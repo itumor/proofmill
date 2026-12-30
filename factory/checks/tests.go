@@ -18,16 +18,21 @@ import (
 func init() {
 	ports.Register("tests", "builtin", func(e ports.Env) (ports.Check, error) {
 		r, err := newRunner(e, e.Route.Pack)
-		return tests{r}, err
+		on, _ := e.Settings["scenarios"].(bool)
+		return tests{r, on}, err
 	})
 }
 
-// tests runs the checks of the plan, of the packs and of the repo in fresh sandboxes. Test files
+// tests runs the checks of the plan, of the packs and of the repo, and then the scenarios of the
+// repo, in fresh sandboxes. Test files
 // come from the base, so a worker cannot pass by changing them.
 //
 // The code under test runs in the same sandbox as its tests. Code that is written to deceive can
 // still print a false result; the count of passed tests makes that harder, not impossible.
-type tests struct{ *runner }
+type tests struct {
+	*runner
+	scenarios bool // whether the scenarios of the repo run
+}
 
 func failed(name, format string, a ...any) contract.Evidence {
 	return contract.Evidence{Name: name, Result: "failed", Summary: clean(fmt.Sprintf(format, a...))}
@@ -53,6 +58,10 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 	list, err := r.used(c, base)
 	if err != nil {
 		return []contract.Evidence{failed("repo checks", "%v", err)}, contract.Usage{}, nil
+	}
+	plays := scenarios(list)
+	if bad := r.spoiled(c, plays); len(bad) > 0 {
+		return bad, contract.Usage{}, nil
 	}
 	patterns := append(all(list, func(p packs.Pack) []string { return append(p.Restore, p.Config...) }), packs.UsualTests...)
 	edited, added := c.touched(patterns)
@@ -181,7 +190,8 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			}
 		}
 	}
-	return out, contract.Usage{}, nil
+	played, err := r.play(ctx, in, withNew, plays)
+	return append(out, played...), contract.Usage{}, err
 }
 
 var testName = regexp.MustCompile(`(?i)(^|[._-])(test|spec)s?[._-][^/]*$`)

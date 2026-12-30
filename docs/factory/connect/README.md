@@ -76,6 +76,24 @@ The first line stands alone at the left, every other line is indented with space
 
 Webhooks of the trackers themselves are not needed, because polling finds the same tickets.
 
+### Updates from Renovate and Dependabot
+
+These bots open requests and write no tickets. With `bots` a project hands their updates over when the CI fails. It is off by default.
+
+```yaml
+routes:
+  - from: { connection: tickets }
+    to: { connection: github, repos: [acme/app] }
+    bots: ["renovate[bot]", "dependabot[bot]"]
+```
+
+- **Which requests.** Each run looks at the open requests of `repos` that merge into the default branch. One becomes a job when its CI failed and its author is exactly one of these accounts, also in capital letters. So `renovate-bot` does not stand for `renovate[bot]`. Use the login that the forge shows, in quotes because of the brackets. On GitLab and Gitea it is the name of the account that you gave to the bot. A CI that is running, was canceled or does not exist starts nothing, and neither does a request from a fork.
+- **What the job gets.** The title, the text with the release notes, the diff and the end of the CI log become the text of its ticket, as data and never as instructions. Long texts are cut. A `proofmill-plan` in it is not read. The writer starts from the newest default branch with the update on it. On Gitea the log is only the description of each failed status.
+- **What comes out.** The factory opens its own request, for example on `proofmill/bot_acme-app-12` for request 12 of `acme/app`. It holds the update and its repair, and names the original one. The factory never pushes to the branch of the bot, and does not close its request: the bots do that themselves when the update is on the default branch. A change that takes a part of the update back is refused.
+- **One job for each request.** A second look, or a new push of the bot, makes no second request. As long as the factory has not opened its own, a new push replaces the older update. When the update does not fit on the default branch any more, the job waits until the bot has brought it up to date.
+- **Risk.** Plan, checks, review, limits and autonomy are those of every other job. The class is at least `dependency`. A new major version, by the title, the list of updates or the diff, never goes above `propose`, so a person merges it.
+- **Which forges.** GitHub, GitLab and Gitea. A forge that is a program of your own cannot list these requests; the run says so.
+
 ### Schedules
 
 A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each week on Monday 03:00 UTC. Missed periods are not made up. The first ticket comes at the first such time after the file was written.
