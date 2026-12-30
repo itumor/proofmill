@@ -123,6 +123,7 @@ type Run struct {
 	Plan     contract.Plan
 	Ticket   contract.Ticket
 	Feedback string // why the last round failed; the worker finds it in /work/job/feedback.txt
+	Findings string // JSON array of what the review found in the last round; /work/job/findings.json. Empty: no such file
 	Guide    string // what the packs say about the language; /work/job/guide.md
 	Command  []string
 	Limits   contract.Limits

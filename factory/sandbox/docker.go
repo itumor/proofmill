@@ -226,7 +226,11 @@ func feed(w io.Writer, r ports.Run) error {
 	if err != nil {
 		return err
 	}
-	for name, b := range map[string][]byte{"job/plan.json": plan, "job/ticket.json": ticket, "job/feedback.txt": []byte(r.Feedback), "job/guide.md": []byte(r.Guide), "job/repo.txt": []byte(r.Repo + "\n")} {
+	files := map[string][]byte{"job/plan.json": plan, "job/ticket.json": ticket, "job/feedback.txt": []byte(r.Feedback), "job/guide.md": []byte(r.Guide), "job/repo.txt": []byte(r.Repo + "\n")}
+	if r.Findings != "" {
+		files["job/findings.json"] = []byte(r.Findings)
+	}
+	for name, b := range files {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(b))}); err != nil {
 			return err
 		}
