@@ -106,7 +106,7 @@ type (
 		Head   string `json:"head,omitempty"`
 		Why    string `json:"why,omitempty"`
 
-		// Of a merge that did not work: the forge said nothing about the request. Older records do not have it.
+		// Of a merge that did not work: it was no refusal by the forge. Older records do not have it.
 		Unanswered bool `json:"unanswered,omitempty"`
 		NotAsked   bool `json:"not_asked,omitempty"` // the factory itself held it back before the call
 		GaveUp     bool `json:"gave_up,omitempty"`   // with "held": the forge shows it open, a day after a try without an answer

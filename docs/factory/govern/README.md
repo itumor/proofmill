@@ -349,7 +349,10 @@ page of the job says why:
   in ten minutes.
 - The switch is still on, nobody stopped the factory, and the policy allows it.
 
-The merge call names the commit, so the forge refuses it when somebody pushes in the last moment.
+The merge call names the commit, so the forge refuses it when somebody pushes in the last moment. The forge can make the
+factory wait, because it still looks for conflicts. After such a wait, also at `auto`, the factory reads the checks and
+the reviews once more. When a check is red, running, new, gone or cannot be read, or the target branch is another one,
+it does not merge in this look.
 
 At `auto` and `auto_now`, three refusals of the forge for one commit end the tries, and a person merges. A forge that is
 away, busy or too slow refuses nothing: the next look reads all of the above again and then tries again, until a day
