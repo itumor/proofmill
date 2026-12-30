@@ -54,6 +54,16 @@ func (j *job) attempt(ctx context.Context, step string, do func() error) error {
 func (j *job) retry(ctx context.Context, step string, do func() (last string, err error)) error {
 	for out := (outage{}); ; {
 		last, err := j.during(ctx, step, do)
+		if p := paused(ctx, err); p != nil {
+			j.owed = j.asksAgain()
+			if !j.await(ctx, p) {
+				return err
+			}
+			if bad := j.ask(); bad != nil {
+				return errors.Join(err, bad)
+			}
+			continue // the same step, and no try is used
+		}
 		if again, bad := out.wait(ctx, j, step, err); again {
 			continue
 		} else {
@@ -67,11 +77,7 @@ func (j *job) retry(ctx context.Context, step string, do func() (last string, er
 		} else if !ok {
 			return ports.Final(fmt.Errorf("%w%s", err, j.used())) // an attempt around this one must not start over
 		}
-		// What the next run begins with is this try, so a drain does not give it back. Only a step of finished work
-		// that no writer worked on asks for a new one.
-		if j.box == nil || len(j.did) > 0 {
-			j.owed = false
-		}
+		j.owed = j.asksAgain()
 		if !j.pause(ctx) {
 			return err
 		}
@@ -79,6 +85,31 @@ func (j *job) retry(ctx context.Context, step string, do func() (last string, er
 			return errors.Join(err, bad)
 		}
 	}
+}
+
+// asksAgain reports whether the run after a drain takes a new try for the step that is waiting now. It does so for
+// a repair or a conflict that no writer finished yet, and then the drain gives this try back. Any other step just
+// goes on in that run, so its try stays used.
+func (j *job) asksAgain() bool { return j.box != nil && len(j.did) == 0 }
+
+// paused returns the usage limit of a model that ended a step, or nil. Another reason to stop wins.
+func paused(ctx context.Context, err error) *ports.Pause {
+	p, ok := errors.AsType[*ports.Pause](err)
+	if !ok || ctx.Err() != nil || ports.IsFinal(err) || errors.Is(err, audit.ErrLimit) {
+		return nil
+	}
+	return p
+}
+
+// await waits until the model may be asked again, and at least as long as before a first try, so that a
+// server that names a very short time does not get one run after the other. It says no when the job was stopped.
+// A drain ends the wait, as in nap.
+func (j *job) await(ctx context.Context, p *ports.Pause) bool {
+	wait := ports.PauseInterval
+	if !p.Until.IsZero() {
+		wait = time.Until(p.Until)
+	}
+	return j.nap(ctx, max(wait, recoverWait))
 }
 
 // again takes one more try of the job and records it. It says no when none is left. All steps share

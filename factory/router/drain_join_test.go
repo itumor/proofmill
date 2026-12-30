@@ -326,6 +326,68 @@ func TestADrainEndsTheWaitForTheForge(t *testing.T) {
 	})
 }
 
+// A drain ends the wait for a model whose usage limit is reached, too. That wait takes no try, and the next run
+// starts the same writer.
+func TestADrainEndsTheWaitForTheModel(t *testing.T) {
+	for name, c := range map[string]struct {
+		at, tries int // the run of the writer that meets the limit, and the tries of the whole job
+		plant     plant
+	}{
+		"the first writer": {at: 1},
+		"a repair":         {at: 2, tries: 1, plant: plant{ci: []string{"failed", "passed"}, writes: []string{"a\n", "b\n"}}},
+		"a second repair":  {at: 3, tries: 2, plant: plant{ci: []string{"failed", "failed", "passed"}, writes: []string{"a\n", "b\n", "c\n"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			unhurriedly(t, func(t *testing.T) {
+				p := &c.plant
+				p.start(t)
+				w := &limited{builder: builder{plant: p}, at: c.at}
+				run := func() Result {
+					r := p.router(t)
+					r.writer, r.Drain = w, func() error {
+						if w.met && !w.over {
+							return errDrained
+						}
+						return nil
+					}
+					r.Do(t.Context(), domain.Issue{Identifier: "1"})
+					return r.Results()[0]
+				}
+				begin := time.Now()
+				s := p.kept(t, run())
+				if took := time.Since(begin); took > 5*time.Minute {
+					t.Errorf("the wait ended after %s", took)
+				}
+				if c.tries == 0 && (s == nil || *s.Tries != 0) {
+					t.Errorf("kept: %+v", s)
+				}
+				w.over = true
+				if r := run(); r.State != "opened" || r.Reason != "" || w.runs != c.at+1 {
+					t.Errorf("%s: %s, %d runs of the writer", r.State, r.Reason, w.runs)
+				}
+				if got := p.tries(t); c.tries > 0 && got[len(got)-1].Try != c.tries || c.tries == 0 && len(got) > 0 {
+					t.Errorf("tries %+v, want %d", got, c.tries)
+				}
+			})
+		})
+	}
+}
+
+// limited is a writer that meets the usage limit of its model once.
+type limited struct {
+	builder
+	at, runs  int
+	met, over bool
+}
+
+func (l *limited) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
+	if l.runs++; l.runs == l.at {
+		l.met = true
+		return ports.Outcome{}, &ports.Pause{Model: "m", Until: time.Now().Add(6 * time.Hour)}
+	}
+	return l.builder.Run(ctx, r)
+}
+
 // A job that is drained in each step of a model does what one does that nobody drains: the same steps, tries and
 // rounds, with the same evidence. The same holds when the order comes between a try that is taken and its writer.
 func TestADrainInEachStepChangesNothing(t *testing.T) {

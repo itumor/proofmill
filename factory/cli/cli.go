@@ -675,6 +675,16 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}
 	}()
 	defer followMerges(ctx, command.Env{Config: c, Data: data, Actor: who, Role: role, Load: now.load}, watch, func() bool { return total > 0 })()
+	// A pause ends the round below, before any route. followMerges has looked at the open requests of all routes
+	// by then, and merged where a project allows it, and the next round does so again. What a route would do
+	// besides, a merge conflict or the update of a bot, is a job of its own and waits like every new job.
+	var breaker *control.Guard
+	if f := c.Feature("breaker"); f.On {
+		breaker = &control.Guard{Breaker: control.BreakerOf(f.Settings), Log: log, Data: data, Who: who}
+		if err := errors.Join(breaker.Recover(), breaker.May()); err != nil {
+			return 0, err
+		}
+	}
 	bad, seen := 0, &sync.Map{}
 	first, _ := log.Checkpoint()
 	var order atomic.Pointer[control.Drain] // a job that is left behind at the time limit still has to know it
@@ -714,8 +724,11 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			if !now.newest().Routes[i].SameSwitches(route) {
 				return errSwitched
 			}
+			if breaker != nil {
+				return breaker.May()
+			}
 			return nil
-		}, places: func() int { return places(now.newest()) }}
+		}, places: func() int { return places(now.newest()) }, breaker: breaker}
 		r.Rest, r.Drain = g.rest, draining
 		factoryjob.Active = g
 		orchestrator.First, orchestrator.Again = afterwards.Urgent, nil
@@ -758,8 +771,9 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			defer close(followed)
 			follow(turn, now, c, flow, g.extra)
 		}()
+		beside := func() { g.leaveFor(turn, "") }
 		mend := func() { // open requests first, because they are nearly done
-			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
+			if err := r.Mend(turn, func() (func(), bool) { return beside, g.enter(turn) }); err != nil && turn.Err() == nil {
 				fmt.Fprintln(os.Stderr, "merge conflicts:", err)
 			}
 		}
@@ -768,7 +782,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		go func() {
 			defer close(mended)
 			mend()
-			if err := r.Bots(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
+			if err := r.Bots(turn, func() (func(), bool) { return beside, g.enter(turn) }); err != nil && turn.Err() == nil {
 				fmt.Fprintln(os.Stderr, "requests of bots:", err)
 			}
 			for {
@@ -823,6 +837,9 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}
 		if o, d := (*control.Order)(nil), (*control.Drain)(nil); errors.As(err, &o) || errors.As(err, &d) {
 			return total, err
+		}
+		if p := (*control.Pause)(nil); errors.As(err, &p) { // it holds for the other routes too
+			return total, errors.Join(append(problems, err)...)
 		}
 		if err != nil {
 			problems = append(problems, fmt.Errorf("route %d: %w", i+1, err))
@@ -1050,7 +1067,7 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	return nil
 }
 
-// breakerLines says for each threshold of the breaker whether it would have tripped now. It changes
+// breakerLines says for each threshold of the breaker whether it would trip now, and tells of a pause. It changes
 // nothing in the data folder, and it is no problem when one would.
 func breakerLines(c *config.Config, data string) (lines []string) {
 	f := c.Feature("breaker")
@@ -1065,8 +1082,15 @@ func breakerLines(c *config.Config, data string) (lines []string) {
 	for _, r := range all {
 		lines = append(lines, "breaker: "+r.String())
 	}
-	if f.On {
-		lines = append(lines, "note: features.breaker is on, but this version only reports. The breaker does not stop the factory yet.")
+	if !f.On {
+		return lines
+	}
+	if p, err := control.Paused(data); err != nil {
+		lines = append(lines, "note: "+err.Error())
+	} else if p != nil {
+		lines = append(lines, "note: "+p.Error()+".")
+	} else {
+		lines = append(lines, "note: features.breaker is on, and no pause is stored. The breaker does not stop the factory yet. It pauses new jobs when a run finds a threshold reached.")
 	}
 	return lines
 }

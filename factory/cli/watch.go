@@ -31,35 +31,78 @@ type gate struct {
 	// places is how many jobs may work at the same time. The orchestrator keeps to it for the tickets, but
 	// it does not know of the jobs that solve a conflict or repair an update.
 	places func() int
+	// breaker pauses the factory and allows a trial. Nil: it is off.
+	breaker *control.Guard
 
 	mu      sync.Mutex
+	active  []string // the tickets of the jobs that started and did not end; empty for a job beside them
+	trial   *trial   // the only job that may start during a pause, while it runs
 	working int
 	resting int   // jobs that wait for a forge or for the files of another job, and so work on nothing
 	waking  int   // those of them that want to go on, before any new job
 	over    error // no job starts any more
 }
 
+// trial is the job that tries whether the factory can go on.
+type trial struct {
+	*control.Trial
+	ticket string   // as the tracker calls it; empty for a job beside the tickets
+	others []string // the tickets of the jobs from before the pause, which may end during the trial
+}
+
+// mine reports whether a job with this key in the log is the trial. The key of a ticket is what the tracker
+// calls it, often with the project in front. Beside the tickets, only one job runs at a time.
+func (t *trial) mine(key string) bool {
+	is := func(ticket string) bool {
+		return ticket != "" && (key == ticket || strings.HasSuffix(key, "-"+ticket) && !strings.HasPrefix(key, "bot_"))
+	}
+	if t.ticket == "" {
+		return !slices.ContainsFunc(t.others, is)
+	}
+	return is(t.ticket) && !slices.Contains(t.others, key)
+}
+
 // Do runs one job. When it may not start, it waits for the end of the turn, which comes when the last
 // running job has ended.
 func (g *gate) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
-	if !g.enter(ctx) {
+	if !g.enterFor(ctx, issue.Identifier) {
 		<-ctx.Done()
 		return domain.TokenUsage{}, ctx.Err()
 	}
-	defer g.leave()
+	defer g.leaveFor(ctx, issue.Identifier)
 	return g.Router.Do(ctx, issue)
 }
 
-func (g *gate) leave() {
+func (g *gate) leave() { g.leaveFor(context.Background(), "") }
+
+// leaveFor ends the job of a ticket. ctx is the one it ran with.
+func (g *gate) leaveFor(ctx context.Context, ticket string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.working--
+	if i := slices.Index(g.active, ticket); i >= 0 {
+		g.active = slices.Delete(g.active, i, i+1)
+	}
+	t := g.trial
+	if t == nil || t.ticket != ticket {
+		return
+	}
+	g.trial = nil
+	key, state, err := t.State(t.mine)
+	if state == "failed" && ctx.Err() != nil || err != nil {
+		state = "cancelled" // somebody ended it, or nobody knows, so it says nothing about the factory
+	}
+	if err := errors.Join(err, t.End(key, state)); err != nil {
+		fmt.Fprintln(os.Stderr, "the end of the trial:", err)
+	}
 }
 
 // enter waits for a free place. It says no when no job may start any more.
-func (g *gate) enter(ctx context.Context) bool {
+func (g *gate) enter(ctx context.Context) bool { return g.enterFor(ctx, "") }
+
+func (g *gate) enterFor(ctx context.Context, ticket string) bool {
 	for {
-		if in, over := g.try(); in || over {
+		if in, over := g.tryFor(ticket); in || over {
 			return in
 		}
 		select {
@@ -70,11 +113,17 @@ func (g *gate) enter(ctx context.Context) bool {
 	}
 }
 
-func (g *gate) try() (in, over bool) {
+func (g *gate) try() (in, over bool) { return g.tryFor("") }
+
+func (g *gate) tryFor(ticket string) (in, over bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.over == nil {
-		g.over = g.may()
+		why := g.may()
+		if p := (*control.Pause)(nil); g.trial != nil && errors.As(why, &p) {
+			return false, false // the end of the trial decides
+		}
+		g.over = why
 	}
 	if g.over != nil {
 		return false, true
@@ -82,6 +131,17 @@ func (g *gate) try() (in, over bool) {
 	if g.places != nil && g.working+g.waking >= g.places() {
 		return false, false
 	}
+	if g.breaker != nil {
+		t, err := g.breaker.Enter()
+		if err != nil {
+			g.over = err
+			return false, true
+		}
+		if t != nil {
+			g.trial = &trial{Trial: t, ticket: ticket, others: slices.Clone(g.active)}
+		}
+	}
+	g.active = append(g.active, ticket)
 	g.working++
 	return true, false
 }
@@ -196,6 +256,7 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		}
 	}
 	fmt.Fprintln(os.Stderr, "the factory keeps running")
+	paused := "" // what was told about the pause of the breaker
 	for failures, told := 0, false; ctx.Err() == nil; {
 		if d := control.Draining(data); d != nil {
 			fmt.Fprintf(os.Stderr, "the run ends, because %s asked for it; the next one needs no start\n", d.By)
@@ -225,7 +286,12 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		}
 		problem := ""
 		if failures++; err == nil {
-			failures = 0
+			failures, paused = 0, ""
+		} else if p := (*control.Pause)(nil); errors.As(err, &p) { // the trial must not wait longer than the breaker says
+			if failures, problem = 0, err.Error(); problem != paused {
+				fmt.Fprintln(os.Stderr, problem)
+			}
+			paused = problem
 		} else if problem = err.Error(); !errors.Is(err, errSpent) {
 			fmt.Fprintln(os.Stderr, "round:", problem)
 		}

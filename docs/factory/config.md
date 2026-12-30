@@ -215,7 +215,7 @@ How each role reaches its model: harness, model, access and price.
 | `prices.<name>.output` | number, 0 or more | **required** | Tokens that the model writes. |
 | `prices.<name>.cache_read` | number, 0 or more |  | Tokens read from the cache. Without it `input` counts. |
 | `prices.<name>.cache_write` | number, 0 or more |  | Tokens written to the cache. Without it `input` counts. |
-| `failover` | `true` or `false` | `false` | Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, or when no answer begins within 3 minutes, and never after 400, 401 or 403. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model. |
+| `failover` | `true` or `false` | `false` | Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, after a 429 that names the time at which the limit ends, or when no answer begins within 3 minutes, and never after 400, 401 or 403. A new run starts with the first model of the chain that has no usage limit, and a job waits only when all of them have one. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model. |
 | `tester` | `true` or `false` | `false` | Whether the role `tester` in `models` writes up to five tests from the ticket before the writer starts. It sees the ticket and the repos before the change, never the plan or the change, and it must use another model than the writer. A test that passes before the change is left out. The others run on the finished change, and the request names each sentence of the ticket whose test fails. A failed one starts no repair, and a person decides about the merge. |
 
 ### clarify
@@ -258,11 +258,11 @@ Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or 
 
 ### breaker
 
-Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. This version only reports: nothing stops the factory on its own yet, also not with `on: true`. It has no provider.
+Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. With `on: true`, a threshold that is reached pauses new jobs. After 15 minutes one job starts as a trial: its request ends the pause, and its failure doubles the wait, up to 6 hours. A stop by a person is stronger and never ends by itself. It has no provider.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
-| `on` | `true` or `false` | **required** | Whether the breaker may stop the factory. This version only reports, so it changes nothing yet. |
+| `on` | `true` or `false` | **required** | Whether a threshold that is reached pauses new jobs. Running jobs go on. |
 | `window_minutes` | whole number, 1 or more | `60` | How many minutes back from now failures count. |
 | `failed_jobs` | whole number, 1 or more | `5` | The breaker trips at so many failed jobs in the window. A job that fails more than once counts once. |
 | `broken_mains` | whole number, 1 or more | `2` | The breaker trips at so many main branches in the window that broke after a merge of the factory. The same job and repo count once. |

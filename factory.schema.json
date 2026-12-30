@@ -1093,7 +1093,7 @@
             "failover": {
               "type": "boolean",
               "default": false,
-              "description": "Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, or when no answer begins within 3 minutes, and never after 400, 401 or 403. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model."
+              "description": "Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, after a 429 that names the time at which the limit ends, or when no answer begins within 3 minutes, and never after 400, 401 or 403. A new run starts with the first model of the chain that has no usage limit, and a job waits only when all of them have one. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model."
             },
             "tester": {
               "type": "boolean",
@@ -1213,7 +1213,7 @@
           "properties": {
             "on": {
               "type": "boolean",
-              "description": "Whether the breaker may stop the factory. This version only reports, so it changes nothing yet."
+              "description": "Whether a threshold that is reached pauses new jobs. Running jobs go on."
             },
             "window_minutes": {
               "type": "integer",
@@ -1234,7 +1234,7 @@
               "description": "The breaker trips at so many main branches in the window that broke after a merge of the factory. The same job and repo count once."
             }
           },
-          "description": "Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. This version only reports: nothing stops the factory on its own yet, also not with `on: true`. It has no provider."
+          "description": "Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. With `on: true`, a threshold that is reached pauses new jobs. After 15 minutes one job starts as a trial: its request ends the pause, and its failure doubles the wait, up to 6 hours. A stop by a person is stronger and never ends by itself. It has no provider."
         },
         "incidents": {
           "type": "object",

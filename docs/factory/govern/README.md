@@ -73,7 +73,8 @@ A drain needs the role that a stop needs: operator or admin. As for every comman
 
 - **A step** is one planner, tester, writer or reviewer. No other one starts after the order, also not for another try, a repair of
   the CI or a merge conflict. The tests that follow a writer still run.
-- **A job that only waits,** for a CI, for a forge that is away or for the files of another job, ends too.
+- **A job that only waits,** for a CI, for a forge that is away, for a model whose usage limit is reached or for the
+  files of another job, ends too.
 - **The job ends as `waiting`.** That is no failure and uses no try. The next run goes on after the finished step, see
   [After a drain](../run/README.md#after-a-drain).
 - **The time limit** is 30 minutes. `proofmill drain --within 2h` sets another one. When it is over, the run ends in any case, still
