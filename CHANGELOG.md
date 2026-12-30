@@ -55,6 +55,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - After a merge the factory follows the checks of the merged commit on the target branch, without any setting. The page of the job shows a broken result with its log, and a person can draft the revert there. `after_merge: { on: false }` turns it off.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
 - Roles, OIDC login, a versioned policy file, approvals, and `autonomy` with the levels observe, propose, shadow and auto.
+- `autonomy --queue` prints the open requests of each repo in their order, each with the reason why it waits, or `nothing waits`. It reads only the config and the audit log, asks no forge and merges nothing.
 - A web panel that shows every job on its way from ticket to merge, live, with approvals, autonomy, cost, the log and the setup. `make ui-demo` shows it with sample jobs.
 - A login to the panel with a user name and a password, for one admin, when the policy file names no login server. The first start makes the password and prints it once, `panel password` sets another one, and `panel.login` in the settings can name one. Wrong tries have to wait, and a new password ends every open login. The chart runs the panel with it, without a policy file.
 - An audit log with a hash chain, a checkpoint outside, export, OpenTelemetry, and limits for each run and each day that stop a running job.
