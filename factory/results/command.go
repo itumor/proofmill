@@ -17,6 +17,7 @@ import (
 
 func init() {
 	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--json]", Run: run}
+	command.All["roadmap"] = command.Command{Help: "print a roadmap in Markdown: next, in progress and shipped [--days 30]", Run: roadmap}
 }
 
 func run(_ context.Context, e command.Env, args []string) error {
@@ -24,20 +25,10 @@ func run(_ context.Context, e command.Env, args []string) error {
 	days := fs.Int("days", 30, "tickets that began in the last days")
 	project := fs.String("project", "", "only the tickets of this project")
 	asJSON := fs.Bool("json", false, "for a program: the numbers and every ticket")
-	if err := fs.Parse(args); err != nil {
+	if err := parse(fs, args, days); err != nil {
 		return err
 	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("results does not know %q", fs.Arg(0))
-	}
-	if *days < 1 || *days > 3650 {
-		return errors.New("--days must be between 1 and 3650")
-	}
-	file := audit.File(e.Data)
-	if _, err := os.Stat(file); err != nil { // an empty log would look like a valid answer
-		return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
-	}
-	recs, err := audit.Read(file)
+	recs, err := records(e.Data)
 	if err != nil {
 		return err
 	}
@@ -68,4 +59,27 @@ func run(_ context.Context, e command.Env, args []string) error {
 		Note string `json:"note"`
 		Jobs []*Job `json:"jobs"`
 	}{r, Is, jobs})
+}
+
+// parse reads the flags of a command that looks at the last days.
+func parse(fs *flag.FlagSet, args []string, days *int) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("%s does not know %q", fs.Name(), fs.Arg(0))
+	}
+	if *days < 1 || *days > 3650 {
+		return errors.New("--days must be between 1 and 3650")
+	}
+	return nil
+}
+
+// records reads the audit log of a data folder.
+func records(data string) ([]audit.Record, error) {
+	file := audit.File(data)
+	if _, err := os.Stat(file); err != nil { // an empty log would look like a valid answer
+		return nil, fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
+	}
+	return audit.Read(file)
 }
