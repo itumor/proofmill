@@ -87,6 +87,22 @@ Nothing becomes a ticket by itself: choose one, and create it in your tracker. T
 
 Known limits: only Go modules. A `replace` in `go.work` is not read, and neither is a version that its author took back (`retract`). The checks of a job have no internet, so they can test an upgrade only when the new version is in `vendor/` or in the image of the check. Otherwise run the two `go` commands of the finding yourself.
 
+### Start a Helm chart: `chart`
+
+`proofmill chart` writes the `Chart.yaml` of a new service into a folder that exists. A person runs it by hand. It needs no `factory.yaml` and no network, starts no job, and merges and applies nothing.
+
+```bash
+proofmill chart --name web-shop --version 0.1.0 --dir path/to/chart
+```
+
+- The name takes up to 63 lowercase letters, digits and dashes, begins with a letter and does not end with a dash. `Web/App` is refused.
+- The version is a semantic version with three numbers, such as `0.1.0` or `1.0.0-rc.1`, and above `0.0.0-0`. Each number has up to 18 digits.
+- A folder that already has a `Chart.yaml`, or a link with that name, is refused, so an edit by hand is never overwritten.
+
+A generated chart goes through the Helm pack checks like any other change: commit it and open a request. In a route with the pack `helm`, `packs/helm/pack.yaml` runs `helm lint` on it and renders its manifests. A person reviews and merges it.
+
+Known limits: it writes only this one file, without values and templates, so the chart installs nothing yet. The pack uses Helm 3; `helm lint --strict` of Helm 4 also wants a folder `templates`. It writes no Terraform and no Crossplane.
+
 ## Propose a design first: decision records
 
 For a larger change, a person may want to accept the design before anybody writes code. Such a proposal is a
