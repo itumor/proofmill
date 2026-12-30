@@ -25,6 +25,8 @@ type fake struct {
 	state  map[string]*ports.RequestState
 	merged []string
 	refuse bool
+	away   error // instead of an answer to a merge
+	lost   bool  // it merges, and nobody hears of it
 }
 
 func (f *fake) State(_ context.Context, _, id string) (ports.RequestState, error) {
@@ -32,8 +34,15 @@ func (f *fake) State(_ context.Context, _, id string) (ports.RequestState, error
 }
 
 func (f *fake) Merge(_ context.Context, _, id, head string) error {
+	if f.lost {
+		f.state[id].State = "merged"
+		return errors.New("the connection broke")
+	}
+	if f.away != nil {
+		return f.away
+	}
 	if f.refuse || f.state[id].Head != head {
-		return errors.New("refused")
+		return ports.Refused(errors.New("refused"))
 	}
 	f.merged = append(f.merged, id)
 	f.state[id].State = "merged"

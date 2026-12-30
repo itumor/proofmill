@@ -333,38 +333,38 @@ func (f *Forge) get(ctx context.Context, repo, id string) (request, error) {
 func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error {
 	// An empty head would tell GitLab and GitHub to merge whatever is there.
 	if !fullSHA.MatchString(expectedHead) {
-		return errors.New("merge refused: the judged head is not a full commit id")
+		return ports.Refused(errors.New("merge refused: the judged head is not a full commit id"))
 	}
 	r, err := f.get(ctx, repo, id)
 	if err != nil {
-		return err
+		return said(err)
 	}
 	for _, link := range dependsOn(r.body) {
 		drepo, did, err := f.locate(link)
 		if err != nil {
-			return fmt.Errorf("merge refused: %w", err)
+			return ports.Refused(fmt.Errorf("merge refused: %w", err))
 		}
 		d, err := f.get(ctx, drepo, did)
 		if err != nil {
-			return err
+			return said(err)
 		}
 		if d.state != "merged" {
-			return fmt.Errorf("merge refused: %s must merge first and is %s", link, d.state)
+			return ports.Refused(fmt.Errorf("merge refused: %s must merge first and is %s", link, d.state))
 		}
 	}
 	for i := 0; ; i++ {
 		if r.state != "open" {
-			return fmt.Errorf("merge refused: the request is %s", r.state)
+			return ports.Refused(fmt.Errorf("merge refused: the request is %s", r.state))
 		}
 		if r.draft {
-			return errors.New("merge refused: the request is a draft")
+			return ports.Refused(errors.New("merge refused: the request is a draft"))
 		}
 		if r.Head != expectedHead {
-			return fmt.Errorf("merge refused: the head is %s, the judged one was %s", r.Head, expectedHead)
+			return ports.Refused(fmt.Errorf("merge refused: the head is %s, the judged one was %s", r.Head, expectedHead))
 		}
 		if r.settled {
 			if r.barred != "" { // GitHub lets the token of an admin merge all the same
-				return errors.New("merge refused: " + r.barred)
+				return ports.Refused(errors.New("merge refused: " + r.barred))
 			}
 			err := f.merge(ctx, repo, id, expectedHead)
 			var h *httpError
@@ -375,18 +375,30 @@ func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error 
 			}
 			// 405 also means "still calculating" on Gitea. The head is compared again each time.
 			if err == nil || !errors.As(err, &h) || h.code != http.StatusMethodNotAllowed || i >= 10 {
-				return err
+				return said(err)
 			}
 		} else if i >= 60 {
-			return errors.New("merge refused: the forge did not finish its own merge check")
+			return ports.Refused(errors.New("merge refused: the forge did not finish its own merge check"))
 		}
 		if err := f.pause(ctx); err != nil {
-			return err
+			return said(err)
 		}
 		if r, err = f.get(ctx, repo, id); err != nil {
-			return err
+			return said(err)
 		}
 	}
+}
+
+// said marks what a forge answered about a request. A forge that is away or busy says nothing about it.
+func said(err error) error {
+	var h *httpError
+	switch {
+	case err == nil || errors.Is(err, ports.ErrRefused):
+		return err
+	case errors.Is(err, ports.ErrNotFound), errors.As(err, &h) && h.code/100 == 4 && h.code != http.StatusRequestTimeout && !h.busy:
+		return ports.Refused(err)
+	}
+	return fmt.Errorf("the forge did not answer: %w", err)
 }
 
 func (f *Forge) pause(ctx context.Context) error {
@@ -468,6 +480,7 @@ func (c *client) Remote(repo string) (string, []string, []string) {
 type httpError struct {
 	code int
 	text string
+	busy bool // it answers later
 }
 
 func (e *httpError) Error() string { return e.text }
@@ -513,7 +526,8 @@ func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, 
 		if resp.StatusCode/100 == 2 {
 			return b, nil
 		}
-		if busy, delay := ports.Busy(resp, b, try); busy && method == http.MethodGet && try < 3 {
+		busy, delay := ports.Busy(resp, b, try)
+		if busy && method == http.MethodGet && try < 3 {
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -525,7 +539,7 @@ func (c *client) raw(ctx context.Context, method, path string, in any) ([]byte, 
 		if resp.StatusCode == http.StatusNotFound {
 			return nil, fmt.Errorf("%s: %w", text, ports.ErrNotFound)
 		}
-		return nil, &httpError{resp.StatusCode, text}
+		return nil, &httpError{resp.StatusCode, text, busy}
 	}
 }
 

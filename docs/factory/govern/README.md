@@ -351,6 +351,10 @@ page of the job says why:
 
 The merge call names the commit, so the forge refuses it when somebody pushes in the last moment.
 
+At `auto` and `auto_now`, three refusals of the forge for one commit end the tries, and a person merges. A forge that is
+away, busy or too slow refuses nothing: the next look reads all of the above again and then tries again, until a day
+after the first try without an answer. Then a person merges.
+
 | Tickets from | Can they merge at once? |
 |---|---|
 | GitHub, GitLab | yes, when the code is on the same server |

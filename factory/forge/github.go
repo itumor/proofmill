@@ -251,7 +251,7 @@ func (g github) merge(ctx context.Context, repo, id, head string) error {
 		return err
 	}
 	if !out.Merged {
-		return errors.New("GitHub did not merge the request")
+		return ports.Refused(errors.New("GitHub did not merge the request"))
 	}
 	return nil
 }

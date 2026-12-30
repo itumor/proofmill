@@ -364,7 +364,7 @@ func TestMergeRefusesBeforeItCalls(t *testing.T) {
 		t.Error("it must give up at some point", calls)
 	}
 	a["PUT /repos/o/a/pulls/1/merge"] = m{"merged": false}
-	if try("1", shaA, nil) == nil {
+	if !errors.Is(try("1", shaA, nil), ports.ErrRefused) {
 		t.Error("GitHub did not merge, but the call succeeded")
 	}
 }
@@ -556,6 +556,40 @@ func TestStatusesWithoutAnEnd(t *testing.T) {
 }
 
 // The answer to a merge can get lost. Then the state of the request decides.
+// Only what the forge says about the request is a refusal. A forge that is away or busy says nothing about it.
+func TestWhatIsARefusal(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer  func(m) (int, any)
+		refused bool
+	}{
+		"a conflict":            {func(m) (int, any) { return 409, m{} }, true},
+		"no right to merge":     {func(m) (int, any) { return 403, m{"message": "not allowed"} }, true},
+		"not mergeable":         {func(m) (int, any) { return 422, m{} }, true},
+		"it stays open":         {func(m) (int, any) { return 200, m{"state": "opened"} }, true},
+		"gone":                  {func(m) (int, any) { return 404, m{} }, true},
+		"it took too long":      {func(m) (int, any) { return 408, m{} }, false},
+		"too many calls":        {func(m) (int, any) { return 429, m{} }, false},
+		"too many calls as 403": {func(m) (int, any) { return 403, m{"message": "You have exceeded a secondary rate limit"} }, false},
+		"broken":                {func(m) (int, any) { return 500, m{} }, false},
+		"away":                  {func(m) (int, any) { return 503, m{} }, false},
+		"cut":                   {func(m) (int, any) { panic(http.ErrAbortHandler) }, false},
+	} {
+		f := answers(t, "gitlab", m{"GET " + mrPath: gitlabMR(nil), "PUT " + mrPath + "/merge": c.answer})
+		err := f.Merge(t.Context(), "g/sub/p", "1", shaA)
+		if err == nil || errors.Is(err, ports.ErrRefused) != c.refused || strings.Contains(err.Error(), "did not answer") == c.refused {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	f := answers(t, "gitlab", m{"GET " + mrPath: gitlabMR(m{"state": "closed"})})
+	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); !errors.Is(err, ports.ErrRefused) {
+		t.Error("a closed request:", err)
+	}
+	f = answers(t, "gitlab", m{"GET " + mrPath: func(m) (int, any) { return 500, m{} }})
+	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); err == nil || errors.Is(err, ports.ErrRefused) {
+		t.Error("a question before the merge has no answer:", err)
+	}
+}
+
 func TestLostAnswerToAMerge(t *testing.T) {
 	for _, merged := range []bool{true, false} {
 		one := gitlabMR(nil)

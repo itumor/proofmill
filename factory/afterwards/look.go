@@ -274,7 +274,7 @@ func (r *remembering) Unwrap() ports.Forge { return r.Forge }
 
 func (r *remembering) Merge(ctx context.Context, repo, id, head string) error {
 	if err := cmp.Or(r.may(), r.off(repo, id)); err != nil {
-		return err
+		return ports.NotAsked(err)
 	}
 	delete(r.got, repo+" "+id)
 	if err := r.Forge.Merge(ctx, repo, id, head); err != nil {
