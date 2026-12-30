@@ -658,6 +658,46 @@ clear effect only.
 
 A lesson from a ticket or a repo is hostile text until somebody has read it. Read it like code.
 
+### Lessons that the factory drafts by itself
+
+```yaml
+features:
+  memory: { on: true, repo: team/lessons, learn: true, learn_usd_per_day: 2 }
+```
+
+With `learn: true`, off by default, `proofmill run --watch` learns from its own trouble:
+
+1. It takes a job of one repo that needed three tries or more and was merged, or that stopped, the newest first.
+   Each new try of a step or of the writer counts, in all runs of the job. A job without news for 30 days, one
+   whose next run goes on with it, and one with a request from `lesson propose` are left alone.
+2. It drafts a lesson without a model, from fixed words about each cause, the names of the checks that failed, and
+   the planned files that the repo had already. A name that the ticket contains, or that has three words of the
+   ticket in a row, is left out, and so is the reason from the log.
+3. It does the job again, three times with the draft and three times without it, on top of the merged lessons.
+4. When the draft helped, by the same rule as above, a draft request in the lessons repo adds it. The request says how
+   the replays ended, such as `3 of 3 replays passed with the lesson, 1 of 3 without it`. Nothing uses the lesson
+   before a person merges it.
+
+A draft that did not help leaves only the record `lesson.learned` in the audit log. Each job gets one verdict, and no
+second draft. When a server is away or a check says nothing, the work begins again later; after the third such
+failure, or at once when another try cannot help, the record is `lesson.unjudged` with the reason.
+
+**Money.** The replays of a day (UTC) cost at most `learn_usd_per_day`, 2 US dollars by default, and they count
+towards `usd_per_day` too. When either is used up, the replay that runs ends and none starts before the next day, which
+goes on with the replays that are left. A replay may also cost no more than `usd_per_run`. When a single replay costs more
+than it may, the job is given up, so raise the limit if the log says so. The use is booked under `learn:<job>`, belongs to no
+project, and does not change the cost of the job. A call that was under way at the limit can go a little over it.
+
+**Tickets come first.** A replay runs only in a place of `parallel` that is free, one at a time. When a ticket wants the
+place, the replay ends and is done again later; what it cost is spent. While no job works, the round stays open for
+the replays and looks for tickets at the interval of `--every`. No replay starts after `stop`, during a pause of the breaker,
+or after a change of the settings file, until the next round.
+
+**Turn it off** with `learn: false`, or `learn_usd_per_day: 0`. The commands above work as before, and merged lessons stay in
+use. To take a merged lesson away, remove its file from the lessons repo.
+
+Jobs that change several repos are not learned from yet.
+
 ## Add a provider, a pack or an engine
 
 `proofmill kit guide` prints the whole guide ([source](../../../factory/provider/guide.md)).
