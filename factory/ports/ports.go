@@ -52,6 +52,20 @@ type Watcher interface {
 	Closed(ctx context.Context, t contract.Ticket) (bool, error)
 }
 
+// Finder is an intake that can look up any ticket of its tracker by the key that a job has, also one that
+// the route does not take. Upper and lower case do not matter. ErrNotFound says that the tracker has no
+// such ticket. An external program does not have it.
+type Finder interface {
+	FindTicket(ctx context.Context, key string) (Found, error)
+}
+
+// Found is a ticket that another one names.
+type Found struct {
+	Key    string // as the tracker writes it
+	Labels []string
+	Closed bool
+}
+
 // Opener is an intake that can write a ticket which its own route takes. An external program does not have
 // it. The first line of body tells the ticket from all others: when it is there already, Open returns it.
 type Opener interface {
@@ -111,6 +125,10 @@ type Run struct {
 	Limits   contract.Limits
 	Role     string // model role that may be used; empty: no model
 	Result   string // folder that receives the changed files; empty: nothing comes back
+
+	// ModelRole is the role in models whose way, model and key the run uses in place of those of Role,
+	// because the plan names a profile. Usage and transcripts stay with Role. Empty: Role.
+	ModelRole string
 }
 
 type Outcome struct {
@@ -206,6 +224,21 @@ type Guarded interface {
 	MainCI(ctx context.Context, repo, id string) (state, link string, err error)
 }
 
+// BotRequests is an optional part of a Forge. Without it the setting `bots` of a route finds nothing.
+type BotRequests interface {
+	// BotRequests returns the open requests of repo itself, not of a fork, whose author is exactly one of
+	// these accounts and whose CI failed. With an error it returns those that it could read.
+	BotRequests(ctx context.Context, repo string, accounts []string) ([]BotRequest, error)
+}
+
+// BotRequest is a request that a bot opened. Its texts come from strangers, so they are data only.
+type BotRequest struct {
+	Request
+	Author, Title, Body string
+	Branch, Base        string
+	CILog               string
+}
+
 // TextReader is an optional part of an Intake: the hash of the text that the ticket has now.
 type TextReader interface {
 	TextNow(ctx context.Context, t contract.Ticket) (string, error)
@@ -271,7 +304,8 @@ type Opened struct {
 	Job, Repo, Class, Level string
 	Request                 Request
 	Evidence                []contract.Evidence
-	Patch                   []byte // what the request changes; without it nothing merges alone
+	Checks                  []string // names of the acceptance checks of the plan for this repo; each needs a passed entry in Evidence
+	Patch                   []byte   // what the request changes; without it nothing merges alone
 	Forge                   Forge
 }
 

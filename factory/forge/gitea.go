@@ -17,6 +17,7 @@ type gitea struct{ *client }
 type giteaPull struct {
 	Number int    `json:"number"`
 	URL    string `json:"html_url"`
+	Title  string `json:"title"`
 	Body   string `json:"body"`
 	State  string `json:"state"`
 	Draft  bool   `json:"draft"`
@@ -46,7 +47,7 @@ type giteaPull struct {
 }
 
 func (p giteaPull) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: true, base: p.Base.Ref}
+	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, title: p.Title, branch: p.Head.Ref, draft: p.Draft, settled: true, base: p.Base.Ref}
 	r.landing = ports.Landing{Commit: p.MergeSHA, Base: p.MergeBase, At: p.MergedAt}
 	r.conflict = p.Mergeable != nil && !*p.Mergeable && !p.Draft
 	if p.MergedBy != nil {
@@ -100,6 +101,17 @@ func (g gitea) find(ctx context.Context, repo, base, branch string) ([]request, 
 		}
 	}
 	return nil, err
+}
+
+func (g gitea) opened(ctx context.Context, repo string) ([]request, error) {
+	all, err := pages[giteaPull](ctx, g.client, "/repos/"+repo+"/pulls?state=open")
+	var out []request
+	for _, p := range all {
+		if p.Head.Repo == p.Base.Repo {
+			out = append(out, p.request())
+		}
+	}
+	return out, err
 }
 
 func (g gitea) open(ctx context.Context, in ports.OpenIn) (request, error) {

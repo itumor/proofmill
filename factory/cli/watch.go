@@ -28,6 +28,9 @@ var errSwitched = errors.New("the switches of the project changed")
 type gate struct {
 	*router.Router
 	may func() error
+	// places is how many jobs may work at the same time. The orchestrator keeps to it for the tickets, but
+	// it does not know of the jobs that solve a conflict or repair an update.
+	places func() int
 
 	mu      sync.Mutex
 	working int
@@ -37,7 +40,7 @@ type gate struct {
 // Do runs one job. When it may not start, it waits for the end of the turn, which comes when the last
 // running job has ended.
 func (g *gate) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
-	if !g.enter() {
+	if !g.enter(ctx) {
 		<-ctx.Done()
 		return domain.TokenUsage{}, ctx.Err()
 	}
@@ -51,17 +54,34 @@ func (g *gate) leave() {
 	g.working--
 }
 
-func (g *gate) enter() bool {
+// enter waits for a free place. It says no when no job may start any more.
+func (g *gate) enter(ctx context.Context) bool {
+	for {
+		if in, over := g.try(); in || over {
+			return in
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(glance):
+		}
+	}
+}
+
+func (g *gate) try() (in, over bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.over == nil {
 		g.over = g.may()
 	}
 	if g.over != nil {
-		return false
+		return false, true
+	}
+	if g.places != nil && g.working >= g.places() {
+		return false, false
 	}
 	g.working++
-	return true
+	return true, false
 }
 
 func (g *gate) shut(why error) {

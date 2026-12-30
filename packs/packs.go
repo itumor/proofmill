@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -30,7 +31,10 @@ type Pack struct {
 	Config  []string `yaml:"config"`  // settings of test and scan tools, which always come from the base
 	Tests   []Test   `yaml:"tests"`
 	Checks  []Check  `yaml:"checks"`
-	FS      fs.FS    `yaml:"-"` // the folder of the pack
+	// Scenarios are files that a person wrote to judge every change. Only a repo has them, in its
+	// .proofmill/checks.yaml.
+	Scenarios []string `yaml:"scenarios"`
+	FS        fs.FS    `yaml:"-"` // the folder of the pack
 }
 
 // Test is a command that ends with 0 when all is well.
@@ -100,6 +104,9 @@ func Load(dir string, names []string) ([]Pack, error) {
 		if err != nil {
 			return nil, fmt.Errorf("pack %s: %w", name, err)
 		}
+		if len(p.Scenarios) > 0 {
+			return nil, fmt.Errorf("pack %s: scenarios belong in .proofmill/checks.yaml of a repo", name)
+		}
 		out = append(out, p)
 	}
 	return out, nil
@@ -121,6 +128,14 @@ func Parse(b []byte, folder fs.FS) (Pack, error) {
 	for _, c := range p.Checks {
 		if c.Name == "" || len(c.Steps) == 0 || slices.ContainsFunc(c.Steps, func(s Step) bool { return strings.TrimSpace(s.Run) == "" }) {
 			return p, fmt.Errorf("a check needs name and steps with run")
+		}
+	}
+	for i, f := range p.Scenarios {
+		if !fs.ValidPath(f) || f == "." || f[0] == '-' || strings.ContainsAny(f, "*?[]\\") || strings.ContainsFunc(f, unicode.IsControl) {
+			return p, fmt.Errorf("the scenario %q is no path of one file in the repo, such as .proofmill/scenarios/login.sh", f)
+		}
+		if slices.Contains(p.Scenarios[:i], f) {
+			return p, fmt.Errorf("the scenario %q is there twice", f)
 		}
 	}
 	return p, nil
