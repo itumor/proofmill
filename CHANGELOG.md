@@ -55,6 +55,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - The first page of the panel shows whether the factory runs, the money of today, what merged without a person, what waits for one and what failed for good.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
 - `after-merge JOB` prints the last healthy revision of the job, or that none is known. Each healthy and synced answer of an Argo CD target stores its revision in the audit log. Nothing is rolled back.
+- A target of `after_merge` with `kind: http` can name a text in `expect` that must appear in the answer. A 2xx answer without it is failing, and `after-merge JOB` shows the expected and the seen text, without secrets. A target without `expect` works as before.
 - `results` and the page Results say what became of every ticket: merged and still good, broken, waiting or stopped, with the time, the cost, the cause and the next step. `run` and the first page of the panel name the jobs that need a person.
 - After a merge the factory follows the checks of the merged commit on the target branch, without any setting. The page of the job shows a broken result with its log, and a person can draft the revert there. `after_merge: { on: false }` turns it off.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
