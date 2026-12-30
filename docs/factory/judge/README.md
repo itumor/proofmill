@@ -42,6 +42,29 @@ A check has to be able to fail. If a check passes before the change, it also run
 
 A check runs in the image of the writer (`model_choice.images`, or `sandbox.image` for a writer without a model), so a check with `node` needs an image that has it. In `files`, a folder ends with a slash: `web/`, not `web`.
 
+### Regression checks for a refactoring
+
+A change that only improves the code has no check that fails before it. Such a plan says `behaviour: unchanged` and marks at least one check with `regression: true`:
+
+```yaml
+proofmill-plan:
+  scope: Split the parser into two functions
+  risk_class: code
+  behaviour: unchanged
+  files: [parse.sh]
+  acceptance_checks:
+    - { name: parser tests, command: sh parse_test.sh, regression: true }
+  expected_result: sh parse_test.sh passes as before
+```
+
+A regression check has to pass before and after the change. It is `failed`, and the change is refused, when it fails on either side, and also when it would be `skipped` with "proves nothing" or "says nothing about the change". Checks without `regression` are judged as in every other plan.
+
+A plan with `behaviour: unchanged` and no regression check is refused, and so is a regression check in a plan without `behaviour: unchanged`. The reason names `behaviour`, and `proofmill results` shows it. `unchanged` is the only value.
+
+- A weak check passes although the behaviour changed, so a person still reads the diff. In a plan for several repos, give each repo a regression check.
+- The comparison is made by the built-in `tests`. An external program for `tests` gets only the commands, and does not know which of them are regression checks.
+- The planner is not told about these fields yet, so a person writes such a plan in the ticket.
+
 ### A check for each checklist line
 
 With `features.plan.coverage.on: true`, each `- [ ]` line of the ticket must contain the name of one check of the plan. Upper and lower case are the same, and one check may cover several lines. This holds for a plan that a person wrote and for one that the model wrote:

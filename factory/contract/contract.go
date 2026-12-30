@@ -58,6 +58,8 @@ type Check struct {
 	Name    string `json:"name"`
 	Command string `json:"command"`
 	Repo    string `json:"repo,omitempty"` // empty: every repo of the plan
+	// Regression says that the check has to pass before and after the change.
+	Regression bool `json:"regression,omitempty"`
 }
 
 type Plan struct {
@@ -66,7 +68,8 @@ type Plan struct {
 	RiskClass        string   `json:"risk_class"`
 	AcceptanceChecks []Check  `json:"acceptance_checks"`
 	ExpectedResult   string   `json:"expected_result"`
-	Profile          string   `json:"profile,omitempty"` // a name in model_choice.profiles; empty: the writer
+	Profile          string   `json:"profile,omitempty"`   // a name in model_choice.profiles; empty: the writer
+	Behaviour        string   `json:"behaviour,omitempty"` // "unchanged" for a refactoring, which needs a regression check
 }
 
 type Evidence struct {
