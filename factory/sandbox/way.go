@@ -142,15 +142,15 @@ func variables(p *proxy.Config, host string) map[string]string {
 // calls stop when the job reached its limit. When the proxy ends without its last event, calls may
 // be missing, so the whole limit counts as spent. book is the meter of the whole run, which also
 // knows the other roles and the other runs of the day. yes lets the next call go, if the job may go on.
-func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error), book func(contract.Usage) error, yes func()) spending {
+func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error), book func(string, contract.Usage) error, yes func()) spending {
 	var used contract.Usage
 	refused := ""
-	add := func(u contract.Usage) {
+	add := func(model string, u contract.Usage) {
 		used = used.Add(u)
 		c.mu.Lock()
 		c.spent[job] += u.USD
 		c.mu.Unlock()
-		if err := book(u); err != nil {
+		if err := book(model, u); err != nil {
 			stop(err)
 		}
 	}
@@ -174,7 +174,7 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 			refused = e.Text
 		case "usage":
 			refused = "" // the model works again
-			add(contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
+			add(e.Model, contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
 		case "limit":
 			stop(errors.New(e.Text))
 		case "end":
@@ -185,9 +185,9 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 		stop(errors.New("the proxy of the sandbox broke"))
 		io.Copy(io.Discard, events) // or the proxy could never end
 		if rest := most - used.USD; math.IsInf(rest, 1) {
-			add(contract.Usage{}) // nobody knows how much, and the meter stops the run when another limit counts
+			add("", contract.Usage{}) // nobody knows how much, and the meter stops the run when another limit counts
 		} else if rest > 0 {
-			add(contract.Usage{USD: rest})
+			add("", contract.Usage{USD: rest})
 		}
 	}
 	return spending{used, refused}

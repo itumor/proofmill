@@ -114,6 +114,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- The Codex image holds the second program that Codex needs to run commands with the models of OpenAI. Without it every command of a job failed, so build the image again with `make -C deploy harness`. After a failover the log names the model of each call, also the one that failed. A new [guide](docs/factory/guides/codex.md) says how to use Codex as reviewer and as writer.
 - A check that a busy machine killed (exit code 137) runs once more, alone among the checks of its job and with the same limits, before the writer has to repair it. Its summary says that it needed a second run, or that memory or time ran out twice. A check with any other exit code runs once, as before.
 - GitHub, GitLab and Gitea: a ticket whose request was merged before its label moved to "review" is closed now. Before, the factory took the old label for the work of a person and left the ticket open for good. A ticket with another status or a newer job stays open, and nothing is closed while a job runs.
 - "What needs a person now" no longer lists a request that the factory is about to merge, or whose conflict it solves by itself. When the factory says nothing about it for a day, the request is listed.
