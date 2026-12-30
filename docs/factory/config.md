@@ -195,6 +195,7 @@ How each role reaches its model: harness, model, access and price.
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | How the roles reach their models. `builtin`: through the API, with a key that the proxy adds. `exec:command`: a program of your own. An extension that is compiled in has a name of its own. |
 | `roles` | entries |  | Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`. |
+| `labels` | entries |  | Which entry of `models` writes for a ticket with a label, such as `"skill:docs": docs`. A ticket without such a label uses `writer`. |
 | `programs` | list of text |  | Programs of your own that the setup page offers as well, although no role uses them now. |
 | `images` | entries |  | Image for each harness. |
 | `prices` | entries |  | US dollars for one million tokens of a model. They win over the builtin table. |

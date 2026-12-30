@@ -131,6 +131,40 @@ func (f Feature) Names() []string {
 	return []string{"builtin"}
 }
 
+// Labels is the table model_choice.labels: a label of a ticket, and the entry in models that writes then.
+func (c *Config) Labels() map[string]string {
+	table, _ := c.Feature("model_choice").Settings["labels"].(map[string]any)
+	out := map[string]string{}
+	for label, profile := range table {
+		out[label], _ = profile.(string)
+	}
+	return out
+}
+
+// Writer returns the entry in models that writes for a ticket with these labels: the one that the table
+// selects, or "writer". Upper and lower case are the same, as in most trackers. Labels that select
+// different ones are an error, because only a person knows which one is right.
+func (c *Config) Writer(labels []string) (string, error) {
+	table := c.Labels()
+	var profiles, said []string
+	for _, label := range slices.Sorted(maps.Keys(table)) {
+		if !slices.ContainsFunc(labels, func(have string) bool { return strings.EqualFold(have, label) }) {
+			continue
+		}
+		said = append(said, fmt.Sprintf("%q selects %s", label, table[label]))
+		if !slices.Contains(profiles, table[label]) {
+			profiles = append(profiles, table[label])
+		}
+	}
+	switch len(profiles) {
+	case 0:
+		return "writer", nil
+	case 1:
+		return profiles[0], nil
+	}
+	return "", fmt.Errorf("refused: the labels of the ticket select different writers: %s. Remove all but one of them", strings.Join(said, ", "))
+}
+
 type Model struct {
 	Harness  string `json:"harness"`
 	Provider string `json:"provider"`
@@ -467,6 +501,12 @@ func (c *Config) Problems() []string {
 		}
 	}
 	c.wayProblems(add)
+	table := c.Labels()
+	for _, label := range slices.Sorted(maps.Keys(table)) {
+		if _, ok := c.Models[table[label]]; !ok {
+			add("Label %q selects the profile %q, which is not in models.", label, table[label])
+		}
+	}
 	targets, _ := c.Feature("after_merge").Settings["targets"].(map[string]any)
 	for _, repo := range slices.Sorted(maps.Keys(targets)) {
 		if !slices.ContainsFunc(c.Routes, func(r Route) bool { return slices.Contains(r.To.Repos, repo) }) {
