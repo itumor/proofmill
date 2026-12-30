@@ -1,0 +1,19 @@
+# The same measurement as reviewer.yaml with Codex and a model of OpenAI:
+#   make review-score CONFIG=e2e/judge/reviewer-openai.yaml
+# No ticket is read and the repo is never contacted; the file only has to be complete.
+version: 1
+connections:
+  cases: { type: file, path: tickets }
+  forge: { type: github, token: "env:PROOFMILL_GITHUB_TOKEN" } # not used, so the variable may be missing
+routes:
+  - from: { connection: cases }
+    to: { connection: forge, repos: [example/never-contacted] }
+features:
+  review_agent: { on: true, model: reviewer }
+  model_choice:
+    on: true
+    # US dollars for one million tokens, from https://developers.openai.com/api/docs/pricing on 2026-12-30.
+    prices:
+      gpt-6.2-sol: { input: 2, output: 10, cache_read: 0.10, cache_write: 2.50 }
+models:
+  reviewer: { harness: codex, provider: openai, model: gpt-6.2-sol, key: "env:PROOFMILL_OPENAI_KEY" }

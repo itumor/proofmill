@@ -145,7 +145,7 @@ See the panel first with sample jobs, without a factory or a login: `make ui-dem
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
 | Results | [what became of the tickets](../learn/README.md#see-whether-the-factory-works): how many were merged and are still good, time, cost, and where the others stopped. An operator or an admin [judges a sample](../learn/README.md#judge-a-sample-after-the-merge) of what merged without a person here |
-| Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
+| Cost | today against the limit, [how much of the limits of Claude, Codex and the API keys is used](../run/README.md#how-much-of-a-limit-is-left), a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
 | Setup | projects, connections, how models are reached, features, models and limits, without secrets. An admin changes all of them but the features here |
 | Automation | the switches of a project for what the factory does without a person, from the setup page or the first page. An admin changes them here, see [Auto mode](../guides/auto-mode.md) |
@@ -350,7 +350,14 @@ page of the job says why:
   in ten minutes.
 - The switch is still on, nobody stopped the factory, and the policy allows it.
 
-The merge call names the commit, so the forge refuses it when somebody pushes in the last moment.
+The merge call names the commit, so the forge refuses it when somebody pushes in the last moment. The forge can make the
+factory wait, because it still looks for conflicts. After such a wait, also at `auto`, the factory reads the checks and
+the reviews once more. When a check is red, running, new, gone or cannot be read, or the target branch is another one,
+it does not merge in this look.
+
+At `auto` and `auto_now`, three refusals of the forge for one commit end the tries, and a person merges. A forge that is
+away, busy or too slow refuses nothing: the next look reads all of the above again and then tries again, until a day
+after the first try without an answer. Then a person merges.
 
 | Tickets from | Can they merge at once? |
 |---|---|

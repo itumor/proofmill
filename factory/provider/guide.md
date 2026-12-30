@@ -169,6 +169,9 @@ What the contract alone does not say:
   sets no limit. Stop with an error when you do not know the word.
   The last answer of `status` may hold `transcript`: the JSON lines that Claude Code wrote for this session,
   16 MB at most. The factory searches it for secrets and keeps it for people to look at.
+  It may also hold `provider_limits`, at most 20: what the provider of the model said about its own limits,
+  such as `[{"provider": "Claude", "window": "week", "used": 0.41, "reset": "2026-12-31T19:00:00Z"}]`.
+  `used` is a share from 0 to 1, and leave out what you do not know. A wrong entry is passed over.
 - **request**: the branch is pushed before `open` is called, and `head` is the commit id that the forge
   shows for it. The address that `open` returns has to be on the host of the connection's `url`, and
   its last part has to be the number of the request. `undo` and `after-merge` read it from there.

@@ -52,6 +52,9 @@ const (
 	deferSlot deferKind = iota + 1
 	// deferTick waits for the next tick to evaluate it again.
 	deferTick
+	// deferGone was not in the last fetch although a slot was free. The next
+	// one decides.
+	deferGone
 )
 
 // onceState is the bookkeeping of a once-mode run. The event-loop goroutine
@@ -224,8 +227,10 @@ func (s *onceState) dropSlotWaiters() {
 
 // dispatchInput returns the candidates a tick may dispatch: all of them on the
 // single poll, and afterwards only the deferred ones and those that join. A
-// deferred ID that the fetch no longer returns is dropped.
-func (s *onceState) dispatchInput(sorted []domain.Issue) []domain.Issue {
+// deferred ID that the fetch does not return keeps waiting while no slot is
+// free, because one fetch can miss an issue. With a free slot it gets one more
+// fetch, and is dropped when that one does not return it either.
+func (s *onceState) dispatchInput(sorted []domain.Issue, free bool) []domain.Issue {
 	if s == nil || !s.polled {
 		return sorted
 	}
@@ -242,9 +247,14 @@ func (s *onceState) dispatchInput(sorted []domain.Issue) []domain.Issue {
 			input = append(input, issue)
 		}
 	}
-	for issueID := range s.deferred {
-		if _, ok := returned[issueID]; !ok {
+	for issueID, kind := range s.deferred {
+		if _, ok := returned[issueID]; ok || !free {
+			continue
+		}
+		if kind == deferGone {
 			delete(s.deferred, issueID)
+		} else {
+			s.deferred[issueID] = deferGone
 		}
 	}
 	return input
