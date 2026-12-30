@@ -143,6 +143,7 @@ Start with the level `propose`, where a person merges everything. That is the de
 | let a project run without people as long as its results are good | [Dark](docs/factory/guides/dark.md) |
 | see whether it works: merged, still good, cost, where jobs stop | [Results](docs/factory/learn/README.md#see-whether-the-factory-works) |
 | watch releases, undo a job, keep lessons | [After the merge](docs/factory/learn/README.md) |
+| let a model of OpenAI review or write, with Codex | [Codex with a model of OpenAI](docs/factory/guides/codex.md) |
 | connect my own tool or model harness | [Provider guide](factory/provider/guide.md) |
 | keep company rules in a private repo | [Example of an overlay](examples/overlay-company/README.md) |
 | upgrade, or go back | [Upgrade and rollback](docs/factory/guides/upgrade.md) |
