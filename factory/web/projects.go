@@ -262,7 +262,7 @@ func capital(t string) string {
 
 // save asks for the right, records the change and writes the file, in this order: a change that is
 // not in the log must not exist.
-func (s *server) save(v *visit, d *config.Draft, detail map[string]any) {
+func (s *server) save(v *visit, d *config.Draft, detail map[string]any, after ...func() error) {
 	if !s.allowed(v, ports.AuthRequest{Action: "configure"}) {
 		return
 	}
@@ -284,6 +284,12 @@ func (s *server) save(v *visit, d *config.Draft, detail map[string]any) {
 		}
 		s.fail(v.w, err)
 		return
+	}
+	for _, f := range after {
+		if err := f(); err != nil {
+			s.fail(v.w, err)
+			return
+		}
 	}
 	s.reload()
 	http.Redirect(v.w, v.r, "/setup", http.StatusSeeOther)

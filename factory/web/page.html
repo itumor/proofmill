@@ -55,7 +55,8 @@
 {{else if .Running}}<p><b>A run is active.</b> It ends when every waiting ticket had its turn.</p>
 {{else}}<p><b>Not running.</b> The factory works when somebody starts it. <code>proofmill run --watch</code> keeps it running.{{if .Last}} {{t .Last}}{{end}}</p>{{end}}
 <p>{{usd .Used}} {{if endless .Limit}}US dollars used today, no limit{{else}}of {{usd .Limit}} US dollars used today{{end}}{{if .Guess}} ({{.Guess}}){{end}}.{{if not .Here}} <a href="/setup/automation">Automation</a>{{end}}</p>
-{{if .Unlimited}}<p class="missing" role="alert"><b>{{.Unlimited}}</b> <a href="/setup/limits">Set a limit</a></p>{{end}}</div>
+{{if .Unlimited}}<p class="missing" role="alert"><b>{{.Unlimited}}</b> <a href="/setup/limits">Set a limit</a></p>{{end}}
+{{if not .Here}}{{range .Light}}<p class="missing" role="alert"><b>{{t .Name}} does not run without people now.</b> {{t .Why}} <a href="/setup/automation?n={{.N}}">See what is open</a></p>{{end}}{{end}}</div>
 <div class="bar">{{if .MayStart}}{{if .Stopped}}<form method="post" action="/start"><button>Start again</button></form>{{else if not .Watch}}<form method="post" action="/start"><button{{if .Running}} disabled{{end}}>Start waiting tickets</button></form>{{end}}{{end}}
 {{if .MayStop}}{{if not .Stopped}}<form method="post" action="/stop"><button class="halt">Stop</button></form>{{end}}{{if not (and .Stopped .Stopped.Now)}}<form method="post" action="/stop"><button name="now" value="on" class="quiet">{{if .Stopped}}End the running jobs now{{else}}Stop and end the running jobs{{end}}</button></form>{{end}}{{end}}</div></div>{{end}}
 
@@ -69,9 +70,11 @@
 
 {{define "automation"}}{{template "top" .}}
 {{if .Wrong}}<p class="wrong" role="alert">{{t .Wrong}}</p>{{end}}
-{{if gt (len .Projects) 1}}<div class="tabs" role="group" aria-label="Which project">{{range .Projects}}<a href="/setup/automation?n={{.N}}"{{if eq .N $.N}} aria-current="true"{{end}}>{{t .Name}}{{if .Auto}} <span>auto</span>{{end}}</a>{{end}}</div>{{end}}
+{{if gt (len .Projects) 1}}<div class="tabs" role="group" aria-label="Which project">{{range .Projects}}<a href="/setup/automation?n={{.N}}"{{if eq .N $.N}} aria-current="true"{{end}}>{{t .Name}}{{if .Auto}} <span>{{if .Dark}}dark{{else}}auto{{end}}</span>{{end}}</a>{{end}}</div>{{end}}
 {{template "state" .State}}
 {{if .Base}}<p>This project comes from the base, so it can only change there.</p>{{else if not .MayChange}}<p>Only an admin changes these switches.</p>{{end}}
+{{if .Light}}<div class="wrong" role="alert"><p><b>This project does not run without people now, so a person merges.</b> {{t .Light}}</p>
+{{if and .MayUnlock (not .Open)}}<p>Every condition is met now.</p><form method="post" action="/setup/automation"><input type="hidden" name="n" value="{{.N}}"><button name="step" value="dark-again">Turn dark on</button></form>{{end}}</div>{{end}}
 {{if .Locked}}<div class="wrong" role="alert"><p><b>This project does not merge at once now.</b> {{t .Locked}}.</p>
 {{if .MayUnlock}}<form method="post" action="/setup/automation"><input type="hidden" name="n" value="{{.N}}"><button name="step" value="merge-again">Merge without a person again</button></form>{{end}}</div>{{end}}
 <form method="post" action="/setup/automation" class="fields narrow"><input type="hidden" name="n" value="{{.N}}"><input type="hidden" name="revision" value="{{.Revision}}">
@@ -80,8 +83,14 @@
 <small id="h-auto">{{if .NoAuto}}<b>Not in this version yet.</b> {{end}}It turns on every switch below, and the factory merges as soon as everything passes. When you turn it off, the switches count again as they stand here.</small></div>
 <p><b>Always waits for a person:</b> {{t .Guarded}}.</p>
 </fieldset>
+<fieldset{{if not .MayChange}} disabled{{end}}><legend>Dark</legend>
+<div class="group"><label><input type="checkbox" name="mode" value="dark"{{if .A.Mode}} checked{{end}}{{if .OffDark}} disabled{{end}} aria-describedby="h-dark"> Run without people, as long as the results are good</label>
+<small id="h-dark">{{if .NoAuto}}<b>Not in this version yet.</b> {{end}}It does everything that auto mode does, and turns these on: {{range $i, $p := .Protections}}{{if $i}}; {{end}}{{$p}}{{end}}. When a condition is not met any more, a person merges again, until an admin turns dark on here.</small></div>
+{{if .Open}}<p><b>Still open, so dark cannot be turned on:</b></p>
+<ul>{{range .Open}}<li>{{t .}}</li>{{end}}</ul>{{else}}<p>Every condition for it is met.</p>{{end}}
+</fieldset>
 <fieldset{{if not .MayChange}} disabled{{end}}><legend>Single switches</legend>
-{{if .A.Auto}}<p>Auto mode covers these now.</p>{{end}}
+{{if .A.Mode}}<p>Dark covers these now.</p>{{else if .A.Auto}}<p>Auto mode covers these now.</p>{{end}}
 <p><label for="recover">Try again after a failure</label><input id="recover" name="recover" value="{{.Tries}}" type="number" min="0" max="{{.MaxTries}}" step="1" inputmode="numeric" placeholder="{{.Default}}" aria-describedby="h-recover"><small id="h-recover">How often a job tries again when a step or the CI fails, all steps together. 0 is off. Empty means {{.Default}}, the number for all projects.</small></p>
 <div class="group"><label><input type="checkbox" name="resolve_conflicts" value="on"{{if .A.Conflicts}} checked{{end}}{{if .OffConflicts}} disabled{{end}} aria-describedby="h-conflicts"> Solve merge conflicts</label>
 <small id="h-conflicts">{{if .NoConflicts}}<b>Not in this version yet.</b> {{end}}When the main branch moves on, the factory brings its open request up to date, and every check runs again.</small></div>
@@ -279,7 +288,7 @@
 {{if .MayChange}}<p><a class="button" href="/setup/project">Add a project</a></p>{{end}}
 {{range .Routes}}<h3>{{t .Name}}{{if .Base}} <small>from the base</small>{{else if $.MayChange}} <a href="/setup/project?n={{.N}}">Change<span class="hidden"> {{t .Name}}</span></a>{{end}} <a href="/setup/automation?n={{.N}}">Automation<span class="hidden"> of {{t .Name}}</span></a></h3>
 <div class="route"><p><b>{{t .From.Name}}</b><span>{{t .From.Type}}{{if .From.Host}} at {{t .From.Host}}{{end}}</span>{{if .From.Place}}<span>tickets of {{t .From.Place}}</span>{{end}}{{if .Labels}}<span>tickets with {{range $i, $l := .Labels}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
-<p class="mid"><b>{{t .Engine}} engine</b><span>{{if .Auto}}auto mode{{else}}level {{t .Level}}{{end}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
+<p class="mid"><b>{{t .Engine}} engine</b><span>{{if .Dark}}dark{{if not .Auto}}, but not on: a person merges{{end}}{{else if .Auto}}auto mode{{else}}level {{t .Level}}{{end}}</span>{{if .Packs}}<span>pack {{range $i, $l := .Packs}}{{if $i}}, {{end}}{{t $l}}{{end}}</span>{{end}}</p>
 <p><b>{{t .To.Name}}</b><span>{{t .To.Type}}{{if .To.Host}} at {{t .To.Host}}{{end}}</span><span>{{range $i, $l := .Repos}}{{if $i}}, {{end}}{{t $l}}{{end}}</span></p></div>
 {{if $.MayAsk}}<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}" class="quiet">Check this project<span class="hidden">: {{t .Name}}</span></button><small>Asks the tracker and the repos, and changes nothing there. It takes up to a minute.</small></form>{{end}}
 {{else}}<p>There is no project yet, so no ticket is read.</p>{{end}}

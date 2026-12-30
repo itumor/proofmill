@@ -174,7 +174,7 @@ func TestSwitchesOfAnotherVersion(t *testing.T) {
 	p, _ := automated(t)
 	config.Can = map[string]bool{}
 	admin, _, _ := p.login("admin@example.com", nil, nil)
-	if _, text := p.get(admin, at); strings.Count(text, "ot in this version yet") != 3 {
+	if _, text := p.get(admin, at); strings.Count(text, "ot in this version yet") != 4 {
 		t.Error("the page does not say what is missing")
 	}
 	if code, text := p.post(admin, at, p.flip("save", "auto_mode", "on", "sure", "on")); code != 422 || !strings.Contains(text, "does not have both yet") {

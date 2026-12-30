@@ -115,6 +115,7 @@ Start with the level `propose`, where a person merges everything. That is the de
 | know what is checked, or add a check | [Plans, tests, review and checks](docs/factory/judge/README.md) |
 | let it merge simple changes alone | [Autonomy](docs/factory/govern/README.md#autonomy) |
 | let it do everything alone, keep it running, or stop it | [Auto mode](docs/factory/guides/auto-mode.md) |
+| let a project run without people as long as its results are good | [Dark](docs/factory/guides/dark.md) |
 | see whether it works: merged, still good, cost, where jobs stop | [Results](docs/factory/learn/README.md#see-whether-the-factory-works) |
 | watch releases, undo a job, keep lessons | [After the merge](docs/factory/learn/README.md) |
 | connect my own tool or model harness | [Provider guide](factory/provider/guide.md) |

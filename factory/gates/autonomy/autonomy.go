@@ -183,10 +183,10 @@ func (s State) Locked(c *config.Config, r config.Route) *Off {
 }
 
 // Broken returns the repos whose target branch has to pass its checks before this route merges at once again
-// by itself. It returns nothing when an admin has to turn it on: outside auto mode, when anything but a broken
+// by itself. It returns nothing when an admin has to turn it on: outside auto mode and the dark, when anything but a broken
 // target branch turned it off, and when a project that is not in auto mode merges at once in one of the repos.
 func (s State) Broken(c *config.Config, r config.Route) (repos []string) {
-	if !r.AutoMode || slices.ContainsFunc(c.Routes, func(o config.Route) bool { return !o.AutoMode && o.MayMerge() == 2 && Shared(c, o, r) }) {
+	if !r.Alone() || slices.ContainsFunc(c.Routes, func(o config.Route) bool { return !o.Alone() && o.MayMerge() == 2 && Shared(c, o, r) }) {
 		return nil
 	}
 	want := off(c, r)

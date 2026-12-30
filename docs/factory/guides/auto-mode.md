@@ -44,6 +44,9 @@ A change counts from the next job, also while the factory runs. A switch that yo
 for merges, and so does a class that you add to `extra_protected_classes`. When you change the labels, repos or
 connections of a project during a round, that round keeps its old switches but merges nothing of it without a person.
 
+A project whose numbers are good can go one step further: [Dark](dark.md) adds more protection, and goes back to a
+person by itself when the results get worse.
+
 What has to be true for a merge at once, and what a second account for approvals does, is in
 [Merge at once](../govern/README.md#merge-at-once).
 

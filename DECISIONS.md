@@ -249,3 +249,13 @@ One job can take hours, and until now a ticket that came in the meantime waited 
 - **With several projects, new tickets join only while one of the first look is left.** Projects have their turns one after the other, and a busy one would keep the next waiting for ever. A single project keeps nobody waiting, so it takes new tickets as long as a job works.
 - **No look while no job may start.** After a stop, after a change of the switches or without money for the day, a ticket would join only to be held back, and would then count as seen.
 - **A second look at a folder of tickets only adds.** A ticket that is known stays as it was, also when its file changed or is gone, because its job may be at work.
+
+## A dark project needs its settings, an admin and its numbers
+`mode: dark` lets a project run without people. It is the largest right that the factory can have, so three things have to agree, and each one alone means that a person merges.
+
+- **The word in the file does nothing by itself.** `config.Load` never sets `Route.Dark`. Only whoever has read the audit log can, so a new command that forgets to ask runs a project with a person and not without one.
+- **The permission is a record in the log and not a setting.** Whoever may write `factory.yaml` need not be an admin, and a permission that ended must not come back with an old copy of the file. The record names the project by its connections, repos and labels, so another repo needs a new one.
+- **Below a target is the end, not a pause.** A number that moves around its target would turn the dark on and off, and nobody would learn of it. A broken main branch stays a pause, because the factory can repair that and see that it did.
+- **The fall goes to `propose`, also with `auto_mode: true` beside it.** Otherwise bad results would lead to auto mode, which merges as much and asks for less.
+- **The protections stay after a fall.** They only hold work back. The breaker and failover belong to the whole factory, so one dark project turns them on for all.
+- **A version that cannot check the conditions runs nothing dark.** `autonomy.OpenConditions` is the one place that asks, and its default says that nobody knows.

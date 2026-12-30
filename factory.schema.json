@@ -304,6 +304,12 @@
             "default": false,
             "description": "Repair the target branch when its checks fail after a merge of the factory: run the failed checks once more, and when they fail again, write one ticket that a job of this project repairs. It works in `run --watch`, for tickets on GitHub, GitLab and Gitea, and without `targets`."
           },
+          "mode": {
+            "enum": [
+              "dark"
+            ],
+            "description": "`dark` lets the project run without people: it does what `auto_mode` does, and turns on `hold_overlap`, `repeat_stop`, the scenarios and the coverage of the ticket for its jobs, and the breaker and failover for the whole factory. It only counts after an admin turned it on, on the page Automation or with `proofmill dark-on`, and only while every condition is met. Otherwise a person merges, whatever the other switches say. Protected classes always wait for a person. Without it the switches of the project count."
+          },
           "auto_mode": {
             "type": "boolean",
             "default": false,

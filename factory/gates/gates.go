@@ -27,6 +27,7 @@ func init() {
 	ports.Register("gates", "builtin", newGates)
 	command.All["autonomy"] = command.Command{Help: "record shadow decisions, merge where auto is unlocked, show the state", Run: sweep}
 	command.All["merge-again"] = command.Command{Help: "[CONNECTION:]REPO: let the factory merge at once again, after a merge went wrong; only for an admin", Run: again}
+	command.All["dark-on"] = command.Command{Help: "PROJECT: let a project with mode: dark run without people, when every condition is met; only for an admin", Run: darkOn}
 	config.Can["auto_now"] = true
 	command.All["reverted"] = command.Command{Help: "JOB: a merged change was taken back; --practised for a planned exercise", Run: reverted}
 }

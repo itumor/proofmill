@@ -50,6 +50,25 @@ type state struct {
 	Limit     float64
 	Unlimited string // a warning
 	Here      bool   // on the page Automation itself
+	Light     []light
+}
+
+// light is a project that asks to run without people and does not.
+type light struct {
+	N         int
+	Name, Why string
+}
+
+// period makes a sentence of words that may be one already.
+func period(why string) string { return capital(strings.TrimSuffix(why, ".")) + "." }
+
+// protections are what the dark turns on besides auto mode.
+var protections = []string{
+	"a job waits while an open request changes the same files",
+	"a job ends when it makes a refused change again",
+	"the scenarios of the repo run",
+	"each line of the checklist in a ticket needs a check",
+	"the breaker and the switch to another model after an outage, both for the whole factory",
 }
 
 func (s *server) state(v *visit) state {
@@ -69,8 +88,13 @@ func (s *server) state(v *visit) state {
 			used.add(d.Usage)
 		}
 	}
-	if slices.ContainsFunc(c.Routes, func(r config.Route) bool { return r.AutoMode }) {
+	if slices.ContainsFunc(c.Routes, func(r config.Route) bool { return r.AutoMode || r.WantsDark() }) {
 		x.Unlimited = unlimited(c)
+	}
+	for i, r := range c.Routes {
+		if why, _ := autonomy.WhyLight(c, i, v.recs, time.Now()); why != "" {
+			x.Light = append(x.Light, light{i, routeName(r), period(why)})
+		}
 	}
 	x.Used, x.Guess = used.USD, used.Guess()
 	return x
@@ -171,20 +195,55 @@ func (s *server) automation(v *visit, status int, c *config.Config, rev string, 
 		N    int
 		Name string
 		Auto bool
+		Dark bool
 	}
 	var list []project
 	for i, r := range c.Routes {
-		list = append(list, project{i, routeName(r), r.AutoMode})
+		list = append(list, project{i, routeName(r), r.Alone(), r.WantsDark()})
 	}
 	was, doing := c.Routes[n].Automation(), s.state(v)
 	doing.Here = true
 	conflicts, now := config.Can["resolve_conflicts"], config.Can["auto_now"]
 	single := c.Routes[n]
-	single.AutoMode = false // the choice names the level that counts again without auto mode
+	single.AutoMode, single.Mode = false, "" // the choice names the level that counts again without auto mode
+	why, _ := autonomy.WhyLight(c, n, v.recs, time.Now())
+	if why != "" {
+		why = period(why)
+	}
+	open := asked(c, n, v.recs)
 	s.form(v, status, "automation", "Automation of "+routeName(c.Routes[n]), map[string]any{"N": n, "Revision": rev, "A": a, "Tries": tries, "Default": number(c.Limit("repair_rounds")),
 		"MaxTries": config.MaxRecover, "Projects": list, "Wrong": wrong, "MayChange": s.mayChange(v) && !c.FromBase(n), "Base": c.FromBase(n), "State": doing, "Guarded": guardedWords(c),
 		"Locked": s.locked(v, c, n), "MayUnlock": s.mayChange(v), "NoConflicts": !conflicts, "NoNow": !now, "NoAuto": !conflicts || !now, "FileMerge": was.Merge == "", "FileLevel": single.Level("code", c.Protected()),
+		"Light": why, "Open": open, "Protections": protections, "OffDark": (!conflicts || !now || len(open) > 0) && was.Mode == "",
 		"OffConflicts": !conflicts && !was.Conflicts, "OffNow": !now && was.Merge != "auto_now", "OffAuto": (!conflicts || !now) && !was.Auto})
+}
+
+// asked returns the conditions that are open for project n, as if its settings asked for the dark.
+func asked(c *config.Config, n int, recs []audit.Record) []string {
+	would := *c
+	would.Routes = slices.Clone(c.Routes)
+	would.Routes[n].Mode = "dark"
+	return autonomy.OpenConditions(&would, n, recs, time.Now())
+}
+
+// goDark turns the dark on for project n, or returns what is open as an error.
+func (s *server) goDark(v *visit, c *config.Config, n int) error {
+	recs, err := s.log.Records()
+	if err != nil {
+		return err
+	}
+	open, err := autonomy.GoDark(c, n, recs, s.recorder(v), time.Now())
+	if err == nil && len(open) > 0 {
+		err = errors.New("the project does not run without people, because a condition is open: " + strings.Join(open, " "))
+	}
+	return err
+}
+
+func (s *server) recorder(v *visit) autonomy.Record {
+	return func(action, job string, detail any) error {
+		_, err := s.log.Append(v.who.ID, action, job, detail)
+		return err
+	}
 }
 
 func (s *server) automationChange(v *visit) {
@@ -201,9 +260,20 @@ func (s *server) automationChange(v *visit) {
 		s.mergeAgain(v, c, n)
 		return
 	}
+	if v.r.PostFormValue("step") == "dark-again" {
+		if !s.allowed(v, ports.AuthRequest{Action: "configure"}) {
+			return
+		}
+		if err := s.goDark(v, c, n); err != nil {
+			s.say(v.w, http.StatusConflict, sentence(err))
+			return
+		}
+		http.Redirect(v.w, v.r, "/setup/automation?n="+strconv.Itoa(n), http.StatusSeeOther)
+		return
+	}
 	rev, step, tries := v.r.PostFormValue("revision"), v.r.PostFormValue("step"), field(v, "recover")
 	on := func(name string) bool { return v.r.PostFormValue(name) == "on" }
-	a := config.Automation{Conflicts: on("resolve_conflicts"), Repair: on("repair_main"), Merge: field(v, "merge"), Close: on("close_ticket"), Auto: on("auto_mode")}
+	a := config.Automation{Conflicts: on("resolve_conflicts"), Repair: on("repair_main"), Merge: field(v, "merge"), Close: on("close_ticket"), Auto: on("auto_mode"), Mode: field(v, "mode")}
 	var err error
 	if tries != "" {
 		x, bad := strconv.Atoi(tries)
@@ -226,8 +296,14 @@ func (s *server) automationChange(v *visit) {
 		s.automation(v, http.StatusUnprocessableEntity, c, rev, n, a, tries, sentence(err))
 		return
 	}
+	d.Old.Routes[n].Dark = c.Routes[n].Dark
 	old, now := d.Old.Routes[n], d.New.Routes[n]
 	was := old.Automation()
+	dark := now.WantsDark() && !old.WantsDark()
+	if open := asked(d.New, n, v.recs); dark && len(open) > 0 {
+		s.automation(v, http.StatusUnprocessableEntity, c, rev, n, a, tries, "Dark cannot be turned on, because a condition is open. Nothing was saved.")
+		return
+	}
 	onOff := func(b bool) string { return map[bool]string{true: "on", false: "off"}[b] }
 	again := func(a config.Automation) string {
 		switch {
@@ -238,20 +314,37 @@ func (s *server) automationChange(v *visit) {
 		}
 		return strconv.Itoa(*a.Recover)
 	}
-	rows := differences(diff{"Auto mode", onOff(was.Auto), onOff(a.Auto)}, diff{"Tries after a failure", again(was), again(a)},
+	rows := differences(diff{"Dark", onOff(was.Mode != ""), onOff(a.Mode != "")}, diff{"Auto mode", onOff(was.Auto), onOff(a.Auto)}, diff{"Tries after a failure", again(was), again(a)},
 		diff{"Solve merge conflicts", onOff(was.Conflicts), onOff(a.Conflicts)}, diff{"Repair the main branch", onOff(was.Repair), onOff(a.Repair)}, diff{"Who merges", merging[was.Merge], merging[a.Merge]},
 		diff{"Close the ticket after the merge", onOff(was.Close), onOff(a.Close)})
-	more := now.MergesMore(old) || a.Auto && !was.Auto
+	more := now.MergesMore(old) || a.Auto && !was.Auto || dark
 	wrong := ""
 	if step == "save" && len(rows) > 0 {
 		if !more || on("sure") {
-			s.save(v, d, map[string]any{"settings": "automation", "project": routeName(now), "was": was, "is": a})
+			s.save(v, d, map[string]any{"settings": "automation", "project": routeName(now), "was": was, "is": a}, func() error {
+				if dark {
+					return s.goDark(v, d.New, n)
+				} else if !old.WantsDark() || now.WantsDark() {
+					return nil
+				}
+				recs, err := s.log.Records()
+				if err == nil {
+					_, err = autonomy.Fall(d.New, recs, s.recorder(v), time.Now())
+				}
+				return err
+			})
 			return
 		}
 		wrong = tickFirst
 	}
 	notes := []string{"A run that is under way works with this from its next job on. A switch that is turned off counts at once for a merge."}
 	if more {
+		if dark {
+			notes = append(notes, "Dark also turns on: "+strings.Join(protections, "; ")+".",
+				"When a condition is not met any more, a person merges again. The log says which one and why, and only an admin turns dark on again.",
+				"Requests that are open now wait for a person.")
+		}
+		now.Dark = now.WantsDark() // what it does once it is on
 		notes = append(notes, s.alone(v, d.New, now)...)
 	} else if was.Auto && !a.Auto {
 		notes = append(notes, "The single switches count again as they stand on the page. Requests that are open now wait for what they say.")
@@ -362,6 +455,9 @@ func automationWords(a config.Automation) string {
 	words := []string{"merged by " + merging[a.Merge]}
 	if a.Auto {
 		words = append([]string{"auto mode"}, words...)
+	}
+	if a.Mode != "" {
+		words = append([]string{a.Mode}, words...)
 	}
 	if a.Recover != nil {
 		words = append(words, count(*a.Recover, "try", "tries"))

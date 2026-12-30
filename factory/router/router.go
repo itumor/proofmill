@@ -518,7 +518,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.RepeatStop, route.Bots, route.KeepBoth = false, false, false, false, nil, nil // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
@@ -872,7 +872,7 @@ const overlaps = "(hold_overlap)"
 // hold lets the job wait while an open request of another ticket changes a file of the plan. An empty
 // state means that it may write. Which of the two changes is right is not decided here.
 func (j *job) hold(ctx context.Context) (string, error) {
-	if !j.route.HoldOverlap {
+	if !j.route.Holds() {
 		if err := j.free(); err != nil {
 			return "failed", err
 		}
@@ -1681,7 +1681,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 		// The run that finished this work has ended, and its lease too. Since then another job may have
 		// opened a request for the same files, and one that starts now must see the request of this job.
 		// Without a plan here, all requests of the job are open, and nothing holds it.
-		if j.route.HoldOverlap && len(j.plan.Changes) > 0 {
+		if j.route.Holds() && len(j.plan.Changes) > 0 {
 			if err := j.attempt(ctx, "request", hold); err != nil {
 				return "failed", err
 			}

@@ -163,7 +163,7 @@ func (s *server) reload() {
 	}
 	rev, err := config.Revision(e.File, s.changes())
 	s.mu.Lock()
-	same := err == nil && rev == s.revision
+	same := err == nil && rev == s.revision && (s.broken || !e.Config.WantsDark()) // the log can end the dark without a new file
 	s.mu.Unlock()
 	if same {
 		return
