@@ -192,7 +192,7 @@ const ownSecret = "credential of the router"
 var hunk = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
 // Apply stages p on the clean clone and checks the result, not the text of the patch.
-// It returns the changed files. An error means refused.
+// It returns the changed files. An error that begins with "refused: " is the fault of the patch.
 func Apply(ctx context.Context, clone string, p []byte, scope, known []string) ([]string, error) {
 	if len(p) == 0 {
 		return nil, fmt.Errorf("refused: the worker changed nothing")
@@ -201,6 +201,10 @@ func Apply(ctx context.Context, clone string, p []byte, scope, known []string) (
 		return nil, fmt.Errorf("refused: the patch has %d bytes, the limit is %d", len(p), MaxBytes)
 	}
 	if _, err := Git(ctx, clone, nil, p, "apply", "--index", "--binary", "--whitespace=nowarn", "-"); err != nil {
+		// A patch that fits, when nothing has to be written, is not to blame. The disk may be full.
+		if _, bad := Git(ctx, clone, nil, p, "apply", "--check", "--cached", "--binary", "--whitespace=nowarn", "-"); bad == nil || ctx.Err() != nil {
+			return nil, fmt.Errorf("cannot apply the patch: %w", err)
+		}
 		return nil, fmt.Errorf("refused: %w", err)
 	}
 	raw, err := Git(ctx, clone, nil, nil, "diff", "--cached", "--raw", "-z", "--no-renames", "HEAD")

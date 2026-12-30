@@ -1397,6 +1397,9 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	if u.files, err = patch.Apply(ctx, u.clone, u.patch, u.scope, append(slices.Clone(u.secrets), j.known()...)); err != nil {
 		var secret patch.SecretError
 		u.leak = errors.As(err, &secret) && secret.Own
+		if !strings.HasPrefix(err.Error(), "refused: ") { // git failed, and the patch is not to blame
+			return "", err
+		}
 		return err.Error(), nil
 	}
 	text, err := patch.Text(ctx, u.clone)
