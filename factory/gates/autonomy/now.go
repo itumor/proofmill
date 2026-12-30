@@ -75,7 +75,7 @@ func (s Sweeper) now(ctx context.Context, u *Unit, st ports.RequestState) (strin
 
 // against returns the first thing in the log or on the forge that speaks against a merge, or "".
 func (s Sweeper) against(state State, u *Unit, st ports.RequestState) string {
-	if off := state.Locked(s.Config, s.Route); off != nil {
+	if off := state.Holds(s.Config, s.Route, u); off != nil {
 		return "merging without a person is off for this project " + state.Until(s.Config, s.Route) + ": " + off.Why
 	}
 	if why := Speaks(u, st); why != "" {
