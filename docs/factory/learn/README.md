@@ -64,6 +64,23 @@ proofmill results --days 7 --project Shop
 proofmill results --json                 the same numbers for a program, with every ticket
 ```
 
+The report begins with four numbers that say how well the factory works alone. Each one is `n of m`:
+
+| Number | What n and m are |
+|---|---|
+| a request at the first try | n: tickets that got a request and nothing had to be tried again. m: all tickets |
+| merged without a person | n: tickets of which the factory merged every request. m: all merged tickets, also those that broke something or were reverted |
+| checked after the merge | n: merged tickets for which the checks of the target branch gave a clear answer, good or broken, for every request. m: all merged tickets |
+| still good 7 days after the merge | n: those with the result "merged and good" today. m: merged tickets whose last merge is at least 7 days old |
+
+- Who merged comes from the records `autonomy.merging`, `autonomy.merge_failed` and `autonomy.outcome`. A log
+  without them, a merge that the forge refused, and a merge of another commit count as merged by a person.
+- A merge that nobody checked, that broke something or that was reverted is not still good. A merge whose time
+  the log does not know is left out of the last number.
+- When m is 0, the line says `not measured yet`. Without any ticket the four lines are left out.
+- In `--json` they are in `alone`, as `first_try`, `without_person`, `checked` and `still_good`, each with `n`
+  and `of`. An `of` of 0 means that nothing was measured. The panel does not show them.
+
 Every ticket counts once, in the days in which its first job began, and has exactly one result:
 
 | Result | What it means |

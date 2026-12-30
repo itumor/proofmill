@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -122,9 +123,12 @@ type Job struct {
 	class         string   // the risk class of the plan
 	title         string   // of the ticket, when the log has it: text of others
 	seen          map[string]followed
-	outcomes      map[string]bool // of older logs, by request: merged or not
-	merges        time.Time       // the last one that an older log knows
-	reported      bool            // somebody said that the change was taken back
+	outcomes      map[string]bool   // of older logs, by request: merged or not
+	merges        time.Time         // the last one that an older log knows
+	merging       map[string]string // by request: the commit that the factory last tried to merge, unless the forge refused it
+	ours          map[string]bool   // by request: the factory merged it
+	looked        map[string]bool   // by repo: the target branch was healthy or broken after the merge
+	reported      bool              // somebody said that the change was taken back
 	drafts        []string
 	ready         bool // the request was handed over at least once
 	repaired      bool
@@ -178,7 +182,8 @@ func Of(recs []audit.Record, c *config.Config, now time.Time) []*Job {
 			if r.Job == "" || strings.Contains(r.Job, ":") || !begins && !spends {        // such as the replay of a lesson
 				continue
 			}
-			j = &Job{Key: r.Job, state: "running", at: atStart, seen: map[string]followed{}, outcomes: map[string]bool{}, kept: map[string]bool{}}
+			j = &Job{Key: r.Job, state: "running", at: atStart, seen: map[string]followed{}, outcomes: map[string]bool{}, kept: map[string]bool{},
+				merging: map[string]string{}, ours: map[string]bool{}, looked: map[string]bool{}}
 			jobs[r.Job] = j
 			out = append(out, j)
 		}
@@ -338,13 +343,23 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 			j.locked = h.Why
 		}
 		return false
+	case "autonomy.merging", "autonomy.merge_failed":
+		var m struct{ Repo, ID, Head string }
+		read(&m)
+		if r.Action == "autonomy.merge_failed" {
+			m.Head = ""
+		}
+		j.merging[m.Repo+" "+m.ID] = m.Head
+		return false // only the outcome is news
 	case "autonomy.outcome":
 		var o struct {
-			Repo, ID string
-			Merged   bool
+			Repo, ID, Head string
+			Merged         bool
 		}
 		read(&o)
-		j.outcomes[o.Repo+" "+o.ID] = o.Merged
+		name := o.Repo + " " + o.ID
+		j.outcomes[name] = o.Merged
+		j.ours[name] = o.Merged && o.Head != "" && o.Head == j.merging[name]
 		if o.Merged {
 			j.merges = at
 		}
@@ -393,6 +408,9 @@ func (j *Job) check(r audit.Record, state string, at time.Time) {
 		}
 	}
 	json.Unmarshal(r.Detail, &d)
+	if state == "healthy" || state == "broken" {
+		j.looked[d.Repo] = true
+	}
 	c := Check{Repo: d.Repo, State: state, Reason: d.Reason, Link: d.Link, Log: d.Log, Before: d.Before, At: at}
 	for _, s := range d.Signals { // the record of a watch with targets has no reason of its own
 		if !s.OK && c.Reason == "" && state != "healthy" {
@@ -533,6 +551,48 @@ func (j *Job) forge() string {
 	}
 	j.Merged = time.Time{}
 	return ""
+}
+
+// alone reports whether the factory merged every request of the job. What the log does not show was
+// done by a person.
+func (j *Job) alone() bool {
+	if len(j.Requests) == 0 { // an older log may not name them
+		for name := range j.outcomes {
+			if !j.ours[name] {
+				return false
+			}
+		}
+		return len(j.outcomes) > 0
+	}
+	return !slices.ContainsFunc(j.Requests, func(u string) bool { return !j.merged(u) })
+}
+
+// merged reports whether the factory merged the request with this address.
+func (j *Job) merged(address string) bool {
+	for name, ours := range j.ours {
+		repo, id, _ := strings.Cut(name, " ")
+		if !ours || repo == "" || id != path.Base(address) {
+			continue
+		}
+		if f, ok := j.seen[address]; ok && strings.EqualFold(f.Repo, repo) ||
+			!ok && strings.Contains(strings.ToLower(address), "/"+strings.ToLower(repo)+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// checked reports whether the target branch was healthy or broken after the merge of every request.
+func (j *Job) checked() bool { return len(j.looked) > 0 && len(j.looked) >= len(j.Requests) }
+
+// mergedFor reports whether the last merge of the job is known to be at least so long ago.
+func (j *Job) mergedFor(age time.Duration, now time.Time) bool {
+	for _, u := range j.Requests {
+		if f := j.seen[u]; f.State == "merged" && f.MergedAt.IsZero() {
+			return false
+		}
+	}
+	return !j.Merged.IsZero() && now.Sub(j.Merged) >= age
 }
 
 // landed is for a job whose requests are all merged or closed.
