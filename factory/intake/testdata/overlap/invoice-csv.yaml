@@ -1,0 +1,9 @@
+key: SHOP-2
+title: Export the invoices as a CSV
+author: bob
+body: |
+  The accountants need this every month.
+
+  proofmill-plan:
+    changes:
+      - { repo: acme/shop, files: [billing/export.go] }

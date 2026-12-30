@@ -1,0 +1,5 @@
+key: SHOP-3
+title: Rotate the login keys
+author: eve
+plan:
+  files: [auth/keys.go]
