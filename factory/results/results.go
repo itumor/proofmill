@@ -64,6 +64,16 @@ const (
 	atMerge    = "Merge"
 )
 
+// station is the name of a step of the router, or "" for one that has no station.
+func station(step string) string {
+	for _, s := range []string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest} {
+		if strings.EqualFold(s, step) {
+			return s
+		}
+	}
+	return ""
+}
+
 // Check is what the factory saw on the target branch after the merge, for one repo.
 type Check struct {
 	Repo   string    `json:"repo"`
@@ -85,6 +95,7 @@ type Job struct {
 	Cause    *Cause   `json:"cause,omitempty"`     // only when it stopped
 	Reason   string   `json:"reason,omitempty"`    // the words of the log
 	LastStep string   `json:"last_step,omitempty"` // of the last writer that failed in this run and was tried again: text of a model
+	Resumed  string   `json:"resumed,omitempty"`   // the step where this run went on after an earlier one was killed
 	Next     string   `json:"next,omitempty"`      // the next step of a person, when one is needed
 	Link     string   `json:"link,omitempty"`      // where that step is done, when it is not the page of the job
 	Requests []string `json:"requests,omitempty"`
@@ -190,10 +201,14 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		if !j.ended && j.ran() || j.ended && (j.state == "refused" || j.state == "failed") {
 			j.restarted = j.restarted || !j.ready
 		}
-		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.LastStep, j.at = "running", "", false, 0, "", "", "", atStart
+		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.LastStep, j.Resumed, j.at = "running", "", false, 0, "", "", "", "", atStart
 		if d.Allow {
 			j.at = atPlan
 		}
+	case "resume":
+		var s struct{ Step string }
+		read(&s)
+		j.Resumed = station(s.Step)
 	case "publish.resume":
 		j.at = atRequest
 	case "plan":
@@ -247,9 +262,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		j.LastStep = cmp.Or(t.LastStep, j.LastStep)
 		if t.Repo == "" {
 			j.recovered, j.tried = true, t.Cause
-			if at := slices.IndexFunc([]string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest}, func(s string) bool { return strings.EqualFold(s, t.Step) }); at >= 0 {
-				j.at = []string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest}[at]
-			}
+			j.at = cmp.Or(station(t.Step), j.at)
 		} else { // the writer goes on with the log of the failure
 			j.repaired, j.at = true, atBuild
 		}
