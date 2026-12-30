@@ -1184,7 +1184,7 @@
           "properties": {
             "on": {
               "type": "boolean",
-              "description": "Whether the breaker may stop the factory. This version only reports, so it changes nothing yet."
+              "description": "Whether a threshold that is reached pauses new jobs. Running jobs go on."
             },
             "window_minutes": {
               "type": "integer",
@@ -1205,7 +1205,7 @@
               "description": "The breaker trips at so many main branches in the window that broke after a merge of the factory. The same job and repo count once."
             }
           },
-          "description": "Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. This version only reports: nothing stops the factory on its own yet, also not with `on: true`. It has no provider."
+          "description": "Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. With `on: true`, a threshold that is reached pauses new jobs. After 15 minutes one job starts as a trial: its request ends the pause, and its failure doubles the wait, up to 6 hours. A stop by a person is stronger and never ends by itself. It has no provider."
         },
         "incidents": {
           "type": "object",
