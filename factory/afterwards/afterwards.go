@@ -40,6 +40,7 @@ type WatchIn struct {
 	Targets []Target `json:"targets"`
 
 	Merged time.Time `json:"-"`
+	Job    string    `json:"-"` // for the audit log
 }
 
 type Target struct {
@@ -370,7 +371,8 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 			err = allowed[j.route]
 		}
 		var seen []Seen
-		if err == nil {
+		looked := err == nil
+		if looked {
 			seen, err = s.watch(ctx, j, final)
 		}
 		if err != nil {
@@ -379,6 +381,13 @@ func watchAll(ctx context.Context, e command.Env, args []string) error {
 		}
 		for _, x := range seen {
 			show(x)
+		}
+		if looked && len(args) > 0 {
+			line, err := s.lastHealthy(key)
+			if err != nil {
+				return err
+			}
+			fmt.Println(line)
 		}
 	}
 	if _, all := gather(recs); len(args) == 0 && slices.ContainsFunc(slices.Collect(maps.Values(all)), (*facts).stuck) {
@@ -468,7 +477,7 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 		if err != nil {
 			return out, err
 		}
-		got, err := w.Watch(ctx, WatchIn{Repo: q.repo, Commit: m.commits[0], Targets: targets[q.repo], Merged: m.at})
+		got, err := w.Watch(ctx, WatchIn{Repo: q.repo, Commit: m.commits[0], Targets: targets[q.repo], Merged: m.at, Job: j.key})
 		if err != nil {
 			return out, err
 		}

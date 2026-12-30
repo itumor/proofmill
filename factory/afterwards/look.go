@@ -52,6 +52,22 @@ type Asked struct {
 	Problem string    `json:"problem,omitempty"`
 }
 
+// lastHealthy says which revision of the job Argo CD last called healthy and synced. It reads the log
+// again, because the watch may just have added one.
+func (s Session) lastHealthy(key string) (string, error) {
+	recs, err := s.log.Records()
+	if err != nil {
+		return "", err
+	}
+	for _, r := range slices.Backward(recs) {
+		var d release
+		if r.Job == key && r.Action == healthyAction && json.Unmarshal(r.Detail, &d) == nil && d.Revision != "" {
+			return "last healthy revision of " + key + ": " + d.Revision, nil
+		}
+	}
+	return "no healthy revision is known for " + key, nil
+}
+
 func askedFile(data string) string { return filepath.Join(data, "asked.json") }
 
 // AskedOf returns the last question about each request, by its address, and about each ticket, by
