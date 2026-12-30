@@ -216,6 +216,7 @@ How each role reaches its model: harness, model, access and price.
 | `prices.<name>.cache_read` | number, 0 or more |  | Tokens read from the cache. Without it `input` counts. |
 | `prices.<name>.cache_write` | number, 0 or more |  | Tokens written to the cache. Without it `input` counts. |
 | `failover` | `true` or `false` | `false` | Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, or when no answer begins within 3 minutes, and never after 400, 401 or 403. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model. |
+| `tester` | `true` or `false` | `false` | Whether the role `tester` in `models` writes up to five tests from the ticket before the writer starts. It sees the ticket and the repos before the change, never the plan or the change, and it must use another model than the writer. A test that passes before the change is left out. The others run on the finished change, and the request names each sentence of the ticket whose test fails. A failed one starts no repair, and a person decides about the merge. |
 
 ### clarify
 

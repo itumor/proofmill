@@ -11,8 +11,8 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 )
 
-// named returns the first n names of jobs that are picked, or that are not.
-func named(picked bool, n int) (out []string) {
+// pickedNames returns the first n names of jobs that are picked, or that are not.
+func pickedNames(picked bool, n int) (out []string) {
 	for i := 0; len(out) < n; i++ {
 		if name := fmt.Sprintf("a-app-%d", i); Picks(name) == picked {
 			out = append(out, name)
@@ -50,7 +50,7 @@ func TestSamplePick(t *testing.T) {
 
 	// Only a job whose every request the factory merged is due, and only until it is recorded.
 	now := begin.Add(24 * time.Hour)
-	yes, no := named(true, 1)[0], named(false, 1)[0]
+	yes, no := pickedNames(true, 1)[0], pickedNames(false, 1)[0]
 	done := []string{start, plan, allowed, passed, opened, merging, outcome, merged}
 	for name, c := range map[string]struct {
 		job   string
@@ -76,7 +76,7 @@ func TestSampleShare(t *testing.T) {
 	now := begin.Add(24 * time.Hour)
 	sum := func(answers ...string) Report {
 		var recs []audit.Record
-		for i, name := range named(true, len(answers)) {
+		for i, name := range pickedNames(true, len(answers)) {
 			lines := []string{start, plan, allowed, passed, opened, merging, outcome, merged}
 			if answers[i] != "none" {
 				lines = append(lines, "sample.picked")

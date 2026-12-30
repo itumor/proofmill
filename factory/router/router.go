@@ -463,6 +463,9 @@ type job struct {
 	held    bool           // an open request held it in the run before, and nothing is new so far
 	unsaid  []func() error // the records of what was allowed since then
 
+	wrote  *testsFor // by the tester
+	probes []probe   // those of its tests that did not pass before the change
+
 	back func(context.Context) error // set while the job rests
 
 	// For each repo the sums of its refused patches, one for each try; see repeated.
@@ -687,6 +690,9 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if state, err := j.prepare(ctx); state != "" {
 		return state, err
 	}
+	if state, err := j.tester(ctx); state != "" {
+		return state, err
+	}
 	j.apart = len(together) > 0
 	defer func() { j.apart = false }()
 	for _, u := range j.units {
@@ -698,6 +704,11 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if len(together) > 0 {
 		if state, err := j.joint(ctx, together); state != "" {
 			return state, err
+		}
+		for _, u := range j.units {
+			if state, err := j.examine(ctx, u); state != "" {
+				return state, err
+			}
 		}
 	}
 	if !j.cfg.Feature("request").On {
@@ -1299,7 +1310,10 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 		}
 		if why == "" {
 			u.good, u.proof = patch.Sum(u.patch), slices.Clone(u.evidence)
-			return "", nil
+			if j.apart { // the change is finished when all repos passed together
+				return "", nil
+			}
+			return j.examine(ctx, u)
 		}
 		if u.leak {
 			return "refused", errors.New(why)
@@ -1388,7 +1402,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 			return "", err
 		}
 		heard, ended := trace.Listen(ctx, j.profile)
-		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Findings: u.covered(u.findings), Guide: u.guided(j.guide),
+		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Findings: u.covered(u.findings), Guide: u.guided(j.told()),
 			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, ModelRole: role, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {
@@ -1477,6 +1491,8 @@ type box struct {
 	// branch, and it is not known which: a push may fail or be cut off.
 	Old   map[string][]string
 	Tries int `json:",omitempty"` // how many tries the job used, so that a restart gives no new ones
+	// Tests are those of the tester, for a later run that repairs the change. No request shows them.
+	Tests []probe `json:",omitempty"`
 	// Origin is the one of Ticket, whose JSON is what the writer reads and does not hold it.
 	Origin *contract.Origin `json:",omitempty"`
 }
@@ -1645,7 +1661,7 @@ func (j *job) text(p contract.Plan, u *unit, seq int, hash string) string {
 
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title()}
+	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title(), Tests: j.probes}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
@@ -1690,7 +1706,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 
 // deliver pushes every repo and opens the requests in merge order. It skips what an earlier run did.
 func (j *job) deliver(ctx context.Context, b *box) (string, error) {
-	j.box = b
+	j.box, j.probes = b, b.Tests
 	dir := j.ledger.Outbox(j.ticket.Key)
 	later := len(j.units) == 0 // a later run delivers what an earlier one finished
 	leased := !later           // the writer may run again

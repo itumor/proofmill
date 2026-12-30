@@ -466,7 +466,7 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 			if !bars(e) {
 				continue
 			}
-			if unbuilt.MatchString(e.Log) { // the compiler caught it, and that says nothing about the checks
+			if brokenBuild.MatchString(e.Log) { // the compiler caught it, and that says nothing about the checks
 				return false, fmt.Errorf("no verdict: the code does not build with the %s", s.Mistake)
 			}
 			if caught(e) {
@@ -500,7 +500,7 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 // bars reports whether a piece of evidence holds a change back.
 func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result != "skipped" }
 
-var unbuilt = regexp.MustCompile(`(?m)^FAIL\s+\S+ \[(build|setup) failed\]$`)
+var brokenBuild = regexp.MustCompile(`(?m)^FAIL\s+\S+ \[(build|setup) failed\]$`)
 
 // pointed reports whether a serious finding of the review names the place of the mistake. An external
 // reviewer gives no findings that a program can read, so it never counts.
