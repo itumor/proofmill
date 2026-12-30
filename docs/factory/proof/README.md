@@ -64,6 +64,8 @@ message as its summary:
 
 Merge local `main` into your branch before the end, and run the tests of what you changed again after it.
 
+A later look at everything the factory merged by itself is in [second-look.md](second-look.md).
+
 ## Who proves what
 
 The full briefs are in `docs/factory/proof/briefs`.
