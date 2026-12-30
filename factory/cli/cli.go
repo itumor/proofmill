@@ -918,6 +918,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	for _, line := range chainLines(c) {
 		fmt.Println(line)
 	}
+	for _, line := range migrationLines(ctx, ".", data) {
+		fmt.Println(line)
+	}
 	problems := problems(ctx, c, data, offline)
 	login, wrong := web.LoginNote(c, data, offline)
 	if login != "" {
