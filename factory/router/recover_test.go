@@ -616,3 +616,19 @@ func TestTheReasonOfAJobHoldsNoSecret(t *testing.T) {
 		})
 	}
 }
+
+func TestALongCIIsAskedLessOften(t *testing.T) {
+	poll := ciPoll
+	defer func() { ciPoll = poll }()
+	ciPoll = 10 * time.Second
+	looks := 0
+	for waited := time.Duration(0); waited < 15*time.Minute; waited += ciPause(waited) {
+		looks++
+	}
+	if looks > 40 { // it was 90
+		t.Errorf("%d looks at a CI of 15 minutes", looks)
+	}
+	if ciPause(0) != 10*time.Second || ciPause(time.Hour) != time.Minute {
+		t.Error("the first pause is", ciPause(0), "and a late one", ciPause(time.Hour))
+	}
+}

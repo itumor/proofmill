@@ -11,7 +11,8 @@ When two requests change the same lines there, that is a [merge conflict](#merge
 `features.scheduler.shared` names more files that nobody waits for, such as a settings file that nearly every
 change extends: `shared: [settings.json, "api/*.go"]`. A `*` stays inside one folder. Jobs then work side by side
 and conflict more often, so use it together with `resolve_conflicts: true`.
-When more tickets wait than `limits.parallel` allows, a free place is filled within ten seconds.
+When more tickets wait than `limits.parallel` allows, a free place is filled within ten seconds. With more than four
+jobs it takes longer, 25 seconds for ten jobs and at most a minute, so that a forge with a limit of calls is not asked too often.
 
 Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
 a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.

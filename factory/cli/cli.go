@@ -609,6 +609,13 @@ func scratch(data string) (gone func(), err error) {
 	}, nil
 }
 
+// lookEvery is the time between two looks at the tracker, and a free place is filled at the next one. A look
+// asks for the list and once more for each running job, so with more jobs it comes less often. Otherwise ten
+// jobs use up the 5000 calls that GitHub allows in an hour.
+func lookEvery(jobs int) time.Duration {
+	return min(max(10*time.Second, time.Duration(min(jobs, 100))*2500*time.Millisecond), time.Minute)
+}
+
 // workflow writes the orchestrator's own config for one route and returns its path.
 func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
@@ -630,9 +637,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		return "", err
 	}
 	front["db_path"] = filepath.Join(pass, "sortie.db")
-	// A free place is filled at the next look at the tracker. Six looks in a minute stay far below the limits
-	// of every tracker, also of the search of GitHub.
-	front["polling"] = map[string]any{"interval_ms": 10_000}
+	front["polling"] = map[string]any{"interval_ms": lookEvery(places(c)).Milliseconds()}
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
 	// Without this entry each failed ticket gets a comment about max_sessions below, which is not the
 	// reason and which nobody can set in factory.yaml.
