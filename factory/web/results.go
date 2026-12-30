@@ -76,6 +76,11 @@ func (s *server) need(v *visit, data map[string]any) {
 	now := time.Now()
 	all := results.Need(results.Of(v.recs, s.config(), now), now, results.Recent)
 	data["Need"], data["NeedMore"] = all[:min(len(all), needed)], max(len(all)-needed, 0)
+	why := make(map[string]results.Outcome, len(all))
+	for _, j := range all {
+		why[j.Key] = j.Outcome
+	}
+	data["Why"] = why
 }
 
 // fate puts what became of one job into the data of its page.

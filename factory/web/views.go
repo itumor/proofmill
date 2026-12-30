@@ -103,8 +103,9 @@ func (s *server) queue(v *visit) {
 	}
 	data := map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
 		"Any": len(all) > 0, "State": s.state(v), "Sum": summed(v.recs, all), "Front": group == "" && q == "" && v.r.FormValue("page") == ""}
-	if group == "" && q == "" {
-		s.need(v, data)
+	s.need(v, data)
+	if group != "" || q != "" {
+		delete(data, "Need") // the list is for the whole factory, and a search asks for something else
 	}
 	s.show(v, "queue", title, data)
 }
