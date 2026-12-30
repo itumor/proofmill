@@ -80,12 +80,13 @@ type Job struct {
 	Key      string   `json:"job"`
 	Project  string   `json:"project"`
 	Outcome  Outcome  `json:"result"`
-	Note     string   `json:"note,omitempty"`   // what is known besides the result
-	Step     string   `json:"step,omitempty"`   // where it waits or stopped
-	Cause    *Cause   `json:"cause,omitempty"`  // only when it stopped
-	Reason   string   `json:"reason,omitempty"` // the words of the log
-	Next     string   `json:"next,omitempty"`   // the next step of a person, when one is needed
-	Link     string   `json:"link,omitempty"`   // where that step is done, when it is not the page of the job
+	Note     string   `json:"note,omitempty"`      // what is known besides the result
+	Step     string   `json:"step,omitempty"`      // where it waits or stopped
+	Cause    *Cause   `json:"cause,omitempty"`     // only when it stopped
+	Reason   string   `json:"reason,omitempty"`    // the words of the log
+	LastStep string   `json:"last_step,omitempty"` // of the last writer that failed in this run and was tried again: text of a model
+	Next     string   `json:"next,omitempty"`      // the next step of a person, when one is needed
+	Link     string   `json:"link,omitempty"`      // where that step is done, when it is not the page of the job
 	Requests []string `json:"requests,omitempty"`
 	How      string   `json:"how,omitempty"` // first, repaired, recovered, restarted or red, once there is a request
 	After    []Check  `json:"after,omitempty"`
@@ -188,7 +189,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		if !j.ended && j.ran() || j.ended && (j.state == "refused" || j.state == "failed") {
 			j.restarted = j.restarted || !j.ready
 		}
-		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.at = "running", "", false, 0, "", "", atStart
+		j.state, j.reason, j.ended, j.lost, j.tried, j.gone, j.LastStep, j.at = "running", "", false, 0, "", "", "", atStart
 		if d.Allow {
 			j.at = atPlan
 		}
@@ -237,8 +238,12 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 			j.at, j.repaired = atChecks, true
 		}
 	case "recover":
-		var t struct{ Step, Repo, Cause string }
+		var t struct {
+			Step, Repo, Cause string
+			LastStep          string `json:"last_step"`
+		}
 		read(&t)
+		j.LastStep = cmp.Or(t.LastStep, j.LastStep)
 		if t.Repo == "" {
 			j.recovered, j.tried = true, t.Cause
 			if at := slices.IndexFunc([]string{atStart, atPlan, atApproval, atBuild, atChecks, atRequest}, func(s string) bool { return strings.EqualFold(s, t.Step) }); at >= 0 {
