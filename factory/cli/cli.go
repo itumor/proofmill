@@ -509,7 +509,7 @@ func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
 		case u.Failed():
 			return "the forge refused the merge too often, so a person merges it"
 		case r.MayMerge() == 2 && off != nil:
-			return "merging without a person is off for this project until an admin turns it on again: " + off.Why
+			return "merging without a person is off for this project " + state.Until(c, r) + ": " + off.Why
 		case u.Ours:
 			return "the factory tried to merge it, and the log shows no success yet"
 		}

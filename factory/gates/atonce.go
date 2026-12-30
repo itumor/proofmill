@@ -195,7 +195,7 @@ func again(_ context.Context, e command.Env, args []string) error {
 	if err := autonomy.TurnOn(func(action, job string, detail any) error {
 		_, err := log.Append(e.Actor, action, job, detail)
 		return err
-	}, e.Config, *found); err != nil {
+	}, e.Config, *found, autonomy.ByAdmin); err != nil {
 		return err
 	}
 	if recs, err = log.Records(); err != nil {
