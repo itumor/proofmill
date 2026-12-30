@@ -1,0 +1,14 @@
+goos: linux
+goarch: arm64
+pkg: example.com/shop
+BenchmarkJoin/small-2         	 3430540	       436.7 ns/op	     208 B/op	       1 allocs/op
+BenchmarkJoin/small-2         	 2972677	       404.2 ns/op	     208 B/op	       1 allocs/op
+BenchmarkJoin/small-2         	 2871910	       365.9 ns/op	     208 B/op	       1 allocs/op
+BenchmarkSum-2                	 2116802	       546.4 ns/op	14642.15 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSum-2                	 1961101	       584.5 ns/op	13686.91 MB/s	       0 B/op	       0 allocs/op
+BenchmarkSum-2                	 2242033	       575.1 ns/op	13910.61 MB/s	       0 B/op	       0 allocs/op
+BenchmarkOld-2                	 9394822	       122.8 ns/op	     112 B/op	       1 allocs/op
+BenchmarkOld-2                	 8792281	       136.5 ns/op	     112 B/op	       1 allocs/op
+BenchmarkOld-2                	 8839838	       132.5 ns/op	     112 B/op	       1 allocs/op
+PASS
+ok  	example.com/shop	10.898s
