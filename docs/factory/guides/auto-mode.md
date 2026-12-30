@@ -23,6 +23,31 @@ only for a project whose checks you would trust without looking. The program `pr
 7. **Some time with a person.** Let the project run at the [level](../govern/README.md#autonomy) `shadow` or `auto` first. The page Autonomy then shows how
    often the factory would have been right.
 
+Then ask whether the project is ready to run without people:
+
+```bash
+proofmill dark check <project>
+```
+
+It prints one line for each condition, `met`, `not met` or `not known`, and what to do:
+
+| Condition | When it is met |
+|---|---|
+| A CI on the main branch | after the last merge of the project that the log knows about, checks finished in each of its repos |
+| A reviewer with another model than the writer | no writer uses a model of the reviewer, also not one for a label, a profile or a failover |
+| Both limits of money | neither `usd_per_run` nor `usd_per_day` is `none`; the defaults count |
+| `after_merge` | the feature is on |
+| Scenarios | `scenarios: true` in `features.tests`, and the feature is on |
+| A request at the first try | at least 80 % of the tickets |
+| Checked after the merge | at least 95 % of the merged tickets |
+| Still good 7 days after the merge | at least 95 % of the tickets that were merged at least 7 days ago |
+
+The last three are the numbers of `proofmill results` for the tickets that began in the last 30 days. With fewer than 20
+merged tickets they are `not known`, and the last one also with fewer than 20 that are old enough. The targets are fixed.
+
+The command only reads the settings and the audit log, and turns nothing on. It ends with the exit code 0 only when every
+condition is met: `not known` never counts as met. It does not check the points 2, 3 and 7 above, so look at them yourself.
+
 ## Turn it on
 
 Open **Setup** in the [panel](../govern/README.md#web-panel) and press **Automation** beside the project. Only an admin can save.
