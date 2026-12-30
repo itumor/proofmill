@@ -23,6 +23,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/quota"
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/internal/domain"
 	"github.com/itumor/proofmill/packs"
@@ -215,6 +216,7 @@ func (x Sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 		Usage      contract.Usage
 		Error      string
 		Transcript string
+		Quota      json.RawMessage `json:"provider_limits"` // read on its own, so that a mistake in it stops no job
 	}
 	seen := trace.Begin(ctx, r.Role)
 	defer seen.End()
@@ -222,6 +224,15 @@ func (x Sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	state, err := x.P.Job(ctx, "sandbox", time.Duration(r.Limits.TimeoutS)*time.Second, in, &out)
 	if err != nil {
 		return ports.Outcome{Usage: out.Usage}, err
+	}
+	var limits []quota.Limit
+	if len(out.Quota) > 0 {
+		if err := json.Unmarshal(out.Quota, &limits); err != nil {
+			fmt.Fprintln(os.Stderr, "the limits of the provider are not kept:", err)
+		}
+	}
+	for _, l := range limits[:min(len(limits), 20)] {
+		seen.Limit(l)
 	}
 	if out.Transcript != "" {
 		seen.Keep(strings.NewReader(out.Transcript))

@@ -514,9 +514,15 @@ repo. Only a file that a person merged to the default branch is ever used. Witho
 lessons. The job may be one that was refused: then no request of it exists, and its lesson matters most.
 
 ```
+proofmill lesson draft <job>                    prints a lesson from the stop of a job, for you to finish
 proofmill lesson propose <job> <repo> <file>    a request that adds the lesson and its replay
 proofmill lesson replay <repo> [lesson.md]      does it help? three runs with it and three without
 ```
+
+The draft names the cause of the stop and the checks that failed last. It holds no text of the ticket, so a
+check of the plan has only its number there: its name can come from the ticket. The draft is refused for the
+same reasons as a proposal, writes nothing and opens no request. Save it, add what you know, and pass the
+file to `lesson propose`. For a job that did not stop it prints `no failure to learn from`.
 
 A replay repeats the job of the lesson from the same base commit. The lesson stays only when more runs
 pass with it than without it, and most runs with it pass. Otherwise, also when it makes no
