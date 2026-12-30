@@ -693,6 +693,61 @@ After the cases, in which `missed` and `false alarm` name every miss, come these
 - **All cases have an answer:** copy the model, the date, the score, the cost and every miss into [RESULTS.md](../../../RESULTS.md#review-agent). Then a person sets the state of the review agent in [STATUS.md](../../../STATUS.md) to `proven` or `failed`.
 - **The score is too low:** improve the prompt [review.md](../../../factory/checks/review.md). [`--prompt FILE`](../learn/README.md#measure-a-new-review-prompt-review-score---prompt) measures a changed copy without a new build. Never change the cases to fit the model.
 
+## Drill the checks: `drill`
+
+A drill shows whether the checks of a project still catch a mistake. `proofmill drill` takes the newest merged change of the project that fits, plants one known mistake in it, and sends it through the tests, the deeper checks and the review of `factory.yaml`, in the order of a job. A person starts it. **It costs money** when the review is on.
+
+```bash
+proofmill drill "Shop"
+```
+
+The word behind the command is the name of the project, as `proofmill results` shows it. The command prints, for example:
+
+```text
+change: shop-12 https://git.example.com/acme/app/pulls/7
+commit: acme/app 3f0c1d5e8a7b...
+mistake: turned comparison in list.go:12
+result: caught by go: go test
+cost: not measured, 0 input and 0 output tokens
+```
+
+### What it plants
+
+One mistake, chosen by chance, in Go lines that the change brought. Tests, generated files, `vendor/` and files that come from the base when tests run are left alone.
+
+| Mistake | Example |
+|---|---|
+| `turned comparison` | `n > 10` becomes `n <= 10` |
+| `removed error check` | `if err != nil { ... }` is gone. When nobody else reads the error, the line before gets `_` in its place |
+| `removed line` | a statement on a line of its own is gone, such as `defer f.Close()` or `return`. A line that only logs is never taken |
+
+A mistake that would not build is not planted, because the compiler finds it in every project.
+
+### What it says
+
+| Result | Meaning |
+|---|---|
+| `caught by NAME` | the first test or deeper check that failed, or `review`. Nothing after it runs. The exit code is 0 |
+| `nobody caught it` | every check let the mistake pass. The exit code is 1. Look at the place in the commit, and add the test that is missing |
+| an error, `no verdict` | nothing was learned, and the log gets no result. The exit code is 1 |
+
+- The same change without the mistake has to pass the tests and the deeper checks first. Otherwise the drill ends with an error, because a check that always fails catches nothing.
+- The review counts only when a serious finding points to the planted place, at most five lines away, as in [`review-score`](#measure-a-reviewer). A refusal for another reason is a `note`.
+- The audit log gets the record `drill` with the same result, the place and every check that ran. Its job is `drill:` and the name of the job, so it is no job in `proofmill results`. `proofmill audit-export` prints it.
+
+### What it costs
+
+The tests and the deeper checks run twice, and the reviewer is asked once, and only when nothing before it caught the mistake. `usd_per_run`, `usd_per_day` and `usd_per_project_day` hold as for a job, and the money is booked for the project.
+
+### What it does not do
+
+- It pushes no branch, opens, approves and merges no request, and changes no ticket. It works in a copy of the repo that is deleted afterwards.
+- It knows only Go, and only changes whose ticket and plan are in the audit log. It leaves out a change that was taken back, and one whose checks need several repos together (`features.tests.together`). It looks at the 20 newest merged changes and then ends with the reason for each.
+- One drill is one sample. A removed line can also be harmless, so read the place before you call a check weak.
+- An external reviewer (`exec:`) names no place that the drill can read, so its refusal never counts as caught.
+- Only one program at a time may use a data folder for its sandboxes. While `proofmill review-score` or another drill works with the same one, the drill stops with an error.
+- No project does it by itself yet, and a missed mistake changes no setting and no trust.
+
 ## Test it
 
 ```bash
