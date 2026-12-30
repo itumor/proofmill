@@ -50,6 +50,7 @@ const usage = `usage: proofmill [flags] <command>
   run                handle every waiting ticket once; --watch keeps running
   stop               no job starts and nothing merges until start; --now ends running jobs too
   start              let a stopped factory work again
+  alive              fail when the factory gave no sign of life in the last 10 minutes; one that a person stopped is alive
   detect             print the ticket that each entry of --findings would make; writes nothing
   detect --write     write one ticket for a cause that stopped or repeated three jobs in 7 days, when features.detect.on is true
   audit checkpoint   print the position to store outside this machine
@@ -101,7 +102,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
 	cmd, what, path := fs.Arg(0), "", ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks", "cleanup", "restore"}, cmd) {
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "detect", "tasks", "cleanup", "restore", "alive"}, cmd) {
 		rest := fs.Args()[1:]
 		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
@@ -201,6 +202,8 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			c = &config.Config{}
 		}
 		return order(c, *data, logFile, cmd, actor(), *role, *end)
+	case "alive": // without the settings, because a mistake in them is no reason to start the program again
+		return alive(*data)
 	case "detect":
 		c, err := load()
 		if err != nil {
@@ -608,7 +611,12 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return err
 	}
 	defer free()
+	// A run that fails at its start must not renew the sign, so only the orchestrator and the waiting in round give it.
+	ctx = signing(ctx, func() error { return control.Sign(data) })
 	_, err = round(ctx, now, data, role, engine, false)
+	if p := (*control.Pause)(nil); errors.As(err, &p) {
+		sign(ctx) // it waits on purpose
+	}
 	return err
 }
 
@@ -722,6 +730,11 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		if watch {
 			orchestrator.Again = joins(now, g, r.Intake, len(c.Routes) > 1)
 		}
+		ticked := false // the orchestrator started
+		orchestrator.Sign = func() {
+			ticked = true
+			sign(ctx)
+		}
 		turn, end := context.WithCancel(ctx)
 		defer end()
 		stuck := false
@@ -780,8 +793,17 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
 		close(worked)
-		<-mended
-		mend() // another request may have been merged in the meantime
+		await(ctx, mended, ticked)
+		last, broke := make(chan struct{}), any(nil)
+		go func() {
+			defer close(last)
+			defer func() { broke = recover() }()
+			mend() // another request may have been merged in the meantime
+		}()
+		await(ctx, last, ticked)
+		if broke != nil {
+			panic(broke) // turn catches it, but only from here
+		}
 		end()
 		<-over
 		<-followed
