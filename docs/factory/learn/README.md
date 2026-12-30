@@ -304,6 +304,20 @@ The command reads the audit log and nothing else. It changes nothing, opens no r
 setting. For a job with no broken record, or with no merge before it, it says that there is no suspect
 and ends with an error.
 
+### Print the timeline of a broken release
+
+`proofmill timeline <job>` prints what happened to one job, in time order: each merge, each recorded check
+after a merge with what it saw, and each revert that was asked for. It is the start of a postmortem. The text
+of each draft revert names this command too.
+
+- The output is a draft. A person writes the cause and the impact. Nothing is written to a file, filed as a
+  ticket or sent.
+- For a merge, the time is the one of the forge, or the time of the record when the forge did not say it.
+- A job with no broken record is refused with an error and no timeline. A check that was `unclear` is not broken.
+- The end of a log and the words of a target are text from outside. They are printed as text, without control
+  characters. A known token or something else that looks like a secret was taken out before it reached the
+  audit log, but read the text before you give it to others.
+
 ## See which alerts fire now
 
 This is off by default. Name one source of alerts to use it:
