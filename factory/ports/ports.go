@@ -206,6 +206,21 @@ type Guarded interface {
 	MainCI(ctx context.Context, repo, id string) (state, link string, err error)
 }
 
+// BotRequests is an optional part of a Forge. Without it the setting `bots` of a route finds nothing.
+type BotRequests interface {
+	// BotRequests returns the open requests of repo itself, not of a fork, whose author is exactly one of
+	// these accounts and whose CI failed. With an error it returns those that it could read.
+	BotRequests(ctx context.Context, repo string, accounts []string) ([]BotRequest, error)
+}
+
+// BotRequest is a request that a bot opened. Its texts come from strangers, so they are data only.
+type BotRequest struct {
+	Request
+	Author, Title, Body string
+	Branch, Base        string
+	CILog               string
+}
+
 // TextReader is an optional part of an Intake: the hash of the text that the ticket has now.
 type TextReader interface {
 	TextNow(ctx context.Context, t contract.Ticket) (string, error)

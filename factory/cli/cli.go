@@ -412,6 +412,9 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			}
 		}
 		mend()
+		if err := r.Bots(turn, func() (func(), bool) { return g.leave, g.enter() }); err != nil && turn.Err() == nil {
+			fmt.Fprintln(os.Stderr, "requests of bots:", err)
+		}
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
 		mend() // another request may have been merged in the meantime
 		end()

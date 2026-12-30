@@ -61,6 +61,7 @@ type GitHub struct {
 type Pull struct {
 	Number                   int
 	Title, Body, Base        string
+	Author                   string // "factory" when empty
 	HeadOwner, HeadRef, repo string
 	State                    string
 	Merged                   bool
@@ -176,7 +177,7 @@ func text(s string) any {
 }
 
 func (g *GitHub) json(p *Pull, one bool) map[string]any {
-	out := map[string]any{"number": p.Number, "state": p.State, "title": p.Title, "body": text(p.Body), "draft": p.Draft, "html_url": fmt.Sprintf("%s/%s/pull/%d", g.URL, p.repo, p.Number),
+	out := map[string]any{"number": p.Number, "state": p.State, "title": p.Title, "body": text(p.Body), "draft": p.Draft, "user": map[string]any{"login": cmp.Or(p.Author, "factory")}, "html_url": fmt.Sprintf("%s/%s/pull/%d", g.URL, p.repo, p.Number),
 		"head": map[string]any{"ref": p.HeadRef, "sha": g.head(p), "label": p.HeadOwner + ":" + p.HeadRef,
 			"repo": map[string]any{"full_name": p.HeadOwner + "/" + path.Base(p.repo)}}, "base": map[string]any{"ref": p.Base}, "merged_at": nil}
 	if p.Merged {
@@ -599,7 +600,7 @@ func (g *GitHub) all(repo string) []Issue {
 }
 
 func asIssue(p *Pull) Issue {
-	return Issue{Number: p.Number, Title: p.Title, Body: p.Body, Author: "factory", Labels: p.Labels, State: p.State, IsPull: true}
+	return Issue{Number: p.Number, Title: p.Title, Body: p.Body, Author: cmp.Or(p.Author, "factory"), Labels: p.Labels, State: p.State, IsPull: true}
 }
 
 var term = regexp.MustCompile(`(-?)(?:([A-Za-z-]+):)?(?:"([^"]*)"|([^\s"]+))`)

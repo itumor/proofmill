@@ -406,6 +406,7 @@ type job struct {
 	ruled   bool           // a rule allowed the plan, so no person looked at it
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
+	update  *update        // of a bot, which the change has to contain
 }
 
 // unit is the part of a job in one repo.
@@ -424,9 +425,10 @@ type unit struct {
 	leak              bool   // the last patch holds a credential of this factory
 	by                string // what refused the last patch, and how often in a row
 	times             int
-	red               bool // the CI failed before, so there is one, and its silence is no good news
-	given             bool // the files in tree did not come from the writer, so judge them before it runs
-	calm              bool // the forge tells of a conflict, but the base has nothing new
+	red               bool   // the CI failed before, so there is one, and its silence is no good news
+	given             bool   // the files in tree did not come from the writer, so judge them before it runs
+	calm              bool   // the forge tells of a conflict, but the base has nothing new
+	update            []byte // of a bot, which the patch has to contain
 }
 
 func (j *job) branch() string { return proofmill.Name + "/" + j.ticket.Key }
@@ -449,7 +451,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts = false // it makes no new work out of a finished ticket
+	route.ResolveConflicts, route.Bots = false, nil // neither makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, j.cfg.Features, j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
@@ -544,6 +546,9 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	}
 	class := j.plan.RiskClass
 	level := j.route.Level(class, j.cfg.Protected())
+	if j.update != nil && j.update.Major && level != "observe" {
+		level = "propose" // whatever the project allows, a person looks at a new major version
+	}
 	if level == "observe" {
 		return "planned", errors.New("autonomy is observe, so the job ends with the plan")
 	}
@@ -749,6 +754,9 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 			return "failed", err
 		}
 	}
+	if j.update != nil {
+		p = j.update.widen(p)
+	}
 	if err := contract.ValidatePlan(p); err != nil {
 		return "refused", err
 	}
@@ -831,6 +839,11 @@ func (j *job) prepare(ctx context.Context) (string, error) {
 			return err
 		}); err != nil {
 			return "failed", err
+		}
+		if j.update != nil {
+			if state, err := j.lay(ctx, u); state != "" {
+				return state, err
+			}
 		}
 		j.units = append(j.units, u)
 	}
@@ -959,6 +972,16 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	if c, by := risk.OfPatch(u.files, text); risk.Rank(c) > risk.Rank(j.plan.RiskClass) {
 		return fmt.Sprintf("refused: the change belongs to class %s, the plan says %s: %s", c, j.plan.RiskClass, by), nil
 	}
+	if u.update == nil && j.box != nil { // an earlier run laid the update, and revive does not bring it back
+		if i := slices.IndexFunc(j.box.Units, func(b boxUnit) bool { return b.Repo == u.repo }); i >= 0 {
+			u.update = j.box.Units[i].Update
+		}
+	}
+	if gone, err := u.undone(); err != nil {
+		return "", err
+	} else if len(gone) > 0 {
+		return fmt.Sprintf("refused: the change takes a part of the update back, in %q: keep every line that the update adds, and repair what it breaks", gone), u.redo(ctx, gone)
+	}
 	if u.good == patch.Sum(u.patch) {
 		u.evidence = slices.Clone(u.proof) // each check passed for exactly this patch, on the same base
 		return "", nil
@@ -1015,7 +1038,8 @@ type boxUnit struct {
 	Repo, Base, Git, Commit, Text string
 	Patch                         []byte
 	Evidence                      []contract.Evidence
-	Red                           bool `json:",omitempty"` // the CI failed for an earlier commit
+	Red                           bool   `json:",omitempty"` // the CI failed for an earlier commit
+	Update                        []byte `json:",omitempty"` // of a bot, which Patch has to contain
 
 	From  string    `json:",omitempty"` // the commit of the base that Patch belongs to; empty: HEAD of Git
 	Merge *Conflict `json:",omitempty"` // Commit is a merge that is stored, and perhaps not pushed or recorded
@@ -1158,6 +1182,9 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 	}
 	for i, u := range j.units {
 		text := body(j.ticket, j.plan, u, seq, hash)
+		if j.update != nil {
+			text = j.update.note() + text
+		}
 		if j.res.Warning != "" {
 			text = "**" + j.res.Warning + "**\n\n" + text
 		}
@@ -1176,7 +1203,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 		if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(filepath.Join(u.clone, ".git"))); err != nil {
 			return "failed", err
 		}
-		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, From: from, Commit: u.pushed, Text: text, Patch: u.patch, Evidence: u.evidence})
+		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, From: from, Commit: u.pushed, Text: text, Patch: u.patch, Evidence: u.evidence, Update: u.update})
 	}
 	if j.stale != nil {
 		if b.Old = j.stale.Old; b.Old == nil {
