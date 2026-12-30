@@ -47,7 +47,8 @@ const usage = `usage: proofmill [flags] <command>
   stop               no job starts and nothing merges until start; --now ends running jobs too
   start              let a stopped factory work again
   audit checkpoint   print the position to store outside this machine
-  audit verify       check the log against --seq and --hash`
+  audit verify       check the log against --seq and --hash
+  tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket`
 
 // Engine starts the orchestrator with its own arguments and returns its exit code.
 type Engine func(ctx context.Context, args []string, stdout, stderr io.Writer) int
@@ -83,11 +84,17 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	}
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
-	cmd, what := fs.Arg(0), ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start"}, cmd) {
+	cmd, what, drafts := fs.Arg(0), "", ""
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "tasks"}, cmd) {
 		rest := fs.Args()[1:]
-		if cmd == "audit" && len(rest) > 0 {
+		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
+		}
+		if cmd == "tasks" { // flags may stand before and behind the file
+			fs.Parse(rest)
+			if rest = fs.Args(); len(rest) > 0 {
+				drafts, rest = rest[0], rest[1:]
+			}
 		}
 		if fs.Parse(rest); fs.NArg() > 0 {
 			return fmt.Errorf("%s does not know %q", cmd, fs.Arg(0))
@@ -177,6 +184,17 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			fmt.Println("valid")
 			return nil
 		}
+	case "tasks":
+		if what == "check" {
+			if drafts == "" {
+				return errors.New("tasks check needs a file with an objective and its tasks")
+			}
+			c, err := load()
+			if err != nil {
+				return err
+			}
+			return checkTasks(c, drafts)
+		}
 	}
 	if extra, ok := command.All[cmd]; ok {
 		if cmd == "autonomy" { // it merges
@@ -228,6 +246,26 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		return fmt.Errorf("unknown command %q", cmd+" "+what)
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// checkTasks prints one line for each draft task of a file. It only reads.
+func checkTasks(c *config.Config, file string) error {
+	text, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	tasks, err := intake.Tasks(text, c.Routes)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	for i, t := range tasks {
+		after := "-" // no key looks like this
+		if len(t.After) > 0 {
+			after = strings.Join(t.After, ", ")
+		}
+		fmt.Printf("%d  %s  %s  waits for: %s\n", i+1, t.Key, t.Repo, after)
+	}
+	return nil
 }
 
 // mayStart asks the policy whether somebody with this role may start work.

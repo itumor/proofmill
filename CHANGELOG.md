@@ -44,6 +44,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A login to the panel with a user name and a password, for one admin, when the policy file names no login server. The first start makes the password and prints it once, `panel password` sets another one, and `panel.login` in the settings can name one. Wrong tries have to wait, and a new password ends every open login. The chart runs the panel with it, without a policy file.
 - An audit log with a hash chain, a checkpoint outside, export, OpenTelemetry, and limits for each run and each day that stop a running job.
 - External providers for all 13 ports, `kit` to check them, an MCP server and private overlays.
+- `tasks check FILE` reads an objective with draft tasks, refuses a cycle, a repo outside the route and a wait against its `order`, and prints the tasks in their order. It writes no ticket and calls no model.
 - One binary, one image, a Compose file and a Helm chart.
 - The chart takes the name of the image and its `version` as two values, and the Compose file takes `PROOFMILL_VERSION` as the tag of its default image. A full name in `image` or `PROOFMILL_IMAGE` works as before. The README has a draft of the way without a build; no release exists yet.
 - A quickstart without an account or a key, guides for GitHub, GitLab, Jira and closed networks, a signed release build that gives the same bytes twice, and a copy of the data folder before each change of its layout.
