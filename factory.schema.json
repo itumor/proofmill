@@ -221,6 +221,15 @@
             "default": "builtin",
             "description": "What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply."
           },
+          "bots": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^\\S+$"
+            },
+            "description": "Accounts of bots, such as `renovate[bot]` and `dependabot[bot]`, whose open requests in `repos` become jobs when their CI fails. Off when it is missing. The name must be exactly the login on the forge. The factory opens a request of its own with the update and its repair, and never pushes to the branch of the bot. A new major version always waits for a person to merge."
+          },
           "autonomy": {
             "anyOf": [
               {

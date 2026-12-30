@@ -63,6 +63,8 @@ type Route struct {
 	// How often a job tries again after a failure. Without it, limits.repair_rounds counts. It is left
 	// out when it is not set, so that finished work of an older version keeps its print.
 	Recover *int `json:"recover,omitempty"`
+	// Bots are the accounts whose open requests with a failed CI become jobs. The names must match exactly.
+	Bots []string `json:"bots,omitempty"`
 	// ResolveConflicts lets the factory solve the merge conflicts of its own open requests.
 	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
 	// RepairMain lets the factory repair the target branch when the checks fail after a merge of its own.
