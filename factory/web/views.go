@@ -20,6 +20,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/quota"
 	"github.com/itumor/proofmill/factory/trace"
 )
 
@@ -103,6 +104,7 @@ func (s *server) queue(v *visit) {
 	}
 	data := map[string]any{"Jobs": part, "More": more, "Heads": heads(all), "Tabs": tabs, "Group": group, "Query": v.r.FormValue("q"),
 		"Any": len(all) > 0, "State": s.state(v), "Sum": summed(v.recs, all), "Front": group == "" && q == "" && v.r.FormValue("page") == ""}
+	data["Near"] = s.nearLimits(time.Now())
 	s.need(v, data)
 	if group != "" || q != "" {
 		delete(data, "Need") // the list is for the whole factory, and a search asks for something else
@@ -288,7 +290,12 @@ func (s *server) cost(v *visit) {
 	if g := today.Guess(); g != "" {
 		title += " (" + g + ")"
 	}
-	s.show(v, "cost", title, map[string]any{"Guess": estimates(c) || slices.ContainsFunc(models, func(m *spend) bool { return m.Guesses > 0 }),
+	limits, err := quota.All(s.env.Data, c, now)
+	if err != nil {
+		s.fail(v.w, err)
+		return
+	}
+	s.show(v, "cost", title, map[string]any{"Plans": limitRows(limits, false, now), "Keys": limitRows(limits, true, now), "Guess": estimates(c) || slices.ContainsFunc(models, func(m *spend) bool { return m.Guesses > 0 }),
 		"Chart": costChart(byDay, now, c.Limit("usd_per_day")), "Days": list, "Models": models, "Jobs": jobs, "More": more,
 		"Since": since, "PerRun": c.Limit("usd_per_run"), "PerDay": c.Limit("usd_per_day")})
 }

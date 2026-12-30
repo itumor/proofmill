@@ -476,6 +476,38 @@ func (s sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 }
 ```
 
+The same lines carry the [limits of the subscription](#how-much-of-a-limit-is-left). A provider that learns
+them in another way calls `seen.Limit`, or `quota.Save` with the data folder where it has no `seen`.
+
+### How much of a limit is left
+
+The page Cost shows how much of the limits of Claude, Codex and each API key is used, when each one starts
+again, and when that was last seen. From 80 % of a limit of a subscription on, the first page says so.
+`proofmill quota` prints the same, and `proofmill quota --json` is for a program.
+
+The numbers are what a provider reported during a normal job. The factory makes no call for them and opens
+no login of a person. What was not reported is called "not reported". Showing a limit changes nothing about
+which job runs.
+
+| Way to the model | What it reports |
+|---|---|
+| Claude Code with a subscription, through a provider of your own | the event `rate_limit_event` in `stream-json`: the window (5 hours, week, week for Opus or Sonnet, extra usage), when it starts again, and mostly only near the limit the share. It comes when the state of a limit changes, so not in every job. A refusal without a share counts as 100 % |
+| Codex with a subscription | nothing: the events of `codex exec --json` hold tokens and no limits |
+| `builtin` with `anthropic` | the headers `anthropic-ratelimit-*` of each answer: requests and tokens, for each model. These are limits for a minute, never for a week |
+| `builtin` with `openai` | the headers `x-ratelimit-*` of each answer: requests and tokens, for each model. OpenAI does not say in them how long the window is |
+| `builtin` with `openai-compatible` | the same headers, if the server sends them |
+| `builtin` with `bedrock` or `vertex` | nothing that the factory reads |
+| `exec:<command>` | what the program puts in [`provider_limits`](../../../factory/provider/guide.md) |
+
+The newest report for each provider and window lies in `quota/` in the data folder. It holds the provider,
+the model of an API key, the window, the share and the times, and no key, account or address. A report with
+an impossible share or time is thrown away, and one that is older than a month is no longer shown. What runs
+in a sandbox can forge its output, so these numbers are there to look at and not to decide with.
+
+```go
+seen.Limit(quota.Limit{Provider: quota.Claude, Window: quota.Week, Used: new(0.41), Reset: reset}) // Used is a share from 0 to 1
+```
+
 ### What a role does
 
 While a role works, the page of its job shows since when. With the harness `claude-code` it also shows the

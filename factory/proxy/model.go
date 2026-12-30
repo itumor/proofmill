@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/quota"
 )
 
 // Upstream is the model server of one role. Only this process knows the key.
@@ -40,12 +41,14 @@ type Entry struct {
 
 // Event is one line from the proxy to the router.
 type Event struct {
-	Type         string  `json:"type"` // ready, ask, usage, limit, refused, end
+	Type         string  `json:"type"` // ready, ask, usage, limit, quota, refused, end
 	InputTokens  int64   `json:"input_tokens,omitempty"`
 	OutputTokens int64   `json:"output_tokens,omitempty"`
 	USD          float64 `json:"usd,omitempty"`
 	Measured     bool    `json:"measured,omitempty"`
 	Text         string  `json:"text,omitempty"`
+
+	Quota []quota.Limit `json:"quota,omitempty"` // what the model server said about its own limits
 }
 
 // Model is the worker's only way to a model. It sets the model, adds the credential, counts what
@@ -286,6 +289,11 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	if !free { // counting tokens has limits of its own
+		if q := quota.FromHeaders(quota.Model(m.up.Provider, now.up.Model), resp.Header, m.now()); len(q) > 0 {
+			m.report(Event{Type: "quota", Quota: q})
+		}
+	}
 	if resp.StatusCode/100 != 2 {
 		m.settle(asked, 0)
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))

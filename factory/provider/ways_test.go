@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/quota"
 	"github.com/itumor/proofmill/factory/trace"
 )
 
@@ -66,6 +68,26 @@ func TestAProgramHandsOverATranscript(t *testing.T) {
 		}
 		if kept := len(trace.Transcripts(data, "J-1")) == 1; kept != (c.want == "transcript.kept") {
 			t.Errorf("%s: kept %v", name, kept)
+		}
+	}
+}
+
+// An external sandbox may also hand over the limits of its provider. A mistake in them fails no job.
+func TestAProgramHandsOverLimits(t *testing.T) {
+	for limits, want := range map[string]int{
+		`[{"provider":"Ours","window":"day","used":0.5}]`:            1,
+		`[{"provider":"Ours","window":"day","used":5}]`:              0,
+		`[{"provider":"Ours","window":"day","reset":"next Friday"}]`: 0,
+	} {
+		p, _ := parse(t, `cat > in; case "$1" in start) echo '{"output":{"handle":"h"}}';; *) cat answer;; esac`, map[string]any{})
+		os.WriteFile(filepath.Join(p.Dir, "answer"), []byte(`{"output":{"state":"succeeded","patch":"","evidence":[],"usage":{"input_tokens":1,"output_tokens":1,"usd":0.5,"measured":true},"provider_limits":`+limits+`}}`), 0o600)
+		data := t.TempDir()
+		ctx, done := trace.Watch(t.Context(), data, "J-1", 0, nil, func(string, string, any) error { return nil })
+		o, err := (Sandbox{P: p}).Run(ctx, ports.Run{Image: "i", Source: t.TempDir(), Role: "writer", Command: []string{"true"},
+			Plan: smallPlan, Limits: contract.Limits{CPU: 1, MemoryMB: 64, TimeoutS: 20}})
+		done()
+		if got, _ := quota.Newest(data, time.Now()); err != nil || o.ExitCode != 0 || len(got) != want {
+			t.Errorf("%s: %v %+v %+v", limits, err, o, got)
 		}
 	}
 }
