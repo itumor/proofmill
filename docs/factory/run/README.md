@@ -125,6 +125,7 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | A check, or a file outside the plan | The writer gets the output and repairs the change, without a pause. |
 | The change adds something that looks like a secret | The writer gets the file, the line and the kind, never the value, and takes it out. |
 | The same check refuses the change twice in a row | The planner makes a new plan, see [A new plan](#a-new-plan). |
+| The plan holds something that looks like a secret | The planner makes a new plan before any writer starts, see [A secret in the plan](#a-secret-in-the-plan). |
 | The writer makes the same refused patch again, and the project has `repeat_stop` | The job ends, see [Stop a repeated patch](#stop-a-repeated-patch). |
 | The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
@@ -175,6 +176,18 @@ ticket, the old plan and the reasons, and makes a new one. The work for the old 
 - The new plan goes through the same approval as the first one. A stricter risk class waits for a person.
 - A plan that a person wrote or approved is never replaced.
 - Each new plan is a record `replan`, and the page of the job shows it.
+
+### A secret in the plan
+
+The request shows the plan, so a plan with something that looks like a password or a token is refused. The factory
+looks for that directly after the planner, before the plan is stored or shown and before a writer starts.
+
+- The planner makes one new plan. It reads the kind and the place, such as
+  `password or token in the command of acceptance check 2`, and neither the value nor the old plan.
+- It counts like every other new plan: for the limit of two, as a try of the job, and as a record `replan`.
+- The job ends as `refused` with `refused: the ticket or plan contains a <kind>` when the new plan has the same problem, when
+  a person wrote or approved the plan, when the ticket itself holds the text, or when no try is left.
+- The value is in no reason and no record. The text of the request is searched once more before it is opened.
 
 ### Stop a repeated patch
 

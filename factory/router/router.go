@@ -450,6 +450,7 @@ type job struct {
 	ruled   bool           // a rule allowed the plan, so no person looked at it
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
+	leaked  bool           // one of these plans held a secret, so the next one that does ends the job
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
 	apart   bool           // the acceptance checks wait until every repo is written
 	update  *update        // of a bot, which the change has to contain
@@ -626,7 +627,12 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		if state != replan {
 			return state, err
 		}
-		if err := j.discard(err.Error()); err != nil {
+		if leak := (planSecret{}); errors.As(err, &leak) {
+			err = j.withhold(leak)
+		} else {
+			err = j.discard(err.Error())
+		}
+		if err != nil {
 			return "failed", err
 		}
 	}
@@ -1129,6 +1135,10 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	if j.update != nil {
 		p = j.update.widen(p)
 	}
+	// Before anything repeats a part of the plan: the log, the ledger, a person or an error below.
+	if state, err := j.clean(ctx, p, given == nil && j.kept == nil); state != "" {
+		return state, err
+	}
 	if err := contract.ValidatePlan(p); err != nil {
 		return "refused", err
 	}
@@ -1588,22 +1598,32 @@ func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
 	return err
 }
 
+func (j *job) title() string {
+	return j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))
+}
+
+// text is what the request of u says about p.
+func (j *job) text(p contract.Plan, u *unit, seq int, hash string) string {
+	text := body(j.ticket, p, u, seq, hash)
+	if j.update != nil {
+		text = j.update.note() + text
+	}
+	if j.res.Warning != "" {
+		text = "**" + j.res.Warning + "**\n\n" + text
+	}
+	return text
+}
+
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))}
+	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title()}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
 		return "failed", err
 	}
 	for i, u := range j.units {
-		text := body(j.ticket, j.plan, u, seq, hash)
-		if j.update != nil {
-			text = j.update.note() + text
-		}
-		if j.res.Warning != "" {
-			text = "**" + j.res.Warning + "**\n\n" + text
-		}
+		text := j.text(j.plan, u, seq, hash)
 		if kind := patch.FindSecret([]byte(b.Title+"\n"+text), u.secrets); kind != "" {
 			return "refused", fmt.Errorf("refused: the ticket or plan contains a %s", kind)
 		}
