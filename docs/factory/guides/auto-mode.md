@@ -86,8 +86,15 @@ about a quarter of an hour, and a good round sets it back. A broken `factory.yam
 with the last good settings, but merges nothing until the file can be read again. When the money for the day is
 used up, no job starts before midnight UTC.
 
-A ticket that comes while a round is busy waits until that round ends. Only one `run --watch` works with a data folder.
-After a crash or a restart of the machine it goes on where it was, and no ticket gets a second request. The panel
+A new ticket starts while other jobs still run, as soon as a place of `limits.parallel` is free: while a job works, the
+factory looks for new tickets as often as `--every` says, but not more often than every ten seconds, or up to a minute
+with more than four jobs. A ticket that already ran waits for the next round, and so does every ticket after a change
+of the switches of its project. With several projects, each has its turn: a project takes new tickets only while one of
+those that waited at the start of its turn still waits or works, and then the next project begins. An intake of your own
+program is asked once in each turn. `run` without `--watch` takes only the tickets that wait when it begins.
+
+Only one `run --watch` works with a data folder. After a crash or a restart of the
+machine it goes on where it was, and no ticket gets a second request. The panel
 shows on its first page whether it runs and since when.
 
 The program installs no service. These are examples to copy. Both read the tokens from the file `.env`, which only

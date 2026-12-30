@@ -65,7 +65,15 @@ type onceState struct {
 	candidates  map[string]struct{}
 	deferred    map[string]deferKind
 	outcomes    map[string]OnceOutcome
+
+	first   map[string]struct{} // the candidates of the single poll, without those that joined later
+	joining bool                // whether this tick takes issues that the run has not seen
 }
+
+// Again, when set, lets once mode poll again while an issue still waits or works and a slot is free. It is
+// asked on each such tick, on the event loop. When it says yes, issues that this run has not seen join it.
+// first tells whether an issue of the single poll still waits or works. It is set before Run.
+var Again func(first bool) bool
 
 // First, when set, tells the issues that go before all others. In once mode such an issue also joins the
 // run when it appears after the poll, as long as other candidates still wait. It is set before Run.
@@ -87,6 +95,7 @@ func newOnceState() *onceState {
 		candidates: make(map[string]struct{}),
 		deferred:   make(map[string]deferKind),
 		outcomes:   make(map[string]OnceOutcome),
+		first:      make(map[string]struct{}),
 	}
 }
 
@@ -108,6 +117,31 @@ func (s *onceState) pollNeeded() bool {
 	return s == nil || !s.polled || len(s.deferred) > 0
 }
 
+// lookAgain decides whether this tick polls for issues that the run has not
+// seen. Without [Again] it never does.
+func (s *onceState) lookAgain(state *State) bool {
+	if s == nil {
+		return false
+	}
+	s.joining = Again != nil && s.polled && !s.settled(state) &&
+		GlobalAvailableSlots(state.MaxConcurrentAgents, len(state.Running)) > 0 &&
+		Again(s.firstLeft(state))
+	return s.joining
+}
+
+// firstLeft reports whether a candidate of the single poll is still deferred,
+// running, claimed, or waiting for a retry.
+func (s *onceState) firstLeft(state *State) bool {
+	for issueID := range s.first {
+		_, deferred := s.deferred[issueID]
+		_, claimed := state.Claimed[issueID]
+		if deferred || claimed || state.Running[issueID] != nil || state.RetryAttempts[issueID] != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // endPoll marks the single poll as run, failed or not. Only the first call
 // counts.
 func (s *onceState) endPoll(failed bool) {
@@ -126,6 +160,7 @@ func (s *onceState) setCandidates(issues []domain.Issue) {
 	}
 	for _, issue := range issues {
 		s.candidates[issue.ID] = struct{}{}
+		s.first[issue.ID] = struct{}{}
 	}
 }
 
@@ -188,8 +223,8 @@ func (s *onceState) dropSlotWaiters() {
 }
 
 // dispatchInput returns the candidates a tick may dispatch: all of them on the
-// single poll, and afterwards only the deferred ones. A deferred ID that the
-// fetch no longer returns is dropped.
+// single poll, and afterwards only the deferred ones and those that join. A
+// deferred ID that the fetch no longer returns is dropped.
 func (s *onceState) dispatchInput(sorted []domain.Issue) []domain.Issue {
 	if s == nil || !s.polled {
 		return sorted
@@ -199,7 +234,7 @@ func (s *onceState) dispatchInput(sorted []domain.Issue) []domain.Issue {
 	for _, issue := range sorted {
 		returned[issue.ID] = struct{}{}
 		_, waits := s.deferred[issue.ID]
-		if _, seen := s.candidates[issue.ID]; !seen && First != nil && First(issue) {
+		if _, seen := s.candidates[issue.ID]; !seen && (s.joining || First != nil && First(issue)) {
 			s.candidates[issue.ID] = struct{}{}
 			waits = true
 		}

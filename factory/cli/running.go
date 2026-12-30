@@ -28,6 +28,8 @@ type running struct {
 	load func() (*config.Config, error)
 	log  *audit.Log
 	who  string
+	// every is how often a round of run --watch looks for new tickets while its jobs work.
+	every time.Duration
 
 	mu   sync.Mutex
 	c    *config.Config

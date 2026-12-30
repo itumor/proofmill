@@ -182,7 +182,7 @@ How a role reaches its model was already a provider of the feature `model_choice
 
 - **The page may let a factory merge now.** Before, it could not raise a level above `propose`. The reason was the right to run commands and to read secrets, and a merge level gives neither. So only `auto` and `auto_now` are allowed there, with a tick of their own in the review. Engines and programs stay in the file. While a project merges alone, the form of the project cannot point it at another repo, and a new project always starts with a person who merges.
 - **A company file has to allow it.** Without `allow_auto_mode: true` in the base, a file that extends it cannot merge at once. Silence means no, because a company file from before this version could not know the question.
-- **`run --watch` is one round after the other.** The orchestrator can poll without end, but it holds one project for each process and would start a failed ticket again at each poll. A round is the same code as `run`, with the same store that knows what is done. The price: a ticket that comes during a round waits until the round ends.
+- **`run --watch` is one round after the other.** The orchestrator can poll without end, but it holds one project for each process and would start a failed ticket again at each poll. A round is the same code as `run`, with the same store that knows what is done. A ticket that comes during a round can join it, see [below](#new-tickets-join-a-round-that-is-under-way).
 - **The stop is a file in the data folder,** read directly before each start and each merge. So it holds for every process that shares the folder and stays after a restart. A file that cannot be read counts as a stop. `stop` works with a broken `factory.yaml` and with a broken log, because that is when somebody needs it.
 - **Turning off counts at once, turning on from the next job.** A merge asks the newest settings. When they cannot be read, nothing merges.
 - **No service is installed.** The guide has examples for launchd and systemd. What starts with a machine is the choice of its owner.
@@ -240,3 +240,12 @@ The result of a merge is judged as one patch: everything that the request change
 - **A broken target branch gets one repeat and one ticket.** A check that fails now and then needs no job, and more than one ticket for the same commit would let a factory order work from itself without end. When the repair breaks the branch too, a person looks.
 - **Only `run --watch` repairs the target branch.** It alone starts the job for the ticket. A single run and the panel would leave a ticket that nobody works on.
 - **The ticket for a repair is an ordinary ticket.** It has a plan, tests, a review and a request, so a repair has no right that other work lacks.
+
+## New tickets join a round that is under way
+One job can take hours, and until now a ticket that came in the meantime waited for its end although places were free.
+
+- **The orchestrator polls again, and no second one runs beside it.** So one place counts the jobs, keeps the order of the tickets and obeys the stop. The hook `Again` stands beside `First` in `internal/orchestrator/once.go`. It is nil by default, so plain `--once` and `run` without `--watch` still poll once.
+- **A ticket that this round has seen does not start again in it.** The next round decides about it. Otherwise a ticket that fails at once would start at each look.
+- **With several projects, new tickets join only while one of the first look is left.** Projects have their turns one after the other, and a busy one would keep the next waiting for ever. A single project keeps nobody waiting, so it takes new tickets as long as a job works.
+- **No look while no job may start.** After a stop, after a change of the switches or without money for the day, a ticket would join only to be held back, and would then count as seen.
+- **A second look at a folder of tickets only adds.** A ticket that is known stays as it was, also when its file changed or is gone, because its job may be at work.
