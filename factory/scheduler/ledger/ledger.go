@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sync"
@@ -167,6 +168,11 @@ func (l *Ledger) Planned(key, print, made string, plan any) (ok bool, asked stri
 type Request struct {
 	Repo, ID string
 	Where    string // which repo of which forge, whatever the connection is called
+
+	// An older version did not store these.
+	Ticket string   `json:",omitempty"` // the key of the ticket that it is for
+	URL    string   `json:",omitempty"`
+	Files  []string `json:",omitempty"` // that it changes
 }
 
 // requests is one file for all routes. A changed route has a new folder, and its requests stay open.
@@ -185,13 +191,28 @@ func (l *Ledger) opened() (list []Request, err error) {
 	return list, json.Unmarshal(b, &list)
 }
 
-// Opened remembers a request for Open and reports whether it is new.
+// Requests returns the requests that nobody has seen ended yet. Some may be merged or closed by now.
+func (l *Ledger) Requests() ([]Request, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.opened()
+}
+
+// Opened remembers a request for Open and reports whether it is new. What is known about it already is
+// replaced, because a repair may change other files.
 func (l *Ledger) Opened(r Request) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	list, err := l.opened()
-	if err != nil || slices.Contains(list, r) {
+	if err != nil {
 		return false, err
+	}
+	if i := slices.IndexFunc(list, func(q Request) bool { return q.Repo == r.Repo && q.ID == r.ID && q.Where == r.Where }); i >= 0 {
+		if reflect.DeepEqual(list[i], r) {
+			return false, nil
+		}
+		list[i] = r
+		return false, Replace(l.requests(), list)
 	}
 	return true, Replace(l.requests(), append(list, r))
 }
