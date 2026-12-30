@@ -176,6 +176,8 @@ Gives lessons that a person has merged to later jobs.
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `repo` | text |  | The repo with the lessons, on the forge of the route. Without it there are no lessons. |
+| `learn` | `true` or `false` | `false` | Drafts a lesson for a job of one repo that needed three tries or more and was merged, or that stopped, tests it with three replays with it and three without, and opens a draft request in `repo` only when it helped. A person merges it. Only `run --watch` does so, in a place that no ticket needs. It needs `repo`. |
+| `learn_usd_per_day` | number, 0 or more | `2` | US dollars for the replays of `learn` on one day (UTC). They count towards `usd_per_day` too. `0` starts none. |
 
 ### gates
 

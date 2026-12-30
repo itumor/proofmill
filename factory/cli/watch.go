@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/memory"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
@@ -35,6 +37,9 @@ type gate struct {
 	places func() int
 	// breaker pauses the factory and allows a trial. Nil: it is off.
 	breaker *control.Guard
+	// spare is the place of a replay that tests a lesson. It is one of the places, and a ticket gets it back. Nil: no
+	// lesson is tested.
+	spare *spareRoom
 
 	mu      sync.Mutex
 	active  []string // the tickets of the jobs that started and did not end; empty for a job beside them
@@ -42,6 +47,7 @@ type gate struct {
 	working int
 	resting int   // jobs that wait for a forge or for the files of another job, and so work on nothing
 	waking  int   // those of them that want to go on, before any new job
+	wanting int   // jobs that wait for a place to begin
 	over    error // no job starts any more
 }
 
@@ -103,6 +109,8 @@ func (g *gate) leaveFor(ctx context.Context, ticket string) {
 func (g *gate) enter(ctx context.Context) bool { return g.enterFor(ctx, "") }
 
 func (g *gate) enterFor(ctx context.Context, ticket string) bool {
+	g.want(1)
+	defer g.want(-1)
 	for {
 		if in, over := g.tryFor(ticket); in || over {
 			return in
@@ -113,6 +121,12 @@ func (g *gate) enterFor(ctx context.Context, ticket string) bool {
 		case <-time.After(glance):
 		}
 	}
+}
+
+func (g *gate) want(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.wanting += n
 }
 
 func (g *gate) try() (in, over bool) { return g.tryFor("") }
@@ -130,7 +144,7 @@ func (g *gate) tryFor(ticket string) (in, over bool) {
 	if g.over != nil {
 		return false, true
 	}
-	if g.places != nil && g.working+g.waking >= g.places() {
+	if g.full(g.working + g.waking) {
 		return false, false
 	}
 	if g.breaker != nil {
@@ -148,6 +162,16 @@ func (g *gate) tryFor(ticket string) (in, over bool) {
 	return true, false
 }
 
+// full reports whether so many jobs leave no place for one more. When a replay has the last place, it has to go,
+// and the place is free a moment later. The caller holds the lock.
+func (g *gate) full(jobs int) bool {
+	if g.places == nil {
+		return false
+	}
+	n := g.places()
+	return jobs+1 >= n && g.spare.yield() || jobs >= n
+}
+
 // rest gives the place of a job to another one while it only waits. back waits until it has a place again.
 // When ctx ends first, the job counts as working too, because it comes to its end now.
 func (g *gate) rest() (back func(ctx context.Context) error) {
@@ -159,7 +183,7 @@ func (g *gate) rest() (back func(ctx context.Context) error) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.waking++
-		for ctx.Err() == nil && g.places != nil && g.working >= g.places() {
+		for ctx.Err() == nil && g.full(g.working) {
 			g.mu.Unlock()
 			sleep(ctx, glance)
 			g.mu.Lock()
@@ -384,6 +408,171 @@ func joins(now *running, g *gate, in ports.Intake, others bool) func(first bool)
 			}
 		}
 		return true
+	}
+}
+
+// spareRoom is the one place in which a round tests lessons, see memory.Learn. It outlives the gates of the round.
+type spareRoom struct {
+	mu     sync.Mutex
+	gate   *gate              // of the project that has its turn
+	since  time.Time          // when that turn began
+	idle   bool               // all projects had their turn, and nothing works
+	replay context.CancelFunc // ends the replay that has the place; nil: nobody has it
+}
+
+// turn says whose gate counts now. Without one, idle says whether the place is free.
+func (s *spareRoom) turn(g *gate, idle bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gate, s.since, s.idle = g, time.Now(), idle
+}
+
+// yield ends the replay, because somebody wants its place. It reports whether there was one. The caller tries
+// again until the replay has left.
+func (s *spareRoom) yield() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.replay == nil {
+		return false
+	}
+	s.replay()
+	return true
+}
+
+// take waits for a free place. ok is false when may says no.
+func (s *spareRoom) take(ctx context.Context, may func() bool) (held context.Context, free func(), ok bool) {
+	for ctx.Err() == nil && may() {
+		if held, free, ok := s.try(ctx); ok {
+			return held, free, true
+		}
+		sleep(ctx, glance)
+	}
+	return ctx, func() {}, false
+}
+
+func (s *spareRoom) try(ctx context.Context) (held context.Context, free func(), ok bool) {
+	s.mu.Lock()
+	g := s.gate
+	// The tickets that wait already come first, and the orchestrator needs a moment to find them.
+	early := g == nil && !s.idle || g != nil && time.Since(s.since) < 10*glance
+	s.mu.Unlock()
+	if early {
+		return nil, nil, false
+	}
+	if g != nil { // its lock comes first everywhere
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.over != nil || g.trial != nil || g.places != nil && g.working+g.waking+g.wanting >= g.places() {
+			return nil, nil, false
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gate != g || s.replay != nil {
+		return nil, nil, false
+	}
+	held, s.replay = context.WithCancel(ctx)
+	return held, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.replay()
+		s.replay = nil
+	}, true
+}
+
+// lessons is the learning beside the jobs of one round.
+type lessons struct {
+	spare *spareRoom
+	may   func() bool
+	stop  context.CancelFunc
+	done  chan struct{}
+	err   error // of memory.Learn, once done is closed
+	now   *running
+}
+
+// notBefore is where the running factory keeps the time before which no round learns, after an error. No
+// ticket has such a name.
+const notBefore = "\x00lessons"
+
+// learn starts it, when c wants it. A nil *lessons does nothing.
+func learn(ctx context.Context, now *running, c *config.Config, data, role string) *lessons {
+	if at, err := time.Parse(time.RFC3339Nano, now.told[notBefore]); !memory.Learns(c) || err == nil && time.Now().Before(at) {
+		return nil
+	}
+	was, err := now.load()
+	if err != nil {
+		return nil
+	}
+	ctx, stop := context.WithCancel(ctx)
+	l := &lessons{spare: &spareRoom{}, stop: stop, done: make(chan struct{}), now: now, may: func() bool {
+		if control.Stopped(data) != nil || spent(now, now.newest()) != nil {
+			return false
+		}
+		if p, err := control.Paused(data); c.Feature("breaker").On && (p != nil || err != nil) {
+			return false // the trial is for a ticket
+		}
+		is, err := now.load() // a changed file counts from the next round on, and learn may be off in it
+		return err == nil && reflect.DeepEqual(is, was)
+	}}
+	go func() {
+		defer close(l.done)
+		defer func() { // a lesson must not end the factory
+			if p := recover(); p != nil {
+				l.err = fmt.Errorf("the learning broke off: %v", p)
+			}
+		}()
+		l.err = memory.Learn(ctx, command.Env{Config: c, Data: data, Actor: now.who, Role: role, Load: now.load},
+			func(ctx context.Context) (context.Context, func(), bool) { return l.spare.take(ctx, l.may) })
+	}()
+	return l
+}
+
+// place is the spare place for the gates of the round.
+func (l *lessons) place() *spareRoom {
+	if l == nil {
+		return nil
+	}
+	return l.spare
+}
+
+// wait keeps a round open while a lesson is tested and no job works, until it is time to look for tickets
+// again. It reports whether the round has to look. Without it, the end of the round would end each replay.
+func (l *lessons) wait(ctx context.Context) bool {
+	if l == nil {
+		return false
+	}
+	select {
+	case <-l.done:
+		return false
+	default:
+	}
+	l.spare.turn(nil, true)
+	defer l.spare.turn(nil, false)
+	for next := time.Now().Add(l.now.every); time.Now().Before(next); {
+		if ctx.Err() != nil || !l.may() {
+			return false
+		}
+		sleep(ctx, min(glance, time.Until(next)))
+	}
+	return ctx.Err() == nil
+}
+
+// end stops the learning and waits for it. The next round goes on with it.
+func (l *lessons) end() {
+	if l == nil {
+		return
+	}
+	l.stop()
+	<-l.done
+	if l.err != nil {
+		fmt.Fprintln(os.Stderr, "learning from jobs:", l.err)
+		l.now.told[notBefore] = time.Now().Add(most).Format(time.RFC3339Nano)
 	}
 }
 

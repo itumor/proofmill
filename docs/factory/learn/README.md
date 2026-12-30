@@ -69,6 +69,7 @@ proofmill results                        the last 30 days, all projects
 proofmill results --days 7 --project Shop   one project, and what it used today
 proofmill results --json                 the same numbers for a program, with every ticket
 proofmill results --target 0.05          also: did more than 5 % of the merged tickets break something?
+proofmill results --by version           the numbers for each version of the factory: better or worse than before?
 proofmill results compare a.json b.json  which of two versions of a workflow passes more tickets?
 ```
 
@@ -243,6 +244,59 @@ This is an estimate from past tickets. A person decides.
 - `propose` means more tickets, also when it is only one more. The two numbers at the end of the line show how many changed sides: 5 to 0 says more than 6 to 5.
 - Past tickets were written for the old version, so the result is an estimate and no proof.
 - Nothing runs the tickets again for you yet. You need two data folders with the same tickets.
+
+### Compare the versions of the factory: `results --by version`
+
+A new model, prompt, setting or version of the program makes the factory different, and not always better. Each job
+records a short hash of its setup when it starts, as `setup` in the record `gate.start`. The report groups the tickets by it:
+
+```bash
+proofmill results --by version
+proofmill results --by version --days 90 --project Shop --json
+```
+
+```text
+version 3f9c1a07be52: 40 tickets, the first on 2027-01-04
+  a request at the first try                   30 of 40 (75 %)
+  ...
+  cost for each ticket                         1.10 US dollars
+
+version b81d5e6620fa: 40 tickets, the first on 2027-01-18
+  a request at the first try                   14 of 40 (35 %)
+  ...
+  compared with 3f9c1a07be52                   worse
+     clearly lower: a request at the first try, 14 of 40 (35 %), before 30 of 40 (75 %)
+```
+
+Each block has the first four numbers of [the report](#see-whether-the-factory-works) and the cost. The setup with the
+oldest ticket comes first, and each one is compared with the recorded setup before it:
+
+| Verdict | When |
+|---|---|
+| `worse` | at least one of the four numbers is clearly lower, also when another one is clearly higher |
+| `better` | at least one is clearly higher, and none is clearly lower |
+| `no clear difference` | neither. That is no proof that both are equally good: more tickets may still show a difference |
+| `too few jobs` | one of the two sides has fewer than 20 tickets that got a request or ended. What still runs or waits for its plan is shown and does not count here |
+
+**When a difference is clear.** Two shares are never quite the same, so the report asks whether chance alone could
+explain the distance. It uses the two-proportion z-test with a pooled share, and a difference is clear from 2.58 standard
+errors on. Without a real change, chance gets there about once in 100 comparisons of one number. With 20 tickets on each side, 16 before and 8
+now is clear, and 16 before and 9 now is not. With 400 on each side, 60 % and 50 % is clear. A number counts only when its own
+`m` is at least 20 on both sides, so with few merged tickets only the first number decides.
+
+- The cost is shown and does not decide. A cheaper setup that is `worse` is still `worse`.
+- The hash covers the program file, which holds the built-in prompts, the models, the features, the limits without
+  `transcript_days`, the extra protected classes, the prompts and skills of the packs, and the settings of the project
+  without its name, its tickets, its repos and `close_ticket`. So projects with the same setup share a group. Every new build
+  of the program is a new version, also when only its docs changed.
+- A ticket belongs to the last setup that was allowed to start it before its first request. When a plan waited for
+  a person, that is the setup that made the plan, because going on with it is no new start.
+- Tickets of an older log, and jobs whose program file or pack could not be read, stand under `version not recorded`.
+  This group gets no verdict and is never compared with another one.
+- The setups ran on different tickets at different times. Harder tickets look like a worse factory, so read the
+  tickets before you blame the setup.
+- It only informs. Nothing is changed or taken back, no ticket is written, and `worse` ends the command without an error.
+- The hash does not say what changed. Your settings file and its history do. `--target` does not go with `--by`.
 
 ## See what a ticket was meant to reach: `objective`
 
@@ -603,6 +657,46 @@ difference, the command drafts a request that removes it, and a person decides. 
 clear effect only.
 
 A lesson from a ticket or a repo is hostile text until somebody has read it. Read it like code.
+
+### Lessons that the factory drafts by itself
+
+```yaml
+features:
+  memory: { on: true, repo: team/lessons, learn: true, learn_usd_per_day: 2 }
+```
+
+With `learn: true`, off by default, `proofmill run --watch` learns from its own trouble:
+
+1. It takes a job of one repo that needed three tries or more and was merged, or that stopped, the newest first.
+   Each new try of a step or of the writer counts, in all runs of the job. A job without news for 30 days, one
+   whose next run goes on with it, and one with a request from `lesson propose` are left alone.
+2. It drafts a lesson without a model, from fixed words about each cause, the names of the checks that failed, and
+   the planned files that the repo had already. A name that the ticket contains, or that has three words of the
+   ticket in a row, is left out, and so is the reason from the log.
+3. It does the job again, three times with the draft and three times without it, on top of the merged lessons.
+4. When the draft helped, by the same rule as above, a draft request in the lessons repo adds it. The request says how
+   the replays ended, such as `3 of 3 replays passed with the lesson, 1 of 3 without it`. Nothing uses the lesson
+   before a person merges it.
+
+A draft that did not help leaves only the record `lesson.learned` in the audit log. Each job gets one verdict, and no
+second draft. When a server is away or a check says nothing, the work begins again later; after the third such
+failure, or at once when another try cannot help, the record is `lesson.unjudged` with the reason.
+
+**Money.** The replays of a day (UTC) cost at most `learn_usd_per_day`, 2 US dollars by default, and they count
+towards `usd_per_day` too. When either is used up, the replay that runs ends and none starts before the next day, which
+goes on with the replays that are left. A replay may also cost no more than `usd_per_run`. When a single replay costs more
+than it may, the job is given up, so raise the limit if the log says so. The use is booked under `learn:<job>`, belongs to no
+project, and does not change the cost of the job. A call that was under way at the limit can go a little over it.
+
+**Tickets come first.** A replay runs only in a place of `parallel` that is free, one at a time. When a ticket wants the
+place, the replay ends and is done again later; what it cost is spent. While no job works, the round stays open for
+the replays and looks for tickets at the interval of `--every`. No replay starts after `stop`, during a pause of the breaker,
+or after a change of the settings file, until the next round.
+
+**Turn it off** with `learn: false`, or `learn_usd_per_day: 0`. The commands above work as before, and merged lessons stay in
+use. To take a merged lesson away, remove its file from the lessons repo.
+
+Jobs that change several repos are not learned from yet.
 
 ## Add a provider, a pack or an engine
 
