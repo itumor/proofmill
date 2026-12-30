@@ -416,7 +416,7 @@ func (c *Config) Limit(name string) float64 {
 	if v, ok := c.Limits[name]; ok {
 		return v
 	}
-	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20, "transcript_days": 14,
+	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20, "usd_per_project_day": math.Inf(1), "transcript_days": 14,
 		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "worker_quiet_minutes": 0, "check_cpus": 2, "check_memory_mb": 2048}[name]
 }
 

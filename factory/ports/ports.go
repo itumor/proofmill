@@ -86,6 +86,7 @@ type Ended struct {
 	Since   time.Time       // the last merge
 	Moved   time.Time       // until then the factory itself may have changed the status
 	Comment string          // its first line names the job, and tells our comment from all others
+	Newest  bool            // no later run of the job began, so a ticket that still has its first status was not given back
 }
 
 // ErrOtherTicket says that the tracker of a route has no such ticket, or one with another address.
@@ -123,6 +124,7 @@ type Run struct {
 	Plan     contract.Plan
 	Ticket   contract.Ticket
 	Feedback string // why the last round failed; the worker finds it in /work/job/feedback.txt
+	Findings string // JSON array of what the review found in the last round; /work/job/findings.json. Empty: no such file
 	Guide    string // what the packs say about the language; /work/job/guide.md
 	Command  []string
 	Limits   contract.Limits

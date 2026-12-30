@@ -39,6 +39,7 @@ var Ranges = []Range{
 	{"repair_rounds", "Repair rounds", true, 0, 100, false}, // a change that can never pass would go round for ever
 	{"usd_per_run", "US dollars for each run", false, 0, 100_000, true},
 	{"usd_per_day", "US dollars for each day", false, 0, 1_000_000, true},
+	{"usd_per_project_day", "US dollars for each project for each day", false, 0, 1_000_000, false}, // an empty field is no limit already
 	{"worker_cpus", "CPUs of a worker", false, 0.1, 256, false},
 	{"worker_memory_mb", "Memory of a worker in MB", true, 256, 1_048_576, false},
 	{"worker_minutes", "Minutes of a worker", true, 1, 480, false},

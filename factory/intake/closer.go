@@ -165,7 +165,7 @@ func (t *tracker) Close(ctx context.Context, e ports.Ended) (string, error) {
 	}
 	if !now.done {
 		// The label "done" on an open ticket with our comment is a call that was cut off.
-		if !strings.EqualFold(now.State, t.status["review"]) && !(now.said && strings.EqualFold(now.State, t.status["done"])) {
+		if !strings.EqualFold(now.State, t.status["review"]) && !(now.said && strings.EqualFold(now.State, t.status["done"])) && !t.unmoved(now.State, e) {
 			return fmt.Sprintf("somebody moved the ticket: its status is %q and not %q", now.State, t.status["review"]), nil
 		}
 		again, err := t.reopened(ctx, now.Identifier, e)
@@ -182,6 +182,14 @@ func (t *tracker) Close(ctx context.Context, e ports.Ended) (string, error) {
 		}
 	}
 	return "", a.TransitionIssue(ctx, now.ID, t.status["done"])
+}
+
+// unmoved says that the ticket still has the label with which the job took it: the run ended before the
+// orchestrator moved it on. On Jira and Linear the log does not hold the status, so there nobody can tell.
+func (t *tracker) unmoved(state string, e ports.Ended) bool {
+	todo := t.status["todo"]
+	return t.labelled() && e.Newest && strings.EqualFold(state, todo) &&
+		slices.ContainsFunc(e.Ticket.Labels, func(l string) bool { return strings.EqualFold(l, todo) })
 }
 
 // Reopen brings the ticket back to "review": a person has to look, and the factory must not begin

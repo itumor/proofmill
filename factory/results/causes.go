@@ -73,6 +73,11 @@ var repeat = &Cause{Change, "the writer made the same refused change again, so t
 
 var twice = regexp.MustCompile(`^repeat_stop: `)
 
+// projectMoney is the cause of a job whose project reached limits.usd_per_project_day.
+var projectMoney = &Cause{Limit, "the money of this project for the day was used up", "Start a run tomorrow (the day ends at 00:00 UTC), or raise the limit of a project for each day under Setup, Limits."}
+
+var ofProject = regexp.MustCompile(`\(usd_per_project_day\)`)
+
 // rules are asked in this order, and the first one that fits counts. The worker and the forge come
 // before the money, because a worker that dies costs money too.
 var rules = []struct {
@@ -102,6 +107,7 @@ var rules = []struct {
 	{"model", regexp.MustCompile(`last call to the model failed|the model server `)},
 	{"no price", regexp.MustCompile(`a model call has no price`)},
 	{"day money", regexp.MustCompile(`\(usd_per_day\)`)},
+	{"project money", ofProject},
 	{"run money", regexp.MustCompile(`\(usd_per_run\)`)},
 	{"sandbox", regexp.MustCompile(`(?i)sandbox did not start|so no sandbox|proxy did not start|not on this machine|no such image|exit code 12[67]\b|^docker |pod \S+ (cannot|did not) start|does not enforce network policies|(proxy of|connection to) the sandbox|needs an image`)},
 	{"program", regexp.MustCompile(`^provider |the external `)},
@@ -120,6 +126,9 @@ func match(reason string) *Cause {
 			}
 			if r.fits == twice {
 				return repeat
+			}
+			if r.fits == ofProject {
+				return projectMoney
 			}
 			return causes[r.cause]
 		}

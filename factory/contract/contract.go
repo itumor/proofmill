@@ -74,6 +74,9 @@ type Evidence struct {
 	Result  string `json:"result"` // passed, failed, skipped
 	Summary string `json:"summary"`
 	Log     string `json:"log,omitempty"`
+	// Findings is the JSON array of what a reviewer found, for the next writer only. It stays out of the
+	// audit log, and external programs do not know it.
+	Findings string `json:"-"`
 }
 
 type Limits struct {

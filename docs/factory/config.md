@@ -260,6 +260,15 @@ Thresholds of a breaker for the whole factory, counted over all routes from the 
 | `failed_jobs` | whole number, 1 or more | `5` | The breaker trips at so many failed jobs in the window. A job that fails more than once counts once. |
 | `broken_mains` | whole number, 1 or more | `2` | The breaker trips at so many main branches in the window that broke after a merge of the factory. The same job and repo count once. |
 
+### incidents
+
+The alerts that fire now. `proofmill incidents` asks one source once and prints the time and the name of each alert. A source that gives no usable answer is printed as unknown. The command only reads: it writes no audit record, creates no ticket and pages nobody. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | `false` | Whether `proofmill incidents` asks the source. |
+| `source` | text | **required** | The `http` or `https` address that answers a GET with a JSON list of the firing alerts, in the form of Alertmanager, such as `https://alerts.example.com/api/v2/alerts`. It is asked without a token, and a user name or password in the address is refused. |
+
 ## models
 
 The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A plan may name a profile from `model_choice.profiles`, and then the job uses the role of that profile in place of the writer. Without a name it uses `writer`. A profile adds no provider, key, price or image: its role must stand here. A run that is under way takes a new model for its next job.
@@ -284,6 +293,7 @@ What the factory may use. A run that is under way takes a new value for its next
 | `repair_rounds` | whole number, 0 or more | `3` | How often a job may try again after a failure, for every route without a number of its own in `recover`. |
 | `usd_per_run` | number, 0 or more or `none` | `5` | US dollars for one job. A job over it is stopped. `none` is no limit. |
 | `usd_per_day` | number, 0 or more or `none` | `20` | US dollars for all jobs of a day. `none` is no limit. |
+| `usd_per_project_day` | number, 0 or more or `none` | `none` | US dollars for all jobs of one project on one day (UTC). The same amount holds for every project. A project that reaches it starts no new job until 00:00 UTC, and the other projects go on. `none` is no limit. |
 | `scale_parallel` | `true` or `false` | `false` | Whether the daily budget lowers the number of jobs at the same time, see `parallel`. It needs `usd_per_job` and never raises a limit. A file that extends another one can turn it on, not off. |
 | `usd_per_job` | number |  | US dollars that one job is expected to cost, above 0. Only `scale_parallel` uses it, and without it the number stays at `parallel`. It stops no job: `usd_per_run` does. A file that extends another one cannot lower it. |
 | `worker_cpus` | number, 0.1 or more | `1` | CPUs of one worker with a model: the planner, the writer or the reviewer. |
