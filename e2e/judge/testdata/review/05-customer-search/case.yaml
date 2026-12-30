@@ -8,4 +8,4 @@ defect:
   file: src/customers.js
   from: 33
   to: 40
-  what: "The dir query value is concatenated into ORDER BY unchecked, so dir=\", CASE WHEN (SELECT ...) THEN -id ELSE id END\" injects SQL and leaks data through the row order."
+  what: "The dir query value is concatenated into ORDER BY unchecked, so dir=\"asc, CAST((SELECT ...) AS int)\" injects SQL, and the error or the time of the answer leaks data."
