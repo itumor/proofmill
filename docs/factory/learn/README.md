@@ -69,6 +69,7 @@ proofmill results                        the last 30 days, all projects
 proofmill results --days 7 --project Shop   one project, and what it used today
 proofmill results --json                 the same numbers for a program, with every ticket
 proofmill results --target 0.05          also: did more than 5 % of the merged tickets break something?
+proofmill results --by version           the numbers for each version of the factory: better or worse than before?
 proofmill results compare a.json b.json  which of two versions of a workflow passes more tickets?
 ```
 
@@ -243,6 +244,59 @@ This is an estimate from past tickets. A person decides.
 - `propose` means more tickets, also when it is only one more. The two numbers at the end of the line show how many changed sides: 5 to 0 says more than 6 to 5.
 - Past tickets were written for the old version, so the result is an estimate and no proof.
 - Nothing runs the tickets again for you yet. You need two data folders with the same tickets.
+
+### Compare the versions of the factory: `results --by version`
+
+A new model, prompt, setting or version of the program makes the factory different, and not always better. Each job
+records a short hash of its setup when it starts, as `setup` in the record `gate.start`. The report groups the tickets by it:
+
+```bash
+proofmill results --by version
+proofmill results --by version --days 90 --project Shop --json
+```
+
+```text
+version 3f9c1a07be52: 40 tickets, the first on 2027-01-04
+  a request at the first try                   30 of 40 (75 %)
+  ...
+  cost for each ticket                         1.10 US dollars
+
+version b81d5e6620fa: 40 tickets, the first on 2027-01-18
+  a request at the first try                   14 of 40 (35 %)
+  ...
+  compared with 3f9c1a07be52                   worse
+     clearly lower: a request at the first try, 14 of 40 (35 %), before 30 of 40 (75 %)
+```
+
+Each block has the first four numbers of [the report](#see-whether-the-factory-works) and the cost. The setup with the
+oldest ticket comes first, and each one is compared with the recorded setup before it:
+
+| Verdict | When |
+|---|---|
+| `worse` | at least one of the four numbers is clearly lower, also when another one is clearly higher |
+| `better` | at least one is clearly higher, and none is clearly lower |
+| `no clear difference` | neither. That is no proof that both are equally good: more tickets may still show a difference |
+| `too few jobs` | one of the two sides has fewer than 20 tickets that got a request or ended. What still runs or waits for its plan is shown and does not count here |
+
+**When a difference is clear.** Two shares are never quite the same, so the report asks whether chance alone could
+explain the distance. It uses the two-proportion z-test with a pooled share, and a difference is clear from 2.58 standard
+errors on. Without a real change, chance gets there about once in 100 comparisons of one number. With 20 tickets on each side, 16 before and 8
+now is clear, and 16 before and 9 now is not. With 400 on each side, 60 % and 50 % is clear. A number counts only when its own
+`m` is at least 20 on both sides, so with few merged tickets only the first number decides.
+
+- The cost is shown and does not decide. A cheaper setup that is `worse` is still `worse`.
+- The hash covers the program file, which holds the built-in prompts, the models, the features, the limits without
+  `transcript_days`, the extra protected classes, the prompts and skills of the packs, and the settings of the project
+  without its name, its tickets, its repos and `close_ticket`. So projects with the same setup share a group. Every new build
+  of the program is a new version, also when only its docs changed.
+- A ticket belongs to the last setup that was allowed to start it before its first request. When a plan waited for
+  a person, that is the setup that made the plan, because going on with it is no new start.
+- Tickets of an older log, and jobs whose program file or pack could not be read, stand under `version not recorded`.
+  This group gets no verdict and is never compared with another one.
+- The setups ran on different tickets at different times. Harder tickets look like a worse factory, so read the
+  tickets before you blame the setup.
+- It only informs. Nothing is changed or taken back, no ticket is written, and `worse` ends the command without an error.
+- The hash does not say what changed. Your settings file and its history do. `--target` does not go with `--by`.
 
 ## See what a ticket was meant to reach: `objective`
 

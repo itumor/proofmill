@@ -99,6 +99,7 @@ type Router struct {
 
 // New makes the providers of one route. data is a private folder of the route.
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
+	binary() // now, because an update may replace the file while this process runs
 	project := results.Name(route)
 	route.Name, route.CloseTicket = "", nil // neither makes new work out of a finished ticket
 	r := &Router{cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data}
@@ -503,9 +504,14 @@ func (j *job) branch() string { return branchOf(j.ticket.Key) }
 func branchOf(key string) string { return proofmill.Name + "/" + key }
 
 func (j *job) allowed(d ports.Decision, action string) (bool, error) {
+	say := func() error { return j.record("gate."+action, j.ticket.Key, d) }
+	if action == "start" {
+		detail := startRecord{d, j.setup()} // of now, also when it is written later
+		say = func() error { return j.record("gate.start", j.ticket.Key, detail) }
+	}
 	if j.held {
 		if d.Allow { // recorded when the job starts, or each look at a job that still waits would be an event
-			j.unsaid = append(j.unsaid, func() error { return j.record("gate."+action, j.ticket.Key, d) })
+			j.unsaid = append(j.unsaid, say)
 			return true, nil
 		}
 		if err := j.free(); err != nil {
@@ -515,7 +521,7 @@ func (j *job) allowed(d ports.Decision, action string) (bool, error) {
 	if j.asked != "" && (action == "start" && d.Allow || action == "plan" && !d.Allow && d.Reason == j.asked) {
 		return d.Allow, nil // recorded when it was said for the first time
 	}
-	err := j.record("gate."+action, j.ticket.Key, d)
+	err := say()
 	return d.Allow && err == nil, err
 }
 
