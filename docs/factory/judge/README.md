@@ -242,6 +242,44 @@ docker build --target browser -t proofmill/browser:1.66.1 packs/images
 
 New tests run in a second pass, so they cannot replace the old ones. A test file that only moved is judged at its old place. A test that contradicts an existing one cannot pass: change such a test yourself, or remove it first.
 
+## What a job proved: `proof`
+
+`proofmill proof <job>` prints one page that answers "how do you know that this is right?". It reads only the audit log: no model, forge or tracker is asked, and nothing is written. `--json` prints the same page for other tools.
+
+```bash
+proofmill proof shop-web-12
+```
+
+The first line says that the chain of the log is intact. When a record was changed or removed, the command ends with an error and prints no page and no verdict. The chain cannot show that the newest records were cut off, so the line also has the number of records and the hash of the last one, to compare with a copy that you keep elsewhere. Then come:
+
+- each `- [ ]` line of the ticket in the newest plan, with the checks whose name it contains, as in [the coverage of a plan](#a-check-for-each-checklist-line). Each check has its result, its exit code before and after the change, and the commit;
+- the other checks, which cover no line;
+- for each repo the review with its model, the CI of the request, who merged and why that was allowed, and the state of the target branch afterwards.
+
+| Verdict | When |
+|---|---|
+| `proven` | The change is merged and there is no gap: each line has a check, every check and the review passed, the CI passed for the checked commit, that commit was merged, and the target branch was healthy afterwards. |
+| `partly proven` | The change is merged and nothing failed, but there is at least one gap. The page lists all of them. |
+| `not proven` | The change is not merged or was taken back, no check passed, a check, the review or the CI failed, or the target branch is broken after the merge. The page says which. |
+
+The gaps:
+
+| Gap | Meaning |
+|---|---|
+| `skipped check` | A check, a test or the review was `skipped`, which is [no proof](#evidence-that-says-skipped). |
+| `line without a check` | No check of the plan has a name that the line contains. |
+| `unchecked merge` | Nobody looked at the target branch after the merge, or it had no clear state. |
+| `not in the log` | The log does not hold it, such as the text of the ticket, a checklist, a result, the review, the CI, or who merged which commit. |
+| `another commit` | The CI ran for a commit other than the checked one, or another one was merged. |
+| `CI not passed` | The CI of the request did not end, or the repo has none. |
+| `broke and healed` | The target branch broke after the merge and was healthy again later. |
+| `open revert` | A request that takes the change back is still open. |
+
+- `proven` is about the records, not about the code: a weak check passes too, and only its name is compared with the line. An exit code of 0 before the change means that the line held before.
+- The log names the merged commit only for a request at the level `shadow`, `auto` or `auto_now`, or of a class that is protected there. Any other merge by a person is at most `partly proven`.
+- A new plan of the same job starts the proof again: the checks that ran for the older plan do not count.
+- The panel does not show this page yet.
+
 ## Known limits
 
 - The code under test runs in the same sandbox as its test runner. Code written to deceive can print a false result or replace an assert function, and so can a new test file. The review and the person who merges are there for that.
