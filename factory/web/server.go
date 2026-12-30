@@ -244,6 +244,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /undo", s.as("start", s.draftRevert))
 	mux.HandleFunc("POST /approvals", s.as("", s.answer)) // it authorizes with the requester
 	mux.HandleFunc("POST /reverted", s.as("cancel", s.reverted))
+	mux.HandleFunc("POST /sample", s.as("cancel", s.judge))
 	mux.HandleFunc("POST /logout", s.logout)
 	sameOrigin := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

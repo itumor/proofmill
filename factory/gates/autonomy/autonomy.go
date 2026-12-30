@@ -180,6 +180,7 @@ type State struct {
 
 	dark    map[string]int    // by project: the record with which an admin turned the dark on
 	repairs map[string]string // jobs whose ticket the factory wrote to repair a target branch, with its repo
+	taken   map[string]bool   // jobs whose change a person took back
 }
 
 // Off is the end of merging at once in the repos of a project, until an admin turns them on again.
@@ -297,7 +298,7 @@ func (s State) watched(u *Unit) bool {
 
 // Replay computes the state. Records marked as test data count only when test is true.
 func Replay(recs []audit.Record, test bool) State {
-	s := State{Trust: map[Key]Trust{}, repairs: map[string]string{}, dark: map[string]int{}}
+	s := State{Trust: map[Key]Trust{}, repairs: map[string]string{}, taken: map[string]bool{}, dark: map[string]int{}}
 	tickets := map[string]string{} // by address: the repo that it repairs
 	for _, r := range recs {
 		switch r.Action {
@@ -318,6 +319,9 @@ func Replay(recs []audit.Record, test bool) State {
 			if json.Unmarshal(r.Detail, &d) == nil && tickets[d.Ticket.URL] != "" {
 				s.repairs[r.Job] = tickets[d.Ticket.URL]
 			}
+			continue
+		case "sample.judged":
+			s.judged(r)
 			continue
 		}
 		if state, ok := strings.CutPrefix(r.Action, "job."); ok && state == "opened" {
@@ -361,11 +365,11 @@ func Replay(recs []audit.Record, test bool) State {
 		if kind == "revert" {
 			var d revert
 			if json.Unmarshal(r.Detail, &d) == nil && (test || !d.Test) {
-				s.revert(r, d.Practised)
-				for _, u := range s.Units {
-					if u.Job == r.Job && u.Level == "auto_now" && !d.Practised {
-						s.Off = append(s.Off, Off{Connection: connection(u.Route), Server: u.Server, Repos: []string{u.Repo}, Job: r.Job, Why: "the change of " + r.Job + " was taken back"})
-					}
+				if d.Practised {
+					s.revert(r, true)
+				} else {
+					s.taken[r.Job] = true
+					s.distrust(r, "the change of "+r.Job+" was taken back")
 				}
 			}
 			continue

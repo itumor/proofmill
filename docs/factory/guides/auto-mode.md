@@ -23,6 +23,31 @@ only for a project whose checks you would trust without looking. The program `pr
 7. **Some time with a person.** Let the project run at the [level](../govern/README.md#autonomy) `shadow` or `auto` first. The page Autonomy then shows how
    often the factory would have been right.
 
+Then ask whether the project is ready to run without people:
+
+```bash
+proofmill dark check <project>
+```
+
+It prints one line for each condition, `met`, `not met` or `not known`, and what to do:
+
+| Condition | When it is met |
+|---|---|
+| A CI on the main branch | after the last merge of the project that the log knows about, checks finished in each of its repos |
+| A reviewer with another model than the writer | no writer uses a model of the reviewer, also not one for a label, a profile or a failover |
+| Both limits of money | neither `usd_per_run` nor `usd_per_day` is `none`; the defaults count |
+| `after_merge` | the feature is on |
+| Scenarios | `scenarios: true` in `features.tests`, and the feature is on |
+| A request at the first try | at least 80 % of the tickets |
+| Checked after the merge | at least 95 % of the merged tickets |
+| Still good 7 days after the merge | at least 95 % of the tickets that were merged at least 7 days ago |
+
+The last three are the numbers of `proofmill results` for the tickets that began in the last 30 days. With fewer than 20
+merged tickets they are `not known`, and the last one also with fewer than 20 that are old enough. The targets are fixed.
+
+The command only reads the settings and the audit log, and turns nothing on. It ends with the exit code 0 only when every
+condition is met: `not known` never counts as met. It does not check the points 2, 3 and 7 above, so look at them yourself.
+
 ## Turn it on
 
 Open **Setup** in the [panel](../govern/README.md#web-panel) and press **Automation** beside the project. Only an admin can save.
@@ -224,9 +249,22 @@ features:
 | `failed_jobs` | jobs that failed; a job that fails twice counts once |
 | `broken_mains` | main branches that broke after a merge of the factory; the same job and repo count once |
 
-**This version only reports.** The breaker does not stop the factory yet, also not with `on: true`, and `doctor` says so.
-Until it does, stop the factory yourself when a line says `would trip`: run `proofmill stop`, find the cause, and then run
-`proofmill start`. A stopped factory works again only after that.
+With `on: false`, nothing happens when a line says `would trip`. With `on: true`, the factory helps itself:
+
+1. When a threshold is reached, no new job starts in any project, also after a restart. Running jobs go on to their end, and
+   `run --watch` still looks at open requests and merges them where a project allows it. To solve a merge conflict or to repair
+   the update of a bot is a new job too, so it waits.
+2. After 15 minutes one job starts alone as a trial. The others wait until it has ended.
+3. When the trial gets its request, the factory goes on, and older failures no longer count for the breaker.
+4. When the trial fails, the wait doubles, up to 6 hours, and then the next trial starts. After any other end, such as a plan
+   that waits for a person or a killed process, the same wait begins again. A ticket for which nothing had to run is no trial.
+
+`proofmill run` without `--watch` ends with an error during a pause. `doctor` shows the pause and when a trial may start. The
+log has `breaker.paused`, `breaker.trial`, `breaker.trial.ended` for a trial without a request, and `breaker.ended`. The breaker
+counts from the audit log, so it needs the feature `audit`.
+
+A stop by a person is stronger: it also holds back the trial, and only **Start again** or `proofmill start` ends it. A start does
+not end a pause of the breaker. To work without waiting for the trial, set `on: false`; the next round uses it.
 
 ## Undo a merge
 

@@ -41,6 +41,7 @@ func TestLine(t *testing.T) {
 		return map[string]any{"step": step, "try": n, "limit": 3, "cause": "exit code 1"}
 	}
 	start := []rec{{"gate.start", yes}, {"plan", plan}, {"gate.plan", yes}}
+	away := rec{"forge.away", map[string]any{"step": "request", "cause": "503", "until": "2026-12-30T18:00:00Z"}}
 	with := func(more ...rec) []rec { return append(append([]rec{}, start...), more...) }
 	for name, c := range map[string]struct {
 		recs         []rec
@@ -89,6 +90,8 @@ func TestLine(t *testing.T) {
 		"checks fail, try":     {with(rec{"round", bad}, rec{"recover", try("checks", 1)}), "pppnf--", "running", "running", 0},
 		"CI fails, then build": {with(rec{"round", good}, rec{"ci", map[string]any{"ci": "failed"}}, rec{"recover", try("checks", 1)}, rec{"recover", try("build", 2)}), "pppn---", "running", "running", 0},
 		"forge again":          {with(rec{"round", good}, rec{"recover", try("request", 1)}), "pppppn-", "running", "running", 0},
+		"forge away":           {with(rec{"round", good}, away), "pppppn-", "running", "running", 0},
+		"forge back":           {with(rec{"round", good}, rec{"ci", map[string]any{"ci": "failed"}}, away, rec{"forge.back", nil}), "pppnf--", "running", "running", 0},
 		"no try is left":       {with(rec{"recover", try("build", 3)}, rec{"job.failed", end("exit code 1 (no try is left, 3 of 3 are used)")}), "pppf---", "failed", "stopped", 0},
 		"a new plan":           {with(rec{"round", outside}, rec{"replan", map[string]any{"plan": 1, "limit": 2, "cause": "x"}}), "pn-----", "running", "running", 0},
 		"stopped, ticket gone": {with(rec{"round", bad}, rec{"job.refused", end("t failed")}, rec{"ticket.gone", ports.Decision{Reason: "somebody closed the ticket"}}), "ppppf--", "closed", "done", 0},
@@ -179,6 +182,31 @@ func TestTriesAreShown(t *testing.T) {
 	if strings.Contains(got, "because this failed: the CI") || !strings.Contains(got, "were not repeated") || !strings.Contains(got, "try 1 of 3 at Plan, because this failed") {
 		t.Error("the page of the job is wrong after the repair:\n", got)
 	}
+}
+
+// The page says that the job waits, for whom and until when, and stops saying it when the forge is back.
+func TestThePageSaysThatTheForgeIsAway(t *testing.T) {
+	p := newPanel(t)
+	c, _, _ := p.login("vera@example.com", nil, nil)
+	add := func(action string, detail any) { p.s.log.Append("x", action, "J-1", detail) }
+	shows := func(want bool) {
+		t.Helper()
+		for _, path := range []string{"/", "/job?key=J-1"} {
+			_, page := p.get(c, path)
+			page, _, _ = strings.Cut(page, "<h2>Records</h2>")
+			if strings.Contains(page, "Waits for the forge, until 18:00 UTC at the latest: GET /pulls/1: 503 &lt;b&gt;") != want {
+				t.Errorf("%s: want the wait shown: %v\n%s", path, want, page)
+			}
+		}
+	}
+	add("gate.start", ports.Decision{Allow: true})
+	add("gate.plan", ports.Decision{Allow: true})
+	add("round", map[string]any{"repo": "a/b", "files": []string{"x"}})
+	shows(false)
+	add("forge.away", map[string]any{"step": "request", "cause": "GET /pulls/1: 503 <b>", "until": "2026-12-30T18:00:00Z"})
+	shows(true)
+	add("forge.back", map[string]any{"step": "request"})
+	shows(false)
 }
 
 // The conflict, its files, each try and the end, also after a later run of the job.

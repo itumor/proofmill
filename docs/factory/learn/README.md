@@ -72,7 +72,7 @@ proofmill results --target 0.05          also: did more than 5 % of the merged t
 proofmill results compare a.json b.json  which of two versions of a workflow passes more tickets?
 ```
 
-The report begins with four numbers that say how well the factory works alone. Each one is `n of m`:
+The report begins with five numbers that say how well the factory works alone. Each one is `n of m`:
 
 | Number | What n and m are |
 |---|---|
@@ -80,14 +80,16 @@ The report begins with four numbers that say how well the factory works alone. E
 | merged without a person | n: tickets of which the factory merged every request. m: all merged tickets, also those that broke something or were reverted |
 | checked after the merge | n: merged tickets for which the checks of the target branch gave a clear answer, good or broken, for every request. m: all merged tickets |
 | still good 7 days after the merge | n: those with the result "merged and good" today. m: merged tickets whose last merge is at least 7 days old |
+| judged samples that were wrong | n: samples in which a person found a mistake. m: all samples that a person judged, see [Judge a sample after the merge](#judge-a-sample-after-the-merge) |
 
 - Who merged comes from the records `autonomy.merging`, `autonomy.merge_failed` and `autonomy.outcome`. A log
   without them, a merge that the forge refused, and a merge of another commit count as merged by a person.
 - A merge that nobody checked, that broke something or that was reverted is not still good. A merge whose time
   the log does not know is left out of the last number.
-- When m is 0, the line says `not measured yet`. Without any ticket the four lines are left out.
-- In `--json` they are in `alone`, as `first_try`, `without_person`, `checked` and `still_good`, each with `n`
-  and `of`. An `of` of 0 means that nothing was measured. The panel does not show them.
+- When m is 0, the line says `not measured yet`. Without any ticket the five lines are left out.
+- In `--json` the first four are in `alone`, as `first_try`, `without_person`, `checked` and `still_good`, each with `n`
+  and `of`. The last one is `sample`, with the same two fields. An `of` of 0 means that nothing was measured. The panel
+  shows only the samples.
 
 Every ticket counts once, in the days in which its first job began, and has exactly one result:
 
@@ -152,6 +154,37 @@ settings changed can lose its older tickets to "unknown project".
 
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
+
+### Judge a sample after the merge
+
+Nobody reads a change that merged without a person. So the factory picks about one in ten of them for a look
+afterwards, and the share of wrong ones tells how good the others are.
+
+- A hash of the name of the job decides, so the pick is always the same and nobody can choose. Only a job counts
+  of which the factory merged every request. One that broke something or was reverted since stays in the sample.
+- The pick is written after the merge, as the record `sample.picked`, and no merge waits for it. The first look after
+  an update also picks from the older jobs in the log.
+- The page **Results** lists the samples that wait, the newest first and at most ten at a time, however old they are.
+  An operator or an admin reads the change and presses **Right**, or chooses a kind of mistake and presses **Wrong**.
+  Others see the list without the buttons.
+- Each job gets one answer, which stays. The log keeps it as `sample.judged`, with `answer`, `kind` and who gave it.
+- **Wrong** takes the trust of the class back [like `reverted`](../govern/README.md#autonomy): it does not merge
+  without a person any more, and a project that merges at once goes back to `propose`. It takes no change back, and
+  the ticket keeps its result. **Right** gives no trust.
+
+| Kind in the log | What the page says |
+|---|---|
+| `wrong_result` | it does something wrong |
+| `incomplete` | a part of the ticket is missing |
+| `too_much` | it changes more than the ticket asked for |
+| `broke_other` | it broke something that worked before |
+| `security` | it opens a security hole |
+| `weak_test` | its tests prove nothing |
+| `other` | another mistake |
+
+`proofmill results` and the page show a line such as `1 of 4`: of four judged samples one was wrong. Like the other
+numbers it counts tickets that began in the chosen days. Samples without an answer are not in it, and without any answer the
+line says that nothing is measured yet. In `--json` a picked ticket has `sample`, which is empty until somebody judged it.
 
 ## Try a change of the factory before you keep it
 
@@ -322,6 +355,46 @@ there as a job of its own.
 - `proofmill stop` stops this too. To switch it off, take `repair_main` out. A ticket that is written already stays:
   close it, or take its label away.
 - What happened is in the log as `main.rerun`, `main.ticket` and `main.kept`.
+
+## Write a ticket for a cause that comes back
+
+`proofmill detect --write` looks in the audit log for a cause that stopped or repeated **three different jobs** of
+one project in the last 7 days, and writes one ticket about it. It is off by default:
+
+```yaml
+features:
+  detect:
+    on: true
+    own_problems:
+      Shop:                       # the name of the project
+        repo: acme/factory        # on the tracker connection of the project
+        label: false              # true: a job may take the ticket
+```
+
+The ticket names the cause, how many jobs it hit, these jobs and the step that failed in each. It holds only fixed
+words of the factory and the names of the jobs: no log, no text of another ticket and no name of a check. The name of
+a job holds the name of its repo, so **name no public repo here for a project that is private.** Read the
+rest on the pages of the jobs. The command prints the address of the ticket, or says why it wrote none.
+
+- A job counts once for each cause, also when a later run of it succeeded. A run that ended because somebody stopped
+  the factory, closed the ticket or took its label does not count.
+- There is one ticket for a cause while it is open in that repo, and at most one new ticket for each data folder and
+  day (UTC). A call that was cut off uses up its day too, and the next one looks for its ticket first.
+- After you close the ticket, only what happened since it was written counts, so a new one needs three other hits. Those
+  from before your repair count too.
+- Not counted: a cause that the factory does not know, a limit that was used up, the word of a person or the policy, and
+  a repair after a check, the CI or a merge conflict, because that is the normal way of a job.
+- A job for such a ticket never counts, so it cannot lead to another one.
+- When the tracker cannot be read, nothing is written there, and the other projects still get their turn. A project without an entry gets no ticket. It works with
+  tickets on GitHub, GitLab and Gitea, and the token must be allowed to write issues in that repo.
+- Without `label: true` the ticket waits for a person. With it, the ticket gets the labels of the project that reads
+  its tickets from that repo, or else those of the project itself.
+- It needs a role that may start work, and writes nothing after `proofmill stop`.
+- What happened is in the log as `detect.write`, `detect.ticket` and `detect.none`.
+
+To switch it off, set `on: false`, or take the project out of `own_problems`. A ticket that is written already stays.
+Nothing calls the command by itself in this version, so run it by hand or from a timer of your own. It does not take
+`--findings`: the tickets for [findings](../config.md#detect) are still only printed.
 
 ## Watch a release and undo it
 

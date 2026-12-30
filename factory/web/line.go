@@ -104,6 +104,7 @@ type row struct {
 	told   bool                  // a round or the CI said already what the next try is for
 	before [len(stations)]mark   // of the run before this one
 	at     int                   // the station where the job is or stopped
+	calm   func()                // puts back what the page said before the forge went away
 }
 
 // fight is one step in solving a merge conflict: the conflict, a try or the end.
@@ -500,6 +501,20 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		j.set(at, "now", j.try)
 		j.State, j.Reason = "running", strings.ToUpper(j.try[:1])+j.try[1:]+", because this failed: "+t.Cause
 		j.Rounds = append(j.Rounds, round{Repo: t.Repo, Try: j.try + " at " + stations[at], Refused: t.Cause, LastStep: t.LastStep, At: r.At})
+	case "forge.away":
+		var a struct {
+			Cause string
+			Until time.Time
+		}
+		read(&a)
+		state, reason, marks, at := j.State, j.Reason, j.Marks, j.at
+		j.calm = func() { j.State, j.Reason, j.Marks, j.at = state, reason, marks, at }
+		j.set(atRequest, "now", "waits for the forge")
+		j.State, j.Reason = "running", "Waits for the forge, until "+a.Until.UTC().Format("15:04 UTC")+" at the latest: "+a.Cause
+	case "forge.back":
+		if j.calm != nil {
+			j.calm()
+		}
 	case "conflict.found", "conflict.solved", "conflict.kept":
 		var c router.Conflict
 		read(&c)

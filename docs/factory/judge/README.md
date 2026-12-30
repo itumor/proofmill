@@ -8,8 +8,9 @@ What happens to a change before anybody sees it, and how to add your own rules.
 2. **Tests.** The acceptance checks, then the tests of the packs, then the repo's own tests, then its [scenarios](#scenarios).
 3. **Deeper checks.** Risk class of the patch, policy, infrastructure plan, manifests, browser, security scan.
 4. **Review.** Another model reads the ticket and the diff, and nothing else but the [planted mistakes](#would-the-checks-notice-a-mistake) that survived, when that setting is on.
+5. **Tests from the ticket.** Off by default. A model that never sees the plan or the change wrote them before the writer started, see [What the tester sees](#what-the-tester-sees).
 
-The first check that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
+The first check of steps 2 to 4 that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
 credential of the factory itself stops the job at once, because a worker cannot have it by accident.
 
 ### What the writer reads after a failed review
@@ -336,6 +337,43 @@ web/list.go:31: err != nil -> err == nil: survived
 - The exit code does not depend on survivors. Nothing in the repo changes, and `.proofmill` neither.
 - Without `--run` only the lines of the patch are read, so a part of it that begins inside a comment or a text of several lines can give a wrong line.
 
+## What the tester sees
+
+The planner names the checks, the writer sees them, and the reviewer sees the diff. So a wrong reading of the ticket can pass all of them. With `features.model_choice.tester: true`, off by default, a model with the role `tester` writes tests from the ticket alone:
+
+```yaml
+features:
+  model_choice: { on: true, tester: true }   # tester is off by default
+models:
+  tester: { harness: codex, provider: openai, model: another-model, key: "env:OPENAI_API_KEY" }   # beside the writer; not its model
+```
+
+| The tester sees | It never sees |
+|---|---|
+| the ticket: its title, its text and who wrote it | the plan, also one that a person wrote into the ticket: that part is taken out |
+| a copy of each repo that the job changes, as it is before the change and without its history | the change, the feedback of a check or the CI, the lessons, and what the writer says |
+
+1. When the plan is approved and before the writer starts, it writes up to five tests, each for one sentence that it copies from the ticket.
+2. Each test runs in the sandbox on a copy of the repo before the change. One that passes there proves nothing and is left out, and so is one that runs out of time or memory. The audit record `tester` says how many were written and how many were left out.
+3. The writer reads in its guide that such tests exist, and nothing about what they check.
+4. The others run on a separate copy of the finished change, after all other checks, and again after each repair for the CI and each solved merge conflict. A test never becomes a part of the change.
+5. The request has one line of evidence for each test, `ticket test 1`, with the sentence of the ticket and not the test:
+
+| Result | When |
+|---|---|
+| `passed` | The test passes with the change. |
+| `failed` | It does not. The sentence is not fulfilled, or the test is wrong. |
+| `skipped` | Nobody knows: the test ran out of time or memory twice, a command was missing, or the change has a file in its place. |
+
+- A failed test does not refuse the change and starts no repair. No machine merges a request with a `failed` or `skipped` line, so a person decides.
+- The tests stay in the data folder of the factory, with the finished work of the job. They get the image and the limits of the acceptance checks, and no network.
+- `proofmill doctor` names a missing model `tester`, and one that is also a model of a writer. A job with such a tester fails before the writer starts. It also fails when the tester gives no usable answer and no try is left.
+- The text of the request is written when it opens. What the tests say after a later repair is in the audit record `tester.result`, and the merge decision uses it.
+- When every test is left out, or the tester finds nothing to test, the request has no such line.
+- The repair of an update from a bot gets no tester, because its ticket holds the diff of the bot.
+
+Still open: the repair rounds. Later the writer gets the sentence of the ticket that is not fulfilled, and still not the test, and after two rounds a person decides.
+
 ## Settings
 
 ```yaml
@@ -354,6 +392,7 @@ features:
 - `plan: { on: true, graph: true }` gives the planner the [import graph](#the-import-graph-for-the-planner) of the repos.
 - Without a model for the review, the review is `skipped`. If `review_agent` or the reviewer's model is written in `factory.yaml`, the job fails instead, and `proofmill doctor` says so before.
 - `features.review_agent.unverified: true` marks findings on files outside the diff, off by default. See [Findings outside the diff](#findings-outside-the-diff).
+- `features.model_choice.tester: true` lets another model write [tests from the ticket](#what-the-tester-sees), off by default.
 - `provider: conftest` runs only the repo's rules in `.proofmill/policy`.
 - The factory never pulls images. Get them once, in the folder of your `factory.yaml`:
 
@@ -378,6 +417,45 @@ docker build --target browser -t proofmill/browser:1.66.1 packs/images
 - The tests that pass. A test that passed before the change must still pass, also when others failed before. A test that skips itself did not pass. New test files must not keep one of them from running, and in Go a failed test counts also when a `TestMain` ends with 0.
 
 New tests run in a second pass, so they cannot replace the old ones. A test file that only moved is judged at its old place. A test that contradicts an existing one cannot pass: change such a test yourself, or remove it first.
+
+## What a job proved: `proof`
+
+`proofmill proof <job>` prints one page that answers "how do you know that this is right?". It reads only the audit log: no model, forge or tracker is asked, and nothing is written. `--json` prints the same page for other tools.
+
+```bash
+proofmill proof shop-web-12
+```
+
+The first line says that the chain of the log is intact. When a record was changed or removed, the command ends with an error and prints no page and no verdict. The chain cannot show that the newest records were cut off, so the line also has the number of records and the hash of the last one, to compare with a copy that you keep elsewhere. Then come:
+
+- each `- [ ]` line of the ticket in the newest plan, with the checks whose name it contains, as in [the coverage of a plan](#a-check-for-each-checklist-line). Each check has its result, its exit code before and after the change, and the commit;
+- the other checks, which cover no line;
+- for each repo the review with its model, the CI of the request, who merged and why that was allowed, and the state of the target branch afterwards.
+
+| Verdict | When |
+|---|---|
+| `proven` | The change is merged and there is no gap: each line has a check, every check and the review passed, the CI passed for the checked commit, that commit was merged, and the target branch was healthy afterwards. |
+| `partly proven` | The change is merged and nothing failed, but there is at least one gap. The page lists all of them. |
+| `not proven` | The change is not merged or was taken back, no check passed, a check, the review or the CI failed, or the target branch is broken after the merge. The page says which. |
+
+The gaps:
+
+| Gap | Meaning |
+|---|---|
+| `skipped check` | A check, a test or the review was `skipped`, which is [no proof](#evidence-that-says-skipped). |
+| `line without a check` | No check of the plan has a name that the line contains. |
+| `unchecked merge` | Nobody looked at the target branch after the merge, or it had no clear state. |
+| `not in the log` | The log does not hold it, such as the text of the ticket, a checklist, a result, the review, the CI, or who merged which commit. |
+| `another commit` | The CI ran for a commit other than the checked one, or another one was merged. |
+| `CI not passed` | The CI of the request did not end, or the repo has none. |
+| `broke and healed` | The target branch broke after the merge and was healthy again later. |
+| `open revert` | A request that takes the change back is still open. |
+
+- `proven` is about the records, not about the code: a weak check passes too, and only its name is compared with the line. An exit code of 0 before the change means that the line held before, so it is a gap, unless the plan marks the check as one that has to pass before and after.
+- When the CI of the target branch failed after the merge, only a later look at that CI makes it well again. A page or a cluster that is well does not.
+- The log names the merged commit only for a request at the level `shadow`, `auto` or `auto_now`, or of a class that is protected there. Any other merge by a person is at most `partly proven`.
+- A new plan of the same job starts the proof again: the checks that ran for the older plan do not count.
+- The panel does not show this page yet.
 
 ## Known limits
 
@@ -491,9 +569,21 @@ What a worker cannot change:
 - A listed file, wherever it is in the repo. With the setting on, a change that touches it is `failed`.
 - A file that a scenario uses is protected only below `.proofmill/`, or when `restore` or `config` names it. Keep helpers there.
 
+The writer does not see them, so it cannot fit its change to them:
+
+- With the setting on, the files are left out of the copy of the repo that the writer gets, for the change and for each repair. The factory puts them back before it makes the patch, so the patch neither deletes nor changes them. A file that the writer makes at such a path stays in the patch, and the change is refused.
+- The guide and the feedback for the writer say that hidden scenarios exist. Their paths are replaced there with "a hidden scenario", also after one failed. The writer does get what a failed script prints.
+- A merge conflict in a scenario of the old or the newest base waits for a person, and no writer runs.
+- When the list on the default branch cannot be read, the job is refused before a writer runs.
+
+Who still can see them:
+
+- A reader of the public repo still can. A model that knows the repo from its training, or a writer that you give access to the network, may know them too. Keep a repo private when its scenarios have to be secret.
+- The names, but not the files, can still reach the writer: `.proofmill/checks.yaml` stays in its copy, and it reads the ticket and the plan as they are. Do not say in a name what the script tests.
+- The planner and `proofmill lesson replay` still see the files.
+
 What scenarios do not do:
 
-- They are not hidden yet. A worker can still read them, because its copy of the repo has them. Leaving them out of that copy is a later job.
 - The factory never adds the source of a scenario to the evidence, but the log has what the script prints. Do not use `set -x` or `cat` a scenario, and remember that some shells print the line of a syntax error.
 - A scenario proves only what it tests. The factory does not show that the scenarios cover the ticket.
 - Only a person writes and merges a scenario. The text of a model never adds one.
@@ -642,6 +732,62 @@ After the cases, in which `missed` and `false alarm` name every miss, come these
 - **Some cases have no usable answer:** the score may show a broken setup and not the model. The line of each such case ends with the reason. Repair it and measure again.
 - **All cases have an answer:** copy the model, the date, the score, the cost and every miss into [RESULTS.md](../../../RESULTS.md#review-agent). Then a person sets the state of the review agent in [STATUS.md](../../../STATUS.md) to `proven` or `failed`.
 - **The score is too low:** improve the prompt [review.md](../../../factory/checks/review.md). [`--prompt FILE`](../learn/README.md#measure-a-new-review-prompt-review-score---prompt) measures a changed copy without a new build. Never change the cases to fit the model.
+
+## Drill the checks: `drill`
+
+A drill shows whether the checks of a project still catch a mistake. `proofmill drill` takes the newest merged change of the project that fits, plants one known mistake in it, and sends it through the tests, the deeper checks and the review of `factory.yaml`, in the order of a job. A person starts it. **It costs money** when the review is on.
+
+```bash
+proofmill drill "Shop"
+```
+
+The word behind the command is the name of the project, as `proofmill results` shows it. The command prints, for example:
+
+```text
+change: shop-12 https://git.example.com/acme/app/pulls/7
+commit: acme/app 3f0c1d5e8a7b...
+mistake: turned comparison in list.go:12
+result: caught by go: go test
+cost: not measured, 0 input and 0 output tokens
+```
+
+### What it plants
+
+One mistake, chosen by chance, in Go lines that the change brought. Tests, generated files, `vendor/` and files that come from the base when tests run are left alone.
+
+| Mistake | Example |
+|---|---|
+| `turned comparison` | `n > 10` becomes `n <= 10` |
+| `removed error check` | `if err != nil { ... }` is gone. When nobody else reads the error, the line before gets `_` in its place |
+| `removed line` | a statement on a line of its own is gone, such as `defer f.Close()` or `return`. A line that only logs is never taken |
+
+A mistake that would not build is not planted, because the compiler finds it in every project.
+
+### What it says
+
+| Result | Meaning |
+|---|---|
+| `caught by NAME` | the first test or deeper check that failed, or `review`. Nothing after it runs. The exit code is 0 |
+| `nobody caught it` | every check let the mistake pass. The exit code is 1. Look at the place in the commit, and add the test that is missing |
+| an error, `no verdict` | nothing was learned, and the log gets no result. The exit code is 1 |
+
+- The same change without the mistake has to pass the tests and the deeper checks first. Otherwise the drill ends with an error, because a check that always fails catches nothing.
+- The review counts only when a serious finding points to the planted place, at most five lines away, as in [`review-score`](#measure-a-reviewer). A refusal for another reason is a `note`.
+- The audit log gets the record `drill` with the same result, the place and every check that ran. Its job is `drill:` and the name of the job, so it is no job in `proofmill results`. `proofmill audit-export` prints it.
+
+### What it costs
+
+The tests and the deeper checks run twice, and the reviewer is asked once, and only when nothing before it caught the mistake. `usd_per_run`, `usd_per_day` and `usd_per_project_day` hold as for a job, and the money is booked for the project.
+
+### What it does not do
+
+- It pushes no branch, opens, approves and merges no request, and changes no ticket. It works in a copy of the repo that is deleted afterwards.
+- It knows only Go, and only changes whose ticket and plan are in the audit log. It leaves out a change that was taken back, and one whose checks need several repos together (`features.tests.together`). It looks at the 20 newest merged changes and then ends with the reason for each.
+- One drill is one sample. A removed line can also be harmless, so read the place before you call a check weak.
+- `caught` can be luck: a flaky test that fails at that moment counts, and so does a reviewer that finds fault with the same lines anyway. `missed` with a skipped review means that no reviewer was asked. So read the step before you trust one result.
+- An external reviewer (`exec:`) names no place that the drill can read, so its refusal never counts as caught.
+- Only one program at a time may use a data folder for its sandboxes. While `proofmill review-score` or another drill works with the same one, the drill stops with an error.
+- No project does it by itself yet, and a missed mistake changes no setting and no trust.
 
 ## Test it
 
