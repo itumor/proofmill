@@ -531,6 +531,23 @@ example.com/shop.BenchmarkOld-8  not compared: only in the first file
 
 Timing on a shared machine is noisy. A marked line is a proposal for a person to look at, not a verdict.
 
+## Compare two screenshots: `visual diff`
+
+`proofmill visual diff` shows where a page changed between two PNG files. No job runs it yet: a person takes both screenshots, with the same browser on the same machine, because fonts differ between machines. It needs no `factory.yaml` and writes no file.
+
+```bash
+proofmill visual diff --threshold 1 before.png after.png
+```
+
+```text
+block at x=30 y=40, size 50x20: 1000 pixels changed
+1000 of 20000 pixels changed, 5%
+```
+
+- **The threshold** is the share of all changed pixels in percent, 1 without the flag. Above it the command exits with 1. A small button can be less than 1 percent of a page, so read the blocks too, or set a lower threshold. Write the flag behind `visual`: before it, it belongs to `bench compare` and is ignored.
+- **An error**, also with exit code 1, is two sizes that differ, a picture of more than 50 million pixels or with a side above 100000, and a file that is no PNG.
+- **A new baseline** is accepted by a person, after the merge. The command never replaces a picture, and what it finds is a proposal that merges and rejects nothing.
+
 ## Measure a reviewer
 
 20 changes, 10 with one planted defect. `review-score` asks the model with the role `reviewer` about each of them and fails below 8 found defects or above 2 false alarms. A defect counts only if a finding points to its place. You need Docker, Go, `make`, a clone of this repo and a key for the model.
