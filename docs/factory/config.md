@@ -71,6 +71,8 @@ Turns a ticket into a plan with a scope, a risk class and checks. A plan in the 
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `model` | text | `planner` | The role below `models` that writes plans. |
+| `coverage` | entries |  | Whether each line of the checklist in the ticket needs a check. |
+| `coverage.on` | `true` or `false` | `false` | Whether a plan is refused when a `- [ ]` line of the ticket holds the name of no check. The reason is `not covered: <line>`. |
 
 ### scheduler
 

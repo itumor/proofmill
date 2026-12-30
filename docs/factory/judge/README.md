@@ -28,6 +28,17 @@ A check has to be able to fail. If a check passes before the change, it also run
 
 A check runs in the image of the writer (`model_choice.images`, or `sandbox.image` for a writer without a model), so a check with `node` needs an image that has it. In `files`, a folder ends with a slash: `web/`, not `web`.
 
+### A check for each checklist line
+
+With `features.plan.coverage.on: true`, each `- [ ]` line of the ticket must contain the name of one check of the plan. Upper and lower case are the same, and one check may cover several lines. This holds for a plan that a person wrote and for one that the model wrote:
+
+```yaml
+features:
+  plan: { on: true, coverage: { on: true } }   # coverage is off by default
+```
+
+A plan that leaves a line open is refused, and the reason names the first such line: `not covered: <line>`. A person corrects the plan in the ticket; the model gets the reason and may try once more. Lines that are ticked (`- [x]`) and boxes without a text do not count. Only the name is compared: whether the command proves the line is for the person who approves the plan.
+
 ## Evidence that says "skipped"
 
 `skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, and new test files that bring no test that passes. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
