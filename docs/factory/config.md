@@ -258,11 +258,11 @@ Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or 
 
 ### breaker
 
-Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. This version only reports: nothing stops the factory on its own yet, also not with `on: true`. It has no provider.
+Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. With `on: true`, a threshold that is reached pauses new jobs. After 15 minutes one job starts as a trial: its request ends the pause, and its failure doubles the wait, up to 6 hours. A stop by a person is stronger and never ends by itself. It has no provider.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
-| `on` | `true` or `false` | **required** | Whether the breaker may stop the factory. This version only reports, so it changes nothing yet. |
+| `on` | `true` or `false` | **required** | Whether a threshold that is reached pauses new jobs. Running jobs go on. |
 | `window_minutes` | whole number, 1 or more | `60` | How many minutes back from now failures count. |
 | `failed_jobs` | whole number, 1 or more | `5` | The breaker trips at so many failed jobs in the window. A job that fails more than once counts once. |
 | `broken_mains` | whole number, 1 or more | `2` | The breaker trips at so many main branches in the window that broke after a merge of the factory. The same job and repo count once. |
