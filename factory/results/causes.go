@@ -118,8 +118,30 @@ func match(reason string) *Cause {
 	return nil
 }
 
+// joint fits a check that ran with all repos of a plan together. Its name begins with its repo.
+var joint = regexp.MustCompile(`^refused: check "plan of ([^\s"\\]+): `)
+
+// ofRepo names the repo whose check stopped a job that changes several repos. The name of a check is
+// free text, so only the memory is asked for as another cause.
+func ofRepo(reason string) *Cause {
+	m := joint.FindStringSubmatch(reason)
+	if m == nil {
+		return nil
+	}
+	c := *causes["check"]
+	c.Text = "a check of " + m[1] + " did not pass"
+	if match(reason) == causes["memory"] {
+		c = *causes["memory"]
+		c.Text += " (a check of " + m[1] + ")"
+	}
+	return &c
+}
+
 // why finds the cause of a job that stopped. What the log does not say stays unknown.
 func (j *Job) why() *Cause {
+	if c := ofRepo(j.reason); c != nil {
+		return c
+	}
 	c := match(j.reason)
 	if c == causes["run money"] { // the money may only be what a failure cost
 		if j.only() {

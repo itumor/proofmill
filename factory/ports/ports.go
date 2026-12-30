@@ -260,6 +260,18 @@ type Check interface {
 	Check(ctx context.Context, in CheckIn) ([]contract.Evidence, contract.Usage, error)
 }
 
+// Together is an optional part of a provider of tests: it runs the acceptance checks of a plan once
+// with the patched copies of all its repos side by side.
+type Together interface {
+	// Together takes one entry for each repo and returns the evidence for each, in the same order. It
+	// stops after the first check that failed. The name of each piece of evidence comes from OfRepo.
+	Together(ctx context.Context, repos []CheckIn) ([][]contract.Evidence, contract.Usage, error)
+}
+
+// OfRepo names an acceptance check that ran with all repos of a plan together. The reason of a job
+// repeats the name, so the results can say which repo failed.
+func OfRepo(repo, check string) string { return "plan of " + repo + ": " + check }
+
 type CheckIn struct {
 	Job         string
 	Ticket      contract.Ticket
@@ -272,6 +284,8 @@ type CheckIn struct {
 	WriterModel string
 	Sandbox     Sandbox
 	Models      Models
+	// Apart says that the acceptance checks of the plan run later, with all repos together.
+	Apart bool
 }
 
 // Memory returns lessons for a repo (feature 10).

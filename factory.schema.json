@@ -634,6 +634,11 @@
               },
               "description": "Other images for the image names in the packs."
             },
+            "together": {
+              "type": "boolean",
+              "default": false,
+              "description": "When a plan changes several repos, run its acceptance checks once with the patched copies of all of them in `repos/<name>`, before any request opens. A check that fails stops the whole job. Only the provider `builtin` can do it."
+            },
             "scenarios": {
               "type": "boolean",
               "description": "Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`.",
