@@ -13,12 +13,44 @@ import (
 // Few is the number of tickets below which a percentage says nothing.
 const Few = 20
 
+// Part is n of so many tickets.
+type Part struct {
+	N  int `json:"n"`
+	Of int `json:"of"`
+}
+
+func (p *Part) add(yes bool) {
+	if p.Of++; yes {
+		p.N++
+	}
+}
+
+func (p Part) String() string {
+	if p.Of == 0 {
+		return "not measured yet"
+	}
+	return Share(p.N, p.Of)
+}
+
+// Alone says how well the factory works without a person.
+type Alone struct {
+	FirstTry      Part `json:"first_try"`      // of all tickets
+	WithoutPerson Part `json:"without_person"` // of the merged ones, like the next one
+	Checked       Part `json:"checked"`
+	StillGood     Part `json:"still_good"` // of those that were merged at least Proven ago
+}
+
+// Proven is how old a merge is before it can count as still good.
+const Proven = 7 * 24 * time.Hour
+
 // Report is the sum over the tickets that began in some days.
 type Report struct {
 	Days     int       `json:"days"`
 	Since    time.Time `json:"since"`
 	Project  string    `json:"project,omitempty"`
 	Projects []string  `json:"projects"` // that have a ticket in these days
+
+	Alone Alone `json:"alone"`
 
 	Tickets   int     `json:"tickets"`
 	Counts    []Count `json:"results"` // they add up to Tickets
@@ -189,6 +221,7 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 			continue
 		}
 		r.Tickets++
+		r.Alone.FirstTry.add(j.How == First)
 		n[j.Outcome]++
 		r.Cost.add(j)
 		if j.Resumed != "" {
@@ -204,6 +237,11 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 		switch {
 		case j.Outcome.Merged():
 			r.Merged++
+			r.Alone.WithoutPerson.add(j.alone())
+			r.Alone.Checked.add(j.checked())
+			if j.mergedFor(Proven, now) {
+				r.Alone.StillGood.add(j.Outcome == Good)
+			}
 			r.Landed.add(j)
 			if d := j.Merged.Sub(j.Requested); !j.Requested.IsZero() && !j.Merged.IsZero() {
 				landed = append(landed, max(d, 0)) // the clock of the forge may be behind
@@ -319,6 +357,11 @@ func (r Report) Text(w io.Writer) {
 		perRole()
 		return
 	}
+	fmt.Fprintln(w, "\nHow well the factory works alone")
+	line("a request at the first try", r.Alone.FirstTry.String())
+	line("merged without a person", r.Alone.WithoutPerson.String())
+	line("checked after the merge", r.Alone.Checked.String())
+	line("still good 7 days after the merge", r.Alone.StillGood.String())
 	fmt.Fprintln(w, "\nHow far they came")
 	line("got a request", Share(r.Requested, r.Tickets))
 	line("were merged", Share(r.Merged, r.Tickets))
