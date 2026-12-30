@@ -213,6 +213,7 @@ two of the order, while the step that is running goes on, and again at the end o
 - When the base has moved, every check runs again, also a review. When the patch does not fit there any more, the writer starts again.
   It still hears why its last patch was refused.
 - A patch in which the factory finds a possible secret is not stored. The next writer only hears where it was.
+  Tests of the tester that hold one are not stored either, and the tester writes them again.
 - What the [tester](../judge/README.md#what-the-tester-sees) wrote is in `step.json` too, so nobody pays for it again. Its tests run on the
   finished change in the next run, also when every other check passed before the drain. The writer does not see them.
 - [Hidden scenarios](../judge/README.md#scenarios) stay hidden from the next writer, and the saved patch does not delete them.

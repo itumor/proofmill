@@ -110,13 +110,21 @@ func (j *job) save(s saved) error {
 	if len(s.Units) == 0 {
 		s.Step, s.Plan = atWriter, ""
 	}
+	if s.Tests != nil {
+		for _, p := range s.Tests.Probes {
+			if patch.FindSecret([]byte(p.Sentence+"\n"+p.File+"\n"+p.Content+"\n"+p.Command), j.known()) != "" {
+				s.Tests = nil // the tester writes them again
+				break
+			}
+		}
+	}
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
 	file := j.stepFile(j.ticket.Key)
 	bare := s                         // the patches were looked at by scanned, and here they are only letters
-	bare.Units, bare.Tests = nil, nil // finished work keeps the tests in the same folder, see box
+	bare.Units, bare.Tests = nil, nil // the tests were looked at above
 	for _, w := range s.Units {
 		one := *w
 		one.Patch = nil
@@ -166,7 +174,8 @@ func (r *Router) savedStep(key string) (*saved, error) {
 
 // endStep removes the saved step of a run that ended by itself. When the run failed or waits, and did not come to
 // what a drain left, that work stays for the next one. Work that was taken up does not, or a patch that breaks a
-// check each time would block the ticket for ever.
+// check each time would block the ticket for ever. The tries of the failed run do not count for the next one, as
+// after every failure, so the file keeps its number.
 func (j *job) endStep(state string) error {
 	if j.left != nil && (state == "failed" || state == "waiting" || j.gated) {
 		s := *j.left

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,7 +48,8 @@ func (p pairReviewer) Check(_ context.Context, in ports.CheckIn) ([]contract.Evi
 
 func (p *pair) once(ctx context.Context, t *testing.T, at string) (Result, string) {
 	t.Helper()
-	p.at, p.order, p.steps, p.sources, p.feeds = at, nil, nil, nil, nil
+	p.at, p.steps, p.sources, p.feeds = at, nil, nil, nil
+	p.order.Store(false)
 	r := p.router(t)
 	r.forge, r.planner, r.route.To.Repos = p.both, given{p.plan}, []string{"a/app", "a/web"}
 	r.checks[1] = pairReviewer{p}
@@ -108,13 +110,13 @@ func TestFinishedWorkIsStoredWhenADrainBegins(t *testing.T) {
 		unhurriedly(t, func(t *testing.T) {
 			c := &copier{builder: builder{plant: &plant{writes: []string{"1\n", "2\n"}}}, verdicts: []contract.Evidence{{Name: "c", Result: "failed", Summary: "no"}}}
 			lists(t, true, c, nil)
-			var order error
+			var order atomic.Bool
 			looked := false
 			w := peek{c, func(run int, source string) {
 				if run != 2 {
 					return
 				}
-				order = errDrained
+				order.Store(true)
 				time.Sleep(3 * drainLook)
 				if _, early := steps(t, c.plant); !strings.Contains(string(early), `"patch":`) || !strings.Contains(string(early), `"paid":true`) {
 					t.Errorf("saved: %s", early)
@@ -132,7 +134,12 @@ func TestFinishedWorkIsStoredWhenADrainBegins(t *testing.T) {
 			}}
 			r := c.router(t)
 			r.writer, r.planner, r.checks = w, c, []ports.Check{c}
-			r.Drain = func() error { return order }
+			r.Drain = func() error {
+				if order.Load() {
+					return errDrained
+				}
+				return nil
+			}
 			r.Do(t.Context(), domain.Issue{Identifier: "1"})
 			if !looked {
 				t.Fatalf("%+v", r.Results())
@@ -190,7 +197,8 @@ func TestKeptWorkOutlivesARunThatDoesNotComeToIt(t *testing.T) {
 		d := newDrains(t, &plant{writes: []string{"one\n", "two\n"}, scheduler: &leases{}})
 		forge := &shelf{plant: d.plant, other: "open"}
 		run := func(at string) (Result, string) {
-			d.at, d.order, d.steps = at, nil, nil
+			d.at, d.steps = at, nil
+			d.order.Store(false)
 			r := d.router(t)
 			r.forge, r.route.HoldOverlap = forge, true
 			r.Do(t.Context(), domain.Issue{Identifier: "1"})
@@ -351,7 +359,8 @@ func TestKeptWorkCountsForWhatMadeIt(t *testing.T) {
 			t.Parallel()
 			d := newDrains(t, &plant{writes: []string{"one\n", "two\n"}})
 			run := func(at string, change func(*Router)) (Result, string) {
-				d.at, d.order, d.steps = at, nil, nil
+				d.at, d.steps = at, nil
+				d.order.Store(false)
 				r := d.router(t)
 				r.program, r.models = "older", modelOf("m/one")
 				change(r)
@@ -375,7 +384,8 @@ func TestKeptWorkCountsForWhatMadeIt(t *testing.T) {
 		d.push(t, "main", "x", "theirs\n")
 		mend := func(at string) (Result, string) {
 			t.Helper()
-			d.at, d.order, d.steps = at, nil, nil
+			d.at, d.steps = at, nil
+			d.order.Store(false)
 			if _, err := d.log.Append("test", "request.state", "T-1", map[string]any{"repo": "a/app", "url": "plant:1", "state": "open", "conflict": true}); err != nil {
 				t.Fatal(err)
 			}
@@ -487,7 +497,8 @@ func TestADrainForgetsNoRefusal(t *testing.T) {
 				d := newDrains(t, &plant{writes: writes, gates: rules{}, cfg: &config.Config{Limits: config.Limits{"repair_rounds": 3}}})
 				var steps []string
 				for {
-					d.at, d.order, d.steps = at, nil, nil
+					d.at, d.steps = at, nil
+					d.order.Store(false)
 					r := d.router(t)
 					r.route.RepeatStop, r.checks = len(writes) == 1, []ports.Check{drainTests{d}, refuser{d}}
 					r.Do(t.Context(), domain.Issue{Identifier: "1"})
@@ -546,5 +557,27 @@ func TestADrainBringsNoOldPlanBack(t *testing.T) {
 	order = nil
 	if r := run(t.Context(), d); r.State != "opened" || len(p.fed) != 3 || len(d.asked) != 2 || !strings.Contains(d.asked[1], "outside the plan") {
 		t.Errorf("%s: %s, %d runs of the writer, the planners heard %q", r.State, r.Reason, len(p.fed), d.asked)
+	}
+}
+
+// The model of the tester can copy a secret out of the repo. Then its tests are not stored, and the rest is.
+func TestASecretInATestIsNotStored(t *testing.T) {
+	for _, secret := range []bool{false, true} {
+		p := &plant{}
+		p.start(t)
+		r := p.router(t)
+		j := &job{Router: r, top: r, print: "p", saving: true, tries: 1, ticket: contract.Ticket{Key: "T-1"}}
+		text := "grep -q done x\n"
+		if secret {
+			text = "export KEY=AKIA" + strings.Repeat("Q", 16) + "\n"
+		}
+		j.wrote = &testsFor{Repos: []string{"a/app"}, Probes: []probe{{Repo: "a/app", File: "t.sh", Content: text}}}
+		if err := j.keepWork(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s, err := r.savedStep("T-1")
+		if err != nil || s == nil || *s.Tries != 1 || (s.Tests == nil) != secret {
+			t.Errorf("secret %v: %+v, %v", secret, s, err)
+		}
 	}
 }

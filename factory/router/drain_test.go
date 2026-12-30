@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/itumor/proofmill/factory/config"
@@ -18,8 +19,8 @@ import (
 // drains is a plant that knows which steps ran, and in which somebody drains the run.
 type drains struct {
 	*plant
-	at      string // the step, with its number in this run, such as "write 1"
-	order   error
+	at      string      // the step, with its number in this run, such as "write 1"
+	order   atomic.Bool // the job looks at it beside its step
 	steps   []string
 	says    []string // why the reviewer refuses each patch, one text for each review; after them it refuses none
 	reviews int
@@ -38,7 +39,7 @@ func (d *drains) step(name string) {
 	name += " " + string(rune('0'+n))
 	d.steps = append(d.steps, name)
 	if name == d.at {
-		d.order = errors.New("somebody drains the run")
+		d.order.Store(true)
 	}
 	if d.then != nil {
 		d.then(name)
@@ -88,14 +89,20 @@ func (d *drains) router(t *testing.T) *Router {
 	r := d.plant.router(t)
 	r.planner, r.writer = drainPlanner{d}, drainWriter{drains: d}
 	r.checks, r.named = []ports.Check{drainTests{d}, drainReviewer{d}}, []string{"tests unit", "review_agent review"}
-	r.Drain = func() error { return d.order }
+	r.Drain = func() error {
+		if d.order.Load() {
+			return errors.New("somebody drains the run")
+		}
+		return nil
+	}
 	return r
 }
 
 // once is one run, which is drained in the step at, or not when that is empty. It returns the steps too.
 func (d *drains) once(t *testing.T, at string) (Result, string) {
 	t.Helper()
-	d.at, d.order, d.steps, d.sources, d.feeds = at, nil, nil, nil, nil
+	d.at, d.steps, d.sources, d.feeds = at, nil, nil, nil
+	d.order.Store(false)
 	r := d.router(t)
 	r.Do(t.Context(), domain.Issue{Identifier: "1"})
 	return r.Results()[0], strings.Join(d.steps, ", ")
@@ -242,7 +249,8 @@ func TestTheNextRunSkipsTheFinishedStep(t *testing.T) {
 		plan.Changes = append(plan.Changes, contract.Change{Repo: "a/web", Files: []string{"x"}})
 		run := func(at, want, state string) {
 			t.Helper()
-			d.at, d.order, d.steps = at, nil, nil
+			d.at, d.steps = at, nil
+			d.order.Store(false)
 			r := d.router(t)
 			r.forge, r.planner, r.route.To.Repos = both, given{plan}, []string{"a/app", "a/web"}
 			r.Do(t.Context(), domain.Issue{Identifier: "1"})
@@ -396,7 +404,8 @@ func TestADrainedMendGoesOn(t *testing.T) {
 	d.push(t, "main", "x", "theirs\n")
 	mend := func(at string) (Result, string) {
 		t.Helper()
-		d.at, d.order, d.steps = at, nil, nil
+		d.at, d.steps = at, nil
+		d.order.Store(false)
 		if _, err := d.log.Append("test", "request.state", "T-1", map[string]any{"repo": "a/app", "url": "plant:1", "state": "open", "conflict": true}); err != nil {
 			t.Fatal(err)
 		}
