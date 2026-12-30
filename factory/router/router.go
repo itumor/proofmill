@@ -347,6 +347,9 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			if err != nil {
 				return used, err
 			}
+			if err := r.dropStep(j.res.Ticket); err != nil { // after the result, or a crash in between would give new tries
+				return used, err
+			}
 			if j.done { // only now, or a crash before the lines above would lose the result
 				if err := r.ledger.Deliver(j.res.Ticket, state == "opened"); err != nil {
 					return used, err
@@ -437,6 +440,7 @@ type job struct {
 	stale   *box           // finished work for an earlier text of the ticket
 	tries   int            // how often a step was tried again, all steps together
 	box     *box           // the finished work, once it is on disk
+	saving  bool           // a writer ran, so the tries are on disk before there is finished work
 	mending bool           // its requests are open since an earlier run, and one of them has a conflict
 	ruled   bool           // a rule allowed the plan, so no person looked at it
 	plans   int            // how many plans of this run did not work
@@ -515,6 +519,16 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		first, _ := j.Seen.LoadOrStore(j.route.From.Connection+"\x00"+j.ticket.Key, j.data)
 		j.second = first != j.data
 	}
+	last, err := j.savedStep(j.ticket.Key) // first, because finished work takes the place of the whole folder
+	if err != nil {
+		return "failed", err
+	}
+	if last != nil && last.Print != j.print {
+		last = nil // for another text or other settings, which get new tries
+	}
+	if last != nil {
+		j.tries = max(j.tries, *last.Tries) // a restart gives no new tries, and takes none
+	}
 	ready, err := j.unpacked()
 	if errors.Is(err, errOther) {
 		j.settled = true
@@ -590,6 +604,16 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	defer j.leave()
 	if j.requested(ctx) {
 		return "exists", nil
+	}
+	if last != nil {
+		resume := func() error { // no name with "job.", which ends a job
+			return j.record("resume", j.ticket.Key, map[string]any{"step": last.Step, "tries": *last.Tries})
+		}
+		if j.held { // recorded when the work goes on, as in allowed
+			j.unsaid = append(j.unsaid, resume)
+		} else if err := resume(); err != nil {
+			return "failed", err
+		}
 	}
 	for {
 		state, err := j.change(ctx, given)
@@ -1283,6 +1307,12 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 	}
 	if err := j.wake(ctx); err != nil {
 		return "", err
+	}
+	if j.box == nil { // before the writer, or a kill would lose the tries
+		if err := j.saveStep(); err != nil {
+			return "", err
+		}
+		j.saving = true
 	}
 	var steps []trace.Step // of the try before
 	err = j.retry(ctx, step, func() (last string, err error) {

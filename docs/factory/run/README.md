@@ -33,7 +33,7 @@ Until then its state is `waiting` with the reason `waits for KEY`, which `proofm
 Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
 a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.
 
-The ledger (`tickets/` in the data folder of a route) remembers two things:
+The ledger (`tickets/` in the data folder of a route) remembers three things:
 
 - **Answers.** A ticket that was refused, or whose worker failed in three runs, is not tried again before
   the text of the ticket or the config changes. A label does not count. A forge or tracker that does not answer does not count as a try.
@@ -41,6 +41,7 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
   the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
   commit follows the old one on the same branch. A ticket whose request is already open gets no second one.
   When a person has pushed to the branch, the push fails and the ticket waits for that person.
+- **Used tries.** A job that is killed while its writer works goes on with them, see [After a restart](#after-a-restart).
 
 It does not keep the half-done files of a writer that failed, because they can be wrong. When the job
 [tries again](#recovery), the next writer starts with an empty result folder. Its feedback says as text which
@@ -127,6 +128,7 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | The writer makes the same refused patch again, and the project has `repeat_stop` | The job ends, see [Stop a repeated patch](#stop-a-repeated-patch). |
 | The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
+| The factory is killed while the writer works | The next run goes on from the step `build`, with the tries that are left, see [After a restart](#after-a-restart). |
 | A merge conflict of an open request, when the project allows it | See [Merge conflicts](#merge-conflicts). |
 
 The pause before a try is 10 seconds, and it doubles each time.
@@ -143,7 +145,25 @@ and what failed. When no try is left, the reason of the job says so.
 
 The number counts for one run of a job. A job that ends as `failed` may start again in a later run, as the
 ledger above says. A repair of the CI and a merge conflict are the exceptions: their tries are stored with the
-finished work.
+finished work. A run that was killed or stopped is one too, as the next part says.
+
+### After a restart
+
+Before each run of the writer the job saves the tries that it used and its step in `step.json`, in the folder of
+the ticket below `tickets/`. A restart goes on from the step `build`: the next run asks the policy again, takes the
+stored plan and starts the writer. The restart itself uses no try, so after try 1 the next one is try 2.
+
+- The half-done files and the model session of the killed writer are lost. The new writer has a new sandbox and an empty result folder.
+- What the checks said about a change that was not finished is lost too, so a kill during them also goes back to `build`.
+- When the ticket or the settings changed, the job has new tries.
+- A run that ends by itself removes the file, so a job that `failed` has new tries in its next run. A run that only finds that the
+  ticket still has to wait, such as for `limits.open_requests`, leaves the file as it is.
+- When `step.json` cannot be read, the job ends as `failed` before any writer starts, in every run. The reason names the file. Look at it, and
+  remove it to start over with new tries.
+- Once the work is finished, its `job.json` holds the tries, and a restart goes on with the request.
+
+The record `resume` in the audit log has the step and the tries. `proofmill results` lists the job below **Went on after a restart**,
+and `--json` has the step as `resumed` of the job.
 
 ### A new plan
 
