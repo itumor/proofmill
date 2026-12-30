@@ -208,15 +208,20 @@ func (f *files) Ticket(_ context.Context, issue domain.Issue) (contract.Ticket, 
 		return contract.Ticket{}, nil, ports.Final(fmt.Errorf("no ticket %s", issue.Identifier))
 	}
 	out := contract.Ticket{Key: t.Key, Title: t.Title, Body: t.Body, Author: t.Author, URL: "file:" + t.file, Labels: t.Labels}
+	p, err := t.plan(f.env.Route.To.Repos)
+	return out, p, ports.Final(err)
+}
+
+// plan returns the plan of the file or of its text, or nil when a person wrote none.
+func (t ticketFile) plan(repos []string) (*contract.Plan, error) {
 	written, err := planInText(t.Body)
 	if err != nil {
-		return out, nil, ports.Final(err)
+		return nil, err
 	}
 	if t.Plan != nil && written != nil {
-		return out, nil, ports.Final(errors.New("the ticket has more than one plan"))
+		return nil, errors.New("the ticket has more than one plan")
 	}
-	p, err := cmp.Or(t.Plan, written).plan(f.env.Route.To.Repos)
-	return out, p, ports.Final(err)
+	return cmp.Or(t.Plan, written).plan(repos)
 }
 
 // FindTicket looks up a ticket that a label names. A file is never closed.

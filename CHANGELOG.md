@@ -10,6 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
+- The panel has a new look. The first page opens with the jobs that need a person, and a job that broke the target branch shows it at its last station.
 - With `run --watch`, a new ticket starts while other jobs still run, as soon as a place is free. The factory looks for new tickets at the interval of `--every`, at most every ten seconds. Before, a ticket waited until the slowest job of the round had ended. A ticket that already ran waits for the next round, and `run` without `--watch` still takes only the tickets that wait when it begins.
 - In auto mode the factory merges without a person again by itself, when only a broken main branch had ended that and the checks of its newest commit have passed for ten minutes. Before, an admin had to turn it on each time. After a change that was taken back, that stays so. The request that repairs the broken branch is the only one that is merged before that.
 - Intake from Jira Cloud and Data Center, GitHub, GitLab, Gitea, Linear, files, a schedule and a signed webhook. The same event three times is one job.
@@ -67,6 +68,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - The first page of the panel shows whether the factory runs, the money of today, what merged without a person, what waits for one and what failed for good.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
 - `suspects JOB` lists the merged requests of a job that came before its first broken record, newest first. It only reads the audit log. The list is a hint, because the order in time can point at the wrong change.
+- `timeline JOB` prints the merges, checks and reverts of a job that broke, in time order, as a draft for a postmortem. A job with no broken record is refused. Nothing is filed, and each draft revert names the command.
 - `after-merge JOB` prints the last healthy revision of the job, or that none is known. Each healthy and synced answer of an Argo CD target stores its revision in the audit log. Nothing is rolled back.
 - A target of `after_merge` with `kind: http` can name a text in `expect` that must appear in the answer. A 2xx answer without it is failing, and `after-merge JOB` shows the expected and the seen text, without secrets. A target without `expect` works as before.
 - `runbook <file> [kind]` checks a file with recovery steps for each kind of signal and prints them. It refuses an entry without an approver, and a shell command or any other step that is not on its short list. It runs nothing, and without such a file nothing changes.
@@ -74,6 +76,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - `results` and the page Results say what became of every ticket: merged and still good, broken, waiting or stopped, with the time, the cost, the cause and the next step. `run` and the first page of the panel name the jobs that need a person.
 - `proofmill results` shows the calls and the cost in US dollars for each role and model, also as `roles` in `--json`. A call counts by its own time, also when its ticket began before the period. Calls without a price say `no price`, and estimates stay marked. Nothing is routed or stopped by these numbers.
 - `proofmill results` begins with four numbers that say how well the factory works alone: a request at the first try, merged without a person, checked after the merge, and still good 7 days after the merge. They are also in `--json` as `alone`. A merge that the log does not show as one of the factory counts as merged by a person.
+- `proofmill objective KEY` prints the success checks that a ticket names, and whether the factory recorded each one as passed, failed or skipped. A ticket without checks is `unknown`. It reads the audit log, or the ticket file before the first job, runs no check and changes nothing.
 - `proofmill roadmap [--days 30]` prints a roadmap in Markdown from the audit log, with the sections Next, In progress and Shipped: each job with its key, its title when the log has one, and the links of its merged requests. It writes no file and changes no ticket.
 - After a merge the factory follows the checks of the merged commit on the target branch, without any setting. The page of the job shows a broken result with its log, and a person can draft the revert there. `after_merge: { on: false }` turns it off.
 - Fewer changes wait for a person because of a false alarm: a Go function that removes the temporary folder it made itself, a `.schema.json` file that only gets new settings which are off, a document called `config.md`, and Go code in `config.go` or `settings.go`. Every other change counts as before.
