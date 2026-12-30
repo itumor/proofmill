@@ -54,8 +54,8 @@ type probe struct {
 
 // testsFor is what the tester wrote for some repos, so that another plan for them does not ask again.
 type testsFor struct {
-	repos  []string
-	probes []probe
+	Repos  []string `json:"repos"`
+	Probes []probe  `json:"probes"`
 }
 
 // tester lets the model of the role tester write tests from the ticket, before the writer starts, and
@@ -84,7 +84,10 @@ func (j *job) tester(ctx context.Context) (string, error) {
 		repos = append(repos, u.repo)
 	}
 	slices.Sort(repos) // their order comes from the plan
-	if j.wrote == nil || !slices.Equal(j.wrote.repos, repos) {
+	if j.wrote == nil || !slices.Equal(j.wrote.Repos, repos) {
+		if err := j.ask(); err != nil {
+			return "failed", err
+		}
 		var list []probe
 		if err := j.attempt(ctx, "build", func() (err error) {
 			var used contract.Usage
@@ -95,7 +98,7 @@ func (j *job) tester(ctx context.Context) (string, error) {
 		}
 		j.wrote = &testsFor{repos, list}
 	}
-	for _, p := range j.wrote.probes {
+	for _, p := range j.wrote.Probes {
 		i := slices.IndexFunc(j.units, func(u *unit) bool { return u.repo == p.Repo })
 		fits, exit, err := j.probe(ctx, j.units[i], writer.Image, "HEAD", p)
 		if err != nil {
@@ -106,7 +109,7 @@ func (j *job) tester(ctx context.Context) (string, error) {
 			j.probes = append(j.probes, p)
 		}
 	}
-	if err := j.record("tester", j.ticket.Key, map[string]any{"model": w.Model, "written": len(j.wrote.probes), "left_out": len(j.wrote.probes) - len(j.probes)}); err != nil {
+	if err := j.record("tester", j.ticket.Key, map[string]any{"model": w.Model, "written": len(j.wrote.Probes), "left_out": len(j.wrote.Probes) - len(j.probes)}); err != nil {
 		return "failed", err
 	}
 	return "", nil
