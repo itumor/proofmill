@@ -312,7 +312,7 @@
 {{range .Routes}}<h2>{{t .Name}}</h2>
 <table class="trust"><thead><tr><th scope="col">Class</th><th scope="col">May merge</th><th scope="col">What the rule requires</th></tr></thead>
 <tbody>{{range .Classes}}{{$n := .Trust.Streak}}<tr><th scope="row">{{t .Name}}<code>{{t .Level}}</code></th>
-<td>{{if .Protected}}never, a person merges{{else if eq .Level "auto_now"}}<b>Yes, as soon as everything passes.</b>{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>Yes, trust earned.</b>{{else if eq .Level "observe"}}No, the factory only plans.{{else}}no, a person merges{{end}}</td>
+<td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto_now") .Off}}Not now, because of {{t .Off.Job}}: {{t .Off.Why}}{{else if eq .Level "auto_now"}}<b>Yes, as soon as everything passes.</b>{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>Yes, trust earned.</b>{{else if eq .Level "observe"}}No, the factory only plans.{{else}}no, a person merges{{end}}</td>
 <td>{{if .Protected}}This class always needs a person.
 {{else if eq .Level "auto_now"}}No earned trust is required.
 {{else}}{{if ne .Level "auto"}}To merge on trust, set this class to <code>auto</code>. {{end}}
@@ -320,7 +320,7 @@
 {{if .Trust.Practised}}Revert practised.{{else}}A revert still needs to be practised.{{end}}{{end}}</td></tr>
 {{end}}</tbody></table>{{end}}
 </div>
-<p>For earned trust, one wrong decision or a revert restarts the count. Check Automation for any pause on immediate merges.</p>
+<p>For earned trust, one wrong decision or a revert restarts the count.</p>
 <p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}. So does a change that fits no class.</p>
 {{if .Units}}<details id="followed"><summary>Requests that were followed ({{len .Units}} on this page)</summary><table>
 <thead><tr><th scope="col">Job</th><th scope="col">Class</th><th scope="col">The factory alone</th><th scope="col">What happened</th></tr></thead>

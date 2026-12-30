@@ -123,6 +123,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A full disk no longer leaves the lease of a finished job behind, which kept other jobs away from the same files. A lease that a factory took before its clock was set back, and that nobody holds any more, ends too.
 - After the factory merged a request by itself, the panel shows it as merged and the ticket is closed in the same round. Before, both could wait up to five minutes, and the page asked a person to merge.
 - `keep_both` keeps a line once when both sides of a conflict added it and one of them added more. Before, such a line stood there twice.
+- The page **Autonomy** says that the factory merges when a project is in auto mode or at the level `auto_now`, and why it does not at the moment. Before, it said that a person merges.
 - `auto_now`: a request merges by itself also when its work went on in a later run, such as after a conflict that came later or a push that failed. Before, the factory forgot who wrote the ticket and left the request to a person. Finished work that an older version stored still goes to a person.
 - `auto_now`: when the same commit is judged again while the factory looks at the request, the newer result counts.
 - A clock that jumps no longer gives the factory a new `usd_per_day`: the money of each day stays counted when the clock comes back. An answer of a forge with a time in the future no longer counts as fresh.
