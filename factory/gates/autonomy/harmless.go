@@ -8,63 +8,9 @@ import (
 	"strings"
 )
 
-// This file knows two changes that the patterns in class.go call risky and that are not: a Go function that
-// removes the temporary folder it made itself, and a schema that only gets new settings which are off.
-
-var (
-	goFunc  = regexp.MustCompile(`^func\b`)
-	tempDir = regexp.MustCompile(`^\s*(\w+)(?:, \w+)? := (?:os\.MkdirTemp\(.*|(?:t|b|f|tb)\.TempDir\(\))$`) // os.TempDir is the folder of everybody
-	// Everything left of the last sign that assigns, also += and an assignment with a dot or an index beside it.
-	// The signs that compare are no assignment.
-	goAssign = regexp.MustCompile(`^(.*[^=!<>])=(?:[^=]|$)`)
-	goNames  = regexp.MustCompile(`^\s*\w+,$|^\s*var\s.*`) // another variable with the same name
-	goTakes  = regexp.MustCompile(`\bfunc\(\s*([^)\s]|$)`) // a function inside the function, whose parameters may have the same names
-	goText   = regexp.MustCompile("/\\*|\\*/|`")           // the start or the end of a comment or a text of several lines, which is no code
-	goRemove = regexp.MustCompile(`^\s*(?:defer )?os\.RemoveAll\((\w+)\)$`)
-	word     = regexp.MustCompile(`\w+`)
-)
-
-// temps follows the lines of a hunk of a Go file and knows the variables that hold a temporary folder, each with
-// the depth of the block that made it.
-// ponytail: it reads lines and no syntax. What it does not understand stays an alarm.
-type temps map[string]int
-
-// cleans reports whether line, without its mark, only removes a temporary folder that the same function made
-// further up in the same hunk. The folder is then new, so nothing that existed before can be lost. Only in the
-// file of a test is TempDir the one of the package testing. Another one may return a folder with data.
-func (t temps) cleans(line string, test bool) bool {
-	if goFunc.MatchString(line) || goTakes.MatchString(line) || goText.MatchString(line) || strings.HasPrefix(line, "}") {
-		clear(t)
-	}
-	depth := len(line) - len(strings.TrimLeft(line, "\t"))
-	if strings.TrimSpace(line) != "" {
-		for name, made := range t { // the block is over, and the name may mean another folder again
-			if depth < made {
-				delete(t, name)
-			}
-		}
-	}
-	if m := goRemove.FindStringSubmatch(line); m != nil {
-		_, ok := t[m[1]]
-		return ok
-	}
-	left := goNames.FindString(line)
-	if m := goAssign.FindStringSubmatch(line); m != nil {
-		left += " " + m[1]
-	}
-	for _, name := range word.FindAllString(left, -1) {
-		delete(t, name)
-	}
-	for name := range t { // somebody else may change it through its address
-		if strings.Contains(line, "&"+name) || strings.Contains(line, "&("+name) {
-			delete(t, name)
-		}
-	}
-	if m := tempDir.FindStringSubmatch(line); m != nil && (test || strings.Contains(line, "os.MkdirTemp(")) {
-		t[m[1]] = depth
-	}
-	return false
-}
+// This file knows one change that the patterns in class.go call risky and that is not: a schema that only gets new
+// settings which are off. The removal of a temporary folder is not among them. Lines of a diff do not prove which
+// folder a variable holds, so it waits for a person like every other removal.
 
 var schemaFile = regexp.MustCompile(`\.schema\.json$`)
 

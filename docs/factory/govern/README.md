@@ -317,12 +317,9 @@ with several requests, a branch that somebody changed, a repo without CI, a requ
 which somebody asked for changes, or a request without any passed check besides the patch check. It finds protected changes by patterns. That is a help and
 no proof: a deletion hidden in ordinary code is a matter for the review and the checks.
 
-Two changes look risky and are not, so they do not count as such:
-
-- A Go function that removes the temporary folder it made itself: `os.RemoveAll(tmp)` after `tmp, err := os.MkdirTemp(...)`
-  in the same block, or after `dir := t.TempDir()` in the file of a test. Both lines have to be visible in the change. Every other deletion waits for a person.
-- A file that ends in `.schema.json` and only gets whole new settings that are off or empty when nobody sets them. A
-  changed or removed line, a new value in a list, or a default that turns something on waits for a person.
+One change looks risky and is not, so it does not count as such: a file that ends in `.schema.json` and only gets whole
+new settings that are off or empty when nobody sets them. A changed or removed line, a new value in a list, or a default
+that turns something on waits for a person. So does every removal of a folder, also of a temporary one.
 
 The panel looks at open requests every minute (`--every`). Without the panel, use
 `run --watch`, or run `autonomy` from a timer.
