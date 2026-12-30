@@ -275,31 +275,53 @@ func (c *Config) Feature(port string) Feature {
 	return f
 }
 
-// Limits holds the limits by name. No limit is infinity, and the word none in a file.
+// Limits holds the limits by name. No limit is infinity, and the word none in a file. The switch
+// scale_parallel is 1 or 0 here, and true or false in a file.
 type Limits map[string]float64
+
+const scaleParallel = "scale_parallel"
 
 func (l Limits) MarshalJSON() ([]byte, error) {
 	if l == nil { // as a plain map does it, or finished work of an older version loses its print
 		return []byte("null"), nil
 	}
-	out := map[string]contract.Amount{}
+	out := map[string]any{}
 	for name, v := range l {
-		out[name] = contract.Amount(v)
+		if out[name] = contract.Amount(v); name == scaleParallel {
+			out[name] = v != 0
+		}
 	}
 	return json.Marshal(out)
 }
 
 func (l *Limits) UnmarshalJSON(b []byte) error {
-	var in map[string]contract.Amount
+	var in map[string]json.RawMessage
 	if err := json.Unmarshal(b, &in); err != nil {
 		return err
 	}
 	*l = Limits{}
-	for name, v := range in {
+	for name, raw := range in {
+		if name == scaleParallel {
+			var on bool
+			if err := json.Unmarshal(raw, &on); err != nil {
+				return fmt.Errorf("limits.%s: %w", name, err)
+			}
+			if (*l)[name] = 0; on {
+				(*l)[name] = 1
+			}
+			continue
+		}
+		var v contract.Amount
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return fmt.Errorf("limits.%s: %w", name, err)
+		}
 		(*l)[name] = float64(v)
 	}
 	return nil
 }
+
+// ScaleParallel says whether the daily budget lowers the number of jobs at the same time.
+func (c *Config) ScaleParallel() bool { return c.Limits[scaleParallel] != 0 }
 
 // WorkerLimits is what one container with a model may use: the planner, the writer or the reviewer.
 func (c *Config) WorkerLimits() contract.Limits {
@@ -313,7 +335,8 @@ func (c *Config) Peak() (cpus, mb float64) {
 	return max(c.Limit("worker_cpus"), 2*c.Limit("check_cpus")), max(c.Limit("worker_memory_mb"), 2*c.Limit("check_memory_mb"))
 }
 
-// Limit returns a limit, or the default that factory.schema.json documents.
+// Limit returns a limit, or the default that factory.schema.json documents. A limit without a default,
+// such as usd_per_job, is 0 when it is not set.
 func (c *Config) Limit(name string) float64 {
 	if v, ok := c.Limits[name]; ok {
 		return v

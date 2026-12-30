@@ -665,6 +665,7 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		}
 		fmt.Printf("%-14s %s\n", port, state)
 	}
+	fmt.Println(parallelLine(c))
 	problems := problems(ctx, c, data, offline)
 	login, wrong := web.LoginNote(c, data, offline)
 	if login != "" {
@@ -705,7 +706,7 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	if len(free) > 0 {
 		fmt.Printf("note: no limit is set for: %s.\n", strings.Join(free, ", "))
 	}
-	if math.IsInf(c.Limit("parallel"), 1) {
+	if math.IsInf(c.Limit("parallel"), 1) && (!c.ScaleParallel() || math.IsInf(affordable(c.Limit("usd_per_day"), c.Limit("usd_per_job")), 1)) {
 		cpus, mb := c.Peak()
 		fmt.Printf("note: every waiting job starts at once. One job needs up to %v CPUs and %v MB, and this machine or cluster has to carry all of them.\n", cpus, mb)
 	}

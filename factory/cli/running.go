@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -116,6 +117,11 @@ func shown(c *config.Config) map[string]any {
 	for _, r := range config.Ranges {
 		limits[r.Name] = c.Limit(r.Name)
 	}
+	for _, name := range []string{"scale_parallel", "usd_per_job"} { // they change the number of jobs too
+		if v, set := c.Limits[name]; set {
+			limits[name] = v
+		}
+	}
 	for role, m := range c.Models {
 		models[role] = m.Harness + " " + m.Provider + "/" + m.Model
 	}
@@ -178,7 +184,47 @@ func follow(ctx context.Context, l *running, c *config.Config, flow string) {
 }
 
 // places is how many jobs the orchestrator starts at a time. It knows no word for no limit.
-func places(c *config.Config) int { return int(min(c.Limit("parallel"), 1_000_000)) }
+func places(c *config.Config) int {
+	parallel := int(min(c.Limit("parallel"), 1_000_000))
+	if !c.ScaleParallel() {
+		return parallel
+	}
+	return Places(parallel, c.Limit("usd_per_day"), c.Limit("usd_per_job"))
+}
+
+// Places lowers parallel to the jobs that perDay pays for at perJob each. It never goes below 1, so
+// that work goes on: the daily budget itself stops what it cannot pay for. Without a price for a job
+// it is parallel.
+func Places(parallel int, perDay, perJob float64) int {
+	return int(max(1, min(float64(parallel), affordable(perDay, perJob))))
+}
+
+// affordable is how many whole jobs perDay pays for. It is infinity when nothing limits them.
+func affordable(perDay, perJob float64) float64 {
+	if !(perJob > 0) || math.IsInf(perDay, 1) {
+		return math.Inf(1)
+	}
+	return math.Floor(perDay/perJob + 1e-9) // 0.3 pays for three jobs at 0.1, whatever binary fractions say
+}
+
+// parallelLine says how many jobs run at the same time, and what the daily budget has to do with it.
+func parallelLine(c *config.Config) string {
+	most := "none"
+	if v := c.Limit("parallel"); !math.IsInf(v, 1) {
+		most = strconv.Itoa(int(v))
+	}
+	if !c.ScaleParallel() {
+		return "parallel: " + most
+	}
+	jobs := affordable(c.Limit("usd_per_day"), c.Limit("usd_per_job"))
+	switch {
+	case c.Limit("usd_per_job") == 0:
+		return "parallel: " + most + " (scale_parallel needs usd_per_job)"
+	case math.IsInf(jobs, 1):
+		return "parallel: " + most + " (usd_per_day is none)"
+	}
+	return fmt.Sprintf("parallel: %d of %s (budget allows %.0f)", places(c), most, jobs)
+}
 
 // ceiling is an amount for the orchestrator, to which 0 means no limit.
 func ceiling(c *config.Config, name string) float64 {
