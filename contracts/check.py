@@ -32,7 +32,9 @@ for doc in [*contracts.values(), config]:
 for name, doc in ports.items():
     assert set(doc["$defs"]) == {f"{v}.{d}" for v in doc["x-verbs"] for d in ("in", "out")}, name
 assert sorted(p["x-feature"] for p in ports.values()) == list(range(1, 14))
-assert set(config["properties"]["features"]["properties"]) == set(ports)
+# Features that are settings of a command and no port, so they have no contract.
+no_port = {"detect"}
+assert set(config["properties"]["features"]["properties"]) == set(ports) | no_port
 
 assert ok(config, example), list(V(config).iter_errors(example))
 rejected = {
