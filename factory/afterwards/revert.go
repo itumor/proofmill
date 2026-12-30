@@ -585,8 +585,8 @@ func infrastructure(files []string) bool {
 func revertBody(j job, d draft, why string, first []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Drafted by %s. A person decides whether to merge it.\n\n", proofmill.Name)
-	b.WriteString(Fence(fmt.Sprintf("Job:      %s\nReverts:  %s\nCommits:  %s\nFiles:    %s\nReason:   %s",
-		j.key, d.url, strings.Join(d.commits, ", "), strings.Join(d.files, ", "), why)))
+	b.WriteString(Fence(fmt.Sprintf("Job:      %s\nReverts:  %s\nCommits:  %s\nFiles:    %s\nReason:   %s\nTimeline: %s timeline %s (only when a check saw it broken)",
+		j.key, d.url, strings.Join(d.commits, ", "), strings.Join(d.files, ", "), why, proofmill.Name, j.key)))
 	if infrastructure(d.files) {
 		b.WriteString("\n**Infrastructure: this revert is not enough.** A revert of the code does not undo what was applied. " +
 			"Before a merge, make a new plan from this branch, and let a person read and approve that plan.\n")
