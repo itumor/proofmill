@@ -368,6 +368,45 @@ func TestPeople(t *testing.T) {
 	}
 }
 
+// Nobody is asked about a request that the factory merges or whose conflict it solves. When it cannot go on, or
+// says nothing for a day, somebody is.
+func TestWhatTheFactoryHasInHandNeedsNobody(t *testing.T) {
+	alone := *cfg
+	alone.Routes = []config.Route{route("Shop", "a/app")}
+	alone.Routes[0].AutoMode = true
+	alone.Routes[0].Autonomy = "auto_now"
+	atOnce, person := `autonomy.opened {"level":"auto_now"}`, `autonomy.opened {"level":"propose"}`
+	held := func(why string) string { return `autonomy.held {"why":"` + why + `"}` }
+	state := func(more string) string { return `request.state {"url":"` + url + `","state":"open",` + more + `}` }
+	soon := begin.Add(2 * time.Hour)
+	for name, c := range map[string]struct {
+		cfg   *config.Config
+		now   time.Time
+		lines []string
+		needs bool
+	}{
+		"just opened":                  {&alone, soon, []string{atOnce}, false},
+		"a moment of quiet":            {&alone, soon, []string{atOnce, held("a check may still appear, so the factory waits a moment after the last new one")}, false},
+		"after another merge":          {&alone, soon, []string{atOnce, held("the CI of the main branch has not finished after the merge of a-app-2")}, false},
+		"a broken main branch":         {&alone, soon, []string{atOnce, held("merging without a person is off for this project until the checks of the main branch pass again: x")}, false},
+		"a lock for an admin":          {&alone, soon, []string{atOnce, held("merging without a person is off for this project until an admin turns it on again: x")}, true},
+		"nobody reviewed it":           {&alone, soon, []string{atOnce, held("no second model reviewed the change")}, true},
+		"a day of silence":             {&alone, begin.Add(30 * time.Hour), []string{atOnce}, true},
+		"red checks":                   {&alone, soon, []string{atOnce, state(`"ci":"failed"`)}, true},
+		"a protected class":            {&alone, soon, []string{person}, true},
+		"its conflict":                 {&alone, soon, []string{person, state(`"conflict":true`)}, false},
+		"a conflict, a person merges":  {cfg, soon, []string{atOnce, state(`"conflict":true`)}, true},
+		"a conflict that it gave up":   {&alone, soon, []string{atOnce, `conflict.kept {"url":"` + url + `"}`, state(`"conflict":true`)}, true},
+		"a person merges in this repo": {cfg, soon, []string{atOnce}, true},
+	} {
+		jobs := Of(tape("a-app-1", append([]string{start, plan, allowed, written, passed, opened}, c.lines...)...), c.cfg, c.now)
+		j := jobs[0]
+		if got := len(Need(jobs, c.now, 7*24*time.Hour)) > 0; got != c.needs || got != (j.Next != "") || !got && (j.Outcome != Running || !strings.Contains(j.Note, "nobody has to do anything")) {
+			t.Errorf("%s: %s, needs a person: %v, next %q, note %q", name, j.Outcome, got, j.Next, j.Note)
+		}
+	}
+}
+
 // While the factory repairs the target branch, nobody is asked. When it cannot, somebody is.
 func TestARepairOfTheTargetBranchNeedsNobody(t *testing.T) {
 	broken := `after.broken {"repo":"a/app","reason":"x","link":"https://ci/1"}`
