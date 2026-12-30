@@ -134,13 +134,15 @@ require (
 	example.com/grown v2.0.0+incompatible
 	example.com/untagged v0.0.0-20200101000000-0123456789ab
 	gopkg.in/inf.v0 v0.9.1
+	gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405
 )
 `)
 	versions := map[string]string{
 		"/example.com/lib": "v1.1.0 v1.10.0 v1.4.0 v1.11.0-rc.1 v1.2.0", "/example.com/lib/v2": "v2.0.1", "/example.com/lib/v3": "v3.1.0",
 		"/example.com/!old": "v1.0.0 v0.9.0 v0.3.0", // capital letters are escaped
 		"/gopkg.in/yaml.v3": "v3.0.1", "/gopkg.in/yaml.v4": "v4.0.0",
-		"/gopkg.in/inf.v0": "v0.9.1", "/gopkg.in/inf.v1": "v1.0.0",
+		"/gopkg.in/check.v1": "latest v1.0.0-20201130134442-10cb98267c6c",
+		"/gopkg.in/inf.v0":   "v0.9.1", "/gopkg.in/inf.v1": "v1.0.0",
 		"/example.com/gap": "v1.0.0", "/example.com/gap/v5": "v5.0.0",
 		"/example.com/grown": "v2.0.0+incompatible", "/example.com/grown/v2": "v2.1.0",
 		"/example.com/untagged": "latest v0.0.0-20240101000000-0123456789ab",
@@ -159,6 +161,7 @@ go.mod  example.com/gone  v1.0.0  no version known
 go.mod  example.com/grown  v2.0.0+incompatible  new major version, for a person: example.com/grown/v2 v2.1.0
 go.mod  example.com/untagged  v0.0.0-20200101000000-0123456789ab  newer: v0.0.0-20240101000000-0123456789ab
 go.mod  gopkg.in/inf.v0  v0.9.1  new major version, for a person: gopkg.in/inf.v1 v1.0.0
+go.mod  gopkg.in/check.v1  v0.0.0-20161208181325-20d25e280405  newer: v1.0.0-20201130134442-10cb98267c6c
 `
 	if out != want {
 		t.Errorf("got\n%s\nwant\n%s", out, want)
