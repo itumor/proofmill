@@ -451,7 +451,8 @@ The gaps:
 | `broke and healed` | The target branch broke after the merge and was healthy again later. |
 | `open revert` | A request that takes the change back is still open. |
 
-- `proven` is about the records, not about the code: a weak check passes too, and only its name is compared with the line. An exit code of 0 before the change means that the line held before.
+- `proven` is about the records, not about the code: a weak check passes too, and only its name is compared with the line. An exit code of 0 before the change means that the line held before, so it is a gap, unless the plan marks the check as one that has to pass before and after.
+- When the CI of the target branch failed after the merge, only a later look at that CI makes it well again. A page or a cluster that is well does not.
 - The log names the merged commit only for a request at the level `shadow`, `auto` or `auto_now`, or of a class that is protected there. Any other merge by a person is at most `partly proven`.
 - A new plan of the same job starts the proof again: the checks that ran for the older plan do not count.
 - The panel does not show this page yet.
@@ -783,6 +784,7 @@ The tests and the deeper checks run twice, and the reviewer is asked once, and o
 - It pushes no branch, opens, approves and merges no request, and changes no ticket. It works in a copy of the repo that is deleted afterwards.
 - It knows only Go, and only changes whose ticket and plan are in the audit log. It leaves out a change that was taken back, and one whose checks need several repos together (`features.tests.together`). It looks at the 20 newest merged changes and then ends with the reason for each.
 - One drill is one sample. A removed line can also be harmless, so read the place before you call a check weak.
+- `caught` can be luck: a flaky test that fails at that moment counts, and so does a reviewer that finds fault with the same lines anyway. `missed` with a skipped review means that no reviewer was asked. So read the step before you trust one result.
 - An external reviewer (`exec:`) names no place that the drill can read, so its refusal never counts as caught.
 - Only one program at a time may use a data folder for its sandboxes. While `proofmill review-score` or another drill works with the same one, the drill stops with an error.
 - No project does it by itself yet, and a missed mistake changes no setting and no trust.

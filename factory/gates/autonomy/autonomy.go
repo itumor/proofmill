@@ -179,6 +179,7 @@ type State struct {
 	Off   []Off // projects that do not merge at once any more, because a merge went wrong
 
 	repairs map[string]string // jobs whose ticket the factory wrote to repair a target branch, with its repo
+	taken   map[string]bool   // jobs whose change a person took back
 }
 
 // Off is the end of merging at once in the repos of a project, until an admin turns them on again.
@@ -296,7 +297,7 @@ func (s State) watched(u *Unit) bool {
 
 // Replay computes the state. Records marked as test data count only when test is true.
 func Replay(recs []audit.Record, test bool) State {
-	s := State{Trust: map[Key]Trust{}, repairs: map[string]string{}}
+	s := State{Trust: map[Key]Trust{}, repairs: map[string]string{}, taken: map[string]bool{}}
 	tickets := map[string]string{} // by address: the repo that it repairs
 	for _, r := range recs {
 		switch r.Action {
@@ -360,6 +361,7 @@ func Replay(recs []audit.Record, test bool) State {
 				if d.Practised {
 					s.revert(r, true)
 				} else {
+					s.taken[r.Job] = true
 					s.distrust(r, "the change of "+r.Job+" was taken back")
 				}
 			}

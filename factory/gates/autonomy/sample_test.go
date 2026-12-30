@@ -102,6 +102,36 @@ func TestSampleWrongLocks(t *testing.T) {
 		}
 	})
 
+	t.Run("a change that was taken back already", func(t *testing.T) {
+		t.Parallel()
+		w := atOnce(t)
+		id := w.ready(safe)
+		if !w.merges(id) {
+			t.Fatal("control:", w.held())
+		}
+		w.pick("J-" + id)
+		recs, _ := w.log.Records()
+		if err := Revert(recs, w.record, "J-"+id, false); err != nil {
+			t.Fatal(err)
+		}
+		off := w.state().Locked(w.conf, w.route)
+		if off == nil {
+			t.Fatal("control: a revert does not lock the project")
+		}
+		if err := w.record("autonomy.on", "", off); err != nil {
+			t.Fatal(err)
+		}
+		if w.state().Locked(w.conf, w.route) != nil {
+			t.Fatal("control: an admin cannot turn it on again")
+		}
+		if err := w.judge("J-"+id, Wrong, "other"); err != nil {
+			t.Fatal(err)
+		}
+		if off := w.state().Locked(w.conf, w.route); off != nil {
+			t.Error("the answer undid what the admin decided:", off.Why)
+		}
+	})
+
 	t.Run("wrong does the same as a revert", func(t *testing.T) {
 		t.Parallel()
 		for _, level := range []string{"auto", "auto_now"} {

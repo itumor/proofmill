@@ -372,16 +372,20 @@ features:
 ```
 
 The ticket names the cause, how many jobs it hit, these jobs and the step that failed in each. It holds only fixed
-words of the factory and the names of the jobs: no log, no text of another ticket and no name of a check. Read the
+words of the factory and the names of the jobs: no log, no text of another ticket and no name of a check. The name of
+a job holds the name of its repo, so **name no public repo here for a project that is private.** Read the
 rest on the pages of the jobs. The command prints the address of the ticket, or says why it wrote none.
 
 - A job counts once for each cause, also when a later run of it succeeded. A run that ended because somebody stopped
   the factory, closed the ticket or took its label does not count.
 - There is one ticket for a cause while it is open in that repo, and at most one new ticket for each data folder and
   day (UTC). A call that was cut off uses up its day too, and the next one looks for its ticket first.
-- After you close the ticket, the jobs of the last 7 days still count. So a later call can write a new one for them.
+- After you close the ticket, only what happened since it was written counts, so a new one needs three other hits. Those
+  from before your repair count too.
+- Not counted: a cause that the factory does not know, a limit that was used up, the word of a person or the policy, and
+  a repair after a check, the CI or a merge conflict, because that is the normal way of a job.
 - A job for such a ticket never counts, so it cannot lead to another one.
-- When the tracker cannot be read, nothing is written. A project without an entry gets no ticket. It works with
+- When the tracker cannot be read, nothing is written there, and the other projects still get their turn. A project without an entry gets no ticket. It works with
   tickets on GitHub, GitLab and Gitea, and the token must be allowed to write issues in that repo.
 - Without `label: true` the ticket waits for a person. With it, the ticket gets the labels of the project that reads
   its tickets from that repo, or else those of the project itself.

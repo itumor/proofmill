@@ -108,6 +108,8 @@ func TestProofGaps(t *testing.T) {
 		"nobody looked":               {told(stayedWell, ""), UncheckedMerge, "nobody looked"},
 		"no checks on the branch":     {told(stayedWell, `after.unchecked {"repo":"a/app","reason":"there are no checks"}`), UncheckedMerge, "there are no checks"},
 		"broken before the merge":     {told(stayedWell, `after.unclear {"repo":"a/app","reason":"it failed before too"}`), UncheckedMerge, "failed before too"},
+		"passed before the change":    {told(judged, strings.Replace(judged, "exit code 0, before the change 2", "exit code 0, before the change 0", 1)), PassedBefore, "passed before the change too"},
+		"its CI broke and healed":     {append(told(stayedWell, `autonomy.main {"repo":"a/app","id":"1","ci":"failed"}`), `after.healthy {"repo":"a/app","signals":[{"kind":"pipeline","ok":true}]}`), BrokeBefore, "healthy again"},
 		"broke and healed":            {append(told(stayedWell, `after.broken {"repo":"a/app"}`), stayedWell), BrokeBefore, "healthy again"},
 		"a draft that takes it back":  {append(told(), `revert {"reverts":[{"url":"https://forge.example/2"}]}`), OpenRevert, "https://forge.example/2"},
 		"no text of the ticket":       {told(asked, asked[:strings.Index(asked, `,"ticket"`)]+"}"), NotInLog, "text of the ticket"},
@@ -151,18 +153,20 @@ func TestProofNotProven(t *testing.T) {
 		lines []string
 		says  string
 	}{
-		"no plan":            {[]string{start, `job.refused {"result":{"reason":"no plan"}}`}, "not show that the change is merged"},
-		"not merged":         {story[:8], "not show that the change is merged"},
-		"closed":             {told(tryMerge, "", wasMerged, "", stayedWell, "", merged, `request.state {"repo":"a/app","url":"`+url+`","state":"closed"}`), "closed without a merge"},
-		"a failed check":     {told(judged, fail(empty)), `"empty list" in a/app failed`},
-		"a failed review":    {told(judged, fail(reviewOK)), "the review in a/app failed"},
-		"a failed CI":        {told(green, strings.Replace(green, `"passed"`, `"failed"`, 1)), "the CI of the request in a/app failed"},
-		"only names checked": {told(judged, `round {"repo":"a/app","evidence":[{"name":"patch","result":"passed"},`+reviewOK+`]}`), "no check that passed"},
-		"no evidence":        {told(judged, ""), "no check that passed"},
-		"for an older plan":  {append(told(), asked), "no check that passed"},
-		"the branch broke":   {told(stayedWell, `after.broken {"repo":"a/app","signals":[{"kind":"pipeline","ok":false,"detail":"test failed"}]}`), "broke after the merge: pipeline: test failed"},
-		"its CI broke":       {told(stayedWell, `autonomy.main {"repo":"a/app","id":"1","ci":"failed"}`), "broke after the merge"},
-		"taken back":         {append(told(), `autonomy.revert {}`), "taken back"},
+		"no plan":                          {[]string{start, `job.refused {"result":{"reason":"no plan"}}`}, "not show that the change is merged"},
+		"not merged":                       {story[:8], "not show that the change is merged"},
+		"closed":                           {told(tryMerge, "", wasMerged, "", stayedWell, "", merged, `request.state {"repo":"a/app","url":"`+url+`","state":"closed"}`), "closed without a merge"},
+		"a failed check":                   {told(judged, fail(empty)), `"empty list" in a/app failed`},
+		"a failed review":                  {told(judged, fail(reviewOK)), "the review in a/app failed"},
+		"a failed CI":                      {told(green, strings.Replace(green, `"passed"`, `"failed"`, 1)), "the CI of the request in a/app failed"},
+		"only names checked":               {told(judged, `round {"repo":"a/app","evidence":[{"name":"patch","result":"passed"},`+reviewOK+`]}`), "no check that passed"},
+		"no evidence":                      {told(judged, ""), "no check that passed"},
+		"for an older plan":                {append(told(), asked), "no check that passed"},
+		"the branch broke":                 {told(stayedWell, `after.broken {"repo":"a/app","signals":[{"kind":"pipeline","ok":false,"detail":"test failed"}]}`), "broke after the merge: pipeline: test failed"},
+		"its CI broke, and a page is well": {append(told(stayedWell, `autonomy.main {"repo":"a/app","id":"1","ci":"failed"}`), `after.healthy {"repo":"a/app","signals":[{"kind":"http","ok":true}]}`), "broke after the merge"},
+		"its CI broke, and nobody knows":   {append(told(stayedWell, `autonomy.main {"repo":"a/app","id":"1","ci":"failed"}`), `after.unclear {"repo":"a/app","reason":"no answer"}`), "broke after the merge"},
+		"its CI broke":                     {told(stayedWell, `autonomy.main {"repo":"a/app","id":"1","ci":"failed"}`), "broke after the merge"},
+		"taken back":                       {append(told(), `autonomy.revert {}`), "taken back"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := proved(t, c.lines...)

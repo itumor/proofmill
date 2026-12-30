@@ -229,7 +229,7 @@ func WriteOwn(ctx context.Context, c *config.Config, log *audit.Log, who string,
 				return nil, err
 			}
 			if x.about(o.Cause) && !known(key) {
-				action, end.Key, end.URL = ownTicket, key, x.link()
+				action, end.Key, end.URL, end.at = ownTicket, key, x.link(), o.at
 				tickets = append(tickets, end)
 				break
 			}
@@ -241,19 +241,28 @@ func WriteOwn(ctx context.Context, c *config.Config, log *audit.Log, who string,
 			return nil, err
 		}
 	}
+	var errs []error // a project whose tracker does not answer holds no other one back
 	for _, p := range projects {
-		back := results.Recur(recs, c, p.project, now, func(job string) bool { return known(job) || !validKey.MatchString(job) })
+		last := map[string]time.Time{} // what a ticket told already does not make a second one
+		for _, o := range tickets {
+			if o.Project == p.project && o.at.After(last[o.Cause]) {
+				last[o.Cause] = o.at
+			}
+		}
+		back := results.Recur(recs, c, p.project, now, func(job string) bool { return known(job) || !validKey.MatchString(job) }, last)
 		if len(back) == 0 {
 			said = append(said, fmt.Sprintf("no ticket for project %s: no cause stopped or repeated %d different jobs in %d days", p.project, results.Often, int(results.Watched/(24*time.Hour))))
 			continue
 		}
 		t, err := p.tracker(c)
 		if err != nil {
-			return said, err
+			errs = append(errs, err)
+			continue
 		}
 		open, err := t.issues(ctx, time.Time{})
 		if err != nil {
-			return said, err
+			errs = append(errs, err)
+			continue
 		}
 		for _, r := range back {
 			there := ""
@@ -274,10 +283,10 @@ func WriteOwn(ctx context.Context, c *config.Config, log *audit.Log, who string,
 			if address != "" {
 				said = append(said, address)
 			}
-			return said, err // one a day
+			return said, errors.Join(append(errs, err)...) // one a day
 		}
 	}
-	return said, nil
+	return said, errors.Join(errs...)
 }
 
 // write returns the address also with an error, when the ticket is there and something else went wrong.

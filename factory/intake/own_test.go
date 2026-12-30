@@ -187,6 +187,8 @@ func TestOwnTicketOnceWhileOpen(t *testing.T) {
 		o := newOwn(t, typ, entry)
 		o.stops(refusedLine, "acme-shop-1", "acme-shop-2", "acme-shop-3")
 		o.wants(0, 1, "https://x/1")
+		o.wants(2, 1, "no ticket for project Shop") // the ticket told these three already
+		o.stops(refusedLine, "acme-shop-4", "acme-shop-5", "acme-shop-6")
 		o.wants(2, 1, "still open: https://x/1")
 		body := map[string]string{"gitlab": "description"}[typ]
 		if body == "" {
@@ -204,8 +206,18 @@ func TestOwnTicketOnceWhileOpen(t *testing.T) {
 		o.f.issues[0]["state"] = "closed"
 		o.wants(2, 2, "https://x/2")
 	}
-	// Without a record the first line is enough.
+	// After it is closed, the jobs that it told do not make a second one.
 	o := newOwn(t, "github", entry)
+	o.stops(refusedLine, "acme-shop-1", "acme-shop-2", "acme-shop-3")
+	o.wants(0, 1, "https://x/1")
+	o.f.issues[0]["state"] = "closed"
+	o.wants(2, 1, "no ticket for project Shop")
+	o.stops(refusedLine, "acme-shop-4", "acme-shop-5")
+	o.wants(2, 1, "no ticket for project Shop")
+	o.stops(refusedLine, "acme-shop-6")
+	o.wants(2, 2, "https://x/2")
+	// Without a record the first line is enough.
+	o = newOwn(t, "github", entry)
 	o.stops(refusedLine, "acme-shop-1", "acme-shop-2", "acme-shop-3")
 	o.f.issues = []map[string]any{o.f.issue(7, ownLine("server")+"\r\n\r\nmore")}
 	o.wants(0, 0, "still open: https://x/7")
@@ -231,7 +243,7 @@ func TestOwnTicketOncePerDay(t *testing.T) {
 	}
 	o.f.cut = false
 	o.wants(0, 1, "at most one a day")
-	o.wants(2, 1, "still open: https://x/1")
+	o.wants(2, 1, "no ticket for project Shop") // found again, and it told these three
 	recs, _ := o.log.Records()
 	if tickets, _, loose := ownRecords(recs); len(tickets) != 1 || tickets[0].Key != "acme-factory-1" || len(loose) != 0 {
 		t.Errorf("%+v, %+v", tickets, loose)
@@ -262,11 +274,7 @@ func TestOwnTicketJobDoesNotCount(t *testing.T) {
 	o.wants(0, 1, "https://x/1")
 	o.f.issues[0]["state"] = "closed"
 	o.stops("OOMKilled", "acme-shop-4", "acme-shop-5", "acme-factory-1")
-	o.wants(2, 2, "https://x/2") // the first cause again, as its ticket is closed
-	o.f.issues[1]["state"] = "closed"
-	if text := fmt.Sprint(o.f.posts[1]["body"]); !strings.Contains(text, "comes back: server.") || strings.Contains(text, "acme-factory-1") {
-		t.Error(text)
-	}
+	o.wants(2, 1, "no ticket for project Shop")
 
 	// Its key is found also when the answer to the call got lost and the ticket is closed by now.
 	o = newOwn(t, "github", entry)
@@ -276,10 +284,7 @@ func TestOwnTicketJobDoesNotCount(t *testing.T) {
 	o.f.cut = false
 	o.f.issues[0]["state"] = "closed"
 	o.stops("OOMKilled", "acme-shop-4", "acme-shop-5", "acme-factory-1")
-	o.wants(2, 2, "https://x/2")
-	if text := fmt.Sprint(o.f.posts[1]["body"]); !strings.Contains(text, "comes back: server.") {
-		t.Error(text)
-	}
+	o.wants(2, 1, "no ticket for project Shop")
 	// Control: the same three jobs count when none of them is for such a ticket.
 	o = newOwn(t, "github", entry)
 	o.stops("OOMKilled", "acme-shop-4", "acme-shop-5", "acme-factory-1")
@@ -291,7 +296,7 @@ func TestOwnTicketHoldsNoForeignText(t *testing.T) {
 		`refused: check "FOREIGN check" failed with exit code 1: FOREIGN log`,
 		`refused: check "plan of acme/FOREIGN: FOREIGN check" failed with exit code 1: FOREIGN log`,
 		`refused: check "plan of acme/FOREIGN: FOREIGN check" failed with exit code 137`,
-		"FOREIGN words that no rule knows",
+		"dial tcp FOREIGN: connection refused",
 	} {
 		o := newOwn(t, "github", entry)
 		o.stops(reason, "acme-shop-1", "acme-shop-2", "acme-shop-3", "FOREIGN name of a job")
@@ -332,5 +337,26 @@ func TestOwnTicketLabelOnlyWhenAllowed(t *testing.T) {
 	o.wants(0, 1, "https://x/1")
 	if got := fmt.Sprint(o.f.posts[0]["labels"]); got != "[self]" {
 		t.Error(got)
+	}
+}
+
+// A project whose tracker cannot be used holds no other one back.
+func TestOwnTicketOfTheOtherProject(t *testing.T) {
+	o := newOwn(t, "github", entry)
+	o.c.Connections["jira"] = config.Connection{Type: "jira", URL: "http://127.0.0.1:1", Path: "ACME"}
+	r := o.c.Routes[0]
+	r.Name, r.From.Connection, r.From.Labels, r.To.Repos = "Bank", "jira", []string{"factory"}, []string{"acme/bank"}
+	o.c.Routes = append(o.c.Routes, r)
+	o.c.Features["detect"] = config.Feature{On: true, Settings: map[string]any{"own_problems": map[string]any{"Bank": entry, "Shop": entry}}}
+	o.stops(refusedLine, "acme-shop-1", "acme-shop-2", "acme-shop-3")
+	for _, job := range []string{"acme-bank-1", "acme-bank-2", "acme-bank-3"} {
+		for action, detail := range map[string]any{"plan": map[string]any{"plan": map[string]any{"changes": []any{map[string]any{"repo": "acme/bank"}}}}} {
+			o.log.Append("a", action, job, detail)
+		}
+		o.log.Append("a", "job.failed", job, map[string]any{"result": map[string]string{"reason": refusedLine}})
+	}
+	said, err := o.writes(0)
+	if err == nil || !strings.Contains(err.Error(), "Bank") || len(o.f.posts) != 1 || !strings.Contains(said, "https://x/1") {
+		t.Errorf("%q, %v, %d tickets", said, err, len(o.f.posts))
 	}
 }
