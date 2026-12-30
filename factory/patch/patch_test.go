@@ -2,10 +2,14 @@ package patch
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/itumor/proofmill/internal/waittest"
 )
 
 // repo makes a clean clone and a second folder with the worker's version of the same files.
@@ -98,5 +102,43 @@ func TestHide(t *testing.T) {
 		if got := Hide(in, []string{"", "tok-1", "tok-1-long"}); got != want {
 			t.Errorf("%q: %q and not %q", in, got, want)
 		}
+	}
+}
+
+// silent is a git server that takes the call and never answers. It tells called about each call.
+func silent(t *testing.T, called func()) string {
+	over := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		called()
+		select {
+		case <-over:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(over); s.Close() })
+	return s.URL + "/a/app.git"
+}
+
+// A server that takes a call and never answers must end neither in a job that waits for ever, nor in one
+// that nobody can stop: the helper of git that talks to the server has to end with git.
+func TestASilentServer(t *testing.T) {
+	for name, stopped := range map[string]bool{"somebody stops the job": true, "nobody does": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			env, called := []string{"GIT_HTTP_LOW_SPEED_TIME=1"}, func() {}
+			if stopped {
+				env, called = nil, stop
+			}
+			dir, url := t.TempDir(), silent(t, called)
+			ended := make(chan error, 1)
+			go func() {
+				_, err := Git(ctx, dir, env, nil, "ls-remote", url)
+				ended <- err
+			}()
+			if err, ok := waittest.ReceiveWithin(ended, waittest.HangGuard); !ok || err == nil {
+				t.Errorf("ended: %v, %v", ok, err)
+			}
+		})
 	}
 }
