@@ -121,6 +121,28 @@ func TestLine(t *testing.T) {
 	}
 }
 
+// The text of a plan can fill half a page, so a list shows the title of the ticket. Nothing gets lost: the page
+// of the job has both, and a search finds both.
+func TestTheListShowsTheTitleOfTheTicket(t *testing.T) {
+	p := newPanel(t)
+	c, _, _ := p.login("vera@example.com", nil, nil)
+	plan := contract.Plan{Scope: "Escape the ampersand in total.html", RiskClass: "code"}
+	p.s.log.Append("x", "gate.start", "J-9", ports.Decision{Allow: true})
+	p.s.log.Append("x", "plan", "J-9", map[string]any{"plan": plan, "ticket": contract.Ticket{Key: "J-9", Title: "Repair <the> total"}})
+	_, list := p.get(c, "/?q=ampersand")
+	if !strings.Contains(list, `<span class="scope">Repair &lt;the&gt; total</span>`) {
+		t.Error("the list:", list)
+	}
+	if _, page := p.get(c, "/job?key=J-9"); !strings.Contains(page, "Repair &lt;the&gt; total") || !strings.Contains(page, plan.Scope) {
+		t.Error("the page of the job:", page)
+	}
+	p.s.log.Append("x", "gate.start", "J-8", ports.Decision{Allow: true})
+	p.s.log.Append("x", "plan", "J-8", map[string]any{"plan": contract.Plan{Scope: "from an old log"}})
+	if _, list := p.get(c, "/?q=J-8"); !strings.Contains(list, "from an old log") {
+		t.Error("control, a record without a title:", list)
+	}
+}
+
 // People have to see that the factory tries again, how often, and why.
 func TestTriesAreShown(t *testing.T) {
 	p := newPanel(t)
