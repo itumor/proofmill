@@ -65,7 +65,8 @@ Read in the code and not proven. Each line says what would prove it.
   passed. The look at the target branch afterwards is the defence.
 - A crash between "merging" and "merge" leaves the request to the next look, and what the forge says then decides.
 - After a failover the evidence of the review does not name the model that answered (#157).
-- A schema that names the same setting twice counts as "only new settings" (#208), because later text wins in JSON.
+- A schema that names the same setting twice counts as "only new settings" (#208), because later text wins in JSON. In this
+  repo `contracts/check.py` refuses such a schema now, so the CI fails. In another repo the way is still open.
 
 **Work and places**
 - A job that goes on after a crash with one of two requests open does not ask for `open_requests` again (#156, #148).
