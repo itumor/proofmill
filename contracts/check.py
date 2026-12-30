@@ -32,14 +32,17 @@ for doc in [*contracts.values(), config]:
 for name, doc in ports.items():
     assert set(doc["$defs"]) == {f"{v}.{d}" for v in doc["x-verbs"] for d in ("in", "out")}, name
 assert sorted(p["x-feature"] for p in ports.values()) == list(range(1, 14))
-assert set(config["properties"]["features"]["properties"]) == set(ports)
+no_port = {"clarify"}  # a switch of the planner, without a provider
+assert set(config["properties"]["features"]["properties"]) == set(ports) | no_port
 
 assert ok(config, example), list(V(config).iter_errors(example))
+assert ok(config, changed(["features", "clarify"], {"on": True}))
 rejected = {
     "literal secret": changed(["connections", "gh", "token"], "ghp_FAKEFAKEFAKE"),
     "unknown autonomy level": changed(["routes", 0, "autonomy"], "yolo"),
     "close_ticket as a word": changed(["routes", 0, "close_ticket"], "never"),
     "unknown feature": changed(["features", "teleport"], {"on": True}),
+    "unknown setting of clarify": changed(["features", "clarify"], {"on": True, "provider": "builtin"}),
     "missing token": changed(["connections", "gh"], {"type": "github"}),
     "literal password of the panel": changed(["panel"], {"login": {"password": "hunter2-hunter2"}}),
     "zero parallel": changed(["limits", "parallel"], 0),

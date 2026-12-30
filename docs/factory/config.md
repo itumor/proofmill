@@ -203,6 +203,14 @@ How each role reaches its model: harness, model, access and price.
 | `prices.<name>.cache_read` | number, 0 or more |  | Tokens read from the cache. Without it `input` counts. |
 | `prices.<name>.cache_write` | number, 0 or more |  | Tokens written to the cache. Without it `input` counts. |
 
+### clarify
+
+Compares the ticket with the repos before a model writes the plan. A term in single backticks, in the title or the text, that stands in no file of the repos of the route stops the job with the reason `open term: <term>`, so that a person defines it or takes it out. A plan in the ticket is not checked. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | `false` | Whether the terms of a ticket are checked. |
+
 ## models
 
 The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job.

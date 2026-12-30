@@ -994,6 +994,18 @@
             }
           },
           "description": "How each role reaches its model: harness, model, access and price."
+        },
+        "clarify": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether the terms of a ticket are checked."
+            }
+          },
+          "description": "Compares the ticket with the repos before a model writes the plan. A term in single backticks, in the title or the text, that stands in no file of the repos of the route stops the job with the reason `open term: <term>`, so that a person defines it or takes it out. A plan in the ticket is not checked. It has no provider."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."
