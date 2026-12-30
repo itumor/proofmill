@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,9 +56,25 @@ func loginLive(ctx context.Context, name, dir, listen string, visit func(address
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
+	var back atomic.Bool             // the browser came back from the login server
+	landed := make(chan struct{}, 1) // and got the page after it
+	panel := s.handler()
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/callback" {
+			back.Store(true)
+			panel.ServeHTTP(w, r)
+			return
+		}
+		panel.ServeHTTP(w, r)
+		if back.Load() {
+			select {
+			case landed <- struct{}{}:
+			default:
+			}
+		}
+	})}
 	go srv.Serve(l)
-	defer func() { // the page after the login still has to reach the browser
+	defer func() {
 		end, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		srv.Shutdown(end)
@@ -83,6 +100,10 @@ func loginLive(ctx context.Context, name, dir, listen string, visit func(address
 				}
 				if r.Actor != person || d.Role != "viewer" {
 					return fmt.Errorf("the record names %s as %s, want %s as viewer", r.Actor, d.Role, person)
+				}
+				select { // the log knows of the login before the browser asks for the page after it
+				case <-landed:
+				case <-time.After(5 * time.Second):
 				}
 				return nil
 			}
@@ -156,7 +177,13 @@ func TestLiveLoginOnStubs(t *testing.T) {
 				go func() {
 					jar, _ := cookiejar.New(nil)
 					code := 0
-					if resp, err := (&http.Client{Jar: jar}).Get(address); err == nil {
+					slow := func(r *http.Request, _ []*http.Request) error { // the login is in the log before the page is asked for
+						if r.URL.Path == "/" {
+							time.Sleep(300 * time.Millisecond)
+						}
+						return nil
+					}
+					if resp, err := (&http.Client{Jar: jar, CheckRedirect: slow}).Get(address); err == nil {
 						resp.Body.Close()
 						code = resp.StatusCode
 					}
