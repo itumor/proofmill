@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,10 @@ func isProofmill(program string) bool {
 // entry starts proofmill when the binary has that name, and the plain orchestrator otherwise.
 func entry(ctx context.Context, argv []string) int {
 	if isProofmill(argv[0]) {
+		if len(argv) == 2 && (argv[1] == "version" || argv[1] == "--version" || argv[1] == "-version") {
+			fmt.Print(banner(proofmill.Name))
+			return 0
+		}
 		return cli.Main(ctx, argv[1:], run)
 	}
 	return run(ctx, argv[1:], os.Stdout, os.Stderr)

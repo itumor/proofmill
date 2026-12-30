@@ -73,13 +73,13 @@ func TestAgainKnowsTheFirstLook(t *testing.T) {
 	s.setCandidates([]domain.Issue{a})
 	s.endPoll(false)
 	state.Running["a"] = &RunningEntry{}
-	if !s.lookAgain(state) || len(s.dispatchInput([]domain.Issue{a, late})) != 1 {
+	if !s.lookAgain(state) || len(s.dispatchInput([]domain.Issue{a, late}, true)) != 1 {
 		t.Error("the new issue does not join")
 	}
 	delete(state.Running, "a")
 	state.Running["late"] = &RunningEntry{}
 	s.lookAgain(state)
-	if got := s.dispatchInput([]domain.Issue{a, late}); len(got) != 0 {
+	if got := s.dispatchInput([]domain.Issue{a, late}, true); len(got) != 0 {
 		t.Errorf("issues of this run start again: %v", got)
 	}
 	delete(state.Running, "late")

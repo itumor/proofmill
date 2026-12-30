@@ -371,7 +371,7 @@ h3 a, h3 small { font-weight: 400; margin-left: .75rem; }
 .fields fieldset { background: var(--sheet); border: 0; border-top: 3px solid var(--machine); margin: 0; min-width: 0; padding: 0 1.25rem 1rem; }
 .fields .belt fieldset { border-top: 0; }
 .fields legend { float: left; font: 650 1.24rem/1.25 var(--sans); padding: 1rem 0 .5rem; width: 100%; }
-.fields legend + * { clear: both; }
+.fields legend ~ * { clear: both; } /* each one, because the first can be hidden */
 .fields p { margin: 0 0 1.1rem; max-width: 40rem; }
 .fields p > label, .group > span { display: block; font-weight: 600; margin-bottom: .25rem; }
 .fields p > input, .fields select, .fields textarea { width: 100%; }

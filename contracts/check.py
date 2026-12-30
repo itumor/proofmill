@@ -47,7 +47,21 @@ class Yaml12(yaml.SafeLoader):
 Yaml12.yaml_implicit_resolvers = {c: [(tag, rx) for tag, rx in r if tag != "tag:yaml.org,2002:bool"] for c, r in yaml.SafeLoader.yaml_implicit_resolvers.items()}
 Yaml12.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile("^(true|false)$"), list("tf"))
 
-load = lambda p: json.loads(p.read_text())
+def once(pairs):
+    """Refuses an object with the same name twice. JSON would keep the last one and say nothing."""
+    names = [name for name, _ in pairs]
+    if twice := sorted({name for name in names if names.count(name) > 1}):
+        raise ValueError(f"the same name twice in one object: {', '.join(twice)}")
+    return dict(pairs)
+
+def parse(text): return json.loads(text, object_pairs_hook=once)
+
+def load(p):
+    try:
+        return parse(p.read_text())
+    except ValueError as err:
+        sys.exit(f"{p.name}: {err}")
+
 contracts = {p.stem: load(p) for p in here.glob("*.json")}
 ports = {k: v for k, v in contracts.items() if k not in ("envelope", "decision")}  # these two are no port
 config = load(here.parent / "factory.schema.json")
@@ -69,6 +83,13 @@ assert sorted(p["x-feature"] for p in ports.values()) == list(range(1, 14))
 # Settings of the planner, of a command, of the steps of a release and of the router. They are no port, so they have no contract.
 no_port = {"clarify", "detect", "rollout", "after_labels", "breaker", "incidents"}
 assert set(config["properties"]["features"]["properties"]) == set(ports) | no_port
+
+try:
+    parse('{"properties": {"limits": {"additionalProperties": false}, "limits": {}}}')
+except ValueError as err:
+    assert "limits" in str(err), err
+else:
+    raise AssertionError("accepted: a schema that names a setting twice")
 
 assert ok(config, example), list(V(config).iter_errors(example))
 assert ok(config, changed(["features", "clarify"], {"on": True}))
@@ -108,4 +129,4 @@ assert not ok(side("sandbox", "start.in"), {**run, "limits": {**run["limits"], "
 assert not ok(side("sandbox", "start.in"), {**run, "env": {"GITHUB_TOKEN": "x"}}), "accepted: credential in sandbox input"
 assert missing_refs(refs_doc, refs_text + "\n`factory/no-such-file.go`\n") == [f"{refs_doc}: factory/no-such-file.go"], "accepted: a doc that names a missing path"
 assert reference.target.read_text() == reference.text(), "docs/factory/config.md is out of date: run python3 contracts/reference.py"
-print(f"ok: {len(ports)} ports, {len(rejected) + 5} controls rejected")
+print(f"ok: {len(ports)} ports, {len(rejected) + 6} controls rejected")

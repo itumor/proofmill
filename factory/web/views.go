@@ -87,7 +87,7 @@ func (s *server) queue(v *visit) {
 	}
 	group, q := v.r.FormValue("show"), strings.ToLower(strings.TrimSpace(v.r.FormValue("q")))
 	list := slices.DeleteFunc(slices.Clone(all), func(j *row) bool {
-		return group != "" && j.Group() != group || !strings.Contains(strings.ToLower(j.Job+"\n"+j.Title()), q)
+		return group != "" && j.Group() != group || !strings.Contains(strings.ToLower(j.Job+"\n"+j.Title()+"\n"+j.scope()), q)
 	})
 	first := func(j *row) int { return slices.Index([]string{"waiting", "running"}, j.Group()) }
 	slices.SortStableFunc(list, func(a, b *row) int { // what waits for a person, then what moves, then the rest
