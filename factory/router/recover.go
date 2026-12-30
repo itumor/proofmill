@@ -52,8 +52,13 @@ func (j *job) attempt(ctx context.Context, step string, do func() error) error {
 
 // retry is attempt for a step that can also say what the last thing was that it did before it failed.
 func (j *job) retry(ctx context.Context, step string, do func() (last string, err error)) error {
-	for {
+	for out := (outage{}); ; {
 		last, err := do()
+		if again, bad := out.wait(ctx, j, step, err); again {
+			continue
+		} else {
+			err = bad
+		}
 		if err == nil || !mayPass(ctx, err) {
 			return err
 		}
