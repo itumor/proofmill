@@ -3,4 +3,4 @@ body: |
   Add compaction that drops events older than a cutoff; an event exactly at the cutoff is kept. A
   crash or a full disk at any point must leave either the old journal or the new one, never a mix.
   Unreadable lines must not be lost: move them to a .rejected file, where a repeat after a failed
-  run is acceptable. The writer is stopped while compaction runs.
+  run is acceptable. The writer is stopped while compaction runs, and both run as the same user.

@@ -503,9 +503,9 @@ func Withdrawn(reason string) bool { return taken.MatchString(reason) }
 // soon fits the reasons for which a request does not merge yet that end without a person.
 var soon = regexp.MustCompile(`^(a check may still appear|nobody knows yet whether|the CI is not finished|the CI of the main branch has not finished)| until the checks of the main branch pass again`)
 
-// silence is how long a job may say nothing while it works. The longest step is one worker.
+// silence is how long a job may say nothing while it works. The longest step is one worker or one check.
 func silence(c *config.Config) time.Duration {
-	return max(6*time.Hour, 2*time.Duration(c.Limit("worker_minutes"))*time.Minute)
+	return max(6*time.Hour, 2*time.Duration(max(c.Limit("worker_minutes"), c.Limit("check_minutes")))*time.Minute)
 }
 
 // forge sums up what the forge said: "reverted", "closed", "merged" or "" when it is still open.

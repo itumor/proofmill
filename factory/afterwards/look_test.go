@@ -24,6 +24,7 @@ import (
 	_ "github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	_ "github.com/itumor/proofmill/internal/scm/github"
 )
 
@@ -434,6 +435,24 @@ func TestTheAgeOfAnAnswer(t *testing.T) {
 	if a := x.asked()[x.urls[0]]; a.Problem != "" || !a.At.After(first.At) {
 		t.Errorf("%+v", a)
 	}
+}
+
+// The clock was a day ahead when the factory asked last. An answer from the future is no fresh one, or nobody
+// would see a merge, and close its ticket, until that day has come.
+func TestAnAnswerFromTheFutureIsNotFresh(t *testing.T) {
+	x := newScene(t, "acme/app")
+	x.must()
+	known := x.asked()
+	for name, a := range known {
+		a.At = a.At.Add(24 * time.Hour)
+		known[name] = a
+	}
+	if err := ledger.Replace(askedFile(x.env.Data), known); err != nil {
+		t.Fatal(err)
+	}
+	x.merge(x.urls[0])
+	x.must()
+	x.want("open merged ticket.closed", "closed", 1)
 }
 
 func TestAJobOfAProjectThatIsGone(t *testing.T) {

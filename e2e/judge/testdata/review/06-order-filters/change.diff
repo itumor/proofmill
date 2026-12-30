@@ -5,7 +5,7 @@ index e849252..978d193 100644
 @@ -1,5 +1,9 @@
  """Order queries. created_at is stored as ISO 8601 text: YYYY-MM-DDTHH:MM:SS."""
  import sqlite3
-+from datetime import date, timedelta
++from datetime import date
 +from typing import Optional, Sequence
 +
 +_SORT_COLUMNS = {"date": "created_at", "total": "total_cents"}
@@ -43,8 +43,8 @@ index e849252..978d193 100644
 +        where.append("created_at >= ?")
 +        params.append(start.isoformat())
 +    if end is not None:
-+        where.append("created_at < ?")
-+        params.append((end + timedelta(days=1)).isoformat())
++        where.append("created_at <= ?")
++        params.append(end.isoformat() + "T23:59:59")
 +
 +    sql = "SELECT id, customer_id, total_cents, created_at FROM orders"
 +    if where:

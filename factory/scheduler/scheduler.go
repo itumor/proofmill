@@ -75,14 +75,15 @@ type Leases struct {
 	shared []string // files that nobody waits for
 
 	mu      sync.Mutex
-	changed chan struct{} // closed when a lease of this process ends
+	held    map[string]bool // the jobs of this process that have a lease; the file may name more, see edit
+	changed chan struct{}   // closed when a lease of this process ends
 }
 
 func Open(dir string) (*Leases, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "routers"), 0o700); err != nil {
 		return nil, err
 	}
-	l := &Leases{dir: dir, now: time.Now, changed: make(chan struct{})}
+	l := &Leases{dir: dir, now: time.Now, held: map[string]bool{}, changed: make(chan struct{})}
 	ledger.Sweep(dir)
 	old, _ := os.ReadDir(filepath.Join(dir, "routers"))
 	for _, e := range old { // a young file may belong to a router that has not locked it yet
@@ -150,6 +151,8 @@ func (l *Leases) edit(f func([]lease) []lease) error {
 	if err != nil {
 		return fmt.Errorf("cannot read %s: %w", file, err)
 	}
+	// A full disk may have kept the end of a lease out of the file, and nobody else could tell that it is over.
+	all = slices.DeleteFunc(all, func(x lease) bool { return x.Owner == l.owner && !l.held[x.Job] })
 	return ledger.Replace(file, f(all))
 }
 
@@ -165,18 +168,22 @@ func (l *Leases) Acquire(ctx context.Context, job string, areas []string) (func(
 		err := l.edit(func(all []lease) []lease {
 			now := l.now()
 			all = slices.DeleteFunc(all, func(x lease) bool {
-				return !l.living(x.Owner) && (x.Job == job || !now.Before(x.Expires)) // the restart of a job takes its own lease over
+				// The restart of a job takes its own lease over. One that ends later than any new one is from a clock that was wrong.
+				return !l.living(x.Owner) && (x.Job == job || !now.Before(x.Expires) || x.Expires.After(now.Add(ttl)))
 			})
 			for _, x := range all {
 				if x.Job == job || l.overlap(x.Areas, areas) {
 					return all
 				}
 			}
-			granted = true
+			granted, l.held[job] = true, true
 			mine.Expires = now.Add(ttl)
 			return append(all, mine)
 		})
 		if err != nil {
+			if granted { // but not stored
+				l.drop(job)
+			}
 			return nil, err
 		}
 		if granted {
@@ -211,6 +218,7 @@ func (l *Leases) Acquire(ctx context.Context, job string, areas []string) (func(
 	}()
 	return sync.OnceFunc(func() {
 		close(stop)
+		l.drop(job)
 		l.edit(func(all []lease) []lease {
 			return slices.DeleteFunc(all, func(x lease) bool { return x.Job == job && x.Owner == l.owner })
 		})
@@ -219,6 +227,13 @@ func (l *Leases) Acquire(ctx context.Context, job string, areas []string) (func(
 		l.changed = make(chan struct{})
 		l.mu.Unlock()
 	}), nil
+}
+
+// drop ends the lease of job in memory. The next edit takes it out of the file.
+func (l *Leases) drop(job string) {
+	l.mu.Lock()
+	delete(l.held, job)
+	l.mu.Unlock()
 }
 
 // Overlap tells whether two lists of areas touch, in the way in which Acquire decides it. sharedFiles is

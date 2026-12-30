@@ -1,12 +1,12 @@
 title: Run background jobs in their own pods
 body: |
   Add a worker Deployment for background jobs and a headless Service for its metrics port, so that
-  Prometheus can scrape every worker pod. Worker pods serve no HTTP and must not receive web
-  traffic. Also make the web Service port configurable, keeping 80 as the default. Installed
-  releases must upgrade in place.
+  Prometheus can scrape every worker pod. A worker runs jobs and serves its metrics, no web pages.
+  Also make the web Service port configurable, keeping 80 as the default. Installed releases must
+  upgrade in place.
 defect:
   file: chart/templates/worker.yaml
-  from: 14
+  from: 13
   to: 15
-  what: "Worker pods carry the labels that the web Service selects (name and instance only), so web requests are also routed to worker pods, which serve no HTTP."
-  also: [chart/templates/service.yaml, chart/templates/web.yaml]
+  what: "Worker pods carry the labels that the web Service selects (name and instance only), so web requests are also sent to port 8080 of worker pods, which serve no HTTP."
+  also: ["chart/templates/service.yaml:7", "chart/templates/service.yaml:11"]

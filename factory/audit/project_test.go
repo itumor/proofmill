@@ -100,8 +100,8 @@ func TestProjectCapIsShared(t *testing.T) {
 	detail, _ := json.Marshal(ProjectSpend{Spend{"writer", "m", usd(5)}, "A"})
 	s.add(Record{Action: "usage", At: "2027-01-04T23:59:59Z", Detail: detail})
 	s.add(Record{Action: "usage", At: "2027-01-05T00:00:01Z", Detail: detail})
-	if s.projects["A"].usd != 5 {
-		t.Error("the day before counts:", s.projects)
+	if s["2027-01-05"].projects["A"].usd != 5 {
+		t.Error("the day before counts:", s)
 	}
 }
 

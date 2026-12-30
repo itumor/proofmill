@@ -404,6 +404,19 @@ func TestGitHubCI(t *testing.T) {
 	}
 }
 
+// Half a list of checks can hide the one that failed.
+func TestGitHubHalfAListOfChecks(t *testing.T) {
+	good := m{"name": "job", "status": "completed", "conclusion": "success"}
+	for total, want := range map[int]string{1: "passed", 2: ""} {
+		commit := "GET /repos/o/a/commits/" + shaA
+		f := answers(t, "github", m{"GET /repos/o/a/pulls/1": m{"number": 1, "state": "open", "head": m{"sha": shaA}}, "GET /repos/o/a/pulls/1/reviews": []m{},
+			commit + "/status": m{}, commit + "/check-runs": m{"total_count": total, "check_runs": []m{good}}})
+		if s, err := f.State(t.Context(), "o/a", "1"); (err == nil) != (want != "") || s.CI != want {
+			t.Errorf("1 of %d checks: %q, %v", total, s.CI, err)
+		}
+	}
+}
+
 func TestGitHubDismissedReview(t *testing.T) {
 	review := func(state string) m { return m{"state": state, "commit_id": shaA, "user": m{"login": "ann"}} }
 	for state, want := range map[string]int{"DISMISSED": 0, "CHANGES_REQUESTED": 0, "COMMENTED": 1} {
@@ -554,6 +567,17 @@ func TestLostAnswerToAMerge(t *testing.T) {
 		}})
 		if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); (err == nil) != merged {
 			t.Error(merged, err)
+		}
+	}
+	// A proxy before the forge gives up, and the forge goes on. A refusal is an answer, so nobody asks again.
+	for code, want := range map[int]bool{502: true, 504: true, 500: true, 409: false} {
+		one := gitlabMR(nil)
+		f := answers(t, "gitlab", m{"GET " + mrPath: one, "PUT " + mrPath + "/merge": func(m) (int, any) {
+			one["state"] = "merged"
+			return code, m{}
+		}})
+		if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); (err == nil) != want {
+			t.Errorf("merged, and the answer is %d: %v", code, err)
 		}
 	}
 }

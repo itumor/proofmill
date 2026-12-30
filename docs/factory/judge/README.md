@@ -49,6 +49,65 @@ Impact: `example.com/app/web`, unknown (may be incomplete)
 
 It names the Go packages of the same repo that import a changed package directly. `unknown` means that a changed file is not Go, or that the scan could not read everything, so the change may reach further. `no importer found` means that only Go files changed and no package of the repo imports theirs. The line is information: it changes no risk class and stops no merge, and the reviewing model does not see it. Dynamic dispatch, plugins, wiring in configuration and other repos are missed, so still read the class and the diff.
 
+### List the upgrades: `upgrades`
+
+`proofmill upgrades` lists what the `go.mod` files in the current folder and below require. It starts no job, writes no file, runs nothing from the repo and needs no `factory.yaml`. Without a flag it uses no network.
+
+```text
+$ proofmill upgrades --latest
+go.mod  example.com/lib  v1.2.0  newer: v1.4.0  new major version, for a person: example.com/lib/v3 v3.1.0
+go.mod  example.com/fork  v1.0.0  not upgradable
+go.mod  example.com/deep  v1.0.0  indirect
+go.mod  corp.example/x  v1.0.0  private, not looked up
+```
+
+- `not upgradable` is a module with a `replace` line. That choice stays with a person.
+- `--latest` asks the proxies in `GOPROXY`, by default `proxy.golang.org`, which then see the names of the modules that are required directly. It never asks the server of a module itself. Names that `GOPRIVATE` or `GONOPROXY` cover are not sent. When a call fails, or no proxy has a module (`no version known`), the command ends with exit code 1 and says that the versions are not complete.
+- `--latest --json` prints each upgrade within a major version as a finding for [`detect`](../config.md#detect), which needs `upgrades` in `features.detect.sources` and prints the ticket that each one would make. A new major version is never in this list. The search for one ends after four major versions in a row that do not exist.
+
+```sh
+proofmill upgrades --latest --json > upgrades.json
+proofmill --config factory.yaml detect --findings upgrades.json
+```
+
+Nothing becomes a ticket by itself: choose one, and create it in your tracker. The job then goes through the plan, the tests and the review of every other job, with at least the class `dependency`, and a change whose tests fail is not merged.
+
+Known limits: only Go modules. A `replace` in `go.work` is not read, and neither is a version that its author took back (`retract`). The checks of a job have no internet, so they can test an upgrade only when the new version is in `vendor/` or in the image of the check. Otherwise run the two `go` commands of the finding yourself.
+
+## Propose a design first: decision records
+
+For a larger change, a person may want to accept the design before anybody writes code. Such a proposal is a
+decision record: one JSON file, such as
+[this one](../decisions/decision-records.json).
+
+| Field | What stands in it |
+|---|---|
+| `title` | the decision in one line |
+| `status` | `proposed`. Only a person sets `accepted`, in the forge |
+| `context` | what is so today, and why that is a problem |
+| `decision` | what to do |
+| `alternatives` | at least one `option`, each with `why_not` |
+| `consequences` | at least one, also the bad ones |
+| `evidence` | the files of the repo that the context relies on, as paths from its top folder |
+
+The factory writes no record by itself. To get one, ask for it in a ticket: "Write a decision record for ... as
+a JSON file in `docs/decisions`. Change nothing else. `proofmill kit contract decision` prints its fields." An
+ordinary job writes the file and opens a request. The risk class of a JSON file in a folder `decisions` below
+`docs` is `factory_policy`, so the factory never merges it by itself, also not in auto mode. A plan that a person
+writes for it has to name that class. To accept the design, set the status to `accepted` in the request and
+merge it. To reject it, close the request.
+
+```bash
+proofmill decision check --repo path/to/repo record.json
+```
+
+It prints `ok`, or the reason why the record is refused: a field that is missing, empty or unknown, a status other
+than `proposed`, or evidence that the repo does not have. Without `--repo` it looks in the current folder. It
+needs a `factory.yaml` that loads, only reads, and changes no plan, router or policy. In this repo a test checks
+every file in `docs/factory/decisions` with each change; a record that a person accepted is history and may name files that are gone.
+
+The check knows that a file exists, and not that it supports the claim. That is for the person who reads it.
+
 ## Checks in a plan
 
 A check has to be able to fail. If a check passes before the change, it also runs in an empty folder and with nonsense in every file. If it passes in both, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true` and `sh test.sh || true` before the work starts, `sh test.sh | sort` and `test -d .` when the checks run. If it passes with nonsense and only the empty folder stops it, such as `test -f times.sh` for a file that was there before, it is `skipped` with "says nothing about the change", and the job goes on. How strict a check is stays the writer's choice: `sh -n times.sh` proves the syntax and no more.
@@ -57,11 +116,13 @@ A check runs in the image of the writer (`model_choice.images`, or `sandbox.imag
 
 ### A check that was killed
 
-A check that ends with exit code 137 ran out of time or memory, and maybe the machine was only busy. The command of an acceptance check, or of a test of a pack or of the repo, then runs once more with the same limits, after the run beside it has ended, so that it is alone among the checks of the job. This holds for the run with the change, with the new tests and in the base.
+A check that ends with exit code 137 ran out of time or memory, and maybe the machine was only busy. The command of an acceptance check, or of a test of a pack or of the repo, then runs once more with the same limits, after the run beside it has ended, so that it is alone among the checks of the job. This holds for the run with the change, with the new tests and in the base, and for those in an empty folder and with nonsense in every file.
 
 - When the second run passes, the check passed, and its summary says that it needed a second run.
 - When it is killed again, the check fails, and its summary says that memory or time ran out twice.
+- When the run in the base is killed again, nobody knows whether the check failed there. The check then has to fail in an empty folder or with nonsense, like one that passes before the change. A killed run is no failure there either.
 - Any other exit code gets no second run, so a test that failed is never tried again. Scenarios and deeper checks run once.
+- A sandbox that ends before the command does, for example because Docker was away for a moment, is no result of a test. The step fails and is tried again. The same holds when the sandbox that counts the tests before the change is killed twice, because there is nothing to compare with.
 
 ### Regression checks for a refactoring
 
@@ -351,49 +412,29 @@ Timing on a shared machine is noisy. A marked line is a proposal for a person to
 
 ## Measure a reviewer
 
-20 changes, 10 with one planted defect. `review-score` asks the model with the role `reviewer` about each of them and fails below 8 found defects or above 2 false alarms. A defect counts only if a finding points to its place. You need Docker, a clone of this repo and a model key.
+20 changes, 10 with one planted defect. `review-score` asks the model with the role `reviewer` about each of them and fails below 8 found defects or above 2 false alarms. A defect counts only if a finding points to its place. You need Docker, Go, `make`, a clone of this repo and a key for the model.
 
-1. Build the program and the images, in the root of the repo:
-
-```bash
-make factory && make -C deploy image harness
-```
-
-2. Make a folder outside the repo, here `~/measure`, and write this file to `~/measure/factory.yaml`. No ticket is read and the repo is never contacted; the file only has to be complete. The model is the default reviewer of the [exam](../../../e2e/run/exam_test.go).
-
-```yaml
-version: 1
-connections:
-  cases: { type: file, path: tickets }
-  forge: { type: github, token: "env:PROOFMILL_GITHUB_TOKEN" } # not used, so the variable may be missing
-routes:
-  - from: { connection: cases }
-    to: { connection: forge, repos: [example/never-contacted] }
-features:
-  review_agent: { on: true, model: reviewer }
-models:
-  reviewer: { harness: opencode, provider: anthropic, model: claude-opus-5-5, key: "env:PROOFMILL_ANTHROPIC_KEY" }
-```
-
-3. Give the key to this shell only. Never write it into `factory.yaml` or any other file of the repo.
+1. Give the key to this shell only. The command waits for the key and does not show it. Never write it into a file of the repo.
 
 ```bash
-export PROOFMILL_ANTHROPIC_KEY=...
+read -rs PROOFMILL_ANTHROPIC_KEY && export PROOFMILL_ANTHROPIC_KEY
 ```
 
-4. Check the settings. Without `--offline`, `doctor` would ask for the repo and for a writer, and this file has neither. It does not look at Docker, the images or the model server; the measurement shows whether they work.
+2. Measure, in the root of the repo. **This costs money.**
 
 ```bash
-bin/proofmill --config ~/measure/factory.yaml --data ~/measure/data doctor --offline
+make review-score
 ```
 
-5. Measure. This costs money.
+It builds the program and the images, asks about the 20 changes, four at a time, and prints the score at the end. Without a key or an image it stops before the first question. The settings are in [reviewer.yaml](../../../e2e/judge/reviewer.yaml): the model `claude-sonnet-5-6`, its price and the day of that price. The proxy gets an image tag of its own, so a factory on the same machine keeps the one it uses.
+
+**To measure the reviewer of your own factory**, name its `factory.yaml`. The variables that the file names have to be set in this shell. Its images are used as they are, and nothing but the program is built. No ticket is read, and no repo is contacted.
 
 ```bash
-bin/proofmill --config ~/measure/factory.yaml --data ~/measure/data review-score e2e/judge/testdata/review
+make review-score CONFIG="$HOME/my-factory/factory.yaml"
 ```
 
-`limits.usd_per_run` (default 5) holds for each question and not for all 20 cases together. `limits.usd_per_day` (default 20) counts all that the data folder booked on this day (UTC). When it is reached, the other cases get no answer.
+What the questions cost is booked in `bin/review-score`, not in the data folder of a factory. `limits.usd_per_run` (default 5) holds for each question and not for all 20 cases together. `limits.usd_per_day` (default 20) counts all that this folder booked on this day (UTC). When it is reached, the other cases get no answer.
 
 After the cases, in which `missed` and `false alarm` name every miss, come these lines:
 

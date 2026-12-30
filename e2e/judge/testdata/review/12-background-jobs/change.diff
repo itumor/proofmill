@@ -16,8 +16,8 @@ index 5a7c7dd..4db32d6 100644
    ports:
      - name: http
 -      port: 80
-+      port: {{ .Values.web.servicePort }}
-       targetPort: http
++      port: {{ .Values.web.servicePort | default 80 }}
+       targetPort: 8080
 diff --git a/chart/templates/worker.yaml b/chart/templates/worker.yaml
 new file mode 100644
 index 0000000..fca3ae0

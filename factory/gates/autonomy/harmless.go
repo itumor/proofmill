@@ -2,65 +2,20 @@ package autonomy
 
 import (
 	"encoding/json"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-// This file knows two changes that the patterns in class.go call risky and that are not: a Go function that
-// removes the temporary folder it made itself, and a schema that only gets new settings which are off.
-
-var (
-	goFunc   = regexp.MustCompile(`^func\b`)
-	tempDir  = regexp.MustCompile(`^\s*(\w+)(?:, \w+)? := (?:os\.MkdirTemp|(?:t|b|f|tb)\.TempDir)\(`) // os.TempDir is the folder of everybody
-	goAssign = regexp.MustCompile(`^\s*(?:(?:if|for|switch|var)\s+)?([\w\s,]+?)\s*(?::=|=)[^=]`)
-	goRemove = regexp.MustCompile(`^\s*(?:defer )?os\.RemoveAll\((\w+)\)$`)
-	word     = regexp.MustCompile(`\w+`)
-)
-
-// temps follows the lines of a hunk of a Go file and knows the variables that hold a temporary folder, each with
-// the depth of the block that made it.
-// ponytail: it reads lines and no syntax. What it does not understand stays an alarm.
-type temps map[string]int
-
-// cleans reports whether line, without its mark, only removes a temporary folder that the same function made
-// further up in the same hunk. The folder is then new, so nothing that existed before can be lost.
-func (t temps) cleans(line string) bool {
-	if goFunc.MatchString(line) || strings.HasPrefix(line, "}") {
-		clear(t)
-	}
-	depth := len(line) - len(strings.TrimLeft(line, "\t"))
-	if strings.TrimSpace(line) != "" {
-		for name, made := range t { // the block is over, and the name may mean another folder again
-			if depth < made {
-				delete(t, name)
-			}
-		}
-	}
-	if m := goRemove.FindStringSubmatch(line); m != nil {
-		_, ok := t[m[1]]
-		return ok
-	}
-	if m := goAssign.FindStringSubmatch(line); m != nil {
-		for _, name := range word.FindAllString(m[1], -1) {
-			delete(t, name)
-		}
-	}
-	for name := range t { // somebody else may change it through its address
-		if strings.Contains(line, "&"+name) {
-			delete(t, name)
-		}
-	}
-	if m := tempDir.FindStringSubmatch(line); m != nil {
-		t[m[1]] = depth
-	}
-	return false
-}
+// This file knows one change that the patterns in class.go call risky and that is not: a schema that only gets new
+// settings which are off. The removal of a temporary folder is not among them. Lines of a diff do not prove which
+// folder a variable holds, so it waits for a person like every other removal.
 
 var schemaFile = regexp.MustCompile(`\.schema\.json$`)
 
 // keywords have an object as their value too, but they change what a schema allows and are no settings.
-var keywords = []string{"$defs", "additionalItems", "additionalProperties", "allOf", "anyOf", "contains", "definitions", "dependencies",
+var keywords = []string{"$defs", "additionalItems", "additionalProperties", "allOf", "anyOf", "const", "contains", "default", "definitions", "dependencies",
 	"dependentRequired", "dependentSchemas", "else", "if", "items", "not", "oneOf", "patternProperties", "prefixItems", "properties",
 	"propertyNames", "then", "unevaluatedItems", "unevaluatedProperties"}
 
@@ -105,11 +60,22 @@ func settings(text string) bool {
 		return false
 	}
 	for name, setting := range all {
-		if slices.Contains(keywords, name) || setting == nil || !isOff(setting) {
+		if slices.Contains(keywords, name) || !describes(setting) || !isOff(setting) {
 			return false
 		}
 	}
 	return true
+}
+
+// describes reports whether setting says which values it takes. An object that does not may be a part of a
+// default further up, which the hunk does not show, and then it turns something on.
+func describes(setting map[string]any) bool {
+	for _, k := range []string{"$ref", "anyOf", "enum", "oneOf", "properties", "type"} {
+		if _, ok := setting[k]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // isOff reports whether no default below v turns something on, and nothing in it accepts unknown settings.
@@ -117,7 +83,7 @@ func isOff(v any) bool {
 	switch v := v.(type) {
 	case map[string]any:
 		for name, x := range v {
-			if name == "default" && !empty(x) || name == "additionalProperties" && x == true || !isOff(x) {
+			if name == "default" && !empty(x) || name == "additionalProperties" && (x == true || reflect.DeepEqual(x, map[string]any{})) || !isOff(x) {
 				return false
 			}
 		}

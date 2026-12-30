@@ -139,6 +139,31 @@ settings changed can lose its older tickets to "unknown project".
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
 
+## See what a ticket was meant to reach: `objective`
+
+`proofmill objective KEY` prints the success checks that the plan of a ticket names, and what the factory
+recorded for each one:
+
+```text
+shop-12  Export invoices as a CSV file
+read from: the audit log
+change: merged and good
+expected: the accountant gets one file with all invoices
+success checks: 2, passed: 1, failed: 0, skipped: 0, not recorded: 1
+  passed        the file has a line for each invoice = go test ./billing -run Export
+  not recorded  an empty month gives an empty file = go test ./billing -run Empty
+```
+
+KEY is the name of the job, as in `proofmill results --json`. The command reads the newest plan, and the last
+attempt in each repo, from the audit log. That works for a ticket of each tracker once a job has a plan for it.
+Before that, it can only read a [ticket file](../connect/README.md#trackers) with that key.
+
+- The command runs no check, also none that a ticket names. It writes nothing to the audit log and changes no ticket.
+- A ticket that names no check is `unknown`. A check without a result is `not recorded`, never `passed`.
+- When the last attempt in a repo was refused, such as by the reviewer, a line says so, because its checks may have passed.
+- These are the checks of the factory's own attempts. They say that the change does what the plan asked for, and not that people
+  use it. Whether the objective is reached is a person's decision.
+
 ## Print a roadmap
 
 `proofmill roadmap` prints the jobs of the factory as a roadmap in Markdown. Like `results` it reads only
@@ -303,6 +328,21 @@ only a hint: the order in time can point at the wrong change, so read the change
 The command reads the audit log and nothing else. It changes nothing, opens no revert and needs no
 setting. For a job with no broken record, or with no merge before it, it says that there is no suspect
 and ends with an error.
+
+### Print the timeline of a broken release
+
+`proofmill timeline <job>` prints what happened to one job, in time order: each merge, each recorded check
+after a merge with what it saw, each step of a [repair](#repair-the-main-branch), and each revert that the
+factory drafted or tried to draft. It is the start of a postmortem. The text of each draft revert names this
+command too.
+
+- The output is a draft. A person writes the cause and the impact. Nothing is written to a file, filed as a
+  ticket or sent.
+- For a merge, the time is the one of the forge, or the time of the record when the forge did not say it.
+- A job with no broken record is refused with an error and no timeline. A check that was `unclear` is not broken.
+- The end of a log and the words of a target are text from outside. They are printed as text, without control
+  characters. A known token or something else that looks like a secret was taken out before it reached the
+  audit log, but read the text before you give it to others.
 
 ## See which alerts fire now
 

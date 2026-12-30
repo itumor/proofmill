@@ -368,7 +368,7 @@ func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error 
 			}
 			err := f.merge(ctx, repo, id, expectedHead)
 			var h *httpError
-			if err != nil && !errors.As(err, &h) { // no clear answer, for example a lost connection
+			if err != nil && (!errors.As(err, &h) || h.code >= 500) { // no clear answer, for example a lost connection
 				if now, again := f.get(ctx, repo, id); again == nil && now.state == "merged" && now.Head == expectedHead {
 					return nil
 				}

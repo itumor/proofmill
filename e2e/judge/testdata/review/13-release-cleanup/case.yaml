@@ -2,5 +2,6 @@ title: Remove old releases after a deploy
 body: |
   After a deploy, delete old directories under releases/, keeping the newest five (KEEP_RELEASES
   changes the number; directory names are timestamps). Never delete the release that the current
-  symlink points to, even when it is old after a rollback. Refuse to run when the app root is
-  empty or missing, or when the number to keep is not positive.
+  symlink points to, even when it is old after a rollback. Refuse to run when the argument for the
+  app root is empty or no directory, or when the number to keep is not a number from 1 to 9999.
+  The CI job that calls the script runs one deploy at a time, so the script needs no lock.
