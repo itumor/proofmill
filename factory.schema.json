@@ -922,6 +922,17 @@
               },
               "description": "Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`."
             },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "minLength": 1
+              },
+              "description": "Which entry of `models` writes for a ticket with a label, such as `\"skill:docs\": docs`. A ticket without such a label uses `writer`."
+            },
             "programs": {
               "type": "array",
               "items": {
