@@ -79,6 +79,8 @@ type kind interface {
 	Base(ctx context.Context, repo string) (string, error)
 	// find lists the requests of a branch of repo itself. Requests from forks must not appear.
 	find(ctx context.Context, repo, base, branch string) ([]request, error)
+	// opened lists the open requests that come from a branch of repo itself. The CI may be missing in it.
+	opened(ctx context.Context, repo string) ([]request, error)
 	open(ctx context.Context, in ports.OpenIn) (request, error)
 	get(ctx context.Context, repo, id string) (request, error)
 	// ci needs r.Head only, except on GitLab. Besides the four states it can say "canceled". names has
@@ -110,6 +112,8 @@ type request struct {
 	by       string // who merged it
 	base     string // the branch that it merges into
 	author   string
+	title    string
+	branch   string // that it comes from
 	barred   string // why the rules of the forge do not allow the merge now
 }
 

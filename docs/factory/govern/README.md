@@ -395,6 +395,27 @@ The log holds the whole story of each merge: `ticket.origin` (who wrote the text
 `autonomy.checks`, `autonomy.held` (why it waited), `autonomy.merging` with all reasons, `autonomy.main` (the CI
 afterwards), `autonomy.off` and `autonomy.on`.
 
+**What waits, and why:** `autonomy --queue` prints the open requests of each repo in the order in which they were
+opened, each with the reason why it waits, or `nothing waits`:
+
+```bash
+proofmill autonomy --queue
+```
+
+```text
+acme/app on code
+  1  app-12  request 31  waits: the CI is not finished
+  2  app-15  request 32  waits: class "production_database" always needs a person
+acme/docs on code
+  nothing waits
+```
+
+It only reads the config and the audit log. It asks no forge, writes no record and merges nothing, so it also works
+while the factory is stopped, and it shows what the last look at the forge found. Requests of a project at the
+level `propose` are not in this list, because the log has no merge decision for them: `nothing waits` does not count
+them. The flag does not change how the factory merges, and nothing compares the main branch with the one that the
+judged commit was built on yet.
+
 ## Audit log and cost
 
 - `audit-export --from 1 --limit 1000` prints records and the position to go on from.

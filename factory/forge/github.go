@@ -18,6 +18,7 @@ type github struct{ *client }
 type githubPull struct {
 	Number    int    `json:"number"`
 	URL       string `json:"html_url"`
+	Title     string `json:"title"`
 	Body      string `json:"body"`
 	State     string `json:"state"`
 	Draft     bool   `json:"draft"`
@@ -36,6 +37,7 @@ type githubPull struct {
 		SHA string `json:"sha"` // the tip of the base branch, which need not be in the request
 	} `json:"base"`
 	Head struct {
+		Ref  string `json:"ref"`
 		SHA  string `json:"sha"`
 		Repo *struct {
 			Name string `json:"full_name"`
@@ -44,7 +46,7 @@ type githubPull struct {
 }
 
 func (p githubPull) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, draft: p.Draft, settled: p.Mergeable != nil && p.Rules != "unknown", base: p.Base.Ref}
+	r := request{Request: ports.Request{ID: strconv.Itoa(p.Number), URL: p.URL, Head: p.Head.SHA}, state: p.State, body: p.Body, title: p.Title, branch: p.Head.Ref, draft: p.Draft, settled: p.Mergeable != nil && p.Rules != "unknown", base: p.Base.Ref}
 	r.landing.Commit, r.landing.Base = p.MergeSHA, p.Base.SHA
 	r.conflict = p.Mergeable != nil && !*p.Mergeable
 	if p.MergedBy != nil {
@@ -101,6 +103,17 @@ func (g github) find(ctx context.Context, repo, _, branch string) ([]request, er
 	var out []request
 	for _, p := range all {
 		// The owner can have a fork of its own repo.
+		if p.Head.Repo != nil && strings.EqualFold(p.Head.Repo.Name, repo) {
+			out = append(out, p.request())
+		}
+	}
+	return out, err
+}
+
+func (g github) opened(ctx context.Context, repo string) ([]request, error) {
+	all, err := pages[githubPull](ctx, g.client, "/repos/"+repo+"/pulls?state=open")
+	var out []request
+	for _, p := range all {
 		if p.Head.Repo != nil && strings.EqualFold(p.Head.Repo.Name, repo) {
 			out = append(out, p.request())
 		}

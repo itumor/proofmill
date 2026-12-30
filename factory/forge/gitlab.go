@@ -19,6 +19,7 @@ type gitlab struct{ *client }
 type mergeRequest struct {
 	IID          int       `json:"iid"`
 	URL          string    `json:"web_url"`
+	Title        string    `json:"title"`
 	Description  string    `json:"description"`
 	State        string    `json:"state"` // opened, closed, merged, locked
 	SHA          string    `json:"sha"`
@@ -30,6 +31,7 @@ type mergeRequest struct {
 	Conflicts    bool      `json:"has_conflicts"`
 	MergedAt     time.Time `json:"merged_at"`
 	Branch       string    `json:"target_branch"`
+	From         string    `json:"source_branch"`
 	Author       *struct {
 		Username string `json:"username"`
 	} `json:"author"`
@@ -52,7 +54,7 @@ type pipeline struct {
 }
 
 func (m mergeRequest) request() request {
-	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, draft: m.Draft, raw: m, base: m.Branch,
+	r := request{Request: ports.Request{ID: strconv.Itoa(m.IID), URL: m.URL, Head: m.SHA}, state: m.State, body: m.Description, title: m.Title, branch: m.From, draft: m.Draft, raw: m, base: m.Branch,
 		settled: !slices.Contains([]string{"preparing", "unchecked", "checking", "approvals_syncing"}, m.MergeStatus)}
 	// Without a merge commit it is the squashed one, and after a fast-forward the head itself.
 	r.landing = ports.Landing{Commit: cmp.Or(m.MergeSHA, m.SquashSHA, m.SHA), Base: m.Refs.Base, At: m.MergedAt}
@@ -121,6 +123,17 @@ func (g gitlab) find(ctx context.Context, repo, _, branch string) ([]request, er
 		}
 	}
 	return out, nil
+}
+
+func (g gitlab) opened(ctx context.Context, repo string) ([]request, error) {
+	all, err := pages[mergeRequest](ctx, g.client, project(repo)+"/merge_requests?state=opened")
+	var out []request
+	for _, m := range all {
+		if m.Source == m.Target {
+			out = append(out, m.request())
+		}
+	}
+	return out, err
 }
 
 func (g gitlab) open(ctx context.Context, in ports.OpenIn) (request, error) {

@@ -221,6 +221,15 @@
             "default": "builtin",
             "description": "What writes the change. `exec:command` hands the job to another factory. Our gates, checks and audit still apply."
           },
+          "bots": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^\\S+$"
+            },
+            "description": "Accounts of bots, such as `renovate[bot]` and `dependabot[bot]`, whose open requests in `repos` become jobs when their CI fails. Off when it is missing. The name must be exactly the login on the forge. The factory opens a request of its own with the update and its repair, and never pushes to the branch of the bot. A new major version always waits for a person to merge."
+          },
           "autonomy": {
             "anyOf": [
               {
@@ -271,6 +280,11 @@
             "type": "boolean",
             "default": false,
             "description": "Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`."
+          },
+          "hold_overlap": {
+            "type": "boolean",
+            "default": false,
+            "description": "Let a job wait while an open request of another ticket changes a file or folder of its plan. The job writes nothing, names that request, and starts in a later run once it is merged or closed. Single Markdown files and the files in `features.scheduler.shared` do not count."
           },
           "repair_main": {
             "type": "boolean",
@@ -394,6 +408,11 @@
                 }
               },
               "description": "Whether each line of the checklist in the ticket needs a check."
+            },
+            "graph": {
+              "type": "boolean",
+              "default": false,
+              "description": "Give the planner `graph.json`, which says which Go packages of the repos import which, also from one repo to another. It reads every Go file of the repos, and it may be incomplete."
             }
           },
           "description": "Turns a ticket into a plan with a scope, a risk class and checks. A plan in the ticket is used as it is."
@@ -569,6 +588,11 @@
               ],
               "description": "`builtin` or `exec:command` for a program of your own.",
               "default": "builtin"
+            },
+            "impact": {
+              "type": "boolean",
+              "default": false,
+              "description": "Add a line `Impact:` to each request, with the Go packages of the same repo that import a changed one. It is information, and it may be incomplete."
             }
           },
           "description": "Pushes the branch and opens the pull or merge request."
@@ -609,6 +633,11 @@
                 "minLength": 1
               },
               "description": "Other images for the image names in the packs."
+            },
+            "scenarios": {
+              "type": "boolean",
+              "description": "Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`.",
+              "default": false
             }
           },
           "description": "Runs the acceptance checks and the tests of the pack. Off means that neither runs."
@@ -945,6 +974,17 @@
               },
               "description": "Which entry of `models` writes for a ticket with a label, such as `\"skill:docs\": docs`. A ticket without such a label uses `writer`."
             },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
+              },
+              "description": "Names for the writers that a plan may choose with `profile`, each with a role in `models`, such as `docs: docs-writer`. Without the table no plan can name one."
+            },
             "programs": {
               "type": "array",
               "items": {
@@ -1038,6 +1078,20 @@
             }
           },
           "description": "Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. The flag `--write`, which will write the tickets only when `on` is `true`, is planned and not in this version."
+        },
+        "after_labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "on"
+          ],
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "description": "Whether the feature works."
+            }
+          },
+          "description": "Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or has a merged request. Without this block it is off, and such labels are ignored."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."
@@ -1091,7 +1145,7 @@
           }
         }
       },
-      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job."
+      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A plan may name a profile from `model_choice.profiles`, and then the job uses the role of that profile in place of the writer. Without a name it uses `writer`. A profile adds no provider, key, price or image: its role must stand here. A run that is under way takes a new model for its next job."
     },
     "limits": {
       "type": "object",
@@ -1184,6 +1238,13 @@
           "maximum": 480,
           "default": 10,
           "description": "Minutes after which such a worker is stopped, up to 480."
+        },
+        "worker_quiet_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 480,
+          "default": 0,
+          "description": "Minutes without any output on stderr after which such a worker is stopped as stalled, up to 480. 0 is off. Only the sandboxes `docker` and `kubernetes` apply it. Before you set it, check in one real run that the harness prints its steps to stderr."
         },
         "check_cpus": {
           "type": "number",

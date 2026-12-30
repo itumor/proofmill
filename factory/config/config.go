@@ -63,8 +63,12 @@ type Route struct {
 	// How often a job tries again after a failure. Without it, limits.repair_rounds counts. It is left
 	// out when it is not set, so that finished work of an older version keeps its print.
 	Recover *int `json:"recover,omitempty"`
+	// Bots are the accounts whose open requests with a failed CI become jobs. The names must match exactly.
+	Bots []string `json:"bots,omitempty"`
 	// ResolveConflicts lets the factory solve the merge conflicts of its own open requests.
 	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
+	// HoldOverlap lets a job wait while an open request of another ticket changes a file of its plan.
+	HoldOverlap bool `json:"hold_overlap,omitempty"`
 	// RepairMain lets the factory repair the target branch when the checks fail after a merge of its own.
 	RepairMain bool `json:"repair_main,omitempty"`
 	// AutoMode turns on everything that the factory can do without a person; see Conflicts and Level.
@@ -326,7 +330,7 @@ func (c *Config) ScaleParallel() bool { return c.Limits[scaleParallel] != 0 }
 // WorkerLimits is what one container with a model may use: the planner, the writer or the reviewer.
 func (c *Config) WorkerLimits() contract.Limits {
 	return contract.Limits{CPU: c.Limit("worker_cpus"), MemoryMB: int(c.Limit("worker_memory_mb")), TimeoutS: 60 * int(c.Limit("worker_minutes")),
-		USD: contract.Amount(c.Limit("usd_per_run"))}
+		QuietS: 60 * int(c.Limit("worker_quiet_minutes")), USD: contract.Amount(c.Limit("usd_per_run"))}
 }
 
 // Peak is the most that one job uses at a time, without the small proxies: its worker, or two checks
@@ -342,7 +346,7 @@ func (c *Config) Limit(name string) float64 {
 		return v
 	}
 	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20, "transcript_days": 14,
-		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "check_cpus": 2, "check_memory_mb": 2048}[name]
+		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "worker_quiet_minutes": 0, "check_cpus": 2, "check_memory_mb": 2048}[name]
 }
 
 // MaxRecover is the highest number of tries that a project can set.

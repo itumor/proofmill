@@ -30,6 +30,7 @@ import (
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/patch"
@@ -81,6 +82,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
 	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
 	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
+	queue := fs.Bool("queue", false, "autonomy: only print the open requests of each repo in their order and why each one waits; merges nothing")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, usage)
 		for _, name := range slices.Sorted(maps.Keys(command.All)) {
@@ -118,6 +120,21 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 		if len(saved) > 0 {
 			what, saved = saved[0], saved[1:]
+		}
+	}
+
+	// The flag turns a command that merges into one that reads. So every spelling of it behind the command
+	// counts, also with a value, and nothing there turns it off again.
+	reads := cmd == "autonomy" && (*queue || slices.ContainsFunc(fs.Args()[1:], func(arg string) bool {
+		name, _, _ := strings.Cut(arg, "=")
+		return name == "--queue" || name == "-queue"
+	}))
+	if reads {
+		if err := fs.Parse(fs.Args()[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 {
+			return fmt.Errorf("%s does not know %q", cmd, fs.Arg(0))
 		}
 	}
 
@@ -225,6 +242,13 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if what == "compare" {
 			return compareBench(saved, *threshold)
 		}
+	}
+	if reads {
+		c, err := load()
+		if err != nil {
+			return err
+		}
+		return waiting(c, *data)
 	}
 	if extra, ok := command.All[cmd]; ok {
 		if cmd == "autonomy" { // it merges
@@ -385,6 +409,94 @@ func sweep(ctx context.Context, e command.Env, show func(context.Context, comman
 	return errors.Join(err, show(ctx, e, nil), control.Check(e.Data))
 }
 
+// waiting is the command autonomy with --queue. It reads the config and the audit log, asks no forge and
+// writes nothing, so it also works while the factory is stopped.
+func waiting(c *config.Config, data string) error {
+	if !c.Feature("gates").On || !c.Feature("audit").On {
+		return errors.New("autonomy needs the features gates and audit")
+	}
+	if _, err := os.Stat(data); err != nil { // an empty queue would look like a valid answer
+		return fmt.Errorf("there is no data folder here, so name it with --data: %w", err)
+	}
+	recs, err := audit.Read(audit.File(data))
+	if err != nil {
+		return err
+	}
+	state := autonomy.Replay(recs, false)
+	var seen []config.Route // one for each repo, because several projects can write to the same one
+	for _, r := range c.Routes {
+		for _, repo := range r.To.Repos {
+			one := r
+			one.To.Repos = []string{repo}
+			if slices.ContainsFunc(seen, func(o config.Route) bool { return autonomy.Shared(c, o, one) }) {
+				continue
+			}
+			seen = append(seen, one)
+			fmt.Printf("%s on %s\n", repo, r.To.Connection)
+			n := 0
+			for _, u := range state.Units {
+				if u.Done || !(autonomy.Sweeper{Config: c, Route: one}).Here(u) {
+					continue
+				}
+				n++
+				why := strings.Join(strings.Fields(router.Visible(why(c, state, u))), " ") // a forge or a tool wrote a part of it
+				fmt.Printf("  %d  %s  request %s  waits: %s\n", n, u.Job, u.ID, why)
+			}
+			if n == 0 {
+				fmt.Println("  nothing waits")
+			}
+		}
+	}
+	return nil
+}
+
+// why says what an open request waits for, as far as the log knows it.
+func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
+	i := slices.IndexFunc(c.Routes, func(r config.Route) bool { return autonomy.RouteID(c, r) == u.Route })
+	switch {
+	case u.Level == "propose" || slices.Contains(c.Protected(), u.Class):
+		return fmt.Sprintf("class %q always needs a person", u.Class)
+	case u.Siblings != 1:
+		return fmt.Sprintf("the job has %d requests, and only a person can merge them together", u.Siblings)
+	case i < 0:
+		return "its project has other settings now or is gone, so a person merges it"
+	case !u.Ready:
+		return "its job has not ended"
+	}
+	r := c.Routes[i]
+	level := r.Level(u.Class, c.Protected())
+	atOnce := u.Level == "auto_now" && level == "auto_now"
+	if atOnce || u.Level != "shadow" && level == "auto" { // only these merge without a person
+		off := state.Locked(c, r)
+		switch {
+		case u.Failed():
+			return "the forge refused the merge too often, so a person merges it"
+		case r.MayMerge() == 2 && off != nil:
+			return "merging without a person is off for this project until an admin turns it on again: " + off.Why
+		case u.Ours:
+			return "the factory tried to merge it, and the log shows no success yet"
+		}
+	}
+	switch {
+	case atOnce && u.Held != "":
+		return u.Held
+	case !u.Green:
+		return "not every check of the factory passed: " + u.Why
+	case atOnce:
+		return "no decision yet, the next look at the forge makes it"
+	case u.Would == nil:
+		return "no decision yet, the CI of the forge has not finished or nobody has looked since"
+	case !*u.Would:
+		return "the CI of the forge failed"
+	case u.Level == "shadow" || level != "auto":
+		return "a person merges it, because the level is " + level + " and was " + u.Level + " when it was opened"
+	}
+	if t := state.Trust[u.Key]; !t.Unlocked() {
+		return fmt.Sprintf("a person merges it until class %s is unlocked: %d of %d right predictions, practised revert: %t", u.Class, t.Streak, autonomy.Needed, t.Practised)
+	}
+	return "the next look merges it when the CI and the policy still allow it"
+}
+
 // actor is the person at this terminal.
 func actor() string {
 	if u, err := user.Current(); err == nil {
@@ -493,7 +605,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 				return errSwitched
 			}
 			return nil
-		}}
+		}, places: func() int { return places(now.newest()) }}
 		factoryjob.Active = g
 		orchestrator.First = afterwards.Urgent
 		turn, end := context.WithCancel(ctx)
@@ -528,12 +640,32 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			follow(turn, now, c, flow)
 		}()
 		mend := func() { // open requests first, because they are nearly done
-			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter() }); err != nil && turn.Err() == nil {
+			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
 				fmt.Fprintln(os.Stderr, "merge conflicts:", err)
 			}
 		}
-		mend()
+		// Beside the tickets, because a conflict can take as long as a ticket, and a round can take hours.
+		worked, mended := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(mended)
+			mend()
+			if err := r.Bots(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
+				fmt.Fprintln(os.Stderr, "requests of bots:", err)
+			}
+			for {
+				select {
+				case <-worked:
+					return
+				case <-turn.Done():
+					return
+				case <-time.After(followEvery):
+					mend()
+				}
+			}
+		}()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
+		close(worked)
+		<-mended
 		mend() // another request may have been merged in the meantime
 		end()
 		<-over
@@ -667,6 +799,13 @@ func scratch(data string) (gone func(), err error) {
 	}, nil
 }
 
+// lookEvery is the time between two looks at the tracker, and a free place is filled at the next one. A look
+// asks for the list and once more for each running job, so with more jobs it comes less often. Otherwise ten
+// jobs use up the 5000 calls that GitHub allows in an hour.
+func lookEvery(jobs int) time.Duration {
+	return min(max(10*time.Second, time.Duration(min(jobs, 100))*2500*time.Millisecond), time.Minute)
+}
+
 // workflow writes the orchestrator's own config for one route and returns its path.
 func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
@@ -688,9 +827,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		return "", err
 	}
 	front["db_path"] = filepath.Join(pass, "sortie.db")
-	// A free place is filled at the next look at the tracker. Six looks in a minute stay far below the limits
-	// of every tracker, also of the search of GitHub.
-	front["polling"] = map[string]any{"interval_ms": 10_000}
+	front["polling"] = map[string]any{"interval_ms": lookEvery(places(c)).Milliseconds()}
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
 	// Without this entry each failed ticket gets a comment about max_sessions below, which is not the
 	// reason and which nobody can set in factory.yaml.

@@ -152,6 +152,22 @@ func TestAFreePlaceIsFilledSoon(t *testing.T) {
 	}
 }
 
+// Ten jobs used up the 5000 calls that GitHub allows in an hour, because each look asks for every one of them.
+func TestLooksStayBelowTheLimitOfGitHub(t *testing.T) {
+	for _, jobs := range []int{1, 4, 5, 10, 15, 22, 1_000_000} {
+		every := lookEvery(jobs)
+		if every < 10*time.Second || every > time.Minute {
+			t.Errorf("%d jobs: a look every %s", jobs, every)
+		}
+		if calls := float64(2+min(jobs, 24)) * time.Hour.Seconds() / every.Seconds(); calls > 2200 {
+			t.Errorf("%d jobs: %.0f calls in an hour", jobs, calls)
+		}
+	}
+	if lookEvery(4) != 10*time.Second {
+		t.Error("the default number of jobs waits longer than before:", lookEvery(4))
+	}
+}
+
 const sound = `version: 1
 connections:
   tickets: { type: file, path: ./tickets }

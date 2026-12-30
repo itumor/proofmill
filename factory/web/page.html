@@ -163,6 +163,7 @@
 <h3>{{t .Title}}</h3>
 <p>{{with .Repo}}{{t .}}, {{end}}<time datetime="{{.At}}">{{when .At}}</time></p>
 {{if .Reason}}<p class="why">{{t .Reason}}</p>{{end}}
+{{with .LastStep}}<p class="why">Last step before the failure: {{t .}}</p>{{end}}
 {{if .Files}}<p>In conflict: {{range .Files}}<code>{{t .}}</code> {{end}}</p>{{end}}
 </li>
 {{end}}</ol>{{end}}
@@ -172,6 +173,7 @@
 <p>{{with .Repo}}{{t .}}, {{end}}<time datetime="{{.At}}">{{when .At}}</time></p>
 {{if .Same}}<p>The change is the same as before, so the checks that it passed were not repeated.</p>{{end}}
 {{if .Refused}}<p class="why">{{t .Refused}}</p>{{end}}
+{{with .LastStep}}<p class="why">Last step before the failure: {{t .}}</p>{{end}}
 {{if .Files}}<p>Changed: {{range .Files}}<code>{{t .}}</code> {{end}}</p>{{end}}
 {{if .Evidence}}<ul class="evidence">{{range .Evidence}}<li class="{{t .Result}}"><b>{{t .Name}}</b>: {{t .Result}}. {{t .Summary}}{{if .Log}}<details><summary>Output</summary><pre tabindex="0">{{t .Log}}</pre></details>{{end}}</li>{{end}}</ul>{{end}}
 </li>

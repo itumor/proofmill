@@ -37,3 +37,23 @@ func TestLabelsStartTrustAgain(t *testing.T) {
 		t.Error("the connection is lost:", with)
 	}
 }
+
+func TestProfilesOfAPlanStartTrustAgain(t *testing.T) {
+	id := func(docs string, settings map[string]any) string {
+		return RouteID(&config.Config{
+			Models:   map[string]config.Model{"writer": {Harness: "codex", Provider: "openai", Model: "large"}, "docs": {Harness: "codex", Provider: "openai", Model: docs}},
+			Features: map[string]config.Feature{"model_choice": {On: true, Settings: settings}},
+		}, config.Route{})
+	}
+	table := map[string]any{"guides": "docs"}
+	with := id("small", map[string]any{"profiles": table})
+	for name, got := range map[string]string{"no table": id("small", nil), "another model": id("other", map[string]any{"profiles": table}),
+		"another name": id("small", map[string]any{"profiles": map[string]any{"manual": "docs"}}), "the same table for labels": id("small", map[string]any{"labels": table})} {
+		if got == with {
+			t.Errorf("%s keeps the trust", name)
+		}
+	}
+	if id("small", map[string]any{"profiles": map[string]any{}}) != id("small", nil) {
+		t.Error("an empty table loses the trust")
+	}
+}
