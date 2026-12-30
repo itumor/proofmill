@@ -24,9 +24,9 @@ import (
 	"github.com/itumor/proofmill/packs"
 )
 
-// A check may run for stopAfter seconds. The sandbox itself stops a little later, so that a test
-// that hangs is a failed test and goes back to the worker.
-const stopAfter = 600
+// A check is stopped after limits.check_minutes. The sandbox itself stops grace seconds later, so that a
+// test that hangs is a failed test and goes back to the worker.
+const grace = 60
 
 const (
 	maxLog = 8 << 10
@@ -82,7 +82,7 @@ func newRunner(e ports.Env, names []string) (*runner, error) {
 		return nil, err
 	}
 	images, err := packs.Images(e.Settings["images"])
-	limits := contract.Limits{CPU: e.Config.Limit("check_cpus"), MemoryMB: int(e.Config.Limit("check_memory_mb")), TimeoutS: stopAfter + 60}
+	limits := contract.Limits{CPU: e.Config.Limit("check_cpus"), MemoryMB: int(e.Config.Limit("check_memory_mb")), TimeoutS: 60*int(e.Config.Limit("check_minutes")) + grace}
 	return &runner{packs: p, images: images, limits: limits, base: map[string]outcome{}}, err
 }
 
@@ -157,7 +157,7 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 	}
 	job := ports.Run{Image: image, Source: tree, Plan: in.Plan, Ticket: in.Ticket, Limits: r.limits}
 	word := rand.Text()
-	job.Command = []string{"sh", "-c", wrap, "sh", c.run, c.passed, word, strconv.Itoa(stopAfter), strconv.Itoa(maxNames)}
+	job.Command = []string{"sh", "-c", wrap, "sh", c.run, c.passed, word, strconv.Itoa(r.limits.TimeoutS - grace), strconv.Itoa(maxNames)}
 	if c.out {
 		var err error
 		if job.Result, err = os.MkdirTemp("", "proofmill-out-"); err != nil {

@@ -366,7 +366,7 @@ A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). 
 without capabilities, with a read-only system, without mounts of the host, and with limits for memory,
 processor and time. `limits.worker_cpus`, `worker_memory_mb` and `worker_minutes` set them for the planner,
 the writer and the reviewer (default 1 CPU, 1024 MB, ten minutes for each round), and `check_cpus` and
-`check_memory_mb` for the checks (2 CPUs, 2048 MB, always ten minutes). `/work` and `/tmp` are in memory and
+`check_memory_mb` for the checks (2 CPUs, 2048 MB, ten minutes, see `check_minutes`). `/work` and `/tmp` are in memory and
 hold half of it each. When the system kills the worker of a big repo, raise `worker_memory_mb`. Docker or the
 cluster needs that much for every job at the same time: a job uses up to one worker, or two checks side by
 side, and a pod that finds no room waits until its time is over. Its only way out is a proxy of its own. Only the start

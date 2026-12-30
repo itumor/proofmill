@@ -54,6 +54,7 @@ func hints(c *config.Config) map[string]string {
 		"worker_quiet_minutes": "A worker that prints nothing for so long is stopped as stalled. 0 is off. Only the docker and kubernetes sandboxes do this. Look at one real run first: the harness has to print its steps to stderr.",
 		"check_cpus":           "For one check. Two of them can run side by side.",
 		"check_memory_mb":      "For one check.",
+		"check_minutes":        "After them the check is stopped, and counts as failed.",
 		"transcript_days":      "What Claude Code did for each job, to look at later. 0 keeps none and removes those that are there.",
 	}
 }
