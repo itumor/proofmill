@@ -1,0 +1,10 @@
+- name: shop does not answer
+  kind: http
+  approver: Dana Reyes
+  steps: [restart_service, previous_release, notify_person]
+- name: pipeline is red
+  kind: pipeline
+  approver: Sam Okoro
+  steps:
+    - rerun_pipeline
+    - draft_revert

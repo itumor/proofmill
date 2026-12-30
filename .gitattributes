@@ -16,3 +16,6 @@ docs/openapi.json linguist-generated
 # Excluded from GitHub language stats
 docs/** linguist-documentation
 examples/** linguist-documentation
+
+# Every change adds a line here, so a merge keeps the lines of both sides
+CHANGELOG.md merge=union

@@ -46,6 +46,20 @@
               "ref": {
                 "type": "string",
                 "minLength": 1
+              },
+              "expect": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Text that must appear in the answer. Only for http."
+              }
+            },
+            "dependentSchemas": {
+              "expect": {
+                "properties": {
+                  "kind": {
+                    "const": "http"
+                  }
+                }
               }
             }
           },

@@ -33,12 +33,13 @@ for name, doc in ports.items():
     assert set(doc["$defs"]) == {f"{v}.{d}" for v in doc["x-verbs"] for d in ("in", "out")}, name
 assert sorted(p["x-feature"] for p in ports.values()) == list(range(1, 14))
 # Settings of the planner, of a command, of the steps of a release and of the router. They are no port, so they have no contract.
-no_port = {"clarify", "detect", "rollout", "after_labels"}
+no_port = {"clarify", "detect", "rollout", "after_labels", "breaker"}
 assert set(config["properties"]["features"]["properties"]) == set(ports) | no_port
 
 assert ok(config, example), list(V(config).iter_errors(example))
 assert ok(config, changed(["features", "clarify"], {"on": True}))
 assert ok(config, changed(["features", "after_labels"], {"on": True}))
+assert ok(config, changed(["features", "breaker"], {"on": False, "window_minutes": 30, "failed_jobs": 3, "broken_mains": 1}))
 rejected = {
     "literal secret": changed(["connections", "gh", "token"], "ghp_FAKEFAKEFAKE"),
     "unknown autonomy level": changed(["routes", 0, "autonomy"], "yolo"),
@@ -46,6 +47,7 @@ rejected = {
     "unknown feature": changed(["features", "teleport"], {"on": True}),
     "unknown setting of clarify": changed(["features", "clarify"], {"on": True, "provider": "builtin"}),
     "provider of after_labels": changed(["features", "after_labels"], {"on": True, "provider": "builtin"}),
+    "unknown setting of breaker": changed(["features", "breaker"], {"on": False, "failed_jobz": 3}),
     "missing token": changed(["connections", "gh"], {"type": "github"}),
     "literal password of the panel": changed(["panel"], {"login": {"password": "hunter2-hunter2"}}),
     "zero parallel": changed(["limits", "parallel"], 0),

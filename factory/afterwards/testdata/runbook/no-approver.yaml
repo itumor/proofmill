@@ -1,0 +1,7 @@
+- name: pipeline is red
+  kind: pipeline
+  approver: Sam Okoro
+  steps: [rerun_pipeline]
+- name: shop does not answer
+  kind: http
+  steps: [restart_service]

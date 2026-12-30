@@ -170,7 +170,7 @@ features:
     targets:
       team/shop:
         - { kind: pipeline, ref: main }
-        - { kind: http, ref: "https://shop.example.com/healthz" }
+        - { kind: http, ref: "https://shop.example.com/healthz", expect: "ready" }  # expect is optional
         - { kind: argocd, ref: "https://argocd.example.com/api/v1/applications/shop" }
         - { kind: terraform_state, ref: "./plans/shop.json" }
 ```
@@ -198,7 +198,7 @@ number alone it stops and says which job you may mean.
 | healthy, and `settle_minutes` are over | the watch of this job ends for good |
 | pending: no pipeline result yet, old plan, forge or Argo CD away | nothing; the next run asks again |
 | broken: the pipeline failed | at once a **draft** request that reverts the merge, with the reason in it |
-| broken: three tries at an `http` address without a 2xx status, a degraded or failed Argo CD application, a plan with errors or changes | the same draft, but only when it is still so after `settle_minutes` |
+| broken: three tries at an `http` address without a 2xx status or without the text in `expect`, a degraded or failed Argo CD application, a plan with errors or changes | the same draft, but only when it is still so after `settle_minutes` |
 
 - `pipeline` means the pipelines or statuses of the merged commit. `ref` is only its name in the
   output. On GitLab only pipelines of the default branch count. Gitea and GitHub cannot tell them
@@ -213,6 +213,10 @@ number alone it stops and says which job you may mean.
   Terraform here and needs no cloud login.
 - `http` and `argocd` need a whole address with `http://` or `https://`, and each repo in `targets` must be
   a repo of a route. `doctor` says so when it is not.
+- `expect` is for `http` only: text that must appear in the answer, exactly as written, with capitals and spaces.
+  When a 2xx answer lacks it, the target fails, and its detail line shows the expected text and the seen text, each on
+  one line and cut after 500 bytes. A known token is replaced, and a text with something else that looks like a secret
+  is withheld. Without `expect` any 2xx status is good.
 - `argocd` with a release in another repo: set `settle_minutes` longer than Argo CD needs to notice it.
 
 `proofmill undo <job>` drafts the same reverts because you ask, for every repo of the job and in
@@ -222,6 +226,43 @@ already merged or closed, is left out, and the output says why. It never forces 
 a branch that exists. As soon as a draft is open, the class of the job loses its right to merge alone.
 For a planned exercise, use `proofmill undo --practised <job>`, which counts as the practised revert
 instead.
+
+## Approve recovery steps in a runbook
+
+Runbooks are off unless a person adds one. A runbook is a file in your policy repo. It lists what may be done
+when a release is broken, for each kind of signal, and who approved it:
+
+```yaml
+- name: shop does not answer
+  kind: http                # pipeline, http, argocd or terraform_state, as in targets
+  approver: Dana Reyes
+  steps: [restart_service, previous_release, notify_person]
+```
+
+```
+proofmill runbook <file>           check the file and print the steps of all kinds
+proofmill runbook <file> http      the same, for one kind
+```
+
+The command only reads the file. It runs no step, and no other part of the factory reads a runbook. Like most
+commands it needs a `factory.yaml` that can be read.
+
+| Step | What it means |
+|---|---|
+| `rerun_pipeline` | run the failed pipeline once more |
+| `restart_service` | restart the service, with the same release |
+| `pause_rollout` | stop the rollout where it is |
+| `previous_release` | put the release before this one back |
+| `draft_revert` | draft a request that reverts the merge |
+| `notify_person` | tell the person on call |
+
+One bad entry refuses the whole file, and the error names the entry and the reason: an approver that is missing
+or blank, a field that is not in the example, two entries with one name, or any other step. So a runbook cannot
+hold a shell command, delete data, force push, destroy or drop anything, and it cannot change the policy, the
+checks or the sandbox.
+
+The approver is a name in the file, and the factory does not check who wrote it. Protect the policy repo, so that
+a second person reviews each change.
 
 ## Memory
 

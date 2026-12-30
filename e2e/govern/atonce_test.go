@@ -104,6 +104,9 @@ func (l *line) write(author *server, text string) (n int) {
 	if c := author.api(l.t, "POST", "/repos/"+l.full+"/issues", map[string]string{"title": "A wrong result", "body": text}, &i); c != 201 {
 		l.t.Fatal("issue:", c)
 	}
+	// Gitea notes the label and the change of the ticket one after the other, in whole seconds. When a
+	// second ends in between, the ticket looks changed after the label, and nothing merges it.
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(1100 * time.Millisecond)))
 	if c := l.api(l.t, "POST", fmt.Sprintf("/repos/%s/issues/%d/labels", l.full, i.Number), map[string][]int{"labels": {l.label}}, nil); c != 200 {
 		l.t.Fatal("set the label:", c)
 	}

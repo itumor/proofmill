@@ -416,6 +416,30 @@ level `propose` are not in this list, because the log has no merge decision for 
 them. The flag does not change how the factory merges, and nothing compares the main branch with the one that the
 judged commit was built on yet.
 
+## Tickets that overlap
+
+`proofmill overlap` lists the pairs of tickets that seem to describe the same change, so that a person can let one
+job do the work:
+
+```bash
+proofmill overlap
+```
+
+```text
+SHOP-1 SHOP-2  score 0.75  words: csv, export, invoices  files: billing/export.go
+tickets/untitled.yaml refused, not compared: a ticket needs a title and an author
+```
+
+- **The command closes nothing.** It only reads the ticket files: it writes no file and no record, asks no tracker and
+  needs no network. Merging or closing a duplicate stays with a person, and a score never changes a route, a plan or a job.
+- It compares the files of every connection of type `file`, also between two folders. It does not read the tickets of
+  Jira, GitHub, GitLab, Gitea or Linear yet. A file is never closed, so every ticket file counts as open.
+- The score is the share of title words, or of plan files in the same repo, that both tickets have, whichever is higher.
+  Small words such as `the` do not count. A pair is listed when the score is over 0.50, and there is no setting for it.
+- The files come from the plan in the ticket, also from one in its text. A ticket without a plan is compared by its title only.
+- A file that cannot be used, such as one without a title or with a key that exists twice, is named and not compared. The
+  command still ends without an error.
+
 ## Audit log and cost
 
 - `audit-export --from 1 --limit 1000` prints records and the position to go on from.

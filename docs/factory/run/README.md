@@ -33,7 +33,7 @@ Until then its state is `waiting` with the reason `waits for KEY`, which `proofm
 Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
 a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.
 
-The ledger (`tickets/` in the data folder of a route) remembers two things:
+The ledger (`tickets/` in the data folder of a route) remembers three things:
 
 - **Answers.** A ticket that was refused, or whose worker failed in three runs, is not tried again before
   the text of the ticket or the config changes. A label does not count. A forge or tracker that does not answer does not count as a try.
@@ -41,6 +41,7 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
   the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
   commit follows the old one on the same branch. A ticket whose request is already open gets no second one.
   When a person has pushed to the branch, the push fails and the ticket waits for that person.
+- **Used tries.** A job that is killed while its writer works goes on with them, see [After a restart](#after-a-restart).
 
 It does not keep the half-done files of a writer that failed, because they can be wrong. When the job
 [tries again](#recovery), the next writer starts with an empty result folder. Its feedback says as text which
@@ -124,8 +125,10 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | A check, or a file outside the plan | The writer gets the output and repairs the change, without a pause. |
 | The change adds something that looks like a secret | The writer gets the file, the line and the kind, never the value, and takes it out. |
 | The same check refuses the change twice in a row | The planner makes a new plan, see [A new plan](#a-new-plan). |
+| The writer makes the same refused patch again, and the project has `repeat_stop` | The job ends, see [Stop a repeated patch](#stop-a-repeated-patch). |
 | The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
+| The factory is killed while the writer works | The next run goes on from the step `build`, with the tries that are left, see [After a restart](#after-a-restart). |
 | A merge conflict of an open request, when the project allows it | See [Merge conflicts](#merge-conflicts). |
 
 The pause before a try is 10 seconds, and it doubles each time.
@@ -142,7 +145,25 @@ and what failed. When no try is left, the reason of the job says so.
 
 The number counts for one run of a job. A job that ends as `failed` may start again in a later run, as the
 ledger above says. A repair of the CI and a merge conflict are the exceptions: their tries are stored with the
-finished work.
+finished work. A run that was killed or stopped is one too, as the next part says.
+
+### After a restart
+
+Before each run of the writer the job saves the tries that it used and its step in `step.json`, in the folder of
+the ticket below `tickets/`. A restart goes on from the step `build`: the next run asks the policy again, takes the
+stored plan and starts the writer. The restart itself uses no try, so after try 1 the next one is try 2.
+
+- The half-done files and the model session of the killed writer are lost. The new writer has a new sandbox and an empty result folder.
+- What the checks said about a change that was not finished is lost too, so a kill during them also goes back to `build`.
+- When the ticket or the settings changed, the job has new tries.
+- A run that ends by itself removes the file, so a job that `failed` has new tries in its next run. A run that only finds that the
+  ticket still has to wait, such as for `limits.open_requests`, leaves the file as it is.
+- When `step.json` cannot be read, the job ends as `failed` before any writer starts, in every run. The reason names the file. Look at it, and
+  remove it to start over with new tries.
+- Once the work is finished, its `job.json` holds the tries, and a restart goes on with the request.
+
+The record `resume` in the audit log has the step and the tries. `proofmill results` lists the job below **Went on after a restart**,
+and `--json` has the step as `resumed` of the job.
 
 ### A new plan
 
@@ -155,6 +176,33 @@ ticket, the old plan and the reasons, and makes a new one. The work for the old 
 - A plan that a person wrote or approved is never replaced.
 - Each new plan is a record `replan`, and the page of the job shows it.
 
+### Stop a repeated patch
+
+A writer that makes the same refused patch again gets no further, and each run costs money. `repeat_stop: true` in a
+route ends such a job early. It is off by default, and `auto_mode` does not turn it on.
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    repeat_stop: true
+```
+
+After each refused patch the job compares it with its earlier refused ones in the same repo. When it made the same
+one before, the writer does not run again and no new plan is made. The job ends as `failed` with a reason such as
+`repeat_stop: try 2 made the same patch as try 1`, followed by what refused the patch. `proofmill results` shows it.
+The record `repeat` in the audit log has the step, the repo, both tries and the hash of the patch (`patch_sha256`).
+
+- A try is here one patch of the writer in that repo, counted from 1 and also over a new plan.
+- Whitespace does not count, so a patch that differs only in spaces or blank lines is the same one. A repair that
+  only changes the indentation, as in Python or YAML, therefore stops the job too.
+- The stop does not change the ticket, the plan or the policy, and the ticket is not marked as refused. A changed
+  ticket starts again, and an unchanged one may start again in a later run like any job that ended as `failed`.
+- An open request is spared: when its CI is red or it has a conflict, the same patch may come again, because a CI can
+  fail by chance.
+- A patch that passes every check is never a repeat, and the number of tries stays the hard limit.
+- Only patches of one run of the job are compared, and the output of the checks is not.
+
 ### A ticket that nobody wants any more
 
 When somebody closes the ticket or takes its label while the job runs, the job ends and needs nobody. When a job
@@ -162,6 +210,36 @@ has stopped without a request, the factory asks GitHub, GitLab, Gitea, Jira or L
 ticket is still open, as often as it [looks at merges](../learn/README.md#see-the-merge-and-close-the-ticket). Once the
 ticket is closed, the job leaves the list of what needs a person (record `ticket.gone`). A job that stopped before it had a
 plan is not asked for, and neither is an intake of your own.
+
+## Branches that are left behind
+
+When a person closes a request of the factory without a merge, its branch stays on the forge. This command lists
+such branches:
+
+```bash
+proofmill cleanup
+```
+
+It deletes nothing, on the forge or anywhere else, and has no flag to do so. It also writes no audit record. Each
+branch is one line with its repo and its request:
+
+```text
+candidate  acme/website  proofmill/acme-website-7  https://github.com/acme/website/pull/12
+kept       acme/website  proofmill/acme-website-9  https://github.com/acme/website/pull/15  commit 1f0c2d3e4a5b is by somebody else
+```
+
+- **candidate**: every commit that is on the branch and not on the default branch is by the factory. Look at the
+  request, and delete the branch on the forge yourself when nobody needs it.
+- **kept**: the branch has a commit with another author or committer, or its commits could not be read. The reason
+  is at the end of the line.
+
+The names come from the audit log only, for changes and for [reverts](../learn/README.md), so a branch that the log
+does not know is never in the list. Neither is a branch that is gone, or one with an open or a merged request, also
+when a person opened that request. When a repo or a request cannot be read, the command prints the rest, names what
+is missing and ends with an error. It needs the audit log of the factory, so name its folder with `--data`, and the
+token of the project.
+
+Sandboxes that a stopped factory left are not in the list, see [Self-host](#self-host).
 
 ## Merge conflicts
 
