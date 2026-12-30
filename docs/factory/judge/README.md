@@ -126,17 +126,17 @@ web/list.go:31: err != nil -> err == nil: survived
 
 | Word | Meaning |
 |---|---|
-| `killed` | a check of the plan ran to its end and failed, so it noticed the mistake |
+| `killed` | a check of the plan ran to its end and failed, and passed again without the mistake, so it noticed it |
 | `survived` | every check of the plan passed with the mistake in the code |
-| `unclear` | the code did not build, or memory or time ran out. That says nothing about the checks, so it never counts as killed |
+| `unclear` | the code did not build, memory or time ran out, or the check failed without the mistake too. That says nothing, so it never counts as killed |
 | `not tried` | the time was over |
 
-- **It never fails a job, and it makes none pass.** The evidence is `passed` when a mistake was killed and none survived, and `skipped` otherwise. No machine merges a change with a `skipped` check, so a survivor needs a person.
+- **It never fails a job, and it makes none pass.** The evidence is `passed` when every mistake was killed, and `skipped` otherwise. No machine merges a change with a `skipped` check, so a person looks at a survivor, and also when the time was too short.
 - **The reviewer** gets the survivors in the file `survivors.txt` beside the diff, as places to look at with care. A weak test alone is no finding.
 - **A survivor is a question, not a defect.** Some planted mistakes change nothing that a user can see, and a test of the pack may notice what the checks of the plan do not.
-- **Limits:** at most 8 mistakes, taken evenly from all places and the same ones for the same change, one after the other, each with the limits of a check, and 10 minutes in all. Each one builds the code anew.
+- **Limits:** at most 8 mistakes, taken evenly from all places and the same ones for the same change, one after the other, all together with the memory and the ten minutes of one check. They share one sandbox, so that only the first run builds everything. That run has no mistake in it, and when it fails, nothing is planted and the evidence says so.
 - Only the checks of the plan with the evidence `passed` are asked. Nothing is planted after a check that failed, into test files, `testdata` and `vendor`, and in a plan whose checks run with several repos together. A change without a place for a mistake gets no such evidence.
-- A check that fails now and then kills mistakes by chance. See [flaky tests](#a-test-that-passes-and-fails).
+- A check that fails now and then can still kill a mistake by chance. See [flaky tests](#a-test-that-passes-and-fails).
 
 ### Regression checks for a refactoring
 
@@ -241,7 +241,7 @@ web/list.go:31: err != nil -> err == nil: survived
 ```
 
 - Only added lines of Go files count, without tests. The list stops at 50 and says how many it left out. Without any, it says `no mutants`.
-- `--run` works in the folder of the repo, on a copy of the last commit with the patch in it. The last commit may have the patch already. The command first runs without a mistake and has to pass. It uses the sandbox and the limits of the first route, and `--image` as in [`proofmill flaky`](#look-for-a-flaky-test-by-hand).
+- `--run` works in the folder of the repo, on a copy of the last commit with the patch in it. The last commit may have the patch already. The command first runs without a mistake and has to pass. Every ten minutes a new sandbox starts, until the list is done. It uses the sandbox and the limits of the first route, and `--image` as in [`proofmill flaky`](#look-for-a-flaky-test-by-hand).
 - The exit code does not depend on survivors. Nothing in the repo changes, and `.proofmill` neither.
 - Without `--run` only the lines of the patch are read, so a part of it that begins inside a comment or a text of several lines can give a wrong line.
 

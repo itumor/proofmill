@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
@@ -101,52 +99,10 @@ func TestMutantsCap(t *testing.T) {
 	}
 }
 
-// answers ends a run by what the file a.go holds: the first text that is in it decides.
-type answers struct {
-	ports.Sandbox
-	say   [][2]string // a text in the file, and what happens: an exit code, "broken" or "slow"
-	mu    sync.Mutex
-	files []string
-}
-
-func (a *answers) Ready(context.Context, string) error { return nil }
-func (a *answers) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
-	b, err := os.ReadFile(filepath.Join(r.Source, "a.go"))
-	if _, other := os.Stat(filepath.Join(r.Source, "done.txt")); err != nil && other != nil {
-		return ports.Outcome{ExitCode: 1}, nil // the base
-	}
-	a.mu.Lock()
-	a.files = append(a.files, string(b))
-	a.mu.Unlock()
-	word := r.Command[6] // sh -c wrap sh COMMAND PATTERN WORD
-	for _, s := range a.say {
-		if !strings.Contains(string(b), s[0]) {
-			continue
-		}
-		switch s[1] {
-		case "broken":
-			return ports.Outcome{ExitCode: 1, Log: "FAIL p [build failed]\n" + word + " 1\n"}, nil
-		case "slow":
-			select {
-			case <-ctx.Done():
-				return ports.Outcome{}, ctx.Err()
-			case <-time.After(4 * time.Minute):
-				return ports.Outcome{}, nil
-			}
-		case "0":
-			return ports.Outcome{}, nil
-		case "137":
-			return ports.Outcome{ExitCode: killed}, nil
-		}
-		return ports.Outcome{ExitCode: 1, Log: "--- FAIL: TestA\n" + word + " 0\n"}, nil
-	}
-	return ports.Outcome{}, nil
-}
-
 const program = "package p\n\nfunc f(a, b int) bool {\n\treturn a < b\n}\n\nfunc g(a, b int) bool {\n\treturn a == b\n}\n"
 
-// plants judges a change that adds a.go, with one check of the plan that fails before it.
-func plants(t *testing.T, box ports.Sandbox, on bool, change map[string]string) []contract.Evidence {
+// plants judges a change with one check of the plan, which really runs, without a container.
+func plants(t *testing.T, on bool, check string, change map[string]string) []contract.Evidence {
 	t.Helper()
 	files := map[string]string{"done.txt": "done\n"}
 	for f, text := range change {
@@ -154,8 +110,8 @@ func plants(t *testing.T, box ports.Sandbox, on bool, change map[string]string) 
 	}
 	clone := patched(t, map[string]string{"go.mod": "module p\n"}, files)
 	r := tests{mutants: on, runner: &runner{packs: []packs.Pack{{Name: "p", Restore: []string{"*_test.go"}}}, base: map[string]outcome{}}}
-	out, _, err := r.Check(t.Context(), ports.CheckIn{Clone: clone, Image: "i", Sandbox: box,
-		Plan: contract.Plan{AcceptanceChecks: []contract.Check{{Name: "unit", Command: "go test"}}}})
+	out, _, err := r.Check(t.Context(), ports.CheckIn{Clone: clone, Image: "i", Sandbox: &here{},
+		Plan: contract.Plan{AcceptanceChecks: []contract.Check{{Name: "unit", Command: "test -f done.txt || exit 1; " + check}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,117 +119,87 @@ func plants(t *testing.T, box ports.Sandbox, on bool, change map[string]string) 
 }
 
 func TestPlantedInAJob(t *testing.T) {
+	t.Parallel()
+	const first, second = "a.go:4: a < b -> a >= b: ", "a.go:8: a == b -> a != b: "
+	code := map[string]string{"a.go": program}
 	for name, c := range map[string]struct {
-		say          [][2]string
-		result, says string
-		log          []string
-		on           bool
-		change       map[string]string
+		off    bool
+		check  string
+		change map[string]string
+		result string // empty: no such evidence
+		says   string
+		log    string
 	}{
-		"all noticed":       {say: [][2]string{{"a >= b", "1"}, {"a != b", "1"}}, on: true, result: "passed", says: "2 killed, 0 survived, 0 unclear, 0 not tried, of 2 places", log: []string{"a.go:4: a < b -> a >= b: killed", "a.go:8: a == b -> a != b: killed"}},
-		"one survived":      {say: [][2]string{{"a >= b", "1"}}, on: true, result: "skipped", says: "1 killed, 1 survived", log: []string{"a.go:8: a == b -> a != b: survived"}},
-		"does not build":    {say: [][2]string{{"a >= b", "broken"}, {"a != b", "broken"}}, on: true, result: "skipped", says: "0 killed, 0 survived, 2 unclear"},
-		"no time or memory": {say: [][2]string{{"a >= b", "137"}, {"a != b", "137"}}, on: true, result: "skipped", says: "0 killed, 0 survived, 2 unclear"},
-		"off":               {say: nil, on: false},
-		"no Go file":        {on: true, change: map[string]string{"b.txt": "a < b\n"}},
-		"only a test":       {on: true, change: map[string]string{"a_test.go": program}},
+		"all noticed":         {check: "grep -q 'a < b' a.go && grep -q 'a == b' a.go", change: code, result: "passed", says: "2 killed, 0 survived, 0 unclear, 0 not tried, of 2 places", log: first + "killed\n" + second + "killed"},
+		"one survived":        {check: "grep -q 'a < b' a.go", change: code, result: "skipped", says: "1 killed, 1 survived", log: first + "killed\n" + second + "survived"},
+		"none noticed":        {check: "true", change: code, result: "skipped", says: "0 killed, 2 survived", log: first + "survived\n" + second + "survived"},
+		"does not build":      {check: "grep -q 'a < b' a.go || { echo './a.go:4:9: invalid operation'; exit 1; }; grep -q 'a == b' a.go || { echo 'FAIL p [build failed]'; exit 1; }", change: code, result: "skipped", says: "0 killed, 0 survived, 2 unclear"},
+		"no time or memory":   {check: "grep -q 'a < b' a.go || exit 137; grep -q 'a == b' a.go || { echo 'signal: killed'; exit 1; }", change: code, result: "skipped", says: "0 killed, 0 survived, 2 unclear"},
+		"fails again anyway":  {check: "test ! -f left && { grep -q 'a < b' a.go || { touch left; exit 1; }; }", change: code, result: "skipped", says: "0 killed, 0 survived, 2 unclear"},
+		"passes only once":    {check: "test ! -d $HERE/ran || exit 1; test ! -f a.go || mkdir $HERE/ran", change: code, result: "skipped", says: "fail in another run without a mistake"},
+		"a check that failed": {check: "false", change: code},
+		"off":                 {off: true, check: "true", change: code},
+		"no Go file":          {check: "true", change: map[string]string{"b.txt": "a < b\n"}},
+		"only a test":         {check: "true", change: map[string]string{"a_test.go": program}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			change := c.change
-			if change == nil {
-				change = map[string]string{"a.go": program}
-			}
-			box := &answers{say: c.say}
-			out := plants(t, box, c.on, change)
+			out := plants(t, !c.off, strings.ReplaceAll(c.check, "$HERE", t.TempDir()), c.change)
 			if c.result == "" {
-				for _, e := range out {
-					if e.Name == plantedName {
-						t.Errorf("%+v", e)
-					}
+				if slices.ContainsFunc(out, func(e contract.Evidence) bool { return e.Name == plantedName }) {
+					t.Errorf("%+v", out)
 				}
 				return
 			}
-			e := line(t, out, plantedName)
-			if e.Result != c.result || !strings.Contains(e.Summary, c.says) {
-				t.Errorf("%+v, want %s with %q", e, c.result, c.says)
-			}
-			for _, l := range c.log {
-				if !strings.Contains(e.Log, l) {
-					t.Errorf("%q is not in %q", l, e.Log)
-				}
-			}
-			// One mistake at a time.
-			for _, f := range box.files {
-				if strings.Contains(f, "a >= b") && strings.Contains(f, "a != b") {
-					t.Error("two mistakes at once")
-				}
+			if e := line(t, out, plantedName); e.Result != c.result || !strings.Contains(e.Summary, c.says) || !strings.Contains(e.Log, c.log) {
+				t.Errorf("%+v, want %s with %q and %q", e, c.result, c.says, c.log)
 			}
 		})
 	}
 }
 
-// After a check that failed nothing is planted, and what is planted never fails the job.
-func TestPlantedOnlyAfterTheChecks(t *testing.T) {
-	t.Parallel()
-	box := &answers{say: [][2]string{{"a < b", "1"}}}
-	out := plants(t, box, true, map[string]string{"a.go": program})
-	if len(out) != 1 || out[0].Result != "failed" {
-		t.Errorf("%+v", out)
-	}
-	for _, f := range box.files {
-		if strings.Contains(f, "a >= b") {
-			t.Error("a mistake was planted after a failed check")
-		}
-	}
+// slow is a sandbox whose time ends after some of the mistakes.
+type slow struct {
+	here
+	log string
 }
 
-// The time for all mistakes together is fixed. What was cut off or did not start counts as nothing.
+func (s *slow) Run(context.Context, ports.Run) (ports.Outcome, error) {
+	return ports.Outcome{ExitCode: killed, Log: s.log}, nil
+}
+
+// What the time did not reach counts as nothing, and a line that is no fate neither.
 func TestPlantedStopsInTime(t *testing.T) {
 	tree := t.TempDir()
-	text := "package p\n\nvar _ = a < 1\nvar _ = a < 2\nvar _ = a < 3\nvar _ = a < 4\n"
-	if err := os.WriteFile(filepath.Join(tree, "a.go"), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(tree, "a.go"), []byte(program), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	list := mutants(piece{file: "a.go", first: 1, text: []byte(text), added: map[int]bool{3: true, 4: true, 5: true, 6: true}})
-	synctest.Test(t, func(t *testing.T) {
-		box := &answers{say: [][2]string{{"a", "slow"}}}
-		r, start := &runner{base: map[string]outcome{}}, time.Now()
-		fates, err := r.try(t.Context(), ports.CheckIn{Image: "i", Sandbox: box}, tree, list, []shell{{run: "go test"}}, plantTime)
-		if err != nil || strings.Join(fates, ", ") != "survived, survived, not tried, not tried" || time.Since(start) != plantTime {
-			t.Errorf("%q %v after %s", fates, err, time.Since(start))
+	list := mutants(piece{file: "a.go", first: 1, text: []byte(program), added: map[int]bool{4: true, 8: true}})
+	for log, want := range map[string]string{"": "not tried, not tried", "000 killed\n": "killed, not tried", "000 survived\n001 kil": "survived, not tried", "000 passed\n7 killed\n-1 killed\n": "not tried, not tried"} {
+		fates, alone, err := (&runner{}).try(t.Context(), ports.CheckIn{Image: "i", Sandbox: &slow{log: log}}, tree, list, []string{"go test"})
+		if err != nil || alone != "" || strings.Join(fates, ", ") != want {
+			t.Errorf("%q: %q %q %v, want %s", log, fates, alone, err, want)
 		}
-	})
-	if b, err := os.ReadFile(filepath.Join(tree, "a.go")); err != nil || string(b) != text {
-		t.Errorf("the tree is not as it was: %q %v", b, err)
 	}
 }
 
 // The first of two commands does not build or is killed. The second one fails for every mistake.
 func TestPlantedWithTwoChecks(t *testing.T) {
-	for first, want := range map[string]string{"broken": unclear, "137": noticed, "0": noticed} {
+	const second = "grep -q 'a < b' a.go"
+	for first, want := range map[string]string{second + " || { echo 'p [build failed]'; exit 1; }": unclear, second + " || exit 137": noticed, "true": noticed} {
 		tree := t.TempDir()
 		if err := os.WriteFile(filepath.Join(tree, "a.go"), []byte(program), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		list := mutants(piece{file: "a.go", first: 1, text: []byte(program), added: map[int]bool{4: true}})
-		box := &two{first: answers{say: [][2]string{{"a >= b", first}}}, second: answers{say: [][2]string{{"a >= b", "1"}}}}
-		fates, err := (&runner{base: map[string]outcome{}}).try(t.Context(), ports.CheckIn{Image: "i", Sandbox: box}, tree, list, []shell{{run: "one"}, {run: "two"}}, plantTime)
+		fates, _, err := (&runner{}).try(t.Context(), ports.CheckIn{Image: "i", Sandbox: &here{}}, tree, list, []string{first, second})
 		if err != nil || len(fates) != 1 || fates[0] != want {
 			t.Errorf("%s: %q %v, want %s", first, fates, err, want)
 		}
+		if b, err := os.ReadFile(filepath.Join(tree, "a.go")); err != nil || string(b) != program {
+			t.Errorf("the tree is not as it was: %q %v", b, err)
+		}
 	}
-}
-
-// two answers the command "two" in its own way.
-type two struct{ first, second answers }
-
-func (b *two) Ready(context.Context, string) error { return nil }
-func (b *two) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
-	if r.Command[4] == "two" {
-		return b.second.Run(ctx, r)
-	}
-	return b.first.Run(ctx, r)
 }
 
 func TestMutantsLeaveOutLinks(t *testing.T) {

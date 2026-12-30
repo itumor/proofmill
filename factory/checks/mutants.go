@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/itumor/proofmill/factory/command"
@@ -24,9 +23,8 @@ import (
 )
 
 const (
-	mostListed  = 50               // how many mutants the command lists
-	mostPlanted = 8                // how many of them a job tries
-	plantTime   = 10 * time.Minute // how long a job tries them, all together
+	mostListed  = 50 // how many mutants the command lists
+	mostPlanted = 8  // how many of them a job tries, all together in the time of one check
 	plantedName = "planted mistakes"
 )
 
@@ -235,59 +233,93 @@ const (
 	untried  = "not tried"
 )
 
-// unbuilt matches what go build, go vet and go test print about code that does not build. A command that
-// fails for that reason has tested nothing.
-const unbuilt = `\[(build|setup) failed\]|^(vet: )?[^ :]+\.go:[0-9]+:[0-9]+: `
+// unbuilt matches what go build, go vet and go test print about code that does not build, or about a part
+// of them that ran out of memory. A command that fails for that reason has tested nothing.
+const unbuilt = `\[(build|setup) failed\]|^(vet: )?[^ :]+\.go:[0-9]+:[0-9]+: |signal: killed`
 
-// try plants each mutant into tree, one at a time, and runs the commands until one of them fails. Only a
-// command that ran to its end and failed has noticed the mistake: one that was killed or did not build has
-// not. When the time is over, the rest is not tried. The tree is afterwards as it was.
-func (r *runner) try(ctx context.Context, in ports.CheckIn, tree string, list []mutant, commands []shell, limit time.Duration) ([]string, error) {
-	fates := slices.Repeat([]string{untried}, len(list))
+// plantAll runs the commands c* without a mistake, and then with each mistake: m* is the text of the file
+// that f* names. It prints the number and the fate of each one. All of them share one sandbox, because
+// most of the time goes into the first build. So a run can find what an earlier one left behind, and a
+// command that notices a mistake has to pass again without it. After the first run no command gets much
+// more time than that one took, because a mistake can make a loop endless.
+const plantAll = `d=.proofmill-run
+t=$(mktemp -d)
+trap 'rm -f "$t/out" "$t/was"; rmdir "$t"' EXIT
+cap=
+all() {
+	fate=survived
+	for c in "$d"/c*; do
+		$cap sh -c "$(cat "$c")" >"$t/out" 2>&1 </dev/null
+		rc=$?
+		if [ $rc = 137 ]; then
+			fate=unclear
+		elif [ $rc != 0 ]; then
+			fate=killed
+			if grep -qE -- "$(cat "$d/unbuilt")" "$t/out"; then fate=unclear; fi
+			return
+		fi
+	done
+}
+start=$(date +%s)
+all
+if [ $fate != survived ]; then
+	echo "base: exit code $rc"
+	tail -c 4000 "$t/out"
+	exit 0
+fi
+if command -v timeout >/dev/null 2>&1; then cap="timeout -s KILL $(($(date +%s) - start + 60))"; fi
+for m in "$d"/m*; do
+	n=${m##*/m}
+	file=./$(cat "$d/f$n")
+	cat "$file" >"$t/was" && cat "$m" >"$file" || exit 1
+	all
+	cat "$t/was" >"$file" || exit 1
+	if [ $fate = killed ]; then
+		all
+		if [ $fate = survived ]; then fate=killed; else fate=unclear; fi
+	fi
+	echo "$n $fate"
+done`
+
+// try plants each mutant into a copy of tree, one at a time, and runs the commands until one of them
+// fails. Only a command that ran to its end and failed has noticed the mistake. What the time of one
+// check does not reach is not tried. alone is what the commands say when they fail without a mistake,
+// and then there are no fates.
+func (r *runner) try(ctx context.Context, in ports.CheckIn, tree string, list []mutant, commands []string) (fates []string, alone string, err error) {
 	root, err := os.OpenRoot(tree)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer root.Close()
-	short, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	one := func(m mutant) (string, error) {
-		src, err := root.ReadFile(m.file)
-		if err != nil {
-			return "", err
-		}
-		if err := root.WriteFile(m.file, m.plant(src), 0o600); err != nil {
-			return "", err
-		}
-		fate := survived
-		for _, c := range commands {
-			c.passed = unbuilt
-			o, err := r.run(short, in, tree, c)
-			if err != nil {
-				return "", errors.Join(err, root.WriteFile(m.file, src, 0o600))
-			}
-			if o.exit == killed {
-				fate = unclear // another command may still notice it
-			} else if o.exit != 0 {
-				if fate = noticed; o.passed > 0 {
-					fate = unclear // and no other command can build it either
-				}
-				break
-			}
-		}
-		return fate, root.WriteFile(m.file, src, 0o600)
+	files := map[string][]byte{"unbuilt": []byte(unbuilt)}
+	for i, c := range commands {
+		files[fmt.Sprintf("c%03d", i)] = []byte(c)
 	}
 	for i, m := range list {
-		fate, err := one(m)
-		if short.Err() != nil && ctx.Err() == nil {
-			return fates, nil
-		}
+		src, err := root.ReadFile(m.file)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		fates[i] = fate
+		files[fmt.Sprintf("m%03d", i)], files[fmt.Sprintf("f%03d", i)] = m.plant(src), []byte(m.file)
 	}
-	return fates, nil
+	o, err := r.run(ctx, in, tree, shell{run: plantAll, in: files})
+	if err != nil {
+		return nil, "", err
+	}
+	if strings.HasPrefix(o.log, "base: ") {
+		return nil, o.log, nil
+	}
+	if o.exit != 0 && o.exit != killed {
+		return nil, "", fmt.Errorf("the mistakes could not be planted: exit code %d: %s", o.exit, o.log)
+	}
+	fates = slices.Repeat([]string{untried}, len(list))
+	for l := range strings.Lines(o.log) {
+		n, fate, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if i, err := strconv.Atoi(n); err == nil && i >= 0 && i < len(fates) && slices.Contains([]string{noticed, survived, unclear}, fate) {
+			fates[i] = fate
+		}
+	}
+	return fates, "", nil
 }
 
 // tally counts the fates for a summary.
@@ -306,9 +338,9 @@ func tally(fates []string) string {
 }
 
 // planted tries some mistakes against the checks of the plan that passed. The result is never "failed",
-// and it is "passed" only when a mistake was noticed and none survived. A change without a place for a
+// and it is "passed" only when every mistake was noticed. A change without a place for a
 // mistake gets no evidence.
-func (r tests) planted(ctx context.Context, in ports.CheckIn, c *change, tree string, patterns []string, commands []shell) ([]contract.Evidence, error) {
+func (r tests) planted(ctx context.Context, in ports.CheckIn, c *change, tree string, patterns []string, commands []string) ([]contract.Evidence, error) {
 	list, err := whole(tree, c.diff)
 	if err != nil {
 		return nil, err
@@ -318,12 +350,15 @@ func (r tests) planted(ctx context.Context, in ports.CheckIn, c *change, tree st
 		return nil, nil
 	}
 	some := spread(list, mostPlanted)
-	fates, err := r.try(ctx, in, tree, some, commands, plantTime)
+	fates, alone, err := r.try(ctx, in, tree, some, commands)
 	if err != nil {
 		return nil, err
 	}
+	if alone != "" {
+		return []contract.Evidence{{Name: plantedName, Result: "skipped", Summary: "the checks of the plan passed before, and fail in another run without a mistake, so they can say nothing", Log: alone}}, nil
+	}
 	e := contract.Evidence{Name: plantedName, Result: "skipped", Summary: fmt.Sprintf("%s, of %d places in the added lines", tally(fates), len(list))}
-	if slices.Contains(fates, noticed) && !slices.Contains(fates, survived) {
+	if !slices.ContainsFunc(fates, func(f string) bool { return f != noticed }) {
 		e.Result = "passed"
 	} else if slices.Contains(fates, survived) {
 		e.Summary += "; the checks of the plan do not notice each mistake that survived"
@@ -404,21 +439,25 @@ func mutantsCommand(ctx context.Context, e command.Env, args []string) error {
 			fmt.Println(clean(m.String()))
 		}
 	} else {
-		o, err := r.run(ctx, in, tree, shell{run: *run})
-		if err != nil {
-			return err
-		}
-		if o.exit != 0 {
-			return fmt.Errorf("the command fails without a planted mistake, with exit code %d, so it can say nothing:\n%s", o.exit, o.log)
-		}
 		var fates []string
-		for _, m := range list { // one by one, so that a person sees each result when it is there
-			fate, err := r.try(ctx, in, tree, []mutant{m}, []shell{{run: *run}}, 2*stopAfter*time.Second)
+		for len(fates) < len(list) { // each round has the time of one check
+			some, alone, err := r.try(ctx, in, tree, list[len(fates):], []string{*run})
 			if err != nil {
 				return err
 			}
-			fates = append(fates, fate...)
-			fmt.Println(clean(m.String() + ": " + fate[0]))
+			if alone != "" {
+				return fmt.Errorf("the command fails without a planted mistake, so it can say nothing: %s", alone)
+			}
+			n := slices.Index(some, untried)
+			if n < 0 {
+				n = len(some)
+			} else if n == 0 {
+				some[0], n = unclear, 1 // even alone it does not end in time
+			}
+			for i, fate := range some[:n] {
+				fmt.Println(clean(list[len(fates)+i].String() + ": " + fate))
+			}
+			fates = append(fates, some[:n]...)
 		}
 		fmt.Println(tally(fates))
 	}

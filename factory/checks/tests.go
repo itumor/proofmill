@@ -84,7 +84,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			Summary: clean("judged with the files of the base, so a person has to read the edits of " + short(edited))})
 	}
 	note := original(edited)
-	var real []shell // the checks of the plan that passed
+	var real []string // the checks of the plan that passed
 
 	if !in.Apart {
 		ev, ok, err := r.accept(ctx, in, state{id: c.baseID, base: base, now: withNew, note: note, none: "acceptance checks",
@@ -95,7 +95,7 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 		}
 		for i, k := range in.Plan.AcceptanceChecks {
 			if ev[i].Result == "passed" {
-				real = append(real, shell{run: k.Command})
+				real = append(real, k.Command)
 			}
 		}
 	}
