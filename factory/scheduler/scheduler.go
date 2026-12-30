@@ -26,8 +26,32 @@ func init() {
 			return nil, errors.New("the scheduler needs a data folder")
 		}
 		// All routes of a factory share the folder above, because two routes can write to one repo.
-		return Open(filepath.Dir(e.Data))
+		l, err := Open(filepath.Dir(e.Data))
+		if err != nil {
+			return nil, err
+		}
+		if l.shared, err = shared(e.Settings["shared"]); err != nil {
+			l.Close()
+			return nil, err
+		}
+		return l, nil
 	})
+}
+
+// shared reads the patterns of the files that several jobs may change at the same time.
+func shared(v any) (out []string, err error) {
+	list, ok := v.([]any)
+	if v != nil && !ok {
+		return nil, errors.New("features.scheduler.shared must be a list of files")
+	}
+	for _, x := range list {
+		s, ok := x.(string)
+		if _, err := path.Match(s, ""); !ok || s == "" || err != nil {
+			return nil, fmt.Errorf("features.scheduler.shared: %v is not a file or a pattern such as docs/*.json", x)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // ttl is how long the areas of a dead router stay reserved for the restart of the same job.
@@ -47,6 +71,8 @@ type Leases struct {
 	owner string
 	alive *os.File // locked while this process lives, so that others can tell
 	now   func() time.Time
+
+	shared []string // files that nobody waits for
 
 	mu      sync.Mutex
 	changed chan struct{} // closed when a lease of this process ends
@@ -142,7 +168,7 @@ func (l *Leases) Acquire(ctx context.Context, job string, areas []string) (func(
 				return !l.living(x.Owner) && (x.Job == job || !now.Before(x.Expires)) // the restart of a job takes its own lease over
 			})
 			for _, x := range all {
-				if x.Job == job || overlap(x.Areas, areas) {
+				if x.Job == job || l.overlap(x.Areas, areas) {
 					return all
 				}
 			}
@@ -195,15 +221,27 @@ func (l *Leases) Acquire(ctx context.Context, job string, areas []string) (func(
 	}), nil
 }
 
-func overlap(a, b []string) bool {
+func (l *Leases) overlap(a, b []string) bool {
 	for _, x := range a {
 		for _, y := range b {
-			if touches(x, y) {
+			if touches(x, y) && !l.free(x, y) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// free tells whether two areas are the same single file, and that file is a shared one.
+func (l *Leases) free(a, b string) bool {
+	_, file, _ := strings.Cut(a, ":")
+	if _, wide := fixed(file); wide || !strings.EqualFold(a, b) {
+		return false
+	}
+	return slices.ContainsFunc(l.shared, func(pattern string) bool {
+		ok, err := path.Match(pattern, file)
+		return ok && err == nil
+	})
 }
 
 // touches compares two areas "repo:scope". A scope is a file, a folder with a trailing slash, or a

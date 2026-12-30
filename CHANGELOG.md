@@ -15,6 +15,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A scheduler with leases, one writer for each area of a repo, and a store that delivers finished work after a crash. Jobs may write to the same Markdown file at the same time, because nearly every change adds a line to the changelog or a guide.
 - A job recovers by itself: a step that fails is tried again up to `recover` times (0 to 5, 3 by default) in each project, also after a restart. `limits.repair_rounds` is the default for all projects, and it is 3 now instead of 2. The setup page has a field for `recover` of a project.
 - Jobs heal themselves further. A change that adds a secret goes back to the writer, which gets the place and never the value. When the same check refuses a change twice in a row, the planner makes a new plan, up to two times. A stopped job whose ticket was closed needs nobody any more.
+- `features.scheduler.shared` names files that several jobs may change at the same time, so that a file that nearly every change extends does not make them wait for each other.
 - `repair_main: true` in a route, off by default and part of `auto_mode`, repairs the target branch when its checks fail after a merge of the factory: the failed checks run once more, and when they fail again, one ticket orders the repair and goes before all others. The page of the job shows the repair, and asks a person only when it did not work.
 - **Check this project** on the setup page runs the checks of `doctor` for one project and shows its problems in the same words. For operators and admins; it ends within a minute, changes nothing in the tracker or the forge, and shows no token. `doctor` takes tokens out of its problems too, and does not wait longer for a silent tracker.
 - The setup page changes models and limits, also during a run: the next job uses them. Jobs at the same time, open requests and both amounts of money can be `none`, which is no limit. The size and the time of a worker and the size of a check are settings of `limits`. The chart can run the panel, which is off by default.
@@ -49,6 +50,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- On a machine without a network each `git` step of a job no longer waits five seconds for the DNS.
 - A job over `usd_per_day` or `usd_per_run` starts no further model call. Before, its worker went on calling the model until its container was removed, which on a busy machine could cost much more than the limit.
 - After the factory merged a request by itself, the panel shows it as merged and the ticket is closed in the same round. Before, both could wait up to five minutes, and the page asked a person to merge.
 - `auto_now`: a request merges by itself also when its work went on in a later run, such as after a conflict that came later or a push that failed. Before, the factory forgot who wrote the ticket and left the request to a person. Finished work that an older version stored still goes to a person.

@@ -397,6 +397,11 @@
               "type": "boolean",
               "description": "Whether the feature works."
             },
+            "shared": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "description": "Files that several jobs may change at the same time, as paths or patterns such as `api/*.go`. Use it for files that nearly every change extends, together with `resolve_conflicts`."
+            },
             "provider": {
               "anyOf": [
                 {

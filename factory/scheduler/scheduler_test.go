@@ -33,6 +33,34 @@ func TestTouches(t *testing.T) {
 	}
 }
 
+func TestSharedFiles(t *testing.T) {
+	l := &Leases{}
+	var err error
+	if l.shared, err = shared([]any{"factory.schema.json", "api/*.go"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		a, b []string
+		want bool
+	}{
+		{[]string{"r:factory.schema.json", "r:a.go"}, []string{"r:factory.schema.json", "r:b.go"}, false},
+		{[]string{"r:factory.schema.json", "r:a.go"}, []string{"r:factory.schema.json", "r:a.go"}, true},
+		{[]string{"r:api/x.go"}, []string{"r:api/x.go"}, false},
+		{[]string{"r:api/v1/x.go"}, []string{"r:api/v1/x.go"}, true},
+		{[]string{"r:api/"}, []string{"r:api/x.go"}, true}, // a whole folder is more than the shared file
+		{[]string{"r:api/*.go"}, []string{"r:api/*.go"}, true},
+	} {
+		if l.overlap(c.a, c.b) != c.want || l.overlap(c.b, c.a) != c.want {
+			t.Errorf("%s and %s: want %v", c.a, c.b, c.want)
+		}
+	}
+	for _, bad := range []any{"a.go", []any{1}, []any{""}, []any{"["}} {
+		if _, err := shared(bad); err == nil {
+			t.Errorf("%v was taken", bad)
+		}
+	}
+}
+
 func TestOneWriterPerArea(t *testing.T) {
 	l, err := Open(t.TempDir())
 	if err != nil {
