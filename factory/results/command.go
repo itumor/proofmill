@@ -18,6 +18,7 @@ import (
 func init() {
 	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--target 0.05] [--json], and what the project used today | compare OLD.json NEW.json: which version of a workflow passes more [--max-usd N] [--min 20]", Run: run}
 	command.All["roadmap"] = command.Command{Help: "print a roadmap in Markdown: next, in progress and shipped [--days 30]", Run: roadmap}
+	command.All["proof"] = command.Command{Help: "print one page that says what the audit log proves about a job <job> [--json]", Run: proof}
 }
 
 func run(_ context.Context, e command.Env, args []string) error {
