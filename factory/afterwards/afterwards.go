@@ -43,8 +43,9 @@ type WatchIn struct {
 }
 
 type Target struct {
-	Kind string `json:"kind"` // pipeline, http, argocd, terraform_state
-	Ref  string `json:"ref"`
+	Kind   string `json:"kind"` // pipeline, http, argocd, terraform_state
+	Ref    string `json:"ref"`
+	Expect string `json:"expect,omitempty"` // only for http: text that must appear in the answer
 }
 
 type WatchOut struct {

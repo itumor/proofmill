@@ -1,6 +1,7 @@
 package afterwards
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
 )
@@ -76,7 +78,7 @@ func (b *builtin) Watch(ctx context.Context, in WatchIn) (WatchOut, error) {
 		case "pipeline":
 			v, detail = b.pipeline(ctx, in)
 		case "http":
-			v, detail = b.http(ctx, t.Ref)
+			v, detail = b.http(ctx, in.Repo, t)
 		case "argocd":
 			v, detail = b.argocd(ctx, t.Ref)
 		case "terraform_state":
@@ -171,13 +173,18 @@ func (b *builtin) get(ctx context.Context, url, auth string) (int, []byte, error
 	return resp.StatusCode, body, err
 }
 
-func (b *builtin) http(ctx context.Context, url string) (verdict, string) {
+func (b *builtin) http(ctx context.Context, repo string, t Target) (verdict, string) {
 	for try := 1; ; try++ { // one lost packet is no broken release
-		code, _, err := b.get(ctx, url, "")
-		if err == nil {
+		code, body, err := b.get(ctx, t.Ref, "")
+		missing := err == nil && !bytes.Contains(body, []byte(t.Expect)) // never without expect
+		if err == nil && !missing {
 			return good, fmt.Sprintf("status %d", code)
 		}
 		if try == 3 || ctx.Err() != nil {
+			if missing {
+				known := b.secrets(repo)
+				return failing, fmt.Sprintf("status %d, expected text: %s, seen text: %s", code, excerpt(t.Expect, known), excerpt(string(body), known))
+			}
 			return failing, err.Error()
 		}
 		select {
@@ -185,6 +192,32 @@ func (b *builtin) http(ctx context.Context, url string) (verdict, string) {
 		case <-time.After(b.retry):
 		}
 	}
+}
+
+// secrets are the tokens that the watch itself holds.
+func (b *builtin) secrets(repo string) []string {
+	_, _, known := b.forge.Remote(repo)
+	if b.argo != "" {
+		if token, err := config.Secret(b.argo); err == nil {
+			known = append(slices.Clone(known), token)
+		}
+	}
+	return known
+}
+
+const excerptBytes = 500 // two of them fit into the detail of a signal
+
+// excerpt makes one short line of a text. Secrets go before the cut, because nothing recognizes a
+// part of one afterwards.
+func excerpt(text string, known []string) string {
+	text = oneLine(strings.ToValidUTF8(patch.Hide(text, known), "\uFFFD"))
+	if text == "" {
+		return "(empty)"
+	}
+	if len(text) > excerptBytes {
+		text = strings.ToValidUTF8(text[:excerptBytes], "") + " [cut]"
+	}
+	return text
 }
 
 // argocd reads one application, for example https://argocd.example.com/api/v1/applications/shop.
