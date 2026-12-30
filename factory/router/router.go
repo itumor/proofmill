@@ -27,6 +27,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scheduler"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/internal/domain"
@@ -310,6 +311,11 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 		// print the job did not come as far as its ticket.
 		stopped := ctx.Err() != nil && audit.Limit(ctx) == nil
 		if !stopped && !j.open && j.print != "" {
+			if j.held && state == "failed" { // the log ends with a failure now, so the next look has to say again that the job waits
+				if err := r.ledger.Hold(j.res.Ticket, j.print, j.made, "", j.kept); err != nil {
+					return used, err
+				}
+			}
 			if state == "waiting" || j.gated {
 				err = r.ledger.Hold(j.res.Ticket, j.print, j.made, j.res.Reason, j.plan)
 			} else {
@@ -406,6 +412,8 @@ type job struct {
 	ruled   bool           // a rule allowed the plan, so no person looked at it
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
+	held    bool           // an open request held it in the run before, and nothing is new so far
+	unsaid  []func() error // the records of what was allowed since then
 }
 
 // unit is the part of a job in one repo.
@@ -432,6 +440,15 @@ type unit struct {
 func (j *job) branch() string { return proofmill.Name + "/" + j.ticket.Key }
 
 func (j *job) allowed(d ports.Decision, action string) (bool, error) {
+	if j.held {
+		if d.Allow { // recorded when the job starts, or each look at a job that still waits would be an event
+			j.unsaid = append(j.unsaid, func() error { return j.record("gate."+action, j.ticket.Key, d) })
+			return true, nil
+		}
+		if err := j.free(); err != nil {
+			return false, err
+		}
+	}
 	if j.asked != "" && (action == "start" && d.Allow || action == "plan" && !d.Allow && d.Reason == j.asked) {
 		return d.Allow, nil // recorded when it was said for the first time
 	}
@@ -449,7 +466,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts = false // it makes no new work out of a finished ticket
+	route.ResolveConflicts, route.HoldOverlap = false, false // they make no new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, j.cfg.Features, j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
@@ -486,6 +503,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		return "failed", err
 	} else if ok {
 		j.kept, j.asked = &p, asked
+		j.held = strings.HasSuffix(asked, overlaps)
 	}
 	if state, err := j.mayStart(); state != "" {
 		return state, err
@@ -495,6 +513,9 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		if len(missing) > 0 { // what may be opened now is what counts, not what was right before the crash
 			for _, repo := range missing {
 				if !slices.Contains(j.route.To.Repos, repo) {
+					if err := j.free(); err != nil {
+						return "failed", err
+					}
 					return "refused", fmt.Errorf("%s is not in the route any more, so its part of the finished work gets no request: put the repo back, or take the ticket out of the queue", repo)
 				}
 			}
@@ -509,7 +530,10 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 			}
 			defer j.leave()
 		}
-		if err := j.record("publish.resume", j.ticket.Key, nil); err != nil {
+		resume := func() error { return j.record("publish.resume", j.ticket.Key, nil) }
+		if j.held { // recorded when the work goes on, as in allowed
+			j.unsaid = append(j.unsaid, resume)
+		} else if err := resume(); err != nil {
 			return "failed", err
 		}
 		return j.deliver(ctx, ready)
@@ -555,7 +579,12 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if err != nil {
 		return "failed", err
 	}
-	defer release()
+	defer release() // after publish below, which stores the open request in the ledger
+	// Two jobs with the same file cannot miss each other: the second one gets its lease only when the
+	// request of the first one is in the ledger, and looks there now.
+	if state, err := j.hold(ctx); state != "" {
+		return state, err
+	}
 
 	if state, err := j.prepare(ctx); state != "" {
 		return state, err
@@ -588,13 +617,124 @@ func (j *job) lease(ctx context.Context) (release func(), err error) {
 	if j.scheduler == nil {
 		return func() {}, nil
 	}
-	var areas []string
+	var all []string
 	for _, c := range j.plan.Changes {
-		for _, f := range c.Files {
-			areas = append(areas, c.Repo+":"+f)
+		all = append(all, areas(c.Repo, c.Files)...)
+	}
+	return j.scheduler.Acquire(ctx, j.ticket.Key, all)
+}
+
+// overlaps ends the reason of a job that waits for an open request. The package results knows it too.
+const overlaps = "(hold_overlap)"
+
+// hold lets the job wait while an open request of another ticket changes a file of the plan. An empty
+// state means that it may write. Which of the two changes is right is not decided here.
+func (j *job) hold(ctx context.Context) (string, error) {
+	if !j.route.HoldOverlap {
+		if err := j.free(); err != nil {
+			return "failed", err
+		}
+		return "", nil
+	}
+	q, err := j.overlap(ctx)
+	if err != nil {
+		return "failed", err
+	}
+	if q == nil {
+		if err := j.free(); err != nil {
+			return "failed", err
+		}
+		return "", nil
+	}
+	why := fmt.Sprintf("the open request %s of %s changes files of this plan, so the job waits until it is merged or closed %s", q.URL, q.Ticket, overlaps)
+	if j.settled = j.held && why == j.asked; !j.settled {
+		if err := j.free(); err != nil {
+			return "failed", err
 		}
 	}
-	return j.scheduler.Acquire(ctx, j.ticket.Key, areas)
+	return "waiting", errors.New(why)
+}
+
+// free records what was allowed while the job was held.
+func (j *job) free() error {
+	unsaid := j.unsaid
+	j.held, j.unsaid = false, nil
+	for _, say := range unsaid {
+		if err := say(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// overlap returns an open request of another ticket that touches the plan, or nil. A job that has a
+// request of its own is not held, also when finished work in another repo still needs one.
+func (j *job) overlap(ctx context.Context) (*ledger.Request, error) {
+	list, err := j.ledger.Requests()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range j.plan.Changes {
+		where := j.where(c.Repo)
+		for _, q := range list {
+			if q.Where != where || q.Ticket == j.ticket.Key || len(q.Files) == 0 {
+				continue
+			}
+			touch, err := scheduler.Overlap(j.cfg.Feature("scheduler").Settings["shared"], areas(c.Repo, c.Files), areas(c.Repo, q.Files))
+			if err != nil {
+				return nil, err
+			} else if !touch {
+				continue
+			}
+			over, mine := false, false
+			if err := j.attempt(ctx, "build", func() (err error) { over, err = j.over(ctx, q); return }); err != nil {
+				return nil, err
+			} else if over {
+				continue
+			}
+			if err := j.attempt(ctx, "build", func() (err error) { mine, err = j.has(ctx); return }); err != nil || mine {
+				return nil, err
+			}
+			return &q, nil
+		}
+	}
+	return nil, nil
+}
+
+// has reports whether a repo of the plan has a request for this ticket.
+func (j *job) has(ctx context.Context) (bool, error) {
+	for _, c := range j.plan.Changes {
+		base, err := j.forge.Base(ctx, c.Repo)
+		if err != nil {
+			return false, err
+		}
+		if _, err = j.forge.Find(ctx, c.Repo, base, j.branch()); err == nil {
+			return true, nil
+		} else if !errors.Is(err, ports.ErrNotFound) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// over asks the forge whether a request is merged, closed or gone.
+func (r *Router) over(ctx context.Context, q ledger.Request) (bool, error) {
+	s, err := r.forge.State(ctx, q.Repo, q.ID)
+	if errors.Is(err, ports.ErrNotFound) {
+		return true, nil
+	}
+	if s.State != "" { // the CI does not matter here, and the token may not be allowed to read it
+		err = nil
+	}
+	return s.State == "merged" || s.State == "closed", err
+}
+
+// areas names files for the scheduler.
+func areas(repo string, files []string) (out []string) {
+	for _, f := range files {
+		out = append(out, repo+":"+f)
+	}
+	return out
 }
 
 // approved asks the policy of today about the plan. An empty state means yes.
@@ -632,16 +772,7 @@ func (j *job) room(ctx context.Context) (string, error) {
 		for _, repo := range r.route.To.Repos {
 			mine[r.where(repo)] = true
 		}
-		ended := func(q ledger.Request) (bool, error) {
-			s, err := r.forge.State(ctx, q.Repo, q.ID)
-			if errors.Is(err, ports.ErrNotFound) {
-				return true, nil
-			}
-			if s.State != "" { // the CI does not matter here, and the token may not be allowed to read it
-				err = nil
-			}
-			return s.State == "merged" || s.State == "closed", err
-		}
+		ended := func(q ledger.Request) (bool, error) { return r.over(ctx, q) }
 		if err := j.attempt(ctx, "request", func() (err error) {
 			r.taken, err = r.ledger.Open(func(q ledger.Request) bool { return mine[q.Where] }, ended)
 			return
@@ -666,9 +797,17 @@ func (r *Router) where(repo string) string {
 	return ledger.Print(url)
 }
 
-// opened remembers an open request. The first one takes over the place of the job.
-func (j *job) opened(q ledger.Request) error {
-	q.Where = j.where(q.Repo)
+// opened remembers the open request of unit i. The first one takes over the place of the job.
+func (j *job) opened(b *box, i int, open ports.Request) error {
+	u := b.Units[i]
+	q := ledger.Request{Repo: u.Repo, ID: open.ID, Where: j.where(u.Repo), Ticket: j.ticket.Key, URL: open.URL, Files: u.Files}
+	if len(q.Files) == 0 { // an older version finished this work
+		for _, c := range b.Plan.Changes {
+			if c.Repo == u.Repo {
+				q.Files = c.Files
+			}
+		}
+	}
 	j.top.places.Lock()
 	defer j.top.places.Unlock()
 	added, err := j.ledger.Opened(q)
@@ -1014,6 +1153,7 @@ func (b *box) UnmarshalJSON(raw []byte) error {
 type boxUnit struct {
 	Repo, Base, Git, Commit, Text string
 	Patch                         []byte
+	Files                         []string `json:",omitempty"` // that Patch changes; an older version did not store them
 	Evidence                      []contract.Evidence
 	Red                           bool `json:",omitempty"` // the CI failed for an earlier commit
 
@@ -1176,7 +1316,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 		if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(filepath.Join(u.clone, ".git"))); err != nil {
 			return "failed", err
 		}
-		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, From: from, Commit: u.pushed, Text: text, Patch: u.patch, Evidence: u.evidence})
+		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, From: from, Commit: u.pushed, Text: text, Patch: u.patch, Files: u.files, Evidence: u.evidence})
 	}
 	if j.stale != nil {
 		if b.Old = j.stale.Old; b.Old == nil {
@@ -1214,6 +1354,19 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 		}
 		return err
 	}
+	if later {
+		// The run that finished this work has ended, and its lease too. Since then another job may have
+		// opened a request for the same files, and one that starts now must see the request of this job.
+		// Without a plan here, all requests of the job are open, and nothing holds it.
+		if j.route.HoldOverlap && len(j.plan.Changes) > 0 {
+			if err := j.attempt(ctx, "request", hold); err != nil {
+				return "failed", err
+			}
+		}
+		if state, err := j.hold(ctx); state != "" {
+			return state, err
+		}
+	}
 	opened := make([]ports.Request, len(b.Units))
 	for i, u := range b.Units {
 		if err := j.attempt(ctx, "request", func() (err error) {
@@ -1247,13 +1400,13 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			}
 		}
 		j.res.Requests = append(j.res.Requests, opened[i].URL)
-		if err := j.opened(ledger.Request{Repo: u.Repo, ID: opened[i].ID}); err != nil {
+		if err := j.opened(b, i, opened[i]); err != nil {
 			return "failed", err
 		}
 	}
 	over := make([]bool, len(b.Units))
 	for i := range b.Units {
-		id, url := opened[i].ID, opened[i].URL
+		id, url, files := opened[i].ID, opened[i].URL, b.Units[i].Files
 		var err error
 		if over[i], err = j.ended(ctx, b.Units[i].Repo, id); err != nil {
 			return "failed", err
@@ -1291,11 +1444,16 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			}
 			if !clash {
 				if u := &b.Units[i]; mine != nil {
-					u.Commit, u.Patch, u.Evidence = mine.pushed, mine.patch, mine.evidence
+					u.Commit, u.Patch, u.Files, u.Evidence = mine.pushed, mine.patch, mine.files, mine.evidence
 				}
 				break
 			}
 			if mine, err = j.clash(ctx, b, i, mine, id, url, hold); err != nil {
+				return "failed", err
+			}
+		}
+		if !slices.Equal(files, b.Units[i].Files) { // a repair changed other files than the first commit
+			if err := j.opened(b, i, opened[i]); err != nil {
 				return "failed", err
 			}
 		}
@@ -1420,7 +1578,7 @@ func (j *job) keep(ctx context.Context, b *box, i int, mine *unit) error {
 	if _, err := patch.Git(ctx, mine.clone, nil, nil, "push", "--quiet", git, mine.pushed+":refs/heads/repair-"+strconv.Itoa(mine.round)); err != nil {
 		return err
 	}
-	u.Commit, u.Patch, u.Evidence = mine.pushed, mine.patch, mine.evidence
+	u.Commit, u.Patch, u.Files, u.Evidence = mine.pushed, mine.patch, mine.files, mine.evidence
 	return j.store(b)
 }
 

@@ -530,6 +530,9 @@ func (j *Job) landed(c *config.Config, forge string, now time.Time) {
 	}
 }
 
+// address finds the request in the reason of a job that waits for it.
+var address = regexp.MustCompile(`https?://\S+`)
+
 // waits says what a person has to do.
 func (j *Job) waits(c *config.Config) {
 	switch j.state {
@@ -569,6 +572,9 @@ func (j *Job) waits(c *config.Config) {
 		switch {
 		case strings.Contains(j.reason, "limit open_requests"):
 			j.Next = "Merge or close some open requests. Then start a run."
+		case strings.Contains(j.reason, "(hold_overlap)"):
+			j.Next = "Merge or close the request that the reason names. A later run then starts the job."
+			j.Link = address.FindString(j.reason)
 		case strings.Contains(j.reason, "another route"):
 			j.Next = "Take away one label, so that only one project takes this ticket."
 		default:

@@ -65,6 +65,8 @@ type Route struct {
 	Recover *int `json:"recover,omitempty"`
 	// ResolveConflicts lets the factory solve the merge conflicts of its own open requests.
 	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
+	// HoldOverlap lets a job wait while an open request of another ticket changes a file of its plan.
+	HoldOverlap bool `json:"hold_overlap,omitempty"`
 	// RepairMain lets the factory repair the target branch when the checks fail after a merge of its own.
 	RepairMain bool `json:"repair_main,omitempty"`
 	// AutoMode turns on everything that the factory can do without a person; see Conflicts and Level.

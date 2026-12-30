@@ -186,6 +186,34 @@ a conflict but the base has nothing new, no job starts.
 It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
 person.
 
+### Wait instead of a conflict
+
+`hold_overlap: true` in a route keeps a second job away from a file that an open request already changes. It is
+off by default, `auto_mode` does not turn it on, and it works with and without `resolve_conflicts`.
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    hold_overlap: true
+```
+
+A lease ends with its job, but the request of that job stays open. With the switch on, a job looks at the open
+requests of the factory once it has its plan and its lease, and before it writes. When the plan touches a file or
+folder that a request of another ticket changes, the job ends as `waiting` with the address of that request, and
+writes nothing. `proofmill results` shows the reason and says to merge or close the request. The job keeps its
+plan, and the next run, or the next round of `run --watch`, starts it once the request is merged or closed.
+
+- Files and folders overlap as in the [scheduler](#scheduler): a single Markdown file and the files in
+  `features.scheduler.shared` hold nobody. This also counts when the scheduler is off.
+- Two jobs at the same time are kept apart by the lease: a job gives it back only after its request is stored, so
+  the second one sees that request. With the scheduler off there is no lease, and such a pair is not held.
+- Only requests that the factory opened count. One that an older version opened has no list of files and holds nobody.
+- Finished work whose request could not be opened is held in the same way before the next run delivers it. It is
+  kept, and it is delivered without a new run of the writer once the other request is merged or closed.
+- A job that already has a request of its own is not held, and neither is a repair of that request.
+- Which of two changes is right is not decided here. That stays with the solver above and with a person.
+
 ## Sandbox
 
 A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). It runs as user 65532
