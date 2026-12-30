@@ -95,6 +95,9 @@ func eventsOf(recs []audit.Record, key string) (events []event, broke bool, err 
 				return nil, false, fmt.Errorf("audit record %d: %w", r.Seq, err)
 			}
 			what := map[string]string{"rerun": "a rerun of the failed checks was tried", "ticket": "a ticket orders the repair", "kept": "the factory does not repair it"}[step]
+			if step == "rerun" && x.Reason == waiting {
+				what = "the rerun of the failed checks waits"
+			}
 			e.text = "repair  " + clean(x.Repo) + ": " + cmp.Or(what, clean(step))
 			if x.URL != "" {
 				e.below = append(e.below, clean(x.URL))
