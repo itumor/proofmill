@@ -253,6 +253,35 @@ Terraform folders are checked with OpenTofu (MPL-2.0), because Terraform itself 
 
 A resource or a volume that goes away is a finding. If you want it gone, write a plan of class `data_deletion` and name it in the scope, for example `Remove aws_s3_bucket.logs` or `Remove PersistentVolumeClaim/data`.
 
+## Compare benchmarks: `bench compare`
+
+`proofmill bench compare` shows which Go benchmark got slower or allocates more after a change. No job runs this command and no pack runs benchmarks: a person runs both. It needs no `factory.yaml` and no data folder, and it only reads the two files.
+
+1. Save the output before and after the change, on the same machine. `-count` repeats each benchmark, and the median of its lines counts.
+
+```bash
+go test -run '^$' -bench . -benchmem -count 10 ./... > before.txt
+```
+
+2. Compare. The flag may also stand behind the files.
+
+```bash
+proofmill bench compare --threshold 10 before.txt after.txt
+```
+
+```text
+example.com/shop.BenchmarkCart-8  ns/op 111 -> 333  B/op 222 -> 444  allocs/op 3 -> 3  worse: ns/op, B/op
+example.com/shop.BenchmarkPrice-8  ns/op 555 -> 556  B/op 64 -> 64  allocs/op 2 -> 2
+example.com/shop.BenchmarkOld-8  not compared: only in the first file
+```
+
+- **`worse`** marks a benchmark whose time, bytes or allocations grew by more than the threshold in percent, and names which of them. Growth from 0 is above every threshold. The command then exits with 1.
+- **`not compared`** marks a benchmark that is in only one file. That alone does not change the exit code. The package and the number behind the name, such as `-8`, have to be the same on both sides.
+- **The threshold** has no default. It comes only from the flag of the person who runs the command, never from a config, a ticket or a model.
+- **An error**, also with exit code 1, is a missing, negative or infinite threshold, a file that cannot be read or has no benchmark, a result without `B/op` and `allocs/op` (use `-benchmem`), a benchmark that failed or has no result, and two files with no benchmark in common. Other units, such as `MB/s`, are ignored, and so is what a benchmark prints or logs while it runs.
+
+Timing on a shared machine is noisy. A marked line is a proposal for a person to look at, not a verdict.
+
 ## Measure a reviewer
 
 20 changes, 10 with one planted defect. `review-score` asks the model with the role `reviewer` about each of them and fails below 8 found defects or above 2 false alarms. A defect counts only if a finding points to its place. You need Docker, a clone of this repo and a model key.
