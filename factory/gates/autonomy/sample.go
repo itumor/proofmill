@@ -66,7 +66,8 @@ func Judge(recs []audit.Record, record Record, job string, a Judged) error {
 // judged reads the record of an answer. Right gives no trust, because the factory made the merge itself.
 func (s *State) judged(r audit.Record) {
 	var a Judged
-	if json.Unmarshal(r.Detail, &a) == nil && a.Answer == Wrong {
+	// A change that a person took back has cost the trust already, and an admin may have decided since.
+	if json.Unmarshal(r.Detail, &a) == nil && a.Answer == Wrong && !s.taken[r.Job] {
 		s.distrust(r, "a person found a mistake in the change of "+r.Job)
 	}
 }

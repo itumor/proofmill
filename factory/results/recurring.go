@@ -27,9 +27,12 @@ type Struck struct{ Key, Step string }
 
 // Recur returns the causes that came back in a project, the one with the most jobs first. A run counts also
 // when a later one of the same job succeeded, and each job counts once. Jobs for which skip is true never count.
+// after says for a cause from when on it counts, such as the last ticket about it.
 //
-// A run that ended with the factory, or because nobody wants its ticket any more, has no cause to repair.
-func Recur(recs []audit.Record, c *config.Config, name string, now time.Time, skip func(job string) bool) []Recurring {
+// No work on code repairs what has no known cause, used up a limit or was the word of a person. The same holds for
+// a run that ended with the factory, or because nobody wants its ticket any more. A repair that the writer is
+// asked for after a check, the CI or a merge conflict is the normal way of a job.
+func Recur(recs []audit.Record, c *config.Config, name string, now time.Time, skip func(job string) bool, after map[string]time.Time) []Recurring {
 	type hit struct{ cause, step string }
 	jobs, hits, texts := map[string]*Job{}, map[string][]hit{}, map[string]string{}
 	var keys []string
@@ -57,14 +60,17 @@ func Recur(recs []audit.Record, c *config.Config, name string, now time.Time, sk
 				continue
 			}
 		case "recover":
-			var d struct{ Step, Cause string }
+			var d struct{ Step, Cause, Repo string }
 			json.Unmarshal(r.Detail, &d) // what does not fit stays empty
+			if d.Repo != "" {
+				continue
+			}
 			struck = &Job{state: "failed", reason: d.Cause, at: cmp.Or(station(d.Step), before)}
 		default:
 			continue
 		}
 		cause, words := struck.cause()
-		if cause == "ended" {
+		if cause == "ended" || slices.Contains([]string{NoCause, Limit, Person}, words.Group) || !at.After(after[cause]) {
 			continue
 		}
 		texts[cause] = words.Text

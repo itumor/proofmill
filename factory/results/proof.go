@@ -40,6 +40,7 @@ const (
 	OtherCommit    = "another commit"
 	NoGreenCI      = "CI not passed"
 	BrokeBefore    = "broke and healed"
+	PassedBefore   = "passed before"
 	OpenRevert     = "open revert"
 )
 
@@ -123,6 +124,7 @@ type Landed struct {
 	reasons    []string // of that try
 	gate, held string
 	broke      bool
+	ciBroke    time.Time // the CI of the target branch failed; only a look at that CI can say that it is well again
 }
 
 // boxed matches one open checklist line of a ticket, as features.plan.coverage reads it.
@@ -133,6 +135,8 @@ var (
 	// The summary of the built-in review, and that of an external one.
 	reviewers = []*regexp.Regexp{regexp.MustCompile(`^(.+): [a-z_]+, \d+ findings`), regexp.MustCompile(`^verdict \S+ by (.+)$`)}
 )
+
+const ciBroke = "the CI of the target branch failed after the merge"
 
 // covers reports whether a check covers a line: the line holds the name of the check.
 func covers(name, line string) bool {
@@ -185,6 +189,12 @@ func Prove(recs []audit.Record, key string) (*Proof, error) {
 	return out, nil
 }
 
+// signal is what one look after the merge asked.
+type signal struct {
+	Kind string
+	OK   bool
+}
+
 // take reads one record of the job. What it does not know is left out.
 func (p *proving) take(r audit.Record) {
 	at, _ := time.Parse(time.RFC3339Nano, r.At)
@@ -193,6 +203,7 @@ func (p *proving) take(r audit.Record) {
 		Round                                     *int
 		Merged                                    bool
 		Reasons                                   []string
+		Signals                                   []signal
 	}
 	json.Unmarshal(r.Detail, &d) // what does not fit stays empty, and is a gap then
 	switch r.Action {
@@ -266,7 +277,9 @@ func (p *proving) take(r audit.Record) {
 		}
 	case "autonomy.main":
 		if l := p.repo(d.Repo); d.CI == "failed" {
-			l.Branch.State, l.Branch.Reason, l.Branch.At, l.broke = "broken", "the CI of the target branch failed after the merge", at, true
+			l.Branch.State, l.Branch.Reason, l.Branch.At, l.broke, l.ciBroke = "broken", ciBroke, at, true, at
+		} else if d.CI == "passed" {
+			l.ciBroke = time.Time{}
 		}
 	case "request.state":
 		p.request(r)
@@ -277,7 +290,14 @@ func (p *proving) take(r audit.Record) {
 			j.looked = map[string]bool{}
 			j.check(r, state, at)
 			l := p.repo(d.Repo)
+			// Without signals it was the CI that was asked. A page or a cluster that is well says nothing about the CI.
+			if state == "healthy" && (len(d.Signals) == 0 || slices.ContainsFunc(d.Signals, func(s signal) bool { return s.Kind == "pipeline" && s.OK })) {
+				l.ciBroke = time.Time{}
+			}
 			l.Branch.State, l.Branch.Reason, l.Branch.Commit, l.Branch.Link, l.Branch.At = state, j.After[0].Reason, d.Commit, d.Link, at
+			if state != "broken" && !l.ciBroke.IsZero() {
+				l.Branch.State, l.Branch.Reason, l.Branch.At = "broken", ciBroke, l.ciBroke
+			}
 			l.broke = l.broke || state == "broken"
 		}
 	}
@@ -416,6 +436,8 @@ func (o *Proof) checks(p *proving, planned []*Landed) {
 		for _, x := range list {
 			if count(x); x.Result == "passed" && x.Before == nil {
 				o.gap(NotInLog, "the log does not say how check %q%s ended before the change", x.Name, in(x.Repo))
+			} else if x.Result == "passed" && *x.Before == 0 && !k.Regression {
+				o.gap(PassedBefore, "check %q%s passed before the change too, so it does not show what the change did", x.Name, in(x.Repo))
 			}
 		}
 		covered := false
