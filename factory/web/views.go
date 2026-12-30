@@ -306,6 +306,7 @@ func (s *server) autonomy(v *visit) {
 		Name, Level string
 		Protected   bool
 		Trust       autonomy.Trust
+		Off         *autonomy.Off // why the project does not merge at once now
 	}
 	type route struct {
 		Name, id string
@@ -334,7 +335,7 @@ func (s *server) autonomy(v *visit) {
 		}
 		slices.Sort(names)
 		for _, n := range slices.Compact(names) {
-			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), n == "" || n == "unclassified" || slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}]})
+			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), n == "" || n == "unclassified" || slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}], state.Locked(c, r)})
 		}
 		routes = append(routes, x)
 	}

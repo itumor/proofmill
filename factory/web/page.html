@@ -243,13 +243,13 @@
 {{template "bottom"}}{{end}}
 
 {{define "autonomy"}}{{template "top" .}}
-<p>A class of change earns the right to merge without a person: {{.Needed}} right decisions in a row, and one practised revert. One wrong decision or one revert starts the count again. The config must also ask for the level auto.</p>
+<p>A class of change earns the right to merge without a person: {{.Needed}} right decisions in a row, and one practised revert. One wrong decision or one revert starts the count again. The config must also ask for the level auto. With the level auto_now the factory merges as soon as everything passes, and counts nothing first.</p>
 {{range .Routes}}<h2>{{t .Name}}</h2>
 <table class="trust"><thead><tr><th scope="col">Class</th><th scope="col">Level</th><th scope="col">Right decisions in a row</th><th scope="col">Revert practised</th><th scope="col">May merge</th></tr></thead>
 <tbody>{{range .Classes}}{{$n := .Trust.Streak}}<tr><th scope="row">{{t .Name}}</th><td>{{t .Level}}</td>
 <td>{{if .Protected}}never counts{{else}}<span class="tally" aria-hidden="true">{{range $i, $_ := $.Ticks}}<i{{if lt $i $n}} class="on"{{end}}></i>{{end}}</span> {{$n}} of {{$.Needed}}{{end}}</td>
 <td>{{if .Protected}}{{else if .Trust.Practised}}yes{{else}}not yet{{end}}</td>
-<td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>yes</b>{{else}}no, a person merges{{end}}</td></tr>
+<td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>yes</b>{{else if and (eq .Level "auto_now") .Off}}not now, because of {{t .Off.Job}}: {{t .Off.Why}}{{else if eq .Level "auto_now"}}<b>yes</b>, as soon as everything passes{{else}}no, a person merges{{end}}</td></tr>
 {{end}}</tbody></table>{{end}}
 <p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}. So does a change that fits no class.</p>
 {{if .Units}}<table><caption>Requests that were followed</caption>
