@@ -109,6 +109,10 @@
                     "type": "string",
                     "minLength": 1,
                     "description": "Repo that this check runs in. Without it, every repo of the plan."
+                  },
+                  "regression": {
+                    "const": true,
+                    "description": "The check passes before and after the change, and a skipped one counts as failed. Only in a plan with behaviour: unchanged."
                   }
                 }
               },
@@ -122,6 +126,10 @@
               "type": "string",
               "minLength": 1,
               "description": "Name from model_choice.profiles: whose model the writer of this plan uses. Without it, the writer's own."
+            },
+            "behaviour": {
+              "const": "unchanged",
+              "description": "The change is a refactoring. The plan needs at least one check with regression: true."
             }
           }
         },
