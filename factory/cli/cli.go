@@ -666,6 +666,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		fmt.Printf("%-14s %s\n", port, state)
 	}
 	fmt.Println(parallelLine(c))
+	for i, share := range c.Rollout() {
+		fmt.Printf("rollout step %d: %v%%\n", i+1, share)
+	}
 	problems := problems(ctx, c, data, offline)
 	login, wrong := web.LoginNote(c, data, offline)
 	if login != "" {
