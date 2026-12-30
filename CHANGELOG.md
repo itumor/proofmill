@@ -127,6 +127,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - A check whose container did not start, or ended before its command did, is no result any more: the step is tried again. Before, a Docker that was away for a moment counted as a failed test, or hid that a change lost tests. A Docker or a cluster that does not answer is reported after two minutes.
 - A worker that died, for example without memory, is no longer reported only as a money limit when the price that is booked for it reaches that limit. The reason names both.
 - Gitea: a cancelled run of Gitea Actions on the target branch does not count as a failure any more, so it drafts no revert.
+- A merge that the forge did although its answer was an error 500, 502 or 504 counts as a merge. On GitHub a list of checks with a part missing is no longer read as the whole list, and an open request keeps its place among `open_requests` while the token cannot see its repo.
 - GitHub: the tracker now works with Enterprise Server 3.19 and 3.20, which do not list the API version it asked for, and a deleted issue no longer hides the state of the others.
 - Jira: line breaks made with Shift+Enter, mentions, emoji, status lozenges and pasted links stay in the text of a Cloud issue. A deleted issue no longer makes Data Center refuse the state of the others, and the state of a Cloud issue is current right after a transition.
 

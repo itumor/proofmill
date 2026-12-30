@@ -141,6 +141,7 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 	log, pending, canceled, passed := "", false, false, false
 	for page := 1; ; page++ {
 		var runs struct {
+			Total     int `json:"total_count"`
 			CheckRuns []struct {
 				Name, Status, Conclusion string
 				Output                   struct{ Title, Summary string }
@@ -163,6 +164,9 @@ func (g github) ci(ctx context.Context, repo string, r request) (string, string,
 			}
 		}
 		if len(runs.CheckRuns) < 100 {
+			if len(names) < runs.Total { // one that failed could be among the others
+				return "", "", nil, fmt.Errorf("GitHub shows %d of the %d checks of commit %s", len(names), runs.Total, r.Head)
+			}
 			break
 		}
 	}
