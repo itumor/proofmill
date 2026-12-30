@@ -1,6 +1,7 @@
 package router
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/fulldisk"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
@@ -671,5 +673,49 @@ func TestAJobRestsWhileItOnlyWaits(t *testing.T) {
 	}
 	if len(p.fed) != 2 || rests != 2 || idle != 0 || resting {
 		t.Errorf("%d runs of the writer, %d of them without a place, %d rests, still resting: %v", len(p.fed), idle, rests, resting)
+	}
+}
+
+// The disk gets full at each point of a job, a little later each time. A run that says "opened" has it in the log,
+// the log stays whole, and the next run ends well with one request.
+func TestTheDiskGetsFullAtEachPoint(t *testing.T) {
+	if !fulldisk.Alone(t) {
+		return
+	}
+	ends := map[string]int{}
+	for room := int64(0); ends["opened"] == 0; room += 150 { // less than any record
+		p := &plant{}
+		p.start(t)
+		file := filepath.Join(p.dir, "audit.jsonl")
+		// The log is the longest file, so nothing else hits the limit.
+		for range 20 {
+			if _, err := p.log.Append("test", "note", "", strings.Repeat("x", 5000)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r Result
+		fulldisk.During(t, info.Size()+room, func() { r = p.run(t.Context(), t) })
+		ends[r.State]++
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		whole := b[:bytes.LastIndexByte(b, '\n')+1] // the next append removes half a line
+		if said := bytes.Contains(whole, []byte(`"action":"job.opened"`)); (r.State == "opened") != said || r.State != "opened" && r.State != "failed" {
+			t.Errorf("%d bytes of room: %s: %s, in the log: %t", room, r.State, r.Reason, said)
+		}
+		if next := p.run(t.Context(), t); next.State != "opened" && next.State != "exists" || !p.opened {
+			t.Errorf("%d bytes of room, the next run: %s: %s", room, next.State, next.Reason)
+		}
+		if _, _, err := audit.Verify(file, 0, ""); err != nil {
+			t.Errorf("%d bytes of room: %v", room, err)
+		}
+	}
+	if ends["failed"] < 5 {
+		t.Errorf("setup: the disk was hardly ever full: %v", ends)
 	}
 }

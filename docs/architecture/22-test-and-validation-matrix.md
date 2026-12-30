@@ -576,6 +576,7 @@ Unless otherwise noted, Sections 17.1 through 17.7 are `Core Conformance`. Bulle
 - Under `--once`, an attempt that fails and recovers on a retry in the same process exits `0`, and a candidate or fired retry that an instance spend ceiling or a usage-limit hold holds exits `2` without waiting for the window or the usage limit to reset, leaving the persisted retry entry in place
 - `--once-result <path>` writes the latest outcome of each issue that has one, so an attempt that fails and recovers on a retry in the same process is reported `succeeded`
 - Under `--once`, no pull request reaction step or label-command step runs while a reaction entry is pending, and an issue that a later fetch returns but the single poll did not is never dispatched
+- Under `--once`, a candidate that waits for a slot is dispatched when a slot comes free although fetches in between did not return it, and one that two fetches with a free slot do not return is never dispatched and does not keep the run alive
 - `--once` combined with `--dry-run` is rejected with exit status `1` before any workflow file is read
 - Without `--once`, the CLI exits `0` after a signal, as before
 

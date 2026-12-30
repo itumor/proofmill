@@ -2,6 +2,7 @@ package autonomy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -504,6 +505,189 @@ func TestTheNewestEvidenceCounts(t *testing.T) {
 		}
 		if merged := slices.Contains(w.forge.merged, id); merged == worse {
 			t.Errorf("a check did not pass: %t, merged: %t, held %q", worse, merged, w.held())
+		}
+	}
+}
+
+// tryTo sweeps and wants the merge to fail aloud.
+func (w *world) tryTo() {
+	w.t.Helper()
+	s := Sweeper{Read: w.log.Records, Record: w.record, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Now: w.now}
+	if _, err := s.Sweep(w.t.Context()); err == nil {
+		w.t.Error("the merge did not work, and nobody hears of it")
+	}
+}
+
+// both runs a test at each level that merges, with a request that may merge.
+func both(t *testing.T, f func(t *testing.T, w *world, id string)) {
+	t.Run("auto", func(t *testing.T) {
+		w := newWorld(t, "auto")
+		w.agree(Needed)
+		w.practise()
+		f(t, w, w.open("code", good, safe))
+	})
+	t.Run("auto_now", func(t *testing.T) {
+		w := atOnce(t)
+		f(t, w, w.ready(safe))
+	})
+}
+
+// A forge that is away says nothing about the request, so it is asked again, after all checks were read again.
+func TestAnOutageIsNoRefusal(t *testing.T) {
+	both(t, func(t *testing.T, w *world, id string) {
+		w.forge.away = errors.New("503")
+		for range tries + 1 {
+			w.tryTo()
+		}
+		w.forge.away = nil
+		w.forge.state[id].CI = "failed"
+		if w.merges(id) {
+			t.Fatal("the CI turned red during the outage, and it merged")
+		}
+		w.forge.state[id].CI = "passed"
+		if !w.merges(id) {
+			t.Error("the forge is back, everything passed, and it does not merge:", w.held())
+		}
+	})
+}
+
+// An outage between them neither hides refusals nor starts their count anew.
+func TestRefusalsStillEndIt(t *testing.T) {
+	both(t, func(t *testing.T, w *world, id string) {
+		w.forge.refuse = true
+		for range tries {
+			w.forge.away = errors.New("503")
+			w.tryTo()
+			w.forge.away = nil
+			w.tryTo()
+		}
+		w.forge.refuse = false
+		if w.merges(id) {
+			t.Error("the forge refused it three times, and it merged")
+		}
+	})
+}
+
+// later returns a sweep that sees the log so long after everything in it.
+func (w *world) later(age time.Duration) (sweep func(), all func() State) {
+	w.t.Helper()
+	recs, err := w.log.Records()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	recs = slices.Clone(recs)
+	for i := range recs {
+		recs[i].At = time.Now().Add(-age).UTC().Format(time.RFC3339Nano)
+	}
+	s := Sweeper{Read: func() ([]auditRecord, error) { return recs, nil }, Forge: w.forge, Config: w.conf, Route: w.route, Protected: w.prot, Now: w.now,
+		Record: func(action, job string, d any) error {
+			b, _ := json.Marshal(d)
+			recs = append(recs, auditRecord{Seq: len(recs) + 1, At: time.Now().UTC().Format(time.RFC3339Nano), Action: action, Job: job, Detail: b})
+			return nil
+		}}
+	return func() {
+		w.t.Helper()
+		if _, err := s.Sweep(w.t.Context()); err != nil {
+			w.t.Error(err)
+		}
+	}, func() State { return Replay(recs, false) }
+}
+
+// A person takes over when the first try without an answer is a day old, and the log says why. A merge that nobody
+// can place is no agreement of a person, so it earns no trust.
+func TestAnOutageHasAnEnd(t *testing.T) {
+	both(t, func(t *testing.T, w *world, id string) {
+		w.forge.away = errors.New("503")
+		w.tryTo()
+		w.forge.away = nil
+		for _, over := range []bool{true, false} {
+			age := patience - time.Minute
+			if over {
+				age = patience + time.Minute
+			}
+			w.forge.state[id].State = "open"
+			sweep, all := w.later(age)
+			u := func() *Unit { units := all().Units; return units[len(units)-1] }
+			before := all().Trust[u().Key].Streak
+			sweep()
+			sweep()
+			if merged := w.forge.state[id].State == "merged"; merged == over || u().Failed() != over || over && !strings.Contains(u().Held, "did not work for a day") {
+				t.Errorf("after %s: merged %t, given up %t, %q", age, merged, u().Failed(), u().Held)
+			}
+			w.forge.state[id].State = "merged" // by whom, nobody knows
+			sweep()
+			if after := all().Trust[u().Key].Streak; after != before {
+				t.Errorf("after %s: trust went from %d to %d", age, before, after)
+			}
+		}
+	})
+}
+
+// The factory was off for longer than it tries again. The merge whose answer got lost still holds the others back
+// until the forge has said how it ended.
+func TestALostMergeHoldsTheOthersAfterADay(t *testing.T) {
+	w := atOnce(t)
+	first := w.ready(safe)
+	w.forge.state[first].CI = "pending"
+	second := w.ready(safe)
+	w.forge.lost = true
+	w.tryTo()
+	w.forge.lost = false
+	if w.forge.state[second].State != "merged" {
+		t.Fatal("setup: the second one did not merge")
+	}
+	w.forge.state[first].CI = "passed"
+	sweep, all := w.later(patience + time.Hour)
+	sweep()
+	if w.forge.state[first].State != "open" {
+		t.Error("two merges, and nobody looked at the main branch between them:", all().Units[0].Held)
+	}
+	w.forge.state[second].State = "open" // the control: that merge did not happen, so a person has the second one
+	sweep, _ = w.later(patience + time.Hour)
+	sweep()
+	sweep()
+	if w.forge.state[first].State != "merged" {
+		t.Error("the forge shows the second one open, and the first one still waits")
+	}
+}
+
+// Somebody stopped the factory directly before a merge. That says nothing about the forge, so no time runs.
+func TestAStopStartsNoClock(t *testing.T) {
+	both(t, func(t *testing.T, w *world, id string) {
+		w.forge.away = ports.NotAsked(errors.New("stopped"))
+		for range tries {
+			w.tryTo()
+		}
+		w.forge.away = nil
+		sweep, all := w.later(3 * patience)
+		sweep()
+		if w.forge.state[id].State != "merged" {
+			t.Error("the factory runs again, and it does not merge:", all().Units[0].Held)
+		}
+	})
+}
+
+// The factory held a merge back before the call, so there is nothing to wait for, and the others may merge.
+func TestAMergeThatNeverBeganHoldsNobody(t *testing.T) {
+	for name, c := range map[string]struct {
+		before, away error
+		free         bool
+	}{
+		"never asked":                     {nil, ports.NotAsked(errors.New("the CI is failed")), true},
+		"no answer":                       {nil, errors.New("503"), false},
+		"never asked after a lost answer": {errors.New("503"), ports.NotAsked(errors.New("the CI is failed")), false},
+	} {
+		w := atOnce(t)
+		first := w.ready(safe)
+		for _, w.forge.away = range []error{c.before, c.away} {
+			if w.forge.away != nil {
+				w.tryTo()
+			}
+		}
+		w.forge.away = nil
+		w.forge.state[first].CI = "failed"
+		if second := w.ready(safe); w.merges(second) != c.free {
+			t.Errorf("%s: the other one merged: %t, %s", name, !c.free, w.held())
 		}
 	}
 }

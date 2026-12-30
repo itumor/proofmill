@@ -265,7 +265,7 @@ func (l *look) afterChecks(ctx context.Context, route int, forge *remembering, k
 	var errs []error
 	var b *builtin
 	for _, q := range l.landed(f, all) {
-		if forge.down {
+		if forge.down || forge.late.times > 1 {
 			break
 		}
 		if _, now := forge.got[q.repo+" "+q.id]; now {

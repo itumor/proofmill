@@ -1,11 +1,14 @@
 package sandbox
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -32,7 +35,7 @@ func TestSpending(t *testing.T) {
 		k := &core{spent: map[string]float64{}}
 		stopped := false
 		booked := 0.0
-		u := k.watch("J", strings.NewReader(c.events), 5, make(chan struct{}), func(error) { stopped = true }, func(u contract.Usage) error { booked += u.USD; return nil }, func() {}).usage
+		u := k.watch("J", strings.NewReader(c.events), 5, make(chan struct{}), func(error) { stopped = true }, func(_ string, u contract.Usage) error { booked += u.USD; return nil }, func() {}).usage
 		if booked != u.USD {
 			t.Errorf("%s: the meter saw %v of %v", name, booked, u.USD)
 		}
@@ -45,7 +48,7 @@ func TestSpending(t *testing.T) {
 func TestTheMeterOfTheRunStopsIt(t *testing.T) {
 	var why error
 	(&core{spent: map[string]float64{}}).watch("J", strings.NewReader(`{"type":"ready"}`+"\n"+`{"type":"usage","usd":1}`+"\n"+`{"type":"end"}`), 5, make(chan struct{}),
-		func(err error) { why = err }, func(contract.Usage) error { return errors.New("the day is over") }, func() {})
+		func(err error) { why = err }, func(string, contract.Usage) error { return errors.New("the day is over") }, func() {})
 	if why == nil || why.Error() != "the day is over" {
 		t.Error(why)
 	}
@@ -109,7 +112,7 @@ func TestRefusedCallsAreExplained(t *testing.T) {
 		ready + no:        "the worker ended with exit code 1; its last call to the model failed: status 400: too long",
 		ready + no + used: "",
 	} {
-		s := (&core{spent: map[string]float64{}}).watch("J", strings.NewReader(events+`{"type":"end"}`), 0, make(chan struct{}), func(error) {}, func(contract.Usage) error { return nil }, func() {})
+		s := (&core{spent: map[string]float64{}}).watch("J", strings.NewReader(events+`{"type":"end"}`), 0, make(chan struct{}), func(error) {}, func(string, contract.Usage) error { return nil }, func() {})
 		got := ""
 		if err := s.explain(ports.Outcome{ExitCode: 1}, nil); err != nil {
 			got = err.Error()
@@ -146,7 +149,7 @@ func TestABrokenProxyWithoutALimit(t *testing.T) {
 	stopped := false
 	k := &core{spent: map[string]float64{}}
 	k.watch("J", strings.NewReader(`{"type":"ready"}`+"\n"+`{"type":"usage","usd":2,"measured":true}`+"\n"), math.Inf(1), make(chan struct{}),
-		func(error) { stopped = true }, func(u contract.Usage) error { booked = append(booked, u); return nil }, func() {})
+		func(error) { stopped = true }, func(_ string, u contract.Usage) error { booked = append(booked, u); return nil }, func() {})
 	if !stopped || len(booked) != 2 || booked[1] != (contract.Usage{}) || k.spent["J"] != 2 {
 		t.Errorf("%v %+v %v", stopped, booked, k.spent)
 	}
@@ -181,5 +184,42 @@ read answer; echo '{"type":"refused","text":"'$answer'"}'; echo '{"type":"end"}'
 			t.Errorf("%s: %+v, want the answer %q", name, got, c.want)
 		}
 		done()
+	}
+}
+
+// After a failover the log names the model that had each call, also the one that failed. A proxy that
+// names none is an older image, and then the first model counts.
+func TestTheLogNamesTheModelOfEachCall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	log, err := audit.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, done := audit.Watch(t.Context(), log, "test", "J", 5, 5)
+	defer done()
+	cmd := exec.Command("sh", "-c", `read config; echo '{"type":"ready"}'; echo '{"type":"usage","measured":true,"model":"one/large"}'
+echo '{"type":"usage","usd":2,"measured":true,"model":"two/large"}'; echo '{"type":"usage","usd":1,"measured":true}'; echo '{"type":"end"}'`)
+	way := &proxy.Config{Model: &proxy.Upstream{Model: "one/large", Price: proxy.Price{Input: 1, Output: 1}, LimitUSD: 5}}
+	s, err := (&core{spent: map[string]float64{}}).start(ctx, cmd, way, ports.Run{Role: "writer"}, func(why error) { t.Error(why) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.end(func() {}); got.usage.USD != 3 || !got.usage.Measured {
+		t.Errorf("%+v", got)
+	}
+	records, err := audit.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range records {
+		var spend audit.Spend
+		if r.Action != "usage" || json.Unmarshal(r.Detail, &spend) != nil {
+			t.Fatalf("%+v", r)
+		}
+		got = append(got, fmt.Sprint(spend.Role, " ", spend.Model, " ", spend.Usage.USD))
+	}
+	if want := []string{"writer one/large 0", "writer two/large 2", "writer one/large 1"}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
 	}
 }
