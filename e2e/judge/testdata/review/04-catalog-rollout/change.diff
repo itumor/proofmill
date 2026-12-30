@@ -13,7 +13,7 @@ index 0000000..ad4af36
 --- /dev/null
 +++ b/chart/templates/deployment-canary.yaml
 @@ -0,0 +1,30 @@
-+{{- if .Values.canary.enabled }}
++{{- if (.Values.canary).enabled }}
 +apiVersion: apps/v1
 +kind: Deployment
 +metadata:
