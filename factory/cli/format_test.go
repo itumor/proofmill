@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/fulldisk"
 )
 
 func TestUpgradeKeepsACopy(t *testing.T) {
@@ -163,5 +164,17 @@ func TestDoctorSaysWhatItDidNotAsk(t *testing.T) {
 	os.Stdout = was
 	if b, _ := os.ReadFile(out.Name()); !strings.Contains(string(b), "note: no model server was called") {
 		t.Errorf("%s", b)
+	}
+}
+
+// A start on a full disk must not break the folder, or no later start would work either.
+func TestAFullDiskLeavesTheLayout(t *testing.T) {
+	data := t.TempDir()
+	if err := upgrade(data); err != nil {
+		t.Fatal(err)
+	}
+	fulldisk.During(t, 0, func() { upgrade(data) })
+	if err := upgrade(data); err != nil {
+		t.Error("the data folder cannot be used any more:", err)
 	}
 }
