@@ -149,6 +149,10 @@ lint-shell: ## Run shellcheck on every tracked shell script
 lint-docs: ## Check links and anchors in every tracked Markdown file (LYCHEE_FLAGS= adds external links)
 	git ls-files -z '*.md' | xargs -0 $(LYCHEE) --no-progress $(LYCHEE_FLAGS) --
 
+.PHONY: docs-refs
+docs-refs: ## Fail if docs/factory/judge/README.md names a repo path that does not exist
+	python3 contracts/check.py docs-refs
+
 .PHONY: lint-gopls
 lint-gopls: ## Run gopls diagnostics, hints included, minus what .golangci.yml and //nolint suppress
 	@GOPLS='$(GOPLS)' scripts/lint-gopls.sh
@@ -202,7 +206,7 @@ schema-compat: ## Print what factory.schema.json lost since the latest release t
 	if [ "$$status" -gt 1 ]; then exit "$$status"; fi
 
 .PHONY: check
-check: lint lint-no-tests lint-gopls lint-shell lint-docs test test-shell generate-check openapi-compat template-compat ui-check lint-tools lint-tools-no-tests test-tools ## Run the CI gates; shell lint covers all tracked scripts
+check: lint lint-no-tests lint-gopls lint-shell lint-docs docs-refs test test-shell generate-check openapi-compat template-compat ui-check lint-tools lint-tools-no-tests test-tools ## Run the CI gates; shell lint covers all tracked scripts
 
 .PHONY: tidy
 tidy: ## Tidy go.sum and prune stale entries from go.mod
