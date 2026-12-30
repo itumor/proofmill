@@ -360,6 +360,10 @@ func TestDetect(t *testing.T) {
 		{file("cmd/clean.go", "+os.Remove(dbPath)"), "data_deletion"},
 		{file("docs/clean.md", "+rm --recursive --force /srv"), "data_deletion"},
 		{file("infra/stack.py", "+t = 'AWS::IAM::Role'"), "identity_access"},
+		{file("infra/stack.py", "+a = 'sts:AssumeRoleWithSAML'"), "identity_access"},
+		{file("infra/stack.py", "+sts: x"), "identity_access"},
+		{file("docs/run.md", "+  tests: { on: true }"), ""}, // no "sts:"
+		{file("main.go", `+const limits = "limits: { open_requests: 3 }"`), ""},
 		{file("infra/stack.yaml", "+a: b"), "unclassified"},
 		{file("infra/policy.json", "+\"Action\": \"*\""), "unclassified"},
 		{file("buildspec.yml", "+- x"), "unclassified"},
