@@ -132,6 +132,7 @@ type Job struct {
 	restarted     bool
 	red           bool
 	atOnce        bool            // the request was opened to merge without a person and without trust
+	locked        bool            // it does not, because a merge went wrong and no admin turned merging on again
 	guess         float64         // the part of USD that is an estimate
 	lost          float64         // booked for the last worker, which did not say what it used
 	kept          map[string]bool // the requests whose conflict the factory leaves to a person
@@ -319,8 +320,13 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	case "autonomy.opened":
 		var o struct{ Level string }
 		read(&o)
-		j.atOnce = o.Level == "auto_now"
+		j.atOnce, j.locked = o.Level == "auto_now", false
 		return false // the request itself is in another record
+	case "autonomy.held":
+		var h struct{ Why string }
+		read(&h)
+		j.locked = strings.HasPrefix(h.Why, "merging without a person is off for this project")
+		return false
 	case "autonomy.outcome":
 		var o struct {
 			Repo, ID string
@@ -438,7 +444,6 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.landed(c, forge, now)
 	case live && quiet >= silence(c):
 		j.Outcome, j.Step, j.Cause = Stopped, j.at, causes["cut off"]
-		j.Next = j.Cause.Next
 	case live:
 		j.Outcome, j.Step = Running, j.at
 	case (j.state == "refused" || j.state == "failed") && len(j.Requests) == 0 && (j.gone != "" || Withdrawn(j.reason)):
@@ -448,7 +453,9 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		if j.Cause = j.why(); j.label {
 			j.Cause = wrongLabel
 		}
-		j.Next = j.Cause.Next
+		if !j.goesOn() {
+			j.Next = j.Cause.Next
+		}
 	default:
 		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
 		j.waits(c)
@@ -580,6 +587,9 @@ func (j *Job) waits(c *config.Config) {
 		j.Next = "Read the request, and merge or close it."
 		if j.atOnce && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.MayMerge() == 2 }) {
 			j.Next = "The factory merges it when everything passes. The page of the job says what speaks against that."
+			if j.locked {
+				j.Next = "Merging without a person is off since a merge went wrong. An admin turns it on again on the page Automation, and then the factory merges this."
+			}
 		}
 		if len(j.Requests) == 0 {
 			return
@@ -620,8 +630,11 @@ func (j *Job) waits(c *config.Config) {
 
 // Needs says whether a person has to do something for this job.
 func (j *Job) Needs() bool {
-	return j.Outcome == Waiting || j.Outcome == Stopped || j.Outcome == Broke && !j.Healing
+	return j.Outcome == Waiting || j.Outcome == Stopped && !j.goesOn() || j.Outcome == Broke && !j.Healing
 }
+
+// goesOn says that only the end of the run stopped the job, so the next one goes on with its ticket.
+func (j *Job) goesOn() bool { return j.Cause == causes["ended"] || j.Cause == causes["cut off"] }
 
 // Need returns the jobs that need a person, what is broken first and then the newest. A job that has
 // been quiet for longer than age is left out.
