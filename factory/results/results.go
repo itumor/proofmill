@@ -142,6 +142,13 @@ type Job struct {
 	mended        time.Time
 	unmended      string // why a person has to do it
 	label         bool   // an after label gave the last answer
+	spends        []spend
+}
+
+// spend is one usage record of a job with its own time.
+type spend struct {
+	audit.Spend
+	at time.Time
 }
 
 type followed struct {
@@ -295,6 +302,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	case "usage":
 		var s audit.Spend
 		read(&s)
+		j.spends = append(j.spends, spend{s, at})
 		u := s.Usage
 		if u.USD > 0 {
 			j.USD += u.USD

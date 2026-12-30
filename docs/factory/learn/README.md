@@ -87,12 +87,25 @@ These eight add up to all tickets. The other numbers:
 | from request to merge | the median. It measures people more than the factory |
 | cost for each merged change | what the merged tickets cost, divided by their number. What failed is not in it |
 | cost of what stopped or was closed | money without a merged change |
+| model calls of the last days | one line for each role and model: the calls and their cost in US dollars, see below |
 | where the others stopped | the step, the cause, how often, the newest job, and one next step |
 
 A cause belongs to one of four groups: the change was not good enough, the factory had trouble, a limit
 was reached, or a person or a rule said no. A reason that the factory does not know is shown as not known.
 A percentage appears from 20 tickets on. Dollars that are an estimate say so. "The highest possible price"
 means that a worker did not say what it used, so the most that it could have used was counted.
+
+The lines for each role and model, such as `writer, claude-sonnet-5-5   12 calls, 3.40 US dollars`, are in
+`proofmill results` and in the list `roles` of `--json`, and not in the panel.
+
+- A call is one usage record of the log. It counts by its own time, also when its ticket began before the
+  period. So these lines can add up to more or less than "cost of all these tickets".
+- A call whose price nobody knows is never shown as 0.00. A line with only such calls says "no price", and
+  another line shows the known sum and how many calls have no price. In the JSON, `no_price` is that number,
+  and `usd` is without them.
+- The role `rest` is what a worker reported only at its end. The log names no model for it, so the line says
+  "model not known".
+- They only show what was spent. No route, limit or stop uses them, and they do not say how good a model is.
 
 **What the numbers do not prove.** They count the work of the factory. "Good" says that your checks passed
 after the merge, and no more: a mistake that no check finds counts as good. They do not say whether the
