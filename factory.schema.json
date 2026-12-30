@@ -1118,7 +1118,7 @@
             "on": {
               "type": "boolean",
               "default": false,
-              "description": "Whether detected tickets may be written. This version only prints them, so it changes nothing yet."
+              "description": "Whether `proofmill detect --write` may write a ticket. Without it the command writes nothing."
             },
             "sources": {
               "type": "array",
@@ -1127,9 +1127,33 @@
                 "minLength": 1
               },
               "description": "The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is."
+            },
+            "own_problems": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "repo"
+                ],
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*)+$",
+                    "description": "The repo that gets the ticket, as `owner/name`, on the tracker connection of the project. It works on GitHub, GitLab and Gitea."
+                  },
+                  "label": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Whether the ticket gets the labels that start work, so that a job takes it: those of the project that reads its tickets from this repo, or else of this project."
+                  }
+                }
+              },
+              "description": "For each project, by its name, where `proofmill detect --write` writes a ticket about a cause that stopped or repeated three different jobs in 7 days. A project without an entry gets no ticket."
             }
           },
-          "description": "Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. The flag `--write`, which will write the tickets only when `on` is `true`, is planned and not in this version."
+          "description": "Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. `proofmill detect --write` takes no findings: when `on` is `true`, it writes one ticket for a cause that comes back in the jobs of a project, at most one a day. Writing the tickets of `--findings` is not in this version."
         },
         "rollout": {
           "type": "object",

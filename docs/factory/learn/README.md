@@ -323,6 +323,42 @@ there as a job of its own.
   close it, or take its label away.
 - What happened is in the log as `main.rerun`, `main.ticket` and `main.kept`.
 
+## Write a ticket for a cause that comes back
+
+`proofmill detect --write` looks in the audit log for a cause that stopped or repeated **three different jobs** of
+one project in the last 7 days, and writes one ticket about it. It is off by default:
+
+```yaml
+features:
+  detect:
+    on: true
+    own_problems:
+      Shop:                       # the name of the project
+        repo: acme/factory        # on the tracker connection of the project
+        label: false              # true: a job may take the ticket
+```
+
+The ticket names the cause, how many jobs it hit, these jobs and the step that failed in each. It holds only fixed
+words of the factory and the names of the jobs: no log, no text of another ticket and no name of a check. Read the
+rest on the pages of the jobs. The command prints the address of the ticket, or says why it wrote none.
+
+- A job counts once for each cause, also when a later run of it succeeded. A run that ended because somebody stopped
+  the factory, closed the ticket or took its label does not count.
+- There is one ticket for a cause while it is open in that repo, and at most one new ticket for each data folder and
+  day (UTC). A call that was cut off uses up its day too, and the next one looks for its ticket first.
+- After you close the ticket, the jobs of the last 7 days still count. So a later call can write a new one for them.
+- A job for such a ticket never counts, so it cannot lead to another one.
+- When the tracker cannot be read, nothing is written. A project without an entry gets no ticket. It works with
+  tickets on GitHub, GitLab and Gitea, and the token must be allowed to write issues in that repo.
+- Without `label: true` the ticket waits for a person. With it, the ticket gets the labels of the project that reads
+  its tickets from that repo, or else those of the project itself.
+- It needs a role that may start work, and writes nothing after `proofmill stop`.
+- What happened is in the log as `detect.write`, `detect.ticket` and `detect.none`.
+
+To switch it off, set `on: false`, or take the project out of `own_problems`. A ticket that is written already stays.
+Nothing calls the command by itself in this version, so run it by hand or from a timer of your own. It does not take
+`--findings`: the tickets for [findings](../config.md#detect) are still only printed.
+
 ## Watch a release and undo it
 
 With targets the factory also looks at what runs, and it drafts the revert by itself.

@@ -186,3 +186,37 @@ func (j *Job) why() *Cause {
 	}
 	return causes["not known"]
 }
+
+// named finds the name of a cause, which stays the same when its words change. It holds no text of a log.
+func named(c *Cause) string {
+	switch c {
+	case stalled:
+		return "stalled"
+	case repeat:
+		return "repeat"
+	case projectMoney:
+		return "project money"
+	case wrongLabel:
+		return "after label"
+	}
+	for name, known := range causes {
+		if c == known {
+			return name
+		}
+	}
+	return "not known"
+}
+
+// cause is why with a name, and only with the fixed words: what ofRepo adds is left out.
+func (j *Job) cause() (string, *Cause) {
+	c := j.why()
+	switch {
+	case j.label:
+		c = wrongLabel
+	case joint.MatchString(j.reason):
+		if c = causes["check"]; match(j.reason) == causes["memory"] {
+			c = causes["memory"]
+		}
+	}
+	return named(c), c
+}
