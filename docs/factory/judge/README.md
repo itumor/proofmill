@@ -354,7 +354,7 @@ models:
 | a copy of each repo that the job changes, as it is before the change and without its history | the change, the feedback of a check or the CI, the lessons, and what the writer says |
 
 1. When the plan is approved and before the writer starts, it writes up to five tests, each for one sentence that it copies from the ticket.
-2. Each test runs in the sandbox on a copy of the repo before the change. One that passes there proves nothing and is left out, and so is one that runs out of time or memory. The audit record `tester` says how many were written and how many were left out.
+2. Each test runs in the sandbox on a copy of the repo before the change. One that passes there proves nothing and is left out, and so is one that runs out of memory or of the whole time. One that did not run, because a command was missing (exit code 126 or 127) or Go had `no tests to run`, is not started again, and its line says `skipped`. The same holds for one that got no time, or was killed with less than the whole time, because others had used it up. The audit record `tester` says how many were written and how many were left out.
 3. The writer reads in its guide that such tests exist, and nothing about what they check.
 4. The others run on a separate copy of the finished change, after all other checks, and again after each repair for the CI and each solved merge conflict. A test never becomes a part of the change.
 5. The request has one line of evidence for each test, `ticket test 1`, with the sentence of the ticket and not the test:
@@ -363,11 +363,14 @@ models:
 |---|---|
 | `passed` | The test passes with the change. |
 | `failed` | It does not. The sentence is not fulfilled, or the test is wrong. |
-| `skipped` | Nobody knows: the test ran out of time or memory twice, a command was missing, or the change has a file in its place. |
+| `skipped` | Nobody knows: the test ran out of time or memory, no time was left for it, it did not run before or after the change, or the change has a file in its place. |
 
 - A failed test does not refuse the change and starts no repair. No machine merges a request with a `failed` or `skipped` line, so a person decides.
+- A test that nobody can use, such as one whose sentence is not in the ticket, is left out, and the others run. When no test of the answer can be used, the tester is asked once more. After that the job goes on without tests and uses no try. An answer that is no valid list or has more than five tests is refused.
+- All tests of a job that hang share the time of one check, `check_minutes`: before and after the change, with the second run of a test that was killed, and in later runs. When it is used up, no other test starts, and the line of each one that did not start says `skipped`. A test that ends by itself takes nothing from it.
+- With `tester: false` the tests also stop for a request that is already open. A later run that repairs it starts none of them, and the writer does not hear of them.
 - The tests stay in the data folder of the factory, with the finished work of the job. They get the image and the limits of the acceptance checks, and no network.
-- `proofmill doctor` names a missing model `tester`, and one that is also a model of a writer. A job with such a tester fails before the writer starts. It also fails when the tester gives no usable answer and no try is left.
+- `proofmill doctor` names a missing model `tester`, and one that is also a model of a writer. A job with such a tester fails before the writer starts. It also fails when the tester gives no valid list and no try is left.
 - The text of the request is written when it opens. What the tests say after a later repair is in the audit record `tester.result`, and the merge decision uses it.
 - When every test is left out, or the tester finds nothing to test, the request has no such line.
 - The repair of an update from a bot gets no tester, because its ticket holds the diff of the bot.
@@ -769,22 +772,25 @@ A mistake that would not build is not planted, because the compiler finds it in 
 |---|---|
 | `caught by NAME` | the first test or deeper check that failed, or `review`. Nothing after it runs. The exit code is 0 |
 | `nobody caught it` | every check let the mistake pass. The exit code is 1. Look at the place in the commit, and add the test that is missing |
+| `the review was skipped, and nothing before it caught the mistake` | no reviewer was asked, for example because no model has the role `reviewer`. The record says `review skipped`. The exit code is 1 |
 | an error, `no verdict` | nothing was learned, and the log gets no result. The exit code is 1 |
 
 - The same change without the mistake has to pass the tests and the deeper checks first. Otherwise the drill ends with an error, because a check that always fails catches nothing.
+- A test or deeper check that caught the mistake runs once more without it. When it fails then too, it is flaky, and the drill ends with `no verdict` and its name.
 - The review counts only when a serious finding points to the planted place, at most five lines away, as in [`review-score`](#measure-a-reviewer). A refusal for another reason is a `note`.
+- The review does not count when it had a finding of any severity near the same lines before the merge, without the mistake. The drill reads that from the audit log, in the last round that refused nothing, and does not ask the reviewer again. When the log does not show it, the catch counts, and a `note` says so.
 - The audit log gets the record `drill` with the same result, the place and every check that ran. Its job is `drill:` and the name of the job, so it is no job in `proofmill results`. `proofmill audit-export` prints it.
 
 ### What it costs
 
-The tests and the deeper checks run twice, and the reviewer is asked once, and only when nothing before it caught the mistake. `usd_per_run`, `usd_per_day` and `usd_per_project_day` hold as for a job, and the money is booked for the project.
+The tests and the deeper checks run twice, the one that caught the mistake a third time, and the reviewer is asked once, and only when nothing before it caught the mistake. `usd_per_run`, `usd_per_day` and `usd_per_project_day` hold as for a job, and the money is booked for the project.
 
 ### What it does not do
 
 - It pushes no branch, opens, approves and merges no request, and changes no ticket. It works in a copy of the repo that is deleted afterwards.
-- It knows only Go, and only changes whose ticket and plan are in the audit log. It leaves out a change that was taken back, and one whose checks need several repos together (`features.tests.together`). It looks at the 20 newest merged changes and then ends with the reason for each.
+- It knows only Go, and only changes whose ticket and plan are in the audit log. It leaves out a change that was taken back, one that a person reported with `proofmill reverted`, also as an exercise, and one whose checks need several repos together (`features.tests.together`). It looks at the 20 newest merged changes and then ends with the reason for each.
 - One drill is one sample. A removed line can also be harmless, so read the place before you call a check weak.
-- `caught` can be luck: a flaky test that fails at that moment counts, and so does a reviewer that finds fault with the same lines anyway. `missed` with a skipped review means that no reviewer was asked. So read the step before you trust one result.
+- `caught` can still be luck: a flaky test can fail with the mistake and pass right after it, and a reviewer can find fault with the same lines only this time. So read the step before you trust one result.
 - An external reviewer (`exec:`) names no place that the drill can read, so its refusal never counts as caught.
 - Only one program at a time may use a data folder for its sandboxes. While `proofmill review-score` or another drill works with the same one, the drill stops with an error.
 - No project does it by itself yet, and a missed mistake changes no setting and no trust.
