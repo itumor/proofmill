@@ -86,6 +86,7 @@ type Ended struct {
 	Since   time.Time       // the last merge
 	Moved   time.Time       // until then the factory itself may have changed the status
 	Comment string          // its first line names the job, and tells our comment from all others
+	Newest  bool            // no later run of the job began, so a ticket that still has its first status was not given back
 }
 
 // ErrOtherTicket says that the tracker of a route has no such ticket, or one with another address.
