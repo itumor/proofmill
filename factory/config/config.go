@@ -528,6 +528,7 @@ func (c *Config) Problems() []string {
 		}
 	}
 	c.wayProblems(add)
+	c.rolloutProblems(add)
 	table := c.Labels()
 	for _, label := range slices.Sorted(maps.Keys(table)) {
 		if _, ok := c.Models[table[label]]; !ok {

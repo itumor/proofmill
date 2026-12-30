@@ -228,6 +228,16 @@ Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON lis
 | `on` | `true` or `false` | `false` | Whether detected tickets may be written. This version only prints them, so it changes nothing yet. |
 | `sources` | list of text |  | The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is. |
 
+### rollout
+
+The steps of traffic in which a change is released, such as 10, 50 and 100 percent. `proofmill doctor` prints each step and names the mistakes in them. This version moves no traffic and calls no deployment controller. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | `false` | Whether a release goes out in these steps. This version starts nothing, also when it is `true`: it only checks the steps. `true` needs `steps`. |
+| `steps` | list of entries |  | The steps in their order. Each share is above the one before, and the last one is 100. They are checked also while `on` is `false`. |
+| `steps[].share` | number | **required** | Percent of the traffic that gets the change, above 0 and at most 100. |
+
 ### after_labels
 
 Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or has a merged request. Without this block it is off, and such labels are ignored.

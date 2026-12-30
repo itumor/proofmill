@@ -1084,6 +1084,36 @@
           },
           "description": "Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. The flag `--write`, which will write the tickets only when `on` is `true`, is planned and not in this version."
         },
+        "rollout": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether a release goes out in these steps. This version starts nothing, also when it is `true`: it only checks the steps. `true` needs `steps`."
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "share"
+                ],
+                "properties": {
+                  "share": {
+                    "type": "number",
+                    "description": "Percent of the traffic that gets the change, above 0 and at most 100."
+                  }
+                }
+              },
+              "description": "The steps in their order. Each share is above the one before, and the last one is 100. They are checked also while `on` is `false`."
+            }
+          },
+          "description": "The steps of traffic in which a change is released, such as 10, 50 and 100 percent. `proofmill doctor` prints each step and names the mistakes in them. This version moves no traffic and calls no deployment controller. It has no provider."
+        },
         "after_labels": {
           "type": "object",
           "additionalProperties": false,
