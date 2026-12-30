@@ -28,6 +28,14 @@ The rules are patterns ([risk.go](../../../factory/plan/risk/risk.go)). They can
 
 Some rules are careful on purpose. A StatefulSet or a volume claim that moves to another folder is `data_deletion`, because a tool that applies the old folder may delete it. A program that listens on `0.0.0.0` is `network_exposure`.
 
+A class says what kind of harm a change can do, not where it reaches. With `impact: true` below `features.request`, the text of each request has one more line for that, such as:
+
+```text
+Impact: `example.com/app/web`, unknown (may be incomplete)
+```
+
+It names the Go packages of the same repo that import a changed package directly. `unknown` means that a changed file is not Go, or that the scan could not read everything, so the change may reach further. `no importer found` means that only Go files changed and no package of the repo imports theirs. The line is information: it changes no risk class and stops no merge, and the reviewing model does not see it. Dynamic dispatch, plugins, wiring in configuration and other repos are missed, so still read the class and the diff.
+
 ## Checks in a plan
 
 A check has to be able to fail. If a check passes before the change, it also runs in an empty folder and with nonsense in every file. If it passes in both, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true` and `sh test.sh || true` before the work starts, `sh test.sh | sort` and `test -d .` when the checks run. If it passes with nonsense and only the empty folder stops it, such as `test -f times.sh` for a file that was there before, it is `skipped` with "says nothing about the change", and the job goes on. How strict a check is stays the writer's choice: `sh -n times.sh` proves the syntax and no more.

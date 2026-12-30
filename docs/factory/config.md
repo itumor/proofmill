@@ -113,6 +113,7 @@ Pushes the branch and opens the pull or merge request.
 |---|---|---|---|
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
+| `impact` | `true` or `false` | `false` | Add a line `Impact:` to each request, with the Go packages of the same repo that import a changed one. It is information, and it may be incomplete. |
 
 ### tests
 

@@ -451,7 +451,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	}
 	route := j.route
 	route.ResolveConflicts = false // it makes no new work out of a finished ticket
-	j.print = ledger.Print(text, given, route, j.cfg.Features, j.cfg.Models, limits, j.cfg.ExtraProtected)
+	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
 	if j.Seen != nil {
@@ -1237,6 +1237,9 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			text := u.Text
 			if len(j.res.Requests) > 0 {
 				text += "\nMerge first: " + strings.Join(j.res.Requests, ", ") + "\n"
+			}
+			if on, _ := j.cfg.Feature("request").Settings["impact"].(bool); on {
+				text += "\n" + j.impact(ctx, dir, u) + "\n"
 			}
 			first := true
 			if err := j.attempt(ctx, "request", func() (err error) {
