@@ -89,6 +89,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- A check that a busy machine killed (exit code 137) runs once more, alone among the checks of its job and with the same limits, before the writer has to repair it. Its summary says that it needed a second run, or that memory or time ran out twice. A check with any other exit code runs once, as before.
 - "What needs a person now" no longer lists a request that the factory is about to merge, or whose conflict it solves by itself. When the factory says nothing about it for a day, the request is listed.
 - A switch that auto mode covers anyway no longer keeps a running round from starting new jobs when somebody changes it. `repair_main` also no longer makes a job throw its finished work away.
 - A job that ended only because the factory was stopped or restarted is no longer listed under "What needs a person now". The next run goes on with it. A finished request that waits because merging without a person is off now says so, and where an admin turns it on again.

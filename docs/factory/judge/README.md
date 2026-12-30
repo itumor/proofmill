@@ -42,6 +42,14 @@ A check has to be able to fail. If a check passes before the change, it also run
 
 A check runs in the image of the writer (`model_choice.images`, or `sandbox.image` for a writer without a model), so a check with `node` needs an image that has it. In `files`, a folder ends with a slash: `web/`, not `web`.
 
+### A check that was killed
+
+A check that ends with exit code 137 ran out of time or memory, and maybe the machine was only busy. The command of an acceptance check, or of a test of a pack or of the repo, then runs once more with the same limits, after the run beside it has ended, so that it is alone among the checks of the job. This holds for the run with the change, with the new tests and in the base.
+
+- When the second run passes, the check passed, and its summary says that it needed a second run.
+- When it is killed again, the check fails, and its summary says that memory or time ran out twice.
+- Any other exit code gets no second run, so a test that failed is never tried again. Scenarios and deeper checks run once.
+
 ### A check for each checklist line
 
 With `features.plan.coverage.on: true`, each `- [ ]` line of the ticket must contain the name of one check of the plan. Upper and lower case are the same, and one check may cover several lines. This holds for a plan that a person wrote and for one that the model wrote:
