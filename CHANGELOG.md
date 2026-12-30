@@ -69,7 +69,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - The first page of the panel shows whether the factory runs, the money of today, what merged without a person, what waits for one and what failed for good.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
 - `suspects JOB` lists the merged requests of a job that came before its first broken record, newest first. It only reads the audit log. The list is a hint, because the order in time can point at the wrong change.
-- `timeline JOB` prints the merges, checks and reverts of a job that broke, in time order, as a draft for a postmortem. A job with no broken record is refused. Nothing is filed, and each draft revert names the command.
+- `timeline JOB` prints the merges, checks, repairs and reverts of a job that broke, in time order, as a draft for a postmortem. A job with no broken record is refused. Nothing is filed, and each draft revert names the command.
 - `after-merge JOB` prints the last healthy revision of the job, or that none is known. Each healthy and synced answer of an Argo CD target stores its revision in the audit log. Nothing is rolled back.
 - A target of `after_merge` with `kind: http` can name a text in `expect` that must appear in the answer. A 2xx answer without it is failing, and `after-merge JOB` shows the expected and the seen text, without secrets. A target without `expect` works as before.
 - `runbook <file> [kind]` checks a file with recovery steps for each kind of signal and prints them. It refuses an entry without an approver, and a shell command or any other step that is not on its short list. It runs nothing, and without such a file nothing changes.
