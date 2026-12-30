@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,6 +26,7 @@ import (
 	"github.com/itumor/proofmill/factory/afterwards"
 	_ "github.com/itumor/proofmill/factory/all" // every built-in provider
 	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/checks"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
@@ -50,7 +52,9 @@ const usage = `usage: proofmill [flags] <command>
   detect             print the ticket that each entry of --findings would make; writes nothing
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash
-  tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket`
+  tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket
+  bench compare --threshold PERCENT BEFORE AFTER
+                     compare two saved outputs of go test -bench -benchmem`
 
 // Engine starts the orchestrator with its own arguments and returns its exit code.
 type Engine func(ctx context.Context, args []string, stdout, stderr io.Writer) int
@@ -76,6 +80,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	watch := fs.Bool("watch", false, "run: keep running until somebody ends it, and merge where a project allows it")
 	every := fs.Duration("every", time.Minute, "run --watch: the pause between two rounds")
 	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
+	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
 	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
 	queue := fs.Bool("queue", false, "autonomy: only print the open requests of each repo in their order and why each one waits; merges nothing")
 	fs.Usage = func() {
@@ -102,6 +107,19 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		}
 		if fs.Parse(rest); fs.NArg() > 0 {
 			return fmt.Errorf("%s does not know %q", cmd, fs.Arg(0))
+		}
+	}
+
+	var saved []string
+	if cmd == "bench" { // flags may stand before, between and behind the files
+		for rest := fs.Args()[1:]; len(rest) > 0; {
+			fs.Parse(rest)
+			if rest = fs.Args(); len(rest) > 0 {
+				saved, rest = append(saved, rest[0]), rest[1:]
+			}
+		}
+		if len(saved) > 0 {
+			what, saved = saved[0], saved[1:]
 		}
 	}
 
@@ -220,6 +238,10 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			}
 			return checkTasks(c, drafts)
 		}
+	case "bench":
+		if what == "compare" {
+			return compareBench(saved, *threshold)
+		}
 	}
 	if reads {
 		c, err := load()
@@ -296,6 +318,42 @@ func checkTasks(c *config.Config, file string) error {
 			after = strings.Join(t.After, ", ")
 		}
 		fmt.Printf("%d  %s  %s  waits for: %s\n", i+1, t.Key, t.Repo, after)
+	}
+	return nil
+}
+
+// compareBench prints one line for each benchmark of two saved outputs, and fails when one of them grew by more
+// than the threshold. It only reads.
+func compareBench(files []string, threshold string) error {
+	if len(files) != 2 {
+		return fmt.Errorf("bench compare needs two files, the output before and after the change, not %d", len(files))
+	}
+	if threshold == "" {
+		return errors.New("bench compare needs --threshold, the growth in percent above which a benchmark is marked")
+	}
+	percent, err := strconv.ParseFloat(threshold, 64)
+	if err != nil {
+		return fmt.Errorf("--threshold %q is no percentage, write a number such as 10", threshold)
+	}
+	var sides [2][]checks.Bench
+	for i, file := range files {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		if sides[i], err = checks.ParseBench(string(text)); err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+	}
+	lines, marked, err := checks.CompareBench(sides[0], sides[1], percent)
+	if err != nil {
+		return err
+	}
+	for _, l := range lines {
+		fmt.Println(l)
+	}
+	if marked > 0 {
+		return fmt.Errorf("%d of %d benchmarks grew by more than %s percent; timing is noisy, so a person decides", marked, len(lines), threshold)
 	}
 	return nil
 }
@@ -548,6 +606,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			}
 			return nil
 		}, places: func() int { return places(now.newest()) }}
+		r.Rest = g.rest
 		factoryjob.Active = g
 		orchestrator.First = afterwards.Urgent
 		turn, end := context.WithCancel(ctx)
@@ -579,7 +638,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		followed := make(chan struct{})
 		go func() {
 			defer close(followed)
-			follow(turn, now, c, flow)
+			follow(turn, now, c, flow, g.extra)
 		}()
 		mend := func() { // open requests first, because they are nearly done
 			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {
@@ -803,6 +862,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 		fmt.Printf("%-14s %s\n", port, state)
 	}
 	fmt.Println(parallelLine(c))
+	for i, share := range c.Rollout() {
+		fmt.Printf("rollout step %d: %v%%\n", i+1, share)
+	}
 	problems := problems(ctx, c, data, offline)
 	login, wrong := web.LoginNote(c, data, offline)
 	if login != "" {

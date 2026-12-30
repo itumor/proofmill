@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
 )
@@ -33,6 +35,7 @@ type builtin struct {
 	dir    string
 	client *http.Client
 	now    func() time.Time
+	record func(action, job string, detail any) error // nil: nothing is kept
 }
 
 func newBuiltin(e ports.Env) (Watcher, error) {
@@ -41,7 +44,7 @@ func newBuiltin(e ports.Env) (Watcher, error) {
 		return nil, err
 	}
 	b := &builtin{forge: f, conn: e.Config.Connections[e.Route.To.Connection], settle: 10 * time.Minute, retry: 2 * time.Second, dir: e.Config.Dir,
-		client: &http.Client{Timeout: 15 * time.Second}, now: time.Now}
+		client: &http.Client{Timeout: 15 * time.Second}, now: time.Now, record: e.Record}
 	if v, ok := e.Settings["settle_minutes"]; ok {
 		n, ok := v.(float64)
 		if !ok || n < 0 {
@@ -78,7 +81,10 @@ func (b *builtin) Watch(ctx context.Context, in WatchIn) (WatchOut, error) {
 		case "http":
 			v, detail = b.http(ctx, t.Ref)
 		case "argocd":
-			v, detail = b.argocd(ctx, t.Ref)
+			var err error
+			if v, detail, err = b.argocd(ctx, in, t.Ref); err != nil {
+				return WatchOut{}, err
+			}
 		case "terraform_state":
 			v, detail = b.terraform(ctx, t.Ref, in.Merged)
 		}
@@ -187,19 +193,35 @@ func (b *builtin) http(ctx context.Context, url string) (verdict, string) {
 	}
 }
 
-// argocd reads one application, for example https://argocd.example.com/api/v1/applications/shop.
-func (b *builtin) argocd(ctx context.Context, url string) (verdict, string) {
-	auth := ""
+// healthyAction is the record of a healthy release. It does not start with "after.", because such a
+// record is a state of the job.
+const healthyAction = "release.healthy"
+
+// release is what ran when an Argo CD application was healthy and synced.
+type release struct {
+	Repo     string `json:"repo"`
+	Ref      string `json:"ref"`
+	Revision string `json:"revision"`
+}
+
+// revision is a commit, a tag or a chart version. Anything else is not fit for the log and a terminal.
+var revision = regexp.MustCompile(`^[!-~]{1,200}$`)
+
+// argocd reads one application, for example https://argocd.example.com/api/v1/applications/shop. It
+// records the revision of a healthy answer, also before the time to settle is over. An error means that
+// the audit log failed.
+func (b *builtin) argocd(ctx context.Context, in WatchIn, url string) (verdict, string, error) {
+	auth, token := "", ""
 	if b.argo != "" {
-		token, err := config.Secret(b.argo)
-		if err != nil {
-			return pending, err.Error()
+		var err error
+		if token, err = config.Secret(b.argo); err != nil {
+			return pending, err.Error(), nil
 		}
 		auth = "Bearer " + token
 	}
 	_, body, err := b.get(ctx, url, auth)
 	if err != nil {
-		return pending, err.Error() // Argo CD itself is away, which says nothing about the release
+		return pending, err.Error(), nil // Argo CD itself is away, which says nothing about the release
 	}
 	var app struct {
 		Status struct {
@@ -209,18 +231,23 @@ func (b *builtin) argocd(ctx context.Context, url string) (verdict, string) {
 		}
 	}
 	if err := json.Unmarshal(body, &app); err != nil || app.Status.Health.Status == "" {
-		return pending, "the answer is no Argo CD application"
+		return pending, "the answer is no Argo CD application", nil
 	}
 	s := app.Status
 	detail := oneLine(fmt.Sprintf("health %s, sync %s, revision %s, last operation %s. %s %s",
 		s.Health.Status, s.Sync.Status, s.Sync.Revision, s.OperationState.Phase, s.Health.Message, s.OperationState.Message))
 	switch {
 	case s.Health.Status == "Degraded" || s.Health.Status == "Missing" || s.OperationState.Phase == "Failed" || s.OperationState.Phase == "Error":
-		return failing, detail
+		return failing, detail, nil
 	case s.Health.Status == "Healthy" && s.Sync.Status == "Synced":
-		return good, detail
+		if b.record != nil && revision.MatchString(s.Sync.Revision) && patch.FindSecret([]byte(s.Sync.Revision), []string{token}) == "" {
+			if err := b.record(healthyAction, in.Job, release{Repo: in.Repo, Ref: url, Revision: s.Sync.Revision}); err != nil {
+				return pending, detail, err
+			}
+		}
+		return good, detail, nil
 	}
-	return pending, detail
+	return pending, detail, nil
 }
 
 // terraform reads the JSON form of a plan (`terraform show -json` or `tofu show -json`) that the

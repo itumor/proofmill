@@ -82,7 +82,7 @@ func TestPlacesReachTheOrchestrator(t *testing.T) {
 		c    *config.Config
 		want float64
 	}{{on, 2}, {&config.Config{}, 4}, {on, 2}} {
-		if err := limit(flow, x.c); err != nil {
+		if err := limit(flow, x.c, 0); err != nil {
 			t.Fatal(err)
 		}
 		if a := agentOf(t, flow); a["max_concurrent_agents"] != x.want || a["max_daily_cost_usd"] != 20.0 {

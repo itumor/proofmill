@@ -32,8 +32,8 @@ for doc in [*contracts.values(), config]:
 for name, doc in ports.items():
     assert set(doc["$defs"]) == {f"{v}.{d}" for v in doc["x-verbs"] for d in ("in", "out")}, name
 assert sorted(p["x-feature"] for p in ports.values()) == list(range(1, 14))
-# Settings of the planner, of a command and of the router. They are no port, so they have no contract.
-no_port = {"clarify", "detect", "after_labels"}
+# Settings of the planner, of a command, of the steps of a release and of the router. They are no port, so they have no contract.
+no_port = {"clarify", "detect", "rollout", "after_labels"}
 assert set(config["properties"]["features"]["properties"]) == set(ports) | no_port
 
 assert ok(config, example), list(V(config).iter_errors(example))

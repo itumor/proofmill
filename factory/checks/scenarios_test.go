@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/itumor/proofmill/factory/config"
@@ -17,12 +18,17 @@ import (
 const login = ".proofmill/scenarios/login.sh"
 
 // here runs the command of a check in its tree, without a container.
-type here struct{ runs []string }
+type here struct {
+	mu   sync.Mutex // the state before and after the change run at the same time
+	runs []string
+}
 
 func (h *here) Ready(context.Context, string) error { return nil }
 func (h *here) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	command := r.Command[4] // sh -c wrap sh COMMAND ...
+	h.mu.Lock()
 	h.runs = append(h.runs, command)
+	h.mu.Unlock()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = r.Source
 	out, err := cmd.CombinedOutput()

@@ -127,6 +127,7 @@ Runs the acceptance checks and the tests of the pack. Off means that neither run
 | `on` | `true` or `false` | **required** | Whether the feature works. |
 | `provider` | text or list of text | `builtin` | `builtin` or `exec:command` for a program of your own. |
 | `images` | entries |  | Other images for the image names in the packs. |
+| `together` | `true` or `false` | `false` | When a plan changes several repos, run its acceptance checks once with the patched copies of all of them in `repos/<name>`, before any request opens. A check that fails stops the whole job. Only the provider `builtin` can do it. |
 | `scenarios` | `true` or `false` | `false` | Runs the scenarios that `.proofmill/checks.yaml` of the repo lists. Off means that each one is `skipped`. |
 
 ### review_agent
@@ -226,6 +227,16 @@ Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON lis
 |---|---|---|---|
 | `on` | `true` or `false` | `false` | Whether detected tickets may be written. This version only prints them, so it changes nothing yet. |
 | `sources` | list of text |  | The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is. |
+
+### rollout
+
+The steps of traffic in which a change is released, such as 10, 50 and 100 percent. `proofmill doctor` prints each step and names the mistakes in them. This version moves no traffic and calls no deployment controller. It has no provider.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `on` | `true` or `false` | `false` | Whether a release goes out in these steps. This version starts nothing, also when it is `true`: it only checks the steps. `true` needs `steps`. |
+| `steps` | list of entries |  | The steps in their order. Each share is above the one before, and the last one is 100. They are checked also while `on` is `false`. |
+| `steps[].share` | number | **required** | Percent of the traffic that gets the change, above 0 and at most 100. |
 
 ### after_labels
 

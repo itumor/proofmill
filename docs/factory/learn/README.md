@@ -176,7 +176,18 @@ features:
 ```
 
 `proofmill after-merge` looks at every merged job once and ends. Run it from a timer. `proofmill
-after-merge <job>` looks at one job.
+after-merge <job>` looks at one job. After its usual lines it prints the revision that Argo CD last
+called healthy and synced for that job, or that none is known:
+
+```text
+last healthy revision of factory-shop-1: 3f786850e387550fdab836ed7e6dc881de23001b
+no healthy revision is known for factory-shop-1
+```
+
+The revision comes from the audit log, so it is also printed after the watch of the job has ended. Every
+healthy and synced answer of an `argocd` target is stored there as `release.healthy`, also before
+`settle_minutes` are over, so it can be the version before the merge. An external watcher stores none.
+The factory proposes and runs no rollback to it.
 
 A job has the name that `run` prints as `ticket`. For a tracker with numbers that is project and number,
 such as `factory-shop-1` for issue 1 of `factory/shop`. Every command here needs that name. With the
