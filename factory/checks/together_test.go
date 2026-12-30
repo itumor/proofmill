@@ -23,7 +23,8 @@ type local struct {
 }
 
 func (l *local) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
-	command := r.Command[slices.Index(r.Command, wrap)+2]
+	at := slices.Index(r.Command, wrap)
+	command, word := r.Command[at+2], r.Command[at+4]
 	l.mu.Lock()
 	l.seen = append(l.seen, command)
 	l.mu.Unlock()
@@ -31,7 +32,7 @@ func (l *local) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	c.Dir = r.Source
 	out, err := c.CombinedOutput()
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
-		return ports.Outcome{ExitCode: exit.ExitCode(), Log: string(out)}, nil
+		return ports.Outcome{ExitCode: exit.ExitCode(), Log: string(out) + "\n" + word + " 0\n"}, nil
 	}
 	return ports.Outcome{Log: string(out)}, err
 }

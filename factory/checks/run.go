@@ -36,8 +36,9 @@ const (
 	maxNames = 40 << 10
 )
 
-// wrap runs $1 and keeps the end of its output. With the pattern $2 it also counts matching lines
-// and prints the count behind $3, a word that the code under test does not know. A test that TAP
+// wrap runs $1 and keeps the end of its output. With the pattern $2 it also counts matching lines.
+// It always prints the count behind $3, a word that the code under test does not know: without that word
+// the command never began, or its container died. A test that TAP
 // calls skipped did not run, so it does not count. The matching lines follow, packed, without what
 // differs between two runs of the same test: its number, time, port or random id, and the folder
 // that python counts from.
@@ -52,6 +53,8 @@ if [ -n "$2" ]; then
 	printf '\n%s %s\n' "$3" "$(grep -c '' /tmp/proofmill.passed)"
 	z=$(sed -E 's/^.*(--- PASS: )/\1/; s/ *\([0-9.]+m?s\)//; s/^( *)ok [0-9]+/\1ok/; s/ # time=.*//; s/ *\[ *[0-9]+%\]//; s/^([A-Za-z0-9_]+) \(([^()]*\.)?([^.()]+\.[^.()]+)\)/\1 (\3)/; s/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|[0-9a-f]{12,}|[0-9]{4,}/#/g' /tmp/proofmill.passed | gzip -9 2>/dev/null | base64 2>/dev/null | tr -d '\n')
 	[ ${#z} -gt $5 ] || printf '%s\n' "$z"
+else
+	printf '\n%s 0\n' "$3"
 fi
 [ $rc = 125 ] && rc=1
 exit $rc`
@@ -62,6 +65,7 @@ type outcome struct {
 	names        string // the passed tests
 	step         int    // the step of a check that ended it
 	again        bool   // whether this is a second run, because the first one was killed
+	cut          bool   // the wrapper did not come to its end, so passed and names say nothing
 	log          string
 	out          map[string][]byte
 }
@@ -169,14 +173,17 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 	if err != nil {
 		return outcome{}, err
 	}
-	res := outcome{exit: o.ExitCode, log: o.Log}
+	res := outcome{exit: o.ExitCode, log: o.Log, cut: o.ExitCode != 0 && o.Log != ""} // a provider may keep no log
 	if i := strings.LastIndex(res.log, "\n"+word+" "); i >= 0 {
 		count, names, _ := strings.Cut(res.log[i+len(word)+2:], "\n")
 		res.passed, _ = strconv.Atoi(strings.TrimSpace(count))
 		res.names = unpack(names)
-		res.log = res.log[:i]
+		res.log, res.cut = res.log[:i], false
 	}
 	res.log = clean(skew.ReplaceAllString(res.log, ""))
+	if res.cut && res.exit != killed { // such as a Docker that was away for a moment
+		return outcome{}, fmt.Errorf("the sandbox ended with exit code %d before the command did: %s", res.exit, res.log)
+	}
 	if c.out {
 		res.out, err = readOut(job.Result)
 	}

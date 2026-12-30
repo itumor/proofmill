@@ -247,13 +247,20 @@ func remove(name string) {
 	apart(exec.CommandContext(ctx, "docker", "rm", "-f", name)).Run()
 }
 
+// readyLimit is how long the questions of Ready may take together. They take a second on a machine that is not busy.
+var readyLimit = 2 * time.Minute
+
 // Ready reports in one sentence why the sandbox cannot start, or nil.
 func (d Docker) Ready(ctx context.Context, image string) error {
+	ctx, cancel := context.WithTimeout(ctx, readyLimit) // a Docker that hangs would hold the job for ever
+	defer cancel()
 	version, err := docker(ctx, "version", "-f", "{{.Server.Version}}")
 	if err != nil {
 		return errors.New("Docker does not answer, so no sandbox can start. In a container, look at PROOFMILL_DOCKER_GID.")
 	}
-	if err := exec.CommandContext(ctx, "docker", "image", "inspect", image).Run(); err != nil {
+	if err := exec.CommandContext(ctx, "docker", "image", "inspect", image).Run(); ctx.Err() != nil {
+		return fmt.Errorf("Docker does not answer: %w", ctx.Err())
+	} else if err != nil {
 		return ports.Final(fmt.Errorf("Image %s is not on this machine; pull it first, because the router never pulls.", image))
 	}
 	if d.core != nil && d.set.Runtime == "gvisor" {
