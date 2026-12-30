@@ -31,7 +31,7 @@ The page has one switch for everything, and the single ones. In `factory.yaml`, 
 | Switch | In `factory.yaml` | Without it |
 |---|---|---|
 | Auto mode | `auto_mode: true` | the single switches count |
-| Try again after a failure | `recover: 3`, and 0 is off | `limits.repair_rounds` counts |
+| Try again after a failure | `recover: 3`; 0 is off, but in auto mode it means `limits.repair_rounds` | `limits.repair_rounds` counts |
 | [Solve merge conflicts](../run/README.md#merge-conflicts) | `resolve_conflicts: true` | a person solves them |
 | [Repair the main branch](../learn/README.md#repair-the-main-branch) | `repair_main: true` | a person repairs it after a merge that broke it |
 | Who merges | `autonomy:` with a [level](../govern/README.md#autonomy): `propose`, `auto` or [`auto_now`](../govern/README.md#merge-at-once) | a person merges |
@@ -69,7 +69,8 @@ after each broken branch too, turn auto mode off and use the single switches.
 These changes always wait for a person, and no switch changes that: deleting data or infrastructure, identity
 and access, network exposure, secrets, changes of a production database, the policy of the factory itself, the
 configuration of the CI, and your own `extra_protected_classes`. So do a job with several requests, a repo
-without a CI, and a branch that somebody else changed. A plan that your policy file sends to a person still waits
+without a CI, a branch that somebody else changed, a request for which somebody asked for changes, and a request
+with a conflict, unless the factory solved it first. A plan that your policy file sends to a person still waits
 for the approval.
 
 The factory finds these changes by patterns. That is a help and no proof, see [Autonomy](../govern/README.md#autonomy).

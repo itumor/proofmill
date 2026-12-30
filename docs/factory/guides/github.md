@@ -71,6 +71,8 @@ docker build --target bandit -t proofmill/bandit:1.9.4 packs/images
 export PROOFMILL_GITHUB_TOKEN=... PROOFMILL_ANTHROPIC_KEY=... PROOFMILL_OPENAI_KEY=...
 ```
 
+When the panel wrote the file, use the names of the variables that you gave in its form.
+
 ```bash
 proofmill doctor
 ```

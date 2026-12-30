@@ -4,7 +4,7 @@ A software factory that you run yourself. It takes tickets from your tracker, le
 
 - **Any tracker with any forge:** Jira Cloud and Data Center, GitHub, GitLab, Gitea and Linear; GitHub, GitLab and Gitea for the code, also on your own servers.
 - **Any model:** Anthropic, OpenAI, Bedrock, Vertex, or a local server that speaks the OpenAI API. OpenCode, Codex or Claude Code drive it.
-- **One program, one file of settings, no other service.** It calls only what you configure, and it works without the internet.
+- **One program, one file of settings, no other service.** It calls only what you configure, and it works without the internet. One command that you run yourself, `upgrades --latest`, asks the public list of Go modules.
 
 What the agent gets is a copy of the source and the plan. It gets no token, no key and no way out except to its model. The factory makes the patch itself, compares it with the plan, looks for secrets, runs the tests in their original version, lets a second model review, and writes everything into a log in which a later change is visible.
 

@@ -6,7 +6,7 @@ A role that works with the harness `claude-code` leaves a transcript: what it wa
 proofmill --data ./data open SHOP-12 --terminal
 ```
 
-The page of the job in the panel shows this line, ready to copy. `--role planner` or `--role reviewer` opens another role than the writer.
+The page of the job in the panel shows this line with the right names, ready to copy, but without `--terminal`. Then it opens [Claude Desktop](#in-claude-desktop); add `--terminal` to stay in the terminal. `--role planner` or `--role reviewer` opens another role than the writer.
 
 ## Before you type anything
 
