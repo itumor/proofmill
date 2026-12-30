@@ -51,3 +51,33 @@ func TestAssignedSecret(t *testing.T) {
 		}
 	}
 }
+
+// The name of a token has many forms, and a line of an env file has no quotes.
+func TestSecretUnderOtherNames(t *testing.T) {
+	fake := "Zq7Lm2Xv" + "9Tc4Rb8Nw3Kd" + "Ab12"
+	for line, want := range map[string]string{
+		`secret_key: "` + fake + `"`:                    "password or token",
+		`"secretKey": "` + fake + `"`:                   "password or token",
+		`AWS_SECRET_ACCESS_KEY="` + fake + `"`:          "password or token",
+		`api-key: "` + fake + `"`:                       "password or token",
+		`DB_PASSWORD=` + fake:                           "password or token",
+		"A=1\nexport AWS_SECRET_ACCESS_KEY=" + fake:     "password or token",
+		`SHOP_TOKEN=` + fake + ` # the old one`:         "password or token",
+		`secret_key: "env:` + `SHOP_SECRET_KEY"`:        "",
+		`api-key: "env:` + `SHOP_API_KEY"`:              "",
+		`SHOP_TOKEN=env:SHOP_API_TOKEN_2`:               "",
+		`SHOP_TOKEN=$SHOP_API_TOKEN_NUMBER_2`:           "",
+		`SHOP_TOKEN=$(cat /run/secrets/token-2)`:        "",
+		`SHOP_TOKEN=/run/secrets/shop-token-2`:          "",
+		`SHOP_TOKEN=put-your-token-here`:                "",
+		`SHOP_SIGNING_KEY=release-2026-signing`:         "",
+		`SHOP_TOKEN_FILE=shop-token-number-2.txt`:       "",
+		`secret_name: "the-secret-of-the-shop-2"`:       "",
+		`token := readTheTokenOfTheShop2(ctx)`:          "",
+		`go test -run TestTheTokenOfTheShop2 ./factory`: "",
+	} {
+		if got := FindSecret([]byte(line), nil); got != want {
+			t.Errorf("%s: got %q, want %q", strings.ReplaceAll(line, fake, "<fake>"), got, want)
+		}
+	}
+}

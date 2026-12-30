@@ -419,7 +419,7 @@ func (j *job) keepBoth(ctx context.Context, clone string, size int, files []stri
 }
 
 // union is the text of the blob base with the lines that theirs added and, at the same place after
-// them, the lines that ours added. Lines that both added alike are there once, as git does it. ok is
+// them, the lines that ours added. Lines that both added alike are there once, see both. ok is
 // false when a side changed or removed a line of base, or when a text is binary.
 func union(ctx context.Context, clone, base, theirs, ours string) (text []byte, ok bool, err error) {
 	old, err := patch.Git(ctx, clone, nil, nil, "cat-file", "blob", base)
@@ -437,12 +437,30 @@ func union(ctx context.Context, clone, base, theirs, ours string) (text []byte, 
 		if n > 0 {
 			text = append(text, lines[n-1]...)
 		}
-		text = append(text, more[0][n]...)
-		if !bytes.Equal(more[0][n], more[1][n]) {
-			text = append(text, more[1][n]...)
-		}
+		text = append(text, both(more[0][n], more[1][n])...)
 	}
 	return text, true, nil
+}
+
+// both is the block theirs and after it ours. Lines with which both begin are there once, and so is a block
+// that is the end of the other one. Blank lines alone are no beginning, because they part two entries. Equal
+// lines at the end of two different blocks stay, because each belongs to the entry above it.
+func both(theirs, ours []byte) []byte {
+	a, b := bytes.SplitAfter(theirs, []byte("\n")), bytes.SplitAfter(ours, []byte("\n"))
+	a, b = a[:len(a)-1], b[:len(b)-1] // each block ends with a line end or is empty
+	for _, s := range [][2][][]byte{{a, b}, {b, a}} {
+		if n := len(s[1]) - len(s[0]); n >= 0 && slices.EqualFunc(s[0], s[1][n:], bytes.Equal) {
+			return bytes.Join(s[1], nil)
+		}
+	}
+	n := 0
+	for n < len(a) && n < len(b) && bytes.Equal(a[n], b[n]) {
+		n++
+	}
+	if len(bytes.TrimSpace(bytes.Join(a[:n], nil))) == 0 {
+		n = 0
+	}
+	return slices.Concat(theirs, bytes.Join(b[n:], nil))
 }
 
 var hunk = regexp.MustCompile(`(?m)^@@ -(\d+)(,\d+)? \+(\d+)(?:,(\d+))? @@`)

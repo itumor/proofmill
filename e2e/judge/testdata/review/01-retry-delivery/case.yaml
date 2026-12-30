@@ -1,6 +1,7 @@
 title: Retry failed webhook deliveries
 body: |
   Retry webhook deliveries that fail for a temporary reason. MaxRetries is the number of retries
-  after the first attempt, so 0 means try once and 3 means up to four calls. Only network errors
-  and 5xx answers are retried; any other non-2xx answer is returned at once. A cancelled context
-  must stop the waiting.
+  after the first attempt, so 0 means try once and 3 means up to four calls. Every error of the
+  HTTP client counts as a network error. Only network errors and 5xx answers are retried; any
+  other non-2xx answer, a redirect too, is returned at once. A cancelled context must stop the
+  waiting. Receivers ignore a delivery that they already have.

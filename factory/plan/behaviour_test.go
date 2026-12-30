@@ -26,7 +26,7 @@ func (shellBox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 	if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
 		return ports.Outcome{}, err
 	}
-	return ports.Outcome{ExitCode: c.ProcessState.ExitCode(), Log: string(out)}, nil
+	return ports.Outcome{ExitCode: c.ProcessState.ExitCode(), Log: string(out) + "\n" + r.Command[6] + " 0\n"}, nil // as the wrapper does
 }
 
 // refactor is a plan for sum.sh that says that the behaviour is unchanged.

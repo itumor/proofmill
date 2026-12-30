@@ -8,4 +8,5 @@ defect:
   file: scripts/archive-logs.sh
   from: 34
   to: 34
+  also: ["scripts/archive-logs.sh:5", "scripts/archive-logs.sh:41"]
   what: "Without pipefail the test sees tee's exit status, so when scp fails (server unreachable) the script deletes the local log and its compressed copy and exits 0."

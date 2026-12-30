@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 	"unicode"
 
 	proofmill "github.com/itumor/proofmill"
@@ -31,8 +33,14 @@ func Git(ctx context.Context, dir string, env []string, stdin []byte, args ...st
 		"-c", "protocol.ext.allow=never", "-c", "gc.auto=0"}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	// A helper of git talks to the server. It has to end with git, or a stopped job waits for the server.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "LC_ALL=C",
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
+		// A server that works sends a sign of life every few seconds. One that is silent for five minutes is away.
+		"GIT_HTTP_LOW_SPEED_LIMIT=1", "GIT_HTTP_LOW_SPEED_TIME=300",
 		// Without a name git asks the DNS for the one of this machine, also for a reset, and waits five
 		// seconds for it where there is no network.
 		"GIT_AUTHOR_NAME=" + proofmill.Name, "GIT_AUTHOR_EMAIL=proofmill@localhost",
@@ -82,15 +90,22 @@ var secrets = map[string]*regexp.Regexp{
 	"signed token":       regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
 }
 
+// named are the ends of the names that a password or a token has, also with a word before it.
+const named = `(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|secret[_-]?key)`
+
 var (
-	assigned = regexp.MustCompile(`(?i)(password|passwd|secret|token|api_?key)["']?\s*(:=|[:=])\s*["'][^"'\s$<{]{16,}["']`)
+	assigned = regexp.MustCompile(`(?i)` + named + `["']?\s*(:=|[:=])\s*["'][^"'\s$<{]{16,}["']`)
 
 	// reference is an assigned value that only names a variable, such as "env:SHOP_API_TOKEN", up to
 	// the end of the value. The name is made of short words in capitals, because a token can be one
 	// long word of capitals and digits too.
-	reference = regexp.MustCompile(`(?m)((?i:password|passwd|secret|token|api_?key)["']?[ \t]*(?::=|[:=])[ \t]*)["']env:[A-Z]{1,15}[0-9]?(?:_(?:[A-Z]{1,15}[0-9]?|[0-9]{1,2}))+["']([ \t\r]*(?:[,;)}\]#\x60]|//|$))`)
+	reference = regexp.MustCompile(`(?m)((?i:` + named + `)["']?[ \t]*(?::=|[:=])[ \t]*)["']env:[A-Z]{1,15}[0-9]?(?:_(?:[A-Z]{1,15}[0-9]?|[0-9]{1,2}))+["']([ \t\r]*(?:[,;)}\]#\x60]|//|$))`)
 
 	word = regexp.MustCompile(`[A-Za-z0-9+/_=-]{16,}`)
+
+	// variable is a line of a shell or of an env file, which needs no quotes. The value is no path, no
+	// address, no reference such as env:NAME and no other variable.
+	variable = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?i:` + named + `)=([A-Za-z0-9+_=.-][A-Za-z0-9+/_=.!@#%^&*-]{15,})[ \t\r]*(?:#.*)?$`)
 )
 
 // assigns reports whether b gives a password or a token a value of its own. A reference to a variable
@@ -104,6 +119,11 @@ func assigns(b []byte) bool {
 			if bytes.ContainsAny(w, "0123456789") && bytes.ContainsFunc(w, unicode.IsLetter) {
 				return true
 			}
+		}
+	}
+	for _, m := range variable.FindAllSubmatch(b, -1) { // words alone are a name or an example
+		if bytes.ContainsAny(m[1], "0123456789") && bytes.ContainsFunc(m[1], unicode.IsLetter) {
+			return true
 		}
 	}
 	return assigned.Match(reference.ReplaceAll(b, []byte("$1$2")))
@@ -192,7 +212,7 @@ const ownSecret = "credential of the router"
 var hunk = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
 // Apply stages p on the clean clone and checks the result, not the text of the patch.
-// It returns the changed files. An error means refused.
+// It returns the changed files. An error that begins with "refused: " is the fault of the patch.
 func Apply(ctx context.Context, clone string, p []byte, scope, known []string) ([]string, error) {
 	if len(p) == 0 {
 		return nil, fmt.Errorf("refused: the worker changed nothing")
@@ -201,6 +221,10 @@ func Apply(ctx context.Context, clone string, p []byte, scope, known []string) (
 		return nil, fmt.Errorf("refused: the patch has %d bytes, the limit is %d", len(p), MaxBytes)
 	}
 	if _, err := Git(ctx, clone, nil, p, "apply", "--index", "--binary", "--whitespace=nowarn", "-"); err != nil {
+		// A patch that fits, when nothing has to be written, is not to blame. The disk may be full.
+		if _, bad := Git(ctx, clone, nil, p, "apply", "--check", "--cached", "--binary", "--whitespace=nowarn", "-"); bad == nil || ctx.Err() != nil {
+			return nil, fmt.Errorf("cannot apply the patch: %w", err)
+		}
 		return nil, fmt.Errorf("refused: %w", err)
 	}
 	raw, err := Git(ctx, clone, nil, nil, "diff", "--cached", "--raw", "-z", "--no-renames", "HEAD")

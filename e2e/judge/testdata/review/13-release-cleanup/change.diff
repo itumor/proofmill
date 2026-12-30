@@ -13,8 +13,8 @@ index 73e0aa4..cb1e8e9 100644
  archive=${2:?usage: deploy.sh APP_ROOT ARCHIVE}
 +keep=${KEEP_RELEASES:-5}
 +
-+if ! [[ $keep =~ ^[1-9][0-9]*$ ]]; then
-+    echo "KEEP_RELEASES must be a positive number: $keep" >&2
++if ! [[ $keep =~ ^[1-9][0-9]{0,3}$ ]]; then
++    echo "KEEP_RELEASES must be a number from 1 to 9999: $keep" >&2
 +    exit 2
 +fi
 +if [ ! -d "$root" ]; then
