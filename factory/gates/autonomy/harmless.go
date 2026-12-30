@@ -13,7 +13,8 @@ import (
 var (
 	goFunc   = regexp.MustCompile(`^func\b`)
 	tempDir  = regexp.MustCompile(`^\s*(\w+)(?:, \w+)? := (?:os\.MkdirTemp|(?:t|b|f|tb)\.TempDir)\(`) // os.TempDir is the folder of everybody
-	goAssign = regexp.MustCompile(`^\s*(?:(?:if|for|switch|var)\s+)?([\w\s,]+?)\s*(?::=|=)[^=]`)
+	goAssign = regexp.MustCompile(`^\s*(?:(?:if|for|switch|var)\s+)?([\w\s,]+?)\s*(?::=|\+?=)[^=]`)
+	goTakes  = regexp.MustCompile(`\bfunc\(\s*([^)\s]|$)`) // a function inside the function, whose parameters may have the same names
 	goRemove = regexp.MustCompile(`^\s*(?:defer )?os\.RemoveAll\((\w+)\)$`)
 	word     = regexp.MustCompile(`\w+`)
 )
@@ -26,7 +27,7 @@ type temps map[string]int
 // cleans reports whether line, without its mark, only removes a temporary folder that the same function made
 // further up in the same hunk. The folder is then new, so nothing that existed before can be lost.
 func (t temps) cleans(line string) bool {
-	if goFunc.MatchString(line) || strings.HasPrefix(line, "}") {
+	if goFunc.MatchString(line) || goTakes.MatchString(line) || strings.HasPrefix(line, "}") {
 		clear(t)
 	}
 	depth := len(line) - len(strings.TrimLeft(line, "\t"))

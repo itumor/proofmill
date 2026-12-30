@@ -113,6 +113,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - `auto_now`: a request merges by itself also when its work went on in a later run, such as after a conflict that came later or a push that failed. Before, the factory forgot who wrote the ticket and left the request to a person. Finished work that an older version stored still goes to a person.
 - `auto_now`: when the same commit is judged again while the factory looks at the request, the newer result counts.
 - The page Results no longer asks a person to merge a request that the factory merges by itself.
+- A change that removes a folder waits for a person also when its variable held a temporary folder first and was extended with `+=`, or is the parameter of a function inside the function. Before, both counted as the removal of an own temporary folder, so the factory could merge them alone.
 - The panel no longer offers what a save refuses: a change of connections in a file that `extends` another one, and **Report as reverted** for a request that is not merged. On a phone, a long address in a warning no longer makes the page wider than the screen, and the link that changes a connection is in sight.
 - Kubernetes: a pod that did not start in time names the reason, such as too little memory, also when the time runs out while `kubectl` works. Before, the job said only `signal: killed`.
 - A worker that died, for example without memory, is no longer reported only as a money limit when the price that is booked for it reaches that limit. The reason names both.
