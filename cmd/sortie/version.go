@@ -12,9 +12,11 @@ var (
 	Date    = "unknown"
 )
 
-func versionBanner() string {
-	return fmt.Sprintf("sortie %s (commit: %s, built: %s, %s, %s/%s)\n",
-		Version, shortCommit(Commit), Date, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+func versionBanner() string { return banner("sortie") }
+
+func banner(program string) string {
+	return fmt.Sprintf("%s %s (commit: %s, built: %s, %s, %s/%s)\n",
+		program, Version, shortCommit(Commit), Date, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 }
 
 func shortCommit(sha string) string {

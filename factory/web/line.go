@@ -90,6 +90,7 @@ type row struct {
 	Began, Last        string // times of the log
 	Requests           []string
 	Plan               *contract.Plan
+	Named              string // the title of the ticket
 	Lessons            []string
 	Marks              [len(stations)]mark
 	Rounds             []round
@@ -239,11 +240,23 @@ func age(d time.Duration) string {
 	return count(int(d.Hours()/24), "day", "days") + " ago"
 }
 
+// Title is the title of the ticket. Without one, as in an old log, it is what the plan says, which can be long.
 func (j *row) Title() string {
+	if j.Named != "" {
+		return j.Named
+	}
 	if j.Plan != nil && j.Plan.Scope != "" {
 		return j.Plan.Scope
 	}
 	return "No plan yet"
+}
+
+// scope is what the plan says, so that a search finds its words too.
+func (j *row) scope() string {
+	if j.Plan == nil {
+		return ""
+	}
+	return j.Plan.Scope
 }
 
 // Rework is how often the writer had to try again.
@@ -407,8 +420,10 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		var p struct {
 			Plan    contract.Plan `json:"plan"`
 			Lessons []string      `json:"lessons"`
+			Ticket  struct{ Title string }
 		}
 		read(&p)
+		j.Named = p.Ticket.Title
 		j.State, j.Reason, j.Plan, j.Lessons = "running", "", &p.Plan, p.Lessons
 		j.set(atPlan, "passed", p.Plan.Scope)
 	case "replan":

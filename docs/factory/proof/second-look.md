@@ -29,10 +29,10 @@ Each has a request of its own, with the test that failed before.
 | 6 | small to middle: wrong picture | The page **Autonomy** said "no, a person merges" for a project that merges at once. | older; #164 and #168 changed the rule, not the page | `TestThePageSaysWhoMergesAtOnce` | #242 |
 | 7 | small: wrong picture | The warning "Nothing in the factory stops the cost" ignored `usd_per_project_day`. | #163 | `TestTheMoneyWarningKnowsTheAmountOfAProject` | #243 |
 
-One more is proven, and its behaviour is a decision, so it is ticket #244 and not a repair: a ticket that waits for a
-free place is dropped until the round ends when one listing of the tracker comes without it, for example
-because a person took the label off and set it again (#203, `dispatchInput` in `internal/orchestrator/once.go`).
-`DECISIONS.md` says that a ticket which was seen does not start again in the same round.
+One more was proven, ticket #244, and is repaired after a decision: a ticket that waits for a free place was dropped until
+the round ended when one listing of the tracker came without it, for example because a person took the label off and set
+it again (#203, `dispatchInput` in `internal/orchestrator/once.go`). Now it waits on, and when a place is free, two
+listings in a row have to come without it. `TestOnce_AWaitingIssueSurvivesAFetchWithoutIt` holds it.
 
 ## What the first reviewer missed
 
@@ -65,7 +65,8 @@ Read in the code and not proven. Each line says what would prove it.
   passed. The look at the target branch afterwards is the defence.
 - A crash between "merging" and "merge" leaves the request to the next look, and what the forge says then decides.
 - After a failover the evidence of the review does not name the model that answered (#157).
-- A schema that names the same setting twice counts as "only new settings" (#208), because later text wins in JSON.
+- A schema that names the same setting twice counts as "only new settings" (#208), because later text wins in JSON. In this
+  repo `contracts/check.py` refuses such a schema now, so the CI fails. In another repo the way is still open.
 
 **Work and places**
 - A job that goes on after a crash with one of two requests open does not ask for `open_requests` again (#156, #148).

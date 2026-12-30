@@ -1,9 +1,13 @@
 package checks
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -22,7 +26,7 @@ import (
 )
 
 func init() {
-	command.All["review-score"] = command.Command{Help: "<folder>: measure the configured reviewer with planted defects", Run: scoreCommand}
+	command.All["review-score"] = command.Command{Help: "<folder> [--prompt FILE]: measure the configured reviewer with planted defects, with the prompt in FILE in place of the built-in one", Run: scoreCommand}
 	command.All["packs"] = command.Command{Help: "images: list the images that the packs of the config need | settings: the same as plain names for factory.yaml", Run: packsCommand}
 }
 
@@ -53,6 +57,7 @@ type Score struct {
 	Lines          []string // one for each case
 	Usage          contract.Usage
 	Model          string // PROVIDER/MODEL
+	Prompt         string // the SHA-256 of a prompt that took the place of the built-in one
 	Unusable       int    // cases without a usable answer; they count as wrong too
 }
 
@@ -64,7 +69,11 @@ func (s Score) OK() bool {
 // report is what a person copies: the cases, how the measurement was made, and the score.
 func (s Score) report(day time.Time) string {
 	cases := s.Defects + s.Clean
-	lines := append(slices.Clone(s.Lines), "model: "+s.Model, "date: "+day.UTC().Format(time.DateOnly), "cost: "+cost(s.Usage),
+	lines := append(slices.Clone(s.Lines), "model: "+s.Model)
+	if s.Prompt != "" {
+		lines = append(lines, "prompt: sha256 "+s.Prompt)
+	}
+	lines = append(lines, "date: "+day.UTC().Format(time.DateOnly), "cost: "+cost(s.Usage),
 		fmt.Sprintf("no usable answer: %d of %d cases", s.Unusable, cases))
 	if s.Unusable > 0 {
 		lines = append(lines, "the score may show a broken setup and not the model: repair what the cases without a usable answer name, and measure again")
@@ -159,6 +168,9 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 		return Score{}, err
 	}
 	s := Score{Lines: make([]string, len(cases)), Model: w.Model}
+	if r.prompt != "" {
+		s.Prompt = fmt.Sprintf("%x", sha256.Sum256([]byte(r.prompt)))
+	}
 	answered := 0
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -209,8 +221,23 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 }
 
 func scoreCommand(ctx context.Context, e command.Env, args []string) error {
-	if len(args) != 1 {
-		return errors.New("review-score needs a folder with cases")
+	fs := flag.NewFlagSet("review-score", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // the error says it
+	var prompt string
+	fs.Func("prompt", "", func(file string) error {
+		b, err := os.ReadFile(file)
+		if err == nil && len(bytes.TrimSpace(b)) == 0 {
+			err = errors.New("the file is empty") // the built-in prompt would be measured in its place
+		}
+		prompt = string(b)
+		return err
+	})
+	dirs, err := command.Parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(dirs) != 1 {
+		return errors.New("review-score needs a folder with cases, and takes --prompt FILE")
 	}
 	env := ports.Env{Config: e.Config, Route: e.Config.Routes[0], Data: e.Data}
 	models, ok, err := ports.One[ports.Models](env, "model_choice")
@@ -229,7 +256,7 @@ func scoreCommand(ctx context.Context, e command.Env, args []string) error {
 		}
 	}
 	box = metered{box, log, e.Actor, e.Config.Limit("usd_per_run"), e.Config.Limit("usd_per_day")}
-	s, err := score(ctx, review{env: env}, box, models, args[0])
+	s, err := score(ctx, review{env: env, prompt: prompt}, box, models, dirs[0])
 	if err != nil {
 		return err
 	}

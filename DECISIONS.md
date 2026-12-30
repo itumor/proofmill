@@ -246,6 +246,7 @@ One job can take hours, and until now a ticket that came in the meantime waited 
 
 - **The orchestrator polls again, and no second one runs beside it.** So one place counts the jobs, keeps the order of the tickets and obeys the stop. The hook `Again` stands beside `First` in `internal/orchestrator/once.go`. It is nil by default, so plain `--once` and `run` without `--watch` still poll once.
 - **A ticket that this round has seen does not start again in it.** The next round decides about it. Otherwise a ticket that fails at once would start at each look.
+- **A ticket that waits for a place survives a list without it.** A tracker can miss a ticket once, and a person can take a label off and set it again. The ticket starts only from a list that has it. When a place is free and two lists in a row come without it, the round forgets it.
 - **With several projects, new tickets join only while one of the first look is left.** Projects have their turns one after the other, and a busy one would keep the next waiting for ever. A single project keeps nobody waiting, so it takes new tickets as long as a job works.
 - **No look while no job may start.** After a stop, after a change of the switches or without money for the day, a ticket would join only to be held back, and would then count as seen.
 - **A second look at a folder of tickets only adds.** A ticket that is known stays as it was, also when its file changed or is gone, because its job may be at work.

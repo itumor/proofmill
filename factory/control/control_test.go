@@ -41,6 +41,9 @@ func TestStopHoldsUntilAStart(t *testing.T) {
 
 // Somebody stops the factory because the disk is full. The order must hold although nothing can be written.
 func TestStopOnAFullDisk(t *testing.T) {
+	if !fulldisk.Alone(t) {
+		return
+	}
 	dir := t.TempDir()
 	log, err := audit.Open(audit.File(dir))
 	if err != nil {

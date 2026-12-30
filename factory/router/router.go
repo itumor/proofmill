@@ -323,6 +323,7 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 		j.res.Reason = patch.Hide(err.Error(), j.known()) // a git server can repeat what it was sent
 	}
 	r.mu.Lock()
+	at := len(r.results)
 	r.results = append(r.results, j.res)
 	r.mu.Unlock()
 	used := domain.TokenUsage{InputTokens: j.usage.InputTokens, OutputTokens: j.usage.OutputTokens, TotalTokens: j.usage.InputTokens + j.usage.OutputTokens}
@@ -333,7 +334,10 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			detail["after"] = true
 		}
 		if err := r.record("job."+state, j.res.Ticket, detail); err != nil {
-			return used, err // without a record, no success
+			r.mu.Lock() // without a record, no success
+			r.results[at].State, r.results[at].Reason = "failed", "the log does not say how the job ended: "+err.Error()
+			r.mu.Unlock()
+			return used, err
 		}
 		// A job that somebody stopped has no result, one that reached its cost limit has. Without a
 		// print the job did not come as far as its ticket.
@@ -807,7 +811,7 @@ func (j *job) checkIn(u *unit, w ports.Worker) ports.CheckIn {
 	own := j.plan
 	own.AcceptanceChecks = own.ChecksOf(u.repo)
 	return ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
-		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart}
+		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart, Before: u.evidence}
 }
 
 // mayStart chooses the writer by the labels of the ticket and asks the policy whether this person may
