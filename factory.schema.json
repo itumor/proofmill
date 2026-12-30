@@ -892,6 +892,17 @@
               "type": "string",
               "pattern": "^[^/\\s]+(/[^/\\s]+)+$",
               "description": "The repo with the lessons, on the forge of the route. Without it there are no lessons."
+            },
+            "learn": {
+              "type": "boolean",
+              "description": "Drafts a lesson for a job of one repo that needed three tries or more and was merged, or that stopped, tests it with three replays with it and three without, and opens a draft request in `repo` only when it helped. A person merges it. Only `run --watch` does so, in a place that no ticket needs. It needs `repo`.",
+              "default": false
+            },
+            "learn_usd_per_day": {
+              "type": "number",
+              "minimum": 0,
+              "description": "US dollars for the replays of `learn` on one day (UTC). They count towards `usd_per_day` too. `0` starts none.",
+              "default": 2
             }
           },
           "description": "Gives lessons that a person has merged to later jobs."

@@ -680,6 +680,11 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 	}
 	bad, seen := 0, &sync.Map{}
 	first, _ := log.Checkpoint()
+	var tested *lessons
+	if watch {
+		tested = learn(ctx, now, c, data, role)
+	}
+	defer tested.end() // before the folders of the round go away
 	one := func(i int) error {
 		dir := filepath.Join(data, c.Folder(i))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -708,7 +713,9 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 				return breaker.May()
 			}
 			return nil
-		}, places: func() int { return places(now.newest()) }, breaker: breaker}
+		}, places: func() int { return places(now.newest()) }, breaker: breaker, spare: tested.place()}
+		tested.place().turn(g, false)
+		defer tested.place().turn(nil, false)
 		r.Rest = g.rest
 		factoryjob.Active = g
 		orchestrator.First, orchestrator.Again = afterwards.Urgent, nil
@@ -805,23 +812,28 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		return nil
 	}
 	var problems []error
-	for i := range c.Routes { // a tracker that is down must not stop the other routes
-		err := one(i)
-		for errors.Is(err, errSwitched) && ctx.Err() == nil {
-			err = one(i) // the jobs that did not start yet, with the new switches
+	for look := true; look; {
+		for i := range c.Routes { // a tracker that is down must not stop the other routes
+			err := one(i)
+			for errors.Is(err, errSwitched) && ctx.Err() == nil {
+				err = one(i) // the jobs that did not start yet, with the new switches
+			}
+			if o := (*control.Order)(nil); errors.As(err, &o) {
+				return total, err
+			}
+			if p := (*control.Pause)(nil); errors.As(err, &p) { // it holds for the other routes too
+				return total, errors.Join(append(problems, err)...)
+			}
+			if err != nil {
+				problems = append(problems, fmt.Errorf("route %d: %w", i+1, err))
+			}
+			if ctx.Err() != nil {
+				break
+			}
 		}
-		if o := (*control.Order)(nil); errors.As(err, &o) {
-			return total, err
-		}
-		if p := (*control.Pause)(nil); errors.As(err, &p) { // it holds for the other routes too
-			return total, errors.Join(append(problems, err)...)
-		}
-		if err != nil {
-			problems = append(problems, fmt.Errorf("route %d: %w", i+1, err))
-		}
-		if ctx.Err() != nil {
-			break
-		}
+		// While a lesson is tested, the round looks for tickets again instead of ending.
+		look = len(problems) == 0 && !(bad > 0 && failedSince(log, first)) && tested.wait(ctx)
+		seen = &sync.Map{}
 	}
 	if len(problems) > 0 {
 		return total, errors.Join(problems...)
