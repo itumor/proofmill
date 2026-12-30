@@ -645,3 +645,38 @@ func TestFinishedWorkKeepsTheOriginOfItsTicket(t *testing.T) {
 		}
 	})
 }
+
+// Conflicts are solved beside the tickets, so a ticket can start again while its request has one.
+func TestATicketHasOneJobAtATime(t *testing.T) {
+	p := clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n"}, then: func() {}})
+	if r := p.run(t.Context(), t); r.State != "opened" {
+		t.Fatalf("%s: %s", r.State, r.Reason)
+	}
+	p.push(t, "main", "x", "theirs\n")
+	if _, err := p.log.Append("test", "request.state", "T-1", map[string]any{"repo": "a/app", "url": "plant:1", "state": "open", "conflict": true}); err != nil {
+		t.Fatal(err)
+	}
+	r := p.router(t)
+	places := 0
+	mend := func() []Result {
+		t.Helper()
+		if err := r.Mend(t.Context(), func() (func(), bool) { places++; return func() { places-- }, true }); err != nil || places != 0 {
+			t.Fatalf("%v, %d places are not free again", err, places)
+		}
+		return r.Results()
+	}
+	job := r.ticket("T-1")
+	job.Lock()
+	if got := mend(); len(got) != 0 || len(p.fed) != 1 {
+		t.Errorf("a second job of the ticket: %+v", got)
+	}
+	job.Unlock()
+	r.sore = map[string]bool{"T-1": true}
+	if got := mend(); len(got) != 0 {
+		t.Errorf("it failed in this run already: %+v", got)
+	}
+	r.sore = nil
+	if got := mend(); len(got) != 1 || got[0].State != "opened" || len(p.fed) != 2 {
+		t.Errorf("nobody works on it: %+v", got)
+	}
+}

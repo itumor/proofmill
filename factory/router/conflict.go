@@ -471,7 +471,7 @@ func (j *job) take(ctx context.Context, u *unit, size int, clone *os.Root, resul
 // Mend solves the merge conflicts of requests that earlier runs opened, and ends what a run before
 // this one began. The last look at the forge says which ones have a conflict. start asks before each
 // job whether it may start. With the switch off it asks no forge, and only forgets the requests that
-// are over.
+// are over. It may run beside the jobs of tickets, but only once at a time.
 func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) error {
 	if !r.cfg.Feature("request").On || !r.cfg.Feature("audit").On {
 		return nil
@@ -500,10 +500,7 @@ func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) e
 		seen[rec.Job][s.Repo] = s
 	}
 	var errs []error
-	for _, file := range list {
-		if ctx.Err() != nil {
-			break
-		}
+	one := func(file string) (goOn bool) {
 		b := &box{}
 		raw, err := os.ReadFile(file)
 		if err == nil {
@@ -511,27 +508,49 @@ func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) e
 		}
 		if err != nil {
 			errs = append(errs, err)
-			continue
+			return true
 		}
 		key, over, clash := b.Ticket.Key, true, false
+		if r.sore[key] {
+			return true
+		}
 		for _, u := range b.Units {
 			s := seen[key][u.Repo]
 			over = over && (s.State == "merged" || s.State == "closed")
 			clash = clash || r.route.Conflicts() && s.State == "open" && s.Conflict && !u.Kept && r.clashes(ctx, u, key)
 		}
+		if !over {
+			if !clash && !(r.route.Conflicts() && r.begun(key)) {
+				return true
+			}
+			end, ok := start() // before the ticket is taken, as in Do, or the two could wait for each other
+			if !ok {
+				return false
+			}
+			defer end()
+		}
+		mine := r.ticket(key)
+		if !mine.TryLock() {
+			return true // a job of this ticket works right now
+		}
+		defer mine.Unlock()
+		if now, err := os.ReadFile(file); err != nil || !bytes.Equal(now, raw) {
+			return true // such a job has just ended, so the next look decides
+		}
 		if over {
 			errs = append(errs, r.forget(b), os.Remove(file))
-			continue
+		} else if r.mend(ctx, b) == "failed" {
+			if r.sore == nil {
+				r.sore = map[string]bool{}
+			}
+			r.sore[key] = true
 		}
-		if !clash && !(r.route.Conflicts() && r.begun(key)) {
-			continue
-		}
-		end, ok := start()
-		if !ok {
+		return true
+	}
+	for _, file := range list {
+		if ctx.Err() != nil || !one(file) {
 			break
 		}
-		r.mend(ctx, b)
-		end()
 	}
 	return errors.Join(errs...)
 }
@@ -584,7 +603,7 @@ func (r *Router) begun(key string) bool {
 }
 
 // mend is one more run of a job whose requests are open.
-func (r *Router) mend(ctx context.Context, b *box) {
+func (r *Router) mend(ctx context.Context, b *box) (state string) {
 	r.busy(1)
 	defer r.busy(-1)
 	j := r.job(b.Ticket.Key)
@@ -608,6 +627,7 @@ func (r *Router) mend(ctx context.Context, b *box) {
 		}
 		return j.deliver(ctx, ready)
 	})
+	return j.res.State
 }
 
 // reopen makes finished work out of what is known about open requests. The commits come from the forge.

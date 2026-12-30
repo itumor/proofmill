@@ -173,9 +173,9 @@ routes:
     resolve_conflicts: true
 ```
 
-The factory looks while the job waits for the CI of its request, and at the open requests before and after the
-jobs of each run. So a conflict that comes from another merge is found by the next run, and by `run --watch`
-within a few minutes.
+The factory looks while the job waits for the CI of its request, and at the open requests at the start and the
+end of each run and every five minutes between. It solves one conflict at a time beside the tickets, and that takes
+one of the places of `limits.parallel`. When it could not work on a conflict, the next run tries again.
 
 1. The newest base comes into the branch of the request with a merge commit. The factory never rebases and never
    pushes with force.

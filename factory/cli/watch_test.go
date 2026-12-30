@@ -145,13 +145,13 @@ func TestThePauseGrows(t *testing.T) {
 func TestStopLetsAJobEnd(t *testing.T) {
 	x := watched(t)
 	one := x.turn("a round")
-	if !one.gate.enter() { // a job starts
+	if !one.gate.enter(t.Context()) { // a job starts
 		t.Fatal("a job may not start:", one.gate.closed())
 	}
 	if err := control.Halt(x.log(), x.data, "otto", false); err != nil {
 		t.Fatal(err)
 	}
-	if one.gate.enter() {
+	if one.gate.enter(t.Context()) {
 		t.Error("a job started after the stop")
 	}
 	if one.ctx.Err() != nil {
@@ -162,7 +162,7 @@ func TestStopLetsAJobEnd(t *testing.T) {
 	if err := control.Release(x.log(), x.data, "otto"); err != nil {
 		t.Fatal(err)
 	}
-	if !x.turn("a round after the start").gate.enter() {
+	if !x.turn("a round after the start").gate.enter(t.Context()) {
 		t.Error("no job may start after the start")
 	}
 }
@@ -171,7 +171,7 @@ func TestStopLetsAJobEnd(t *testing.T) {
 func TestStopAndStartInOneRound(t *testing.T) {
 	x := watched(t)
 	one := x.turn("a round")
-	one.gate.enter()
+	one.gate.enter(t.Context())
 	if err := control.Halt(x.log(), x.data, "otto", false); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestStopAndStartInOneRound(t *testing.T) {
 func TestStopNowEndsAJob(t *testing.T) {
 	x := watched(t)
 	one := x.turn("a round")
-	one.gate.enter()
+	one.gate.enter(t.Context())
 	if err := control.Halt(x.log(), x.data, "otto", true); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestBrokenSettingsDuringARun(t *testing.T) {
 	x := watched(t)
 	one := x.turn("a round")
 	os.WriteFile(x.file, []byte("routes: ["), 0o600)
-	if !one.gate.enter() {
+	if !one.gate.enter(t.Context()) {
 		t.Error("a mistake in the file stops the jobs:", one.gate.closed())
 	}
 	one.gate.leave()
@@ -274,7 +274,7 @@ func TestBrokenSettingsDuringARun(t *testing.T) {
 func TestASwitchCountsFromTheNextJob(t *testing.T) {
 	x := watched(t)
 	one := x.turn("a round")
-	if !one.gate.enter() {
+	if !one.gate.enter(t.Context()) {
 		t.Fatal(one.gate.closed())
 	}
 	b, _ := os.ReadFile(x.file)
@@ -283,7 +283,7 @@ func TestASwitchCountsFromTheNextJob(t *testing.T) {
 		t.Fatal("the sample has another form")
 	}
 	os.WriteFile(x.file, []byte(text), 0o600)
-	if one.gate.enter() {
+	if one.gate.enter(t.Context()) {
 		t.Error("a job started with the old switches")
 	}
 	if one.ctx.Err() != nil || !errors.Is(one.gate.closed(), errSwitched) {
@@ -291,7 +291,7 @@ func TestASwitchCountsFromTheNextJob(t *testing.T) {
 	}
 	one.gate.leave()
 	waittest.Receive(t, one.ctx.Done(), "the end of the old turn")
-	if two := x.turn("the next turn"); !two.gate.enter() {
+	if two := x.turn("the next turn"); !two.gate.enter(t.Context()) {
 		t.Error("no job starts with the new switches:", two.gate.closed())
 	}
 }
@@ -383,5 +383,31 @@ func TestARoundWithoutNewsIsQuiet(t *testing.T) {
 		if bad != nil || strings.Contains(string(out), "T-1") != told {
 			t.Errorf("watch %v: %v, %s", watch, bad, out)
 		}
+	}
+}
+
+// A conflict that is being solved takes one of the places, and a ticket waits for it.
+func TestAPlaceIsForTicketsAndConflicts(t *testing.T) {
+	old := glance
+	glance = time.Millisecond
+	defer func() { glance = old }()
+	limit := 1
+	g := &gate{may: func() error { return nil }, places: func() int { return limit }}
+	if !g.enter(t.Context()) {
+		t.Fatal("the first job does not start")
+	}
+	if in, over := g.try(); in || over {
+		t.Errorf("a second job: %v, no job starts any more: %v", in, over)
+	}
+	in := make(chan bool, 1)
+	go func() { in <- g.enter(t.Context()) }()
+	g.leave()
+	if !waittest.Receive(t, in, "the place of the first job") {
+		t.Error("the second job does not start")
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if g.enter(ctx) {
+		t.Error("a job starts after the end")
 	}
 }
