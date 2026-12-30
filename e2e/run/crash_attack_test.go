@@ -506,17 +506,18 @@ func pushing(r *http.Request) bool {
 	return r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/git-receive-pack")
 }
 
-// The CI fails and the worker repairs it. The push of the repair fails once. The repair is stored, but
-// no later run pushes it: the request is there, so the run only reads the red CI and gives up for good.
+// The CI fails and the worker repairs it, but the first push of the repair does not get through. The repair is
+// stored and has to arrive: from the same run when the forge was away, and from the next one when the run died.
 func TestCrashAttackRepairIsStoredAndNeverPushed(t *testing.T) {
 	t.Parallel()
 	f := startForge(t)
-	for name, broken := range map[string]bool{"control": false, "attack": true} {
+	for _, name := range []string{"control", "the forge is away", "the run is killed"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			repo := f.repo(t, 1)
 			f.ciFile(t, repo)
 			var pushes atomic.Int32
+			reached, over := make(chan struct{}), make(chan struct{})
 			front := between(t, f, func(w http.ResponseWriter, r *http.Request, pass http.Handler) bool {
 				if opening(r) {
 					f.reports(t, repo, "failure", r)
@@ -525,8 +526,11 @@ func TestCrashAttackRepairIsStoredAndNeverPushed(t *testing.T) {
 					return false
 				}
 				switch n := pushes.Add(1); {
-				case n == 2 && broken:
+				case n == 2 && name == "the forge is away":
 					w.WriteHeader(503)
+				case n == 2 && name == "the run is killed":
+					close(reached)
+					<-over
 				case n >= 2:
 					pass.ServeHTTP(w, r)
 					f.status(t, repo, "success")
@@ -535,22 +539,20 @@ func TestCrashAttackRepairIsStoredAndNeverPushed(t *testing.T) {
 				}
 				return true
 			})
+			t.Cleanup(func() { close(over) })                                                 // before the server closes, which waits for its requests
 			x := newFactory(t, f, front, repo, marking, "", "limits: { repair_rounds: 1 }\n") // the repair takes the only try
 			x.ticket(t, 1, ticket(1, "wrong result"))
-			out, err := x.run(t)
-			if broken {
-				if err == nil || pushes.Load() != 2 {
-					t.Fatalf("setup: %d pushes: %v %s", pushes.Load(), err, out)
-				}
-				out, err = x.run(t) // the forge is well again
+			want := int32(2)
+			if name != "control" {
+				want = 3
 			}
+			if name == "the run is killed" {
+				x.killAt(t, reached)
+			}
+			out, err := x.run(t)
 			lines := strings.Count(f.file(t, repo, "proofmill/T-1", program(1)), "# again")
-			if _, p := f.seen(t, repo); err != nil || len(p) != 1 || lines != 2 {
-				if broken {
-					t.Errorf("ATTACK: the branch holds %d of 2 commits of the factory: %v %s", lines, err, out)
-				} else {
-					t.Errorf("control: %d lines, %d requests: %v %s", lines, len(p), err, out)
-				}
+			if _, p := f.seen(t, repo); err != nil || len(p) != 1 || lines != 2 || pushes.Load() != want {
+				t.Errorf("the branch holds %d of 2 commits of the factory, %d requests, %d pushes: %v %s", lines, len(p), pushes.Load(), err, out)
 			}
 		})
 	}

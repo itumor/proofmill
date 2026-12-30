@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/quota"
 )
 
 // Upstream is the model server of one role. Only this process knows the key.
@@ -40,12 +41,17 @@ type Entry struct {
 
 // Event is one line from the proxy to the router.
 type Event struct {
-	Type         string  `json:"type"` // ready, ask, usage, limit, refused, end
+	Type         string  `json:"type"` // ready, ask, usage, limit, quota, refused, paused, end
 	InputTokens  int64   `json:"input_tokens,omitempty"`
 	OutputTokens int64   `json:"output_tokens,omitempty"`
 	USD          float64 `json:"usd,omitempty"`
 	Measured     bool    `json:"measured,omitempty"`
 	Text         string  `json:"text,omitempty"`
+	Model        string  `json:"model,omitempty"` // of a usage or a pause: the model that had the call
+
+	Quota []quota.Limit `json:"quota,omitempty"` // what the model server said about its own limits
+
+	Until time.Time `json:"until,omitzero"` // of a pause: when the usage limit ends, or zero when the server named no time
 }
 
 // Model is the worker's only way to a model. It sets the model, adds the credential, counts what
@@ -238,14 +244,15 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			resp.Body.Close()
 			resp, err = nil, errSlow
 		}
-		if len(next) == 0 || !unavailable(resp, err) || r.Context().Err() != nil {
+		if len(next) == 0 || !unavailable(resp, err, m.now()) || r.Context().Err() != nil {
 			break
 		}
 		// Nothing went to the worker yet. This call is over, so its money is settled before the next one
 		// is reserved. When that one cannot start, the worker gets the answer of this one.
-		if err != nil && sent && asked > 0 { // the server may have done the work
+		lost := err != nil && sent && asked > 0 // the server may have done the work
+		if lost {
 			m.settle(asked, asked)
-			m.report(Event{Type: "usage", USD: asked})
+			m.report(Event{Type: "usage", USD: asked, Model: now.up.Model})
 		} else {
 			m.settle(asked, 0)
 		}
@@ -270,6 +277,10 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if resp != nil {
 			resp.Body.Close()
 		}
+		if !lost && !free { // it cost nothing, but the log names each model that was asked
+			m.report(Event{Type: "usage", Measured: true, Model: now.up.Model})
+		}
+		m.limited(now.up.Model, resp, free)
 		now, path, body, asked = next[0], to, again, usd
 	}
 	if err != nil {
@@ -278,7 +289,7 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if sent && asked > 0 { // the server may have done the work
 			m.settle(asked, asked)
-			m.report(Event{Type: "usage", USD: asked})
+			m.report(Event{Type: "usage", USD: asked, Model: now.up.Model})
 		} else {
 			m.settle(asked, 0)
 		}
@@ -286,15 +297,22 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	if !free { // counting tokens has limits of its own
+		if q := quota.FromHeaders(quota.Model(m.up.Provider, now.up.Model), resp.Header, m.now()); len(q) > 0 {
+			m.report(Event{Type: "quota", Quota: q})
+		}
+	}
 	if resp.StatusCode/100 != 2 {
 		m.settle(asked, 0)
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		if c := resp.StatusCode; c == 401 || c == 403 || c/100 == 3 || m.secret(text, resp.Request.Header) {
 			m.report(Event{Type: "refused", Text: fmt.Sprintf("the model server answered with status %d", c)})
+			m.limited(now.up.Model, resp, free)
 			m.deny(w, http.StatusBadGateway, fmt.Sprintf("the model server answered with status %d", c))
 			return
 		}
 		m.report(Event{Type: "refused", Text: fmt.Sprintf("the model server answered with status %d%s", resp.StatusCode, reason(text))})
+		m.limited(now.up.Model, resp, free) // before the worker hears it and asks again
 		copyHeader(w, resp)
 		w.WriteHeader(resp.StatusCode)
 		w.Write(text)
@@ -334,17 +352,20 @@ func (m *Model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		usd = max(usd, asked) // nobody knows what it cost, so the highest possible price counts
 	}
 	m.settle(asked, usd)
-	m.report(Event{Type: "usage", InputTokens: tokens.Input + tokens.CacheRead + tokens.CacheWrite + tokens.CacheWriteLong, OutputTokens: tokens.Output, USD: usd, Measured: found})
+	m.report(Event{Type: "usage", InputTokens: tokens.Input + tokens.CacheRead + tokens.CacheWrite + tokens.CacheWriteLong, OutputTokens: tokens.Output, USD: usd, Measured: found, Model: now.up.Model})
 }
 
 // errSlow says that the time for an answer ran out.
 var errSlow = errors.New("the model server does not answer")
 
 // unavailable reports whether another model may do better: after a timeout and when the server is
-// broken or overloaded. A refusal of the request or the key is not such a case.
-func unavailable(resp *http.Response, err error) bool {
+// broken or overloaded, or has a usage limit that names its end. A refusal of the request or the key is not such a case.
+func unavailable(resp *http.Response, err error, now time.Time) bool {
 	if err != nil {
 		return errors.Is(err, errSlow)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return !limitEnd(resp.Header, now).IsZero()
 	}
 	return slices.Contains([]int{500, 502, 503, 504, 529}, resp.StatusCode)
 }

@@ -90,6 +90,7 @@ type row struct {
 	Began, Last        string // times of the log
 	Requests           []string
 	Plan               *contract.Plan
+	Named              string // the title of the ticket
 	Lessons            []string
 	Marks              [len(stations)]mark
 	Rounds             []round
@@ -103,6 +104,7 @@ type row struct {
 	told   bool                  // a round or the CI said already what the next try is for
 	before [len(stations)]mark   // of the run before this one
 	at     int                   // the station where the job is or stopped
+	calm   func()                // puts back what the page said before the forge went away
 }
 
 // fight is one step in solving a merge conflict: the conflict, a try or the end.
@@ -239,11 +241,23 @@ func age(d time.Duration) string {
 	return count(int(d.Hours()/24), "day", "days") + " ago"
 }
 
+// Title is the title of the ticket. Without one, as in an old log, it is what the plan says, which can be long.
 func (j *row) Title() string {
+	if j.Named != "" {
+		return j.Named
+	}
 	if j.Plan != nil && j.Plan.Scope != "" {
 		return j.Plan.Scope
 	}
 	return "No plan yet"
+}
+
+// scope is what the plan says, so that a search finds its words too.
+func (j *row) scope() string {
+	if j.Plan == nil {
+		return ""
+	}
+	return j.Plan.Scope
 }
 
 // Rework is how often the writer had to try again.
@@ -407,8 +421,10 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		var p struct {
 			Plan    contract.Plan `json:"plan"`
 			Lessons []string      `json:"lessons"`
+			Ticket  struct{ Title string }
 		}
 		read(&p)
+		j.Named = p.Ticket.Title
 		j.State, j.Reason, j.Plan, j.Lessons = "running", "", &p.Plan, p.Lessons
 		j.set(atPlan, "passed", p.Plan.Scope)
 	case "replan":
@@ -485,6 +501,20 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		j.set(at, "now", j.try)
 		j.State, j.Reason = "running", strings.ToUpper(j.try[:1])+j.try[1:]+", because this failed: "+t.Cause
 		j.Rounds = append(j.Rounds, round{Repo: t.Repo, Try: j.try + " at " + stations[at], Refused: t.Cause, LastStep: t.LastStep, At: r.At})
+	case "forge.away":
+		var a struct {
+			Cause string
+			Until time.Time
+		}
+		read(&a)
+		state, reason, marks, at := j.State, j.Reason, j.Marks, j.at
+		j.calm = func() { j.State, j.Reason, j.Marks, j.at = state, reason, marks, at }
+		j.set(atRequest, "now", "waits for the forge")
+		j.State, j.Reason = "running", "Waits for the forge, until "+a.Until.UTC().Format("15:04 UTC")+" at the latest: "+a.Cause
+	case "forge.back":
+		if j.calm != nil {
+			j.calm()
+		}
 	case "conflict.found", "conflict.solved", "conflict.kept":
 		var c router.Conflict
 		read(&c)

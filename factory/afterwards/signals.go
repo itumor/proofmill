@@ -299,27 +299,19 @@ func (b *builtin) terraform(ctx context.Context, ref string, merged time.Time) (
 	if err != nil {
 		return pending, err.Error()
 	}
-	var plan struct {
-		FormatVersion string `json:"format_version"`
-		Timestamp     time.Time
-		Errored       bool
-		Drift         []change `json:"resource_drift"`
-		Changes       []change `json:"resource_changes"`
+	p, err := readPlan(body)
+	if err != nil {
+		return pending, err.Error()
 	}
-	if err := json.Unmarshal(body, &plan); err != nil || plan.FormatVersion == "" {
-		return pending, "this is no plan in JSON form"
-	}
-	if !plan.Timestamp.After(merged) {
+	if !p.Timestamp.After(merged) {
 		return pending, "the plan is older than the merge"
 	}
-	if plan.Errored {
+	if p.Errored {
 		return failing, "the plan ended with an error"
 	}
 	var names []string
-	for _, c := range append(plan.Drift, plan.Changes...) {
-		if slices.ContainsFunc(c.Change.Actions, func(a string) bool { return a != "no-op" && a != "read" }) && !slices.Contains(names, c.Address) {
-			names = append(names, c.Address)
-		}
+	for _, d := range p.drift() {
+		names = append(names, d.Address)
 	}
 	if len(names) > 0 {
 		return failing, fmt.Sprintf("%d resources differ from the code: %s", len(names), strings.Join(names, ", "))
@@ -327,7 +319,56 @@ func (b *builtin) terraform(ctx context.Context, ref string, merged time.Time) (
 	return good, "no drift"
 }
 
+// plan is the JSON form of a Terraform or OpenTofu plan.
+type plan struct {
+	FormatVersion string `json:"format_version"`
+	Timestamp     time.Time
+	Errored       bool
+	Drift         []change `json:"resource_drift"`
+	Changes       []change `json:"resource_changes"`
+}
+
 type change struct {
 	Address string
 	Change  struct{ Actions []string }
+}
+
+func readPlan(body []byte) (p plan, err error) {
+	if err := json.Unmarshal(body, &p); err != nil {
+		return plan{}, errors.New("this is no plan in JSON form")
+	}
+	if p.FormatVersion == "" {
+		return plan{}, errors.New("this is no plan in JSON form, because it has no format_version")
+	}
+	return p, nil
+}
+
+// differs is a resource that is not as the code says.
+type differs struct {
+	Address string
+	Outside []string // what happened to it without the code
+	Planned []string // what an apply would do
+}
+
+// drift lists the resources that differ from the code. The watch after a merge and `proofmill drift` both use it.
+func (p plan) drift() (out []differs) {
+	add := func(all []change, to func(*differs) *[]string) {
+		for _, c := range all {
+			if !slices.ContainsFunc(c.Change.Actions, func(a string) bool { return a != "no-op" && a != "read" }) {
+				continue
+			}
+			i := slices.IndexFunc(out, func(d differs) bool { return d.Address == c.Address })
+			if i < 0 {
+				i, out = len(out), append(out, differs{Address: c.Address})
+			}
+			for _, a := range c.Change.Actions { // an address can stand there twice, with an old object that is still to be deleted
+				if known := to(&out[i]); !slices.Contains(*known, a) {
+					*known = append(*known, a)
+				}
+			}
+		}
+	}
+	add(p.Drift, func(d *differs) *[]string { return &d.Outside })
+	add(p.Changes, func(d *differs) *[]string { return &d.Planned })
+	return out
 }

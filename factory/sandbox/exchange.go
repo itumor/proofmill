@@ -181,10 +181,18 @@ type session struct {
 type spending struct {
 	usage   contract.Usage
 	refused string // why the last call to the model failed, or empty
+	limited bool   // a usage limit is why, and nothing else stopped the run
+	pause   *ports.Pause
 }
 
 // explain adds to a failure why the model did not answer. A harness often hides it.
 func (s spending) explain(out ports.Outcome, err error) error {
+	if s.pause != nil && (err != nil || out.ExitCode != 0) {
+		if err == nil {
+			err = fmt.Errorf("the worker ended with exit code %d", out.ExitCode)
+		}
+		return fmt.Errorf("%w; the last call to the model failed: %s; %w", err, s.refused, s.pause)
+	}
 	switch {
 	case s.refused == "" || err == nil && out.ExitCode == 0:
 		return err
@@ -219,15 +227,18 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 	ready, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		most := 0.0 // what a proxy that died without a word may have spent
-		book := func(contract.Usage) error { return nil }
+		book := func(string, contract.Usage) error { return nil }
 		if m := way.Model; m != nil {
 			free := m.Price == (proxy.Price{})
 			if !free {
 				most = float64(m.LimitUSD)
 			}
-			book = func(u contract.Usage) error {
+			book = func(model string, u contract.Usage) error {
 				u.Measured = u.Measured || free // it costs nothing, also when its server counts no tokens
-				return audit.Report(ctx, r.Role, m.Model, u)
+				if model == "" {                // the proxy broke, or a call was still open
+					model = m.Model
+				}
+				return audit.Report(ctx, r.Role, model, u)
 			}
 		}
 		yes := func() {
@@ -235,7 +246,14 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 				io.WriteString(stdin, "yes\n")
 			}
 		}
-		u := c.watch(r.Ticket.Key, events, most, ready, stop, book, yes)
+		u := c.watch(r.Ticket.Key, events, most, ready, stop, book, yes, func(e proxy.Event) {
+			if way.Model != nil {
+				pauses.hear(way.Model, e)
+			}
+		})
+		if u.limited && way.Model != nil {
+			u.pause = pauses.soonest(way.Model)
+		}
 		close(ended)
 		s.used <- u
 	}()

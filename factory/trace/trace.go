@@ -22,6 +22,7 @@ import (
 	"unicode"
 
 	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/quota"
 )
 
 const (
@@ -178,8 +179,19 @@ func (w *Worker) Hide(secrets ...string) {
 	}
 }
 
-// Write takes the output of the harness and shows the steps that are in it. It knows the form
-// stream-json of Claude Code and passes over everything else.
+// Limit keeps what the provider of the model reported about one of its limits. No error of it stops a job.
+func (w *Worker) Limit(l quota.Limit) {
+	if w.job == nil {
+		return
+	}
+	if err := quota.Save(w.job.data, l); err != nil {
+		fmt.Fprintln(os.Stderr, "the limit of the provider is not kept:", err)
+	}
+}
+
+// Write takes the output of the harness and shows the steps that are in it. It also keeps the limits
+// of a subscription that are in it. It knows the form stream-json of Claude Code and passes over
+// everything else.
 func (w *Worker) Write(p []byte) (int, error) {
 	n := len(p)
 	if w.job == nil {
@@ -195,6 +207,9 @@ func (w *Worker) Write(p []byte) (int, error) {
 			if !w.skip {
 				for _, s := range steps(w.line) {
 					w.Step(s)
+				}
+				if l, ok := quota.FromClaudeCode(w.line, time.Now()); ok {
+					w.Limit(l)
 				}
 			}
 			w.line, w.skip = w.line[:0], false

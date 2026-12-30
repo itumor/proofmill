@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/itumor/proofmill/factory/afterwards"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
@@ -64,8 +65,10 @@ func (s *server) results(v *visit) {
 		g := &groups[len(groups)-1]
 		g.Stops = append(g.Stops, x)
 	}
+	samples, more := waitingSamples(jobs, r.Project)
+	judges := v.may(ports.AuthRequest{Action: "cancel"}).Allow
 	s.show(v, "results", fmt.Sprintf("Results of the last %d days", days), map[string]any{"R": r, "Is": results.Is, "Few": results.Few, "Periods": []int{7, 30, 90},
-		"Far": far, "Ways": ways, "Groups": groups})
+		"Far": far, "Ways": ways, "Groups": groups, "Samples": samples, "SamplesMore": more, "Kinds": autonomy.Kinds, "MayJudge": judges, "Ask": judges && len(samples) > 0})
 }
 
 // needed is how many jobs the first page names as waiting for a person.

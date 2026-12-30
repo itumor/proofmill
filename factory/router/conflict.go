@@ -208,6 +208,8 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	if err := j.landed(ctx, b, i, id); errors.Is(err, errMoved) {
 		return err.Error(), nil
+	} else if errors.Is(err, errAway) {
+		return "", err // nobody can ask it now
 	} else if err != nil {
 		if there, unknown := j.tip(ctx, u.repo, j.branch()); unknown == nil && there != c.Head && there != c.Commit {
 			return errForeign.Error(), nil
@@ -277,7 +279,7 @@ func (j *job) combine(ctx context.Context, u *unit, c *Conflict, from string, le
 			return "", err
 		} else if !kept {
 			c.By = "writer"
-			if why, err := j.solve(ctx, u, size, c.Files, sides, left); why != "" || err != nil {
+			if why, err := j.solve(ctx, u, size, c.Files, sides, left, from, c.Base); why != "" || err != nil {
 				return why, err
 			}
 		}
@@ -532,11 +534,27 @@ func added(ctx context.Context, clone, base, side string) (more map[int][]byte, 
 }
 
 // solve gives the files in conflict to the writer, and nothing else of the repo. The answer is staged
-// in the clone. left is what a drain left of this work, or nil. why says why a person has to go on.
-func (j *job) solve(ctx context.Context, u *unit, size int, files []string, sides map[string][2]bool, left *effort) (why string, err error) {
+// in the clone. left is what a drain left of this work, or nil. why says why a person has to go on: also
+// for a scenario of one of the bases, which the writer must neither see nor change.
+func (j *job) solve(ctx context.Context, u *unit, size int, files []string, sides map[string][2]bool, left *effort, bases ...string) (why string, err error) {
 	w, err := j.worker()
 	if err != nil {
 		return "", err
+	}
+	u.hidden = nil
+	for _, base := range bases {
+		list, err := j.scenarios(ctx, u.clone, base)
+		if ctx.Err() != nil && err != nil {
+			return "", err
+		} else if err != nil {
+			return err.Error(), nil
+		}
+		u.hidden = append(u.hidden, list...)
+	}
+	for _, f := range files {
+		if slices.ContainsFunc(u.hidden, func(s scenario) bool { return s.path == f }) {
+			return f + " is a scenario, and only a person may change it", nil
+		}
 	}
 	clone, err := os.OpenRoot(u.clone)
 	if err != nil {
@@ -795,7 +813,7 @@ func (r *Router) mend(ctx context.Context, b *box) (state string) {
 	r.busy(1)
 	defer r.busy(-1)
 	j := r.job(b.Ticket.Key)
-	j.ticket, j.print, j.mending = b.Ticket, b.Print, true
+	j.ticket, j.print, j.mending, j.public = b.Ticket, b.Print, true, true
 	j.work(ctx, nil, func(ctx context.Context) (string, error) {
 		if state, err := j.mayStart(); state != "" {
 			return state, err

@@ -52,8 +52,19 @@ func (j *job) attempt(ctx context.Context, step string, do func() error) error {
 
 // retry is attempt for a step that can also say what the last thing was that it did before it failed.
 func (j *job) retry(ctx context.Context, step string, do func() (last string, err error)) error {
-	for {
+	for out := (outage{}); ; {
 		last, err := do()
+		if p := paused(ctx, err); p != nil {
+			if !j.await(ctx, p) {
+				return err
+			}
+			continue // the same step, and no try is used
+		}
+		if again, bad := out.wait(ctx, j, step, err); again {
+			continue
+		} else {
+			err = bad
+		}
 		if err == nil || !mayPass(ctx, err) {
 			return err
 		}
@@ -68,6 +79,30 @@ func (j *job) retry(ctx context.Context, step string, do func() (last string, er
 		if bad := j.ask(); bad != nil {
 			return errors.Join(err, bad)
 		}
+	}
+}
+
+// paused returns the usage limit of a model that ended a step, or nil. Another reason to stop wins.
+func paused(ctx context.Context, err error) *ports.Pause {
+	p, ok := errors.AsType[*ports.Pause](err)
+	if !ok || ctx.Err() != nil || ports.IsFinal(err) || errors.Is(err, audit.ErrLimit) {
+		return nil
+	}
+	return p
+}
+
+// await waits until the model may be asked again, and at least as long as before a first try, so that a
+// server that names a very short time does not get one run after the other. It says no when the job was stopped.
+func (j *job) await(ctx context.Context, p *ports.Pause) bool {
+	wait := ports.PauseInterval
+	if !p.Until.IsZero() {
+		wait = time.Until(p.Until)
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(max(wait, recoverWait)):
+		return true
 	}
 }
 

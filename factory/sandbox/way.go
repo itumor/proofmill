@@ -25,6 +25,7 @@ import (
 	"github.com/itumor/proofmill/factory/model"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/proxy"
+	"github.com/itumor/proofmill/factory/quota"
 )
 
 // core is what every sandbox provider shares: the settings, the way out and the spending of each job.
@@ -109,6 +110,9 @@ func (c *core) way(r ports.Run) (*proxy.Config, error) {
 			c.mu.Lock()
 			up.LimitUSD = max(r.Limits.USD-contract.Amount(c.spent[r.Ticket.Key]), 0)
 			c.mu.Unlock()
+			if err := pauses.choose(up); err != nil {
+				return nil, err
+			}
 		}
 		p.Model = up
 	}
@@ -142,15 +146,18 @@ func variables(p *proxy.Config, host string) map[string]string {
 // calls stop when the job reached its limit. When the proxy ends without its last event, calls may
 // be missing, so the whole limit counts as spent. book is the meter of the whole run, which also
 // knows the other roles and the other runs of the day. yes lets the next call go, if the job may go on.
-func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error), book func(contract.Usage) error, yes func()) spending {
+// heard gets every event at once.
+func (c *core) watch(job string, events io.Reader, most float64, ready chan<- struct{}, stop func(error), book func(string, contract.Usage) error, yes func(), heard ...func(proxy.Event)) spending {
 	var used contract.Usage
-	refused := ""
-	add := func(u contract.Usage) {
+	refused, limited, over := "", false, false
+	end := stop
+	stop = func(err error) { over = true; end(err) }
+	add := func(model string, u contract.Usage) {
 		used = used.Add(u)
 		c.mu.Lock()
 		c.spent[job] += u.USD
 		c.mu.Unlock()
-		if err := book(u); err != nil {
+		if err := book(model, u); err != nil {
 			stop(err)
 		}
 	}
@@ -162,6 +169,9 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 		if json.Unmarshal(s.Bytes(), &e) != nil {
 			continue
 		}
+		for _, hear := range heard {
+			hear(e)
+		}
 		switch e.Type {
 		case "ready":
 			if ready != nil {
@@ -171,10 +181,18 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 		case "ask":
 			yes()
 		case "refused":
-			refused = e.Text
+			refused, limited = e.Text, false
+		case "paused": // comes behind the refusal, or before the call of the next model
+			limited = true
 		case "usage":
-			refused = "" // the model works again
-			add(contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
+			refused, limited = "", false // the model works again
+			add(e.Model, contract.Usage{InputTokens: e.InputTokens, OutputTokens: e.OutputTokens, USD: e.USD, Measured: e.Measured})
+		case "quota":
+			for _, l := range e.Quota {
+				if err := quota.Save(c.data, l); err != nil {
+					fmt.Fprintln(os.Stderr, "the limits of the provider are not kept:", err)
+				}
+			}
 		case "limit":
 			stop(errors.New(e.Text))
 		case "end":
@@ -185,12 +203,12 @@ func (c *core) watch(job string, events io.Reader, most float64, ready chan<- st
 		stop(errors.New("the proxy of the sandbox broke"))
 		io.Copy(io.Discard, events) // or the proxy could never end
 		if rest := most - used.USD; math.IsInf(rest, 1) {
-			add(contract.Usage{}) // nobody knows how much, and the meter stops the run when another limit counts
+			add("", contract.Usage{}) // nobody knows how much, and the meter stops the run when another limit counts
 		} else if rest > 0 {
-			add(contract.Usage{USD: rest})
+			add("", contract.Usage{USD: rest})
 		}
 	}
-	return spending{used, refused}
+	return spending{usage: used, refused: refused, limited: limited && !over}
 }
 
 // claims holds the data folders of this process. The planner, the worker and the reviewer of one job

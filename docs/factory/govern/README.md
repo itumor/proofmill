@@ -170,8 +170,8 @@ See the panel first with sample jobs, without a factory or a login: `make ui-dem
 | a job | what the role that works does now, its plan, each attempt with its evidence, its requests and ticket after the merge, the cost of each model, how to [look at the work in Claude Code](../guides/open.md), and all records |
 | Approvals | the ticket next to the plan, for those who may decide |
 | Autonomy | how far each class of change is from merging alone |
-| Results | [what became of the tickets](../learn/README.md#see-whether-the-factory-works): how many were merged and are still good, time, cost, and where the others stopped |
-| Cost | today against the limit, a chart of 30 days, and the cost by model and by job |
+| Results | [what became of the tickets](../learn/README.md#see-whether-the-factory-works): how many were merged and are still good, time, cost, and where the others stopped. An operator or an admin [judges a sample](../learn/README.md#judge-a-sample-after-the-merge) of what merged without a person here |
+| Cost | today against the limit, [how much of the limits of Claude, Codex and the API keys is used](../run/README.md#how-much-of-a-limit-is-left), a chart of 30 days, and the cost by model and by job |
 | Log | the audit log, with the check of its chain |
 | Setup | projects, connections, how models are reached, features, models and limits, without secrets. An admin changes all of them but the features here |
 | Automation | the switches of a project for what the factory does without a person, from the setup page or the first page. An admin changes them here, see [Auto mode](../guides/auto-mode.md) |
@@ -329,7 +329,8 @@ revert (`reverted --practised JOB`). `reverted JOB`, or the button in the panel,
 Both need the role operator or admin, and the policy is asked: for an exercise like for a start, for a
 real revert like for a cancel, so that a freeze of new work does not hide a wrong merge. `undo` and
 `after-merge` ask for both: without the right to start they draft nothing, but the class is locked.
-`undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
+**Wrong** for a [sample after the merge](../learn/README.md#judge-a-sample-after-the-merge) puts the class back too, and the
+policy is asked like for a cancel. `undo` and the revert of a broken release do this too; `undo --practised JOB` is the planned exercise.
 
 A prediction counts when the factory looked twice: once after the CI of the request passed, and once
 after a person merged it. `autonomy`, a run, `after-merge` and the panel all look; `autonomy` prints only
@@ -375,7 +376,14 @@ page of the job says why:
   in ten minutes.
 - The switch is still on, nobody stopped the factory, and the policy allows it.
 
-The merge call names the commit, so the forge refuses it when somebody pushes in the last moment.
+The merge call names the commit, so the forge refuses it when somebody pushes in the last moment. The forge can make the
+factory wait, because it still looks for conflicts. After such a wait, also at `auto`, the factory reads the checks and
+the reviews once more. When a check is red, running, new, gone or cannot be read, or the target branch is another one,
+it does not merge in this look.
+
+At `auto` and `auto_now`, three refusals of the forge for one commit end the tries, and a person merges. A forge that is
+away, busy or too slow refuses nothing: the next look reads all of the above again and then tries again, until a day
+after the first try without an answer. Then a person merges.
 
 | Tickets from | Can they merge at once? |
 |---|---|
@@ -400,7 +408,7 @@ what the factory is about to merge. Know what that means: a rule "one approval" 
 program, and the approval stays when something stops the merge in the last moment. Where a person has to look, leave `approver` out or ask for the review of a code owner.
 
 **After a merge** the factory watches the CI of the main branch for two hours. When it fails, when `after-merge` finds a broken
-release, or when the change is taken back with `undo`, `reverted` or the button, the project goes back to
+release, when the change is taken back with `undo`, `reverted` or the button, or when a person judges a sample of it as wrong, the project goes back to
 `propose` for every class, and so does every other project that writes to one of its repos. The config stays as it is.
 In [auto mode](../guides/auto-mode.md) `run --watch` turns it on again by itself, when nothing but a broken main
 branch had turned it off, and the checks of its newest commit have passed for ten minutes. A project outside auto mode that merges at once in the
