@@ -278,8 +278,8 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			}
 		}
 		c, err := load()
-		if cmd == "open" {
-			c, err = &config.Config{}, nil // it only needs the data folder
+		if cmd == "open" || extra.NoConfig {
+			c, err = &config.Config{}, nil // open only needs the data folder
 		}
 		if cmd == "kit" && slices.Equal(fs.Args()[1:], []string{"guide"}) {
 			c, err = &config.Config{}, nil // it says how to write the first config

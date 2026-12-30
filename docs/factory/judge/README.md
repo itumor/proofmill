@@ -49,6 +49,30 @@ Impact: `example.com/app/web`, unknown (may be incomplete)
 
 It names the Go packages of the same repo that import a changed package directly. `unknown` means that a changed file is not Go, or that the scan could not read everything, so the change may reach further. `no importer found` means that only Go files changed and no package of the repo imports theirs. The line is information: it changes no risk class and stops no merge, and the reviewing model does not see it. Dynamic dispatch, plugins, wiring in configuration and other repos are missed, so still read the class and the diff.
 
+### List the upgrades: `upgrades`
+
+`proofmill upgrades` lists what the `go.mod` files in the current folder and below require. It starts no job, writes no file, runs nothing from the repo and needs no `factory.yaml`. Without a flag it uses no network.
+
+```text
+$ proofmill upgrades --latest
+go.mod  example.com/lib  v1.2.0  newer: v1.4.0  new major version, for a person: example.com/lib/v3 v3.1.0
+go.mod  example.com/fork  v1.0.0  not upgradable
+go.mod  example.com/deep  v1.0.0  indirect
+```
+
+- `not upgradable` is a module with a `replace` line. That choice stays with a person.
+- `--latest` asks the first proxy in `GOPROXY`, by default `proxy.golang.org`, which then sees the names of the modules that are required directly. Names that `GOPRIVATE` or `GONOPROXY` cover are not sent, and no version is shown for them. When a call fails, the command ends with exit code 1 and says that the versions are not complete.
+- `--latest --json` prints each upgrade within a major version as a finding for [`detect`](../config.md#detect), which needs `upgrades` in `features.detect.sources` and prints the ticket that each one would make. A new major version is never in this list.
+
+```sh
+proofmill upgrades --latest --json > upgrades.json
+proofmill --config factory.yaml detect --findings upgrades.json
+```
+
+Nothing becomes a ticket by itself: choose one, and create it in your tracker. The job then goes through the plan, the tests and the review of every other job, with at least the class `dependency`, and a change whose tests fail is not merged.
+
+Known limits: only Go modules. A `replace` in `go.work` is not read, and neither is a version that its author took back (`retract`). The checks of a job have no internet, so they can test an upgrade only when the new version is in `vendor/` or in the image of the check. Otherwise run the two `go` commands of the finding yourself.
+
 ## Checks in a plan
 
 A check has to be able to fail. If a check passes before the change, it also runs in an empty folder and with nonsense in every file. If it passes in both, it is `skipped` with "proves nothing". A plan in which every check is like that is refused: `true` and `sh test.sh || true` before the work starts, `sh test.sh | sort` and `test -d .` when the checks run. If it passes with nonsense and only the empty folder stops it, such as `test -f times.sh` for a file that was there before, it is `skipped` with "says nothing about the change", and the job goes on. How strict a check is stays the writer's choice: `sh -n times.sh` proves the syntax and no more.
