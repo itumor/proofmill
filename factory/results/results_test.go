@@ -86,6 +86,7 @@ func TestEveryResult(t *testing.T) {
 		"request open":          {done, cfg, late, Waiting, "merge or close it"},
 		"it merges by itself":   {with(`autonomy.opened {"level":"auto_now"}`), &alone, late, Waiting, "The factory merges it"},
 		"merging is locked":     {with(`autonomy.opened {"level":"auto_now"}`, `autonomy.held {"why":"merging without a person is off for this project until an admin turns it on again: x"}`), &alone, late, Waiting, "An admin turns it on again"},
+		"main is broken":        {with(`autonomy.opened {"level":"auto_now"}`, `autonomy.held {"why":"merging without a person is off for this project until the checks of the main branch pass again: x"}`), &alone, late, Waiting, "goes on when its checks pass again"},
 		"a protected class":     {with(`autonomy.opened {"level":"propose"}`), &alone, late, Waiting, "merge or close it"},
 		"switched back":         {with(`autonomy.opened {"level":"auto_now"}`), cfg, late, Waiting, "merge or close it"},
 		"request conflict":      {with(`request.state {"url":"` + url + `","state":"open","conflict":true}`), cfg, late, Waiting, "Solve it, or close"},

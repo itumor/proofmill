@@ -180,6 +180,37 @@ func (s State) Locked(c *config.Config, r config.Route) *Off {
 	return nil
 }
 
+// Broken returns the repos whose target branch has to pass its checks before this route merges at once again
+// by itself. It returns nothing when an admin has to turn it on: outside auto mode, when anything but a broken
+// target branch turned it off, and when a project that is not in auto mode merges at once in one of the repos.
+func (s State) Broken(c *config.Config, r config.Route) (repos []string) {
+	if !r.AutoMode || slices.ContainsFunc(c.Routes, func(o config.Route) bool { return !o.AutoMode && o.MayMerge() == 2 && Shared(c, o, r) }) {
+		return nil
+	}
+	want := off(c, r)
+	for _, o := range s.Off {
+		if !o.near(want) || !slices.ContainsFunc(o.Repos, want.has) {
+			continue
+		}
+		cause := strings.Fields(o.Cause)
+		if len(cause) != 3 || cause[0] != "main" || !want.has(cause[1]) {
+			return nil
+		}
+		if !slices.Contains(repos, cause[1]) {
+			repos = append(repos, cause[1])
+		}
+	}
+	return repos
+}
+
+// Until says what ends a lock.
+func (s State) Until(c *config.Config, r config.Route) string {
+	if len(s.Broken(c, r)) > 0 {
+		return "until the checks of the main branch pass again"
+	}
+	return "until an admin turns it on again"
+}
+
 func off(c *config.Config, r config.Route) Off {
 	return Off{Connection: r.To.Connection, Server: Server(c, r), Repos: r.To.Repos}
 }

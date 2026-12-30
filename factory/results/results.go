@@ -131,7 +131,7 @@ type Job struct {
 	restarted     bool
 	red           bool
 	atOnce        bool            // the request was opened to merge without a person and without trust
-	locked        bool            // it does not, because a merge went wrong and no admin turned merging on again
+	locked        string          // it does not, because a merge went wrong, and this says until when
 	guess         float64         // the part of USD that is an estimate
 	lost          float64         // booked for the last worker, which did not say what it used
 	kept          map[string]bool // the requests whose conflict the factory leaves to a person
@@ -315,12 +315,14 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	case "autonomy.opened":
 		var o struct{ Level string }
 		read(&o)
-		j.atOnce, j.locked = o.Level == "auto_now", false
+		j.atOnce, j.locked = o.Level == "auto_now", ""
 		return false // the request itself is in another record
 	case "autonomy.held":
 		var h struct{ Why string }
 		read(&h)
-		j.locked = strings.HasPrefix(h.Why, "merging without a person is off for this project")
+		if j.locked = ""; strings.HasPrefix(h.Why, "merging without a person is off for this project") {
+			j.locked = h.Why
+		}
 		return false
 	case "autonomy.outcome":
 		var o struct {
@@ -582,7 +584,10 @@ func (j *Job) waits(c *config.Config) {
 		j.Next = "Read the request, and merge or close it."
 		if j.atOnce && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.MayMerge() == 2 }) {
 			j.Next = "The factory merges it when everything passes. The page of the job says what speaks against that."
-			if j.locked {
+			switch {
+			case strings.Contains(j.locked, " until the checks of the main branch pass again"):
+				j.Next = "Merging without a person is off since a merge broke the main branch. The factory goes on when its checks pass again."
+			case j.locked != "":
 				j.Next = "Merging without a person is off since a merge went wrong. An admin turns it on again on the page Automation, and then the factory merges this."
 			}
 		}

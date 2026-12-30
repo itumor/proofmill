@@ -1,10 +1,12 @@
 package govern
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -202,6 +204,27 @@ func (l *line) until(what string, ok func() bool) {
 	}
 }
 
+// watch keeps a factory running until something has happened.
+func (l *line) watch(ok func() bool) {
+	l.t.Helper()
+	c := l.command(l.t, l.dir, "run", "--watch", "--every", "1s")
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Start(); err != nil {
+		l.t.Fatal(err)
+	}
+	end := time.Now().Add(4 * time.Minute)
+	for !ok() && time.Now().Before(end) {
+		time.Sleep(time.Second)
+	}
+	done := ok()
+	c.Process.Signal(os.Interrupt)
+	c.Wait()
+	if !done {
+		l.t.Fatalf("it never happened while the factory kept running:\n%s", out.String())
+	}
+}
+
 func (l *line) merges(n int) {
 	l.t.Helper()
 	l.until("the merge of "+l.job(n), func() bool { return l.request(n).Merged })
@@ -253,6 +276,39 @@ func TestMergeAtOnceOnGitea(t *testing.T) {
 		if off := l.last(two, "autonomy.off"); !strings.Contains(off, "taken back") {
 			t.Errorf("undo left merging at once on: %q %s", off, out)
 		}
+	})
+	t.Run("a main branch that is green again", func(t *testing.T) {
+		t.Parallel()
+		l := newLine(t)
+		l.save(strings.Replace(l.config, "autonomy: auto_now", "auto_mode: true", 1))
+		one, two := l.write(l.server, l.text("a.py", "")), l.write(l.server, l.text("b.py", ""))
+		l.opened(one, two)
+		l.until("the first merge", func() bool { return l.request(one).Merged || l.request(two).Merged })
+		if l.request(two).Merged {
+			one, two = two, one
+		}
+		l.ci(l.request(one).Commit, "failure")
+		l.stays(two, "until the checks of the main branch pass again: the CI of the main branch failed")
+		l.ci(l.request(one).Commit, "success")
+		asked := filepath.Join(l.dir, "data", "asked.json")
+		since := regexp.MustCompile(`"at":"[^"]*","commit":"` + l.request(one).Commit)
+		l.watch(func() bool { b, _ := os.ReadFile(asked); return since.Match(b) })
+		if on := l.last(0, "autonomy.on"); on != "" || l.request(two).Merged {
+			t.Fatalf("it did not wait for a check that begins late: %q", on)
+		}
+		b, err := os.ReadFile(asked) // as if the wait were over
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = since.ReplaceAll(b, []byte(`"at":"`+time.Now().Add(-11*time.Minute).UTC().Format(time.RFC3339)+`","commit":"`+l.request(one).Commit))
+		if err := os.WriteFile(asked, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l.watch(func() bool { return l.last(0, "autonomy.on") != "" })
+		if on := l.last(0, "autonomy.on"); !strings.Contains(on, "pass again: "+l.full) {
+			t.Error(on)
+		}
+		l.merges(two)
 	})
 	t.Run("a branch protection and a second account", func(t *testing.T) {
 		t.Parallel()
