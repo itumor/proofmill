@@ -25,6 +25,13 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
   commit follows the old one on the same branch. A ticket whose request is already open gets no second one.
   When a person has pushed to the branch, the push fails and the ticket waits for that person.
 
+It does not keep the half-done files of a writer that failed, because they can be wrong. When the job
+[tries again](#recovery), the next writer starts with an empty result folder. Its feedback says as text which
+steps the failed one reached last, eight at most, and that its files are gone. The steps come from a model, so they
+are marked as untrusted, and one with a secret is withheld. The record `recover` in the audit log has the newest of
+them as `last_step`. The page of the job shows it below **Attempts**, and `proofmill results --json` gives it for the job.
+A writer that did not start, or that shows no steps, such as many external programs, leaves no such text.
+
 On GitHub, GitLab and Gitea the new status label goes on before the old one comes off. After a crash between the
 two a ticket keeps both. It counts as in review and is not taken again. The old label goes when the factory closes the ticket after the merge, or remove it by hand.
 
@@ -113,7 +120,7 @@ somebody else changed or closed a request while the factory was away, nobody rep
 A CI that failed once has to pass. When it gives no result for the repair within 30 minutes, the run ends as
 `failed`, and the next run looks again.
 
-Each try is a record `recover` in the audit log, with step, number, limit and cause. The panel shows "try 2 of 3"
+Each try is a record `recover` in the audit log, with step, number, limit and cause, and with `last_step` when a writer failed. The panel shows "try 2 of 3"
 and what failed. When no try is left, the reason of the job says so.
 
 The number counts for one run of a job. A job that ends as `failed` may start again in a later run, as the
