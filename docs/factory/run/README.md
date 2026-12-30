@@ -128,6 +128,7 @@ All steps of a job share the one number, and every try counts towards `usd_per_r
 | The change adds something that looks like a secret | The writer gets the file, the line and the kind, never the value, and takes it out. |
 | The same check refuses the change twice in a row | The planner makes a new plan, see [A new plan](#a-new-plan). |
 | The plan holds something that looks like a secret | The planner makes a new plan before any writer starts, see [A secret in the plan](#a-secret-in-the-plan). |
+| The planner says that no plan is possible | The job ends, see [No plan is possible](#no-plan-is-possible). |
 | The writer makes the same refused patch again, and the project has `repeat_stop` | The job ends, see [Stop a repeated patch](#stop-a-repeated-patch). |
 | The CI of the request | The writer gets the log. When the patch stays the same, its checks and review are not repeated. The new commit starts the CI again. |
 | The factory stops during a repair of the CI | The next run asks the policy again and goes on, with the tries that are left. |
@@ -222,6 +223,22 @@ looks for that directly after the planner, before the plan is stored or shown an
 - The job ends as `refused` with `refused: the ticket or plan contains a <kind>` when the new plan has the same problem, when
   a person wrote or approved the plan, when the ticket itself holds the text, or when no try is left.
 - The value is in no reason and no record. The text of the request is searched once more before it is opened.
+
+### No plan is possible
+
+Sometimes no change in the repos can solve a ticket, for example because the code that it names is not there. The
+built-in planner then answers with `{"no_plan": "the reason"}` in `plan.json` in place of a plan.
+
+- The job ends at once as `refused` with `refused: no plan is possible: <reason>`. It uses no other try, and like every refused
+  ticket it is not tried again before the text of the ticket or the config changes.
+- The page of the job shows the reason, and the ticket gets one comment with it. Names, issue numbers and addresses in the
+  comment do nothing. The status of the ticket stays as it is.
+- When the reason holds something that looks like a secret, the page, the log and the comment only say that the text was withheld.
+- When the tracker refuses the comment, the audit log has the record `comment.failed`, and the job ends in the same way. A ticket in
+  a folder and an external intake get no comment.
+- A missing, empty or malformed answer is no such answer, also `no_plan` without a reason or next to the fields of a plan. The planner
+  is asked again.
+- A ticket that is only unclear is no case for this. An external planner cannot give this answer.
 
 ### Stop a repeated patch
 

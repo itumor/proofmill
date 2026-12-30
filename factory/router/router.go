@@ -301,6 +301,7 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			os.RemoveAll(j.tmp)
 		}
 	}()
+	outer := ctx // goes on when the job reached a limit
 	ctx, done := audit.WatchProject(ctx, r.log, r.actor, j.res.Ticket, j.project,
 		j.cfg.Limit("usd_per_run"), j.cfg.Limit("usd_per_day"), j.cfg.Limit("usd_per_project_day"))
 	defer done()
@@ -366,6 +367,9 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 				if err := os.RemoveAll(r.ledger.Outbox(j.res.Ticket)); err != nil {
 					return used, err
 				}
+			}
+			if err := j.tell(outer); err != nil { // the last step, so that no later run says it again
+				return used, err
 			}
 		}
 	}
@@ -458,6 +462,7 @@ type job struct {
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
 	leaked  bool           // one of these plans held a secret, so the next one that does ends the job
+	comment string         // for the ticket, once the end of the job is stored
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
 	apart   bool           // the acceptance checks wait until every repo is written
 	update  *update        // of a bot, which the change has to contain
@@ -1150,6 +1155,8 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 			return j.spent(ctx, used, err)
 		}); errors.Is(err, config.ErrProfile) {
 			return "refused", err
+		} else if none, ok := errors.AsType[*ports.NoPlan](err); ok {
+			return "refused", j.planless(ctx, none.Reason)
 		} else if err != nil {
 			return "failed", err
 		}
@@ -1195,6 +1202,35 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 		return "failed", err
 	}
 	return "", nil
+}
+
+// planless is the reason of a job for which the planner found that no plan is possible. It keeps the comment
+// for the ticket until the end of the job is stored.
+func (j *job) planless(ctx context.Context, said string) error {
+	why := j.withheld(oneLine(Visible(said))) // hidden characters could split a secret
+	if patch.FindSecret([]byte(said), j.known()) != "" {
+		why = j.withheld(said)
+	}
+	err := error(&ports.NoPlan{Reason: why})
+	if j.update == nil { // the request of a bot has no ticket
+		j.comment = "Proofmill: " + Inert(err.Error())
+	}
+	if limit := audit.Limit(ctx); limit != nil { // the answer reached it, and stays an answer
+		return fmt.Errorf("%w; %w", limit, err)
+	}
+	return err
+}
+
+// tell writes the comment of the job on its ticket. When the tracker refuses it, only the log says so.
+func (j *job) tell(ctx context.Context) error {
+	c, ok := j.Intake.(ports.Commenter)
+	if j.comment == "" || !ok {
+		return nil
+	}
+	if err := c.Comment(ctx, j.ticket, j.comment); err != nil {
+		return j.record("comment.failed", j.res.Ticket, map[string]any{"cause": j.withheld(err.Error())})
+	}
+	return nil
 }
 
 func lessonPaths(l []ports.Lesson) []string {
