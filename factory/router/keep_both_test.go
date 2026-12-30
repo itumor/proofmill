@@ -52,6 +52,10 @@ func TestKeepBothKeepsTwoAddedEntries(t *testing.T) {
 		"an empty file":    {"", "- ours\n", "- theirs\n", "- theirs\n- ours\n"},
 		"blocks are whole": {oldList, oldList + "- ours\n  more\n", oldList + "- theirs\n  more\n", oldList + "- theirs\n  more\n- ours\n  more\n"},
 		"other places too": {oldList, "top\n" + oldList + "- ours\n", "# Changes\n\n- new\n- old\n- theirs\n", "top\n# Changes\n\n- new\n- old\n- theirs\n- ours\n"},
+		"ours has more":    {oldList, oldList + "- same\n- ours\n", oldList + "- same\n", oldList + "- same\n- ours\n"},
+		"both have more":   {oldList, oldList + "- same\n- ours\n", oldList + "- same\n- theirs\n", oldList + "- same\n- theirs\n- ours\n"},
+		"more above it":    {oldList, oldList + "- ours\n- same\n", oldList + "- same\n", oldList + "- ours\n- same\n"},
+		"a blank between":  {oldList, oldList + "\n## ours\n", oldList + "\n## theirs\n", oldList + "\n## theirs\n\n## ours\n"},
 		"text like a diff": {oldList, oldList + "@@ -1,2 +1,2 @@\n", oldList + "=======\n", oldList + "=======\n@@ -1,2 +1,2 @@\n"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -317,8 +317,8 @@ routes:
     keep_both: [CHANGELOG.md]
 ```
 
-The result has the lines that the newest base added and after them the lines of the request. A block that both sides
-added alike is there once. The record `conflict.solved` says `by: git`. The attempt is one try of the job, and every
+The result has the lines that the newest base added and after them the lines of the request. Lines that both sides
+added alike at the start of their blocks are there once, and so is a block that is the end of the other one. The record `conflict.solved` says `by: git`. The attempt is one try of the job, and every
 check, the review and the CI run on the result, as for any other conflict.
 
 The writer solves the conflict as before, with all its files, when:

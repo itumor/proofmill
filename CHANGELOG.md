@@ -107,6 +107,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - Ten jobs at the same time no longer use up the 5000 calls that GitHub allows in an hour. With more than four jobs the factory looks at the tracker less often, and it asks a long CI less often.
 - A job over `usd_per_day` or `usd_per_run` starts no further model call. Before, its worker went on calling the model until its container was removed, which on a busy machine could cost much more than the limit.
 - After the factory merged a request by itself, the panel shows it as merged and the ticket is closed in the same round. Before, both could wait up to five minutes, and the page asked a person to merge.
+- `keep_both` keeps a line once when both sides of a conflict added it and one of them added more. Before, such a line stood there twice.
 - `auto_now`: a request merges by itself also when its work went on in a later run, such as after a conflict that came later or a push that failed. Before, the factory forgot who wrote the ticket and left the request to a person. Finished work that an older version stored still goes to a person.
 - `auto_now`: when the same commit is judged again while the factory looks at the request, the newer result counts.
 - The page Results no longer asks a person to merge a request that the factory merges by itself.
