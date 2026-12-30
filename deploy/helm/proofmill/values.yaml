@@ -1,5 +1,6 @@
 # The router, the panel and the proxies run image:version; workers use the images of their harness. An image that
-# already has a tag or a digest is used as it is, and version does not count.
+# already has a tag or a digest is used as it is, and version does not count. No public image exists yet: build it
+# with make -C deploy image harness, push it to a registry that the cluster can reach, and name it here.
 image: proofmill
 version: latest # in quotes, as in "0.1.0"
 pullPolicy: IfNotPresent

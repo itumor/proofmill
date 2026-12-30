@@ -1,15 +1,19 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -86,7 +90,7 @@ func TestFailoverAfter529(t *testing.T) {
 			t.Errorf("%d: asked %v", code, models())
 		}
 		const usd = (100*10 + 50*20) / 1e6 // at the price of the second
-		if e := events(); len(e) != 1 || e[0].Type != "usage" || !e[0].Measured || !near(e[0].USD, usd) {
+		if e := events(); len(e) != 2 || !reflect.DeepEqual(e[0], Event{Type: "usage", Measured: true, Model: "first"}) || e[1].Type != "usage" || !e[1].Measured || !near(e[1].USD, usd) || e[1].Model != "second" {
 			t.Errorf("%d: %+v", code, e)
 		}
 		if !near(m.spent, usd) || !near(m.reserved, 0) {
@@ -112,8 +116,84 @@ func TestFailoverAfterTimeout(t *testing.T) {
 	if len(e) != 2 || e[0].Type != "usage" || e[0].Measured || !near(e[0].USD, most) || !e[1].Measured || !near(e[1].USD, 2000/1e6) {
 		t.Errorf("the call that ran out of time must count at its highest price %v: %+v", most, e)
 	}
+	if len(e) == 2 && (e[0].Model != "first" || e[1].Model != "second") {
+		t.Errorf("the log names the wrong models: %+v", e)
+	}
 	if !near(m.reserved, 0) {
 		t.Error("still reserved:", m.reserved)
+	}
+}
+
+// Two companies are one chain only behind a gateway, which has one address and one key for both. The
+// stand-ins speak the API that Codex uses. Each call counts at the price of the company that had it.
+func TestFailoverFromOneCompanyToTheOther(t *testing.T) {
+	const said = `{"object":"response","status":"completed","usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":400},"output_tokens":100}}`
+	var down atomic.Bool
+	company := func(name string, broken *atomic.Bool) (*httptest.Server, *atomic.Int64) {
+		calls := new(atomic.Int64)
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Model string }
+			json.NewDecoder(r.Body).Decode(&in)
+			calls.Add(1)
+			if in.Model != name || r.URL.Path != "/v1/responses" {
+				t.Errorf("%s got a call to %s for %q", name, r.URL.Path, in.Model)
+			}
+			if broken != nil && broken.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, said)
+		}))
+		t.Cleanup(s.Close)
+		return s, calls
+	}
+	one, ones := company("one/large", &down)
+	two, twos := company("two/large", nil)
+	gateway := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		body, _ := io.ReadAll(r.In.Body)
+		r.Out.Body = io.NopCloser(bytes.NewReader(body))
+		if r.In.Header.Get("Authorization") != "Bearer "+fakeKey {
+			t.Error("the gateway got no key")
+		}
+		to := one.URL
+		if bytes.Contains(body, []byte(`"model":"two/large"`)) {
+			to = two.URL
+		}
+		u, _ := url.Parse(to)
+		r.SetURL(u)
+	}})
+	t.Cleanup(gateway.Close)
+
+	var mu sync.Mutex
+	var events []Event
+	m, err := NewModel(Upstream{Provider: "openai-compatible", URL: gateway.URL + "/v1", Key: fakeKey, LimitUSD: 100,
+		Model: "one/large", Price: Price{Input: 2, Output: 10, CacheRead: .5, CacheWrite: 2},
+		Next: []Entry{{Model: "two/large", Price: Price{Input: 5, Output: 25, CacheRead: 1, CacheWrite: 5}}}},
+		func(e Event) { mu.Lock(); events = append(events, e); mu.Unlock() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := httptest.NewServer(m)
+	t.Cleanup(p.Close)
+	for _, broken := range []bool{false, true} {
+		down.Store(broken)
+		if code, body := post(t, p.URL+"/v1/responses", `{"model":"any","input":"hello","max_output_tokens":1000}`); code != 200 || body != said {
+			t.Fatalf("broken %v: the worker got %d %s", broken, code, body)
+		}
+	}
+	const first, other = (600*2 + 400*.5 + 100*10) / 1e6, (600*5 + 400*1 + 100*25) / 1e6
+	want := []Event{{Model: "one/large", USD: first, InputTokens: 1000, OutputTokens: 100}, {Model: "one/large"}, {Model: "two/large", USD: other, InputTokens: 1000, OutputTokens: 100}}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != len(want) || ones.Load() != 2 || twos.Load() != 1 {
+		t.Fatalf("%d and %d calls: %+v", ones.Load(), twos.Load(), events)
+	}
+	for i, w := range want {
+		e := events[i]
+		if e.Type != "usage" || !e.Measured || e.Model != w.Model || !near(e.USD, w.USD) || e.InputTokens != w.InputTokens || e.OutputTokens != w.OutputTokens {
+			t.Errorf("call %d: %+v, want %+v", i, e, w)
+		}
 	}
 }
 

@@ -1,6 +1,6 @@
 # GitLab, from issue to merge request
 
-This works with GitLab.com and with your own server, also with the free edition. The steps for models, images and packs are those of the [GitHub guide](github.md); this page has what is different.
+This works with GitLab.com and with your own server, also with the free edition. The steps for models, images and packs are those of the [GitHub guide](github.md); this page has what is different. The program `proofmill` is installed [as the README says](../../../README.md#use-it-for-real).
 
 ## 1. Make a token
 
@@ -43,9 +43,17 @@ features:
 - Nested groups, a port and a subfolder in the address work.
 - With two repos, the tickets come from the first one. Set `path` on the connection for another place.
 - **Several repos in one job** give one merge request each. Each names the ones that have to be merged first. Put only repos into one route that the same people may read, because the planner reads all of them.
-- If your model server is in a private network, name its network: `features.sandbox.private_ranges: ["10.0.0.0/8"]`.
+- A model server in a private network needs no setting. Only another host that a worker must reach goes into `features.sandbox.allow_hosts`, with its network in `features.sandbox.private_ranges`.
 
 ## 3. Check it and start
+
+In the folder of your `factory.yaml`, set the variables:
+
+```bash
+export PROOFMILL_GITLAB_TOKEN=... PROOFMILL_MODEL_KEY=...
+```
+
+Then check and run. `doctor` checks the settings and the connections and should end with `no problems found`. `run` should say `This run worked on` and the number of tickets.
 
 ```bash
 proofmill doctor && proofmill run

@@ -2,6 +2,7 @@ package checks
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -21,6 +22,17 @@ import (
 //go:embed review.md
 var reviewPrompt string
 
+// survivorsPrompt goes behind it when mistakes that a program planted were not noticed.
+const survivorsPrompt = `
+## Where the tests are weak
+
+` + "`survivors.txt`" + ` lists small mistakes that a program planted into the added lines, one at a time and
+only in a copy: "file:line: the expression as it is -> the planted mistake". The checks of the plan passed
+with each of them, so they do not show that these places are right. Look at each place with care, because
+nothing else did. The planted mistakes are not in the change, and a weak test alone is no defect: report a
+finding only when the change itself is wrong there.
+`
+
 func init() {
 	ports.Register("review_agent", "builtin", func(e ports.Env) (ports.Check, error) {
 		p, err := packs.Load(e.Config.Dir, e.Route.Pack)
@@ -30,8 +42,9 @@ func init() {
 
 // review asks another model than the writer's, in a new session. It sees the ticket and the diff.
 type review struct {
-	env   ports.Env
-	packs []packs.Pack
+	env    ports.Env
+	packs  []packs.Pack
+	prompt string // in place of the built-in text; only a measurement sets it
 }
 
 // Finding is one defect that a reviewer reports.
@@ -204,8 +217,15 @@ func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v ve
 	if err := os.WriteFile(filepath.Join(dir, "change.diff"), diff, 0o600); err != nil {
 		return v, used, err
 	}
+	prompt := cmp.Or(r.prompt, reviewPrompt)
+	if left := survivors(in.Before); left != "" {
+		if err := os.WriteFile(filepath.Join(dir, "survivors.txt"), []byte(left), 0o600); err != nil {
+			return v, used, err
+		}
+		prompt += survivorsPrompt
+	}
 	used, err = ask.Do(ctx, ask.Question{Sandbox: in.Sandbox, Worker: w, Role: r.role(), Ticket: in.Ticket, Dir: dir,
-		Prompt: reviewPrompt + packs.Text(r.packs, "review"), Answer: "review.json",
+		Prompt: prompt + packs.Text(r.packs, "review"), Answer: "review.json",
 		Limits: r.env.Config.WorkerLimits(),
 		Take: func(b []byte) error {
 			v = verdict{}

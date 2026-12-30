@@ -148,17 +148,22 @@ func TestHarness(t *testing.T) {
 		"opencode, anthropic": {Harness: "opencode", Provider: "anthropic"},
 		"opencode, openai":    {Harness: "opencode", Provider: "openai"},
 		"codex, responses":    {Harness: "codex", Provider: "openai-compatible"},
+		// Codex knows this name and works in another way with it, so the image needs more than for test-model.
+		"codex, openai": {Harness: "codex", Provider: "openai", Model: "gpt-6.2-sol"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			harnessImage(t, m.Harness)
 			server := stub(t, net)
-			m.Model, m.Key, m.URL = "test-model", "env:PROOFMILL_FAKE_MODEL_KEY", "http://"+server+":8000/v1"
+			if m.Model == "" {
+				m.Model = "test-model"
+			}
+			m.Key, m.URL = "env:PROOFMILL_FAKE_MODEL_KEY", "http://"+server+":8000/v1"
 			if m.Provider == "anthropic" {
 				m.URL = "http://" + server + ":8000"
 			}
 			c := &config.Config{Models: map[string]config.Model{"writer": m}, Features: map[string]config.Feature{"model_choice": {On: true,
-				Settings: map[string]any{"prices": map[string]any{"test-model": map[string]any{"input": 1, "output": 10}}}}}}
+				Settings: map[string]any{"prices": map[string]any{m.Model: map[string]any{"input": 1, "output": 10}}}}}}
 			s := provider(t, "docker", c, map[string]any{"network": net, "proxy_image": proxyImage})
 			models, _, err := ports.One[ports.Models](ports.Env{Config: c}, "model_choice")
 			if err != nil {
@@ -182,7 +187,7 @@ func TestHarness(t *testing.T) {
 				t.Errorf("the program is not repaired: %s\n%s\nmodel server: %s", b, o.Log, log)
 			}
 			calls := int64(strings.Count(log, `"path"`))
-			if strings.Contains(log, `"key_ok":false`) || strings.Count(log, `"model":"test-model"`) != int(calls) || calls < 2 {
+			if strings.Contains(log, `"key_ok":false`) || strings.Count(log, `"model":"`+m.Model+`"`) != int(calls) || calls < 2 {
 				t.Error("model server:", log)
 			}
 			if u := o.Usage; !u.Measured || u.InputTokens != 1000*calls || u.OutputTokens != 100*calls || u.USD < 0.0019*float64(calls) || u.USD > 0.0021*float64(calls) {

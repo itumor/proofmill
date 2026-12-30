@@ -4,8 +4,25 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strings"
 	"testing"
 )
+
+// The name of the Secret for a private registry reaches the pods of the chart and the sandboxes.
+func TestChartPullSecret(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("helm", "template", "factory", "../../deploy/helm/proofmill", "--set", "config.version=1,pullSecret=registry-login")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	for _, want := range []string{"pull_secret: registry-login", `imagePullSecrets: [{ name: "registry-login" }]`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+}
 
 // The router, the panel and the proxies run the same image: the name and the version of the values, or a
 // full name as it is. It needs no cluster for this.
