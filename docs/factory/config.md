@@ -215,7 +215,7 @@ How each role reaches its model: harness, model, access and price.
 | `prices.<name>.output` | number, 0 or more | **required** | Tokens that the model writes. |
 | `prices.<name>.cache_read` | number, 0 or more |  | Tokens read from the cache. Without it `input` counts. |
 | `prices.<name>.cache_write` | number, 0 or more |  | Tokens written to the cache. Without it `input` counts. |
-| `failover` | `true` or `false` | `false` | Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, or when no answer begins within 3 minutes, and never after 400, 401 or 403. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model. |
+| `failover` | `true` or `false` | `false` | Failover is off by default. When it is on, a call goes to the next model in `models.<name>.models` after an answer of 500, 502, 503, 504 or 529, after a 429 that names the time at which the limit ends, or when no answer begins within 3 minutes, and never after 400, 401 or 403. A new run starts with the first model of the chain that has no usage limit, and a job waits only when all of them have one. Each call counts at the price of the model that answered, and one that ran out of time at its highest price. It works with the provider `builtin`. The record of the job still names only the first model. |
 
 ### clarify
 

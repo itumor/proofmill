@@ -10,6 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
+- A usage limit of a model costs waiting time and no try. After a 429 all jobs leave that model alone until the time in `Retry-After` or in the reset headers of the provider, or ask again every 15 minutes when there is none, and then go on at the same step. With `failover` on, they use the next model instead of waiting. The panel does not show the wait yet.
 - `proofmill lesson draft <job>` prints a lesson from the cause of a stopped job and the checks that failed last, without text of the ticket. It writes nothing and opens no request: a person finishes the text and passes it to `lesson propose`.
 - `proofmill faults` lists what can break around a job, such as a forge that is down, a model that does not answer, a full disk or a kill, and how the job has to end then. `proofmill faults NAME` prints one case. The command runs nothing and needs no settings; tests prove each line. The list is in `docs/factory/security/crash.md`.
 - `proofmill visual diff BEFORE.png AFTER.png` compares two screenshots of the same size and prints the changed blocks with their place and size, the 50 largest at most, and the share of changed pixels. It fails above `--threshold`, 1 percent by default, and writes no file. No job takes screenshots yet.
