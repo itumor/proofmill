@@ -145,14 +145,7 @@ func firstRepo(c *config.Config, dir string, labels []string) string {
 
 func (t ticketFile) compared(file, repo string) (compared, error) {
 	out := compared{key: t.Key, file: file, words: map[string]bool{}, files: map[planFile]bool{}}
-	written, err := planInText(t.Body)
-	if err != nil {
-		return out, err
-	}
-	if t.Plan != nil && written != nil {
-		return out, errors.New("the ticket has more than one plan")
-	}
-	p, err := cmp.Or(t.Plan, written).plan([]string{repo})
+	p, err := t.plan([]string{repo})
 	if err != nil {
 		return out, err
 	}
