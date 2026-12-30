@@ -62,6 +62,12 @@ var causes = map[string]*Cause{
 	"held money": {Limit, "the money was used up by new tries after a failure", "Read on the page of the job what failed first." + again},
 }
 
+// stalled is the cause of a worker that limits.worker_quiet_minutes stopped.
+var stalled = &Cause{Trouble, "the worker stalled: it printed nothing for longer than it may", "Read the last steps on the page of the job. If the worker only works without a word, allow more quiet minutes under Setup, Limits." + again}
+
+// wordless is the reason of such a job. The money may stand before it, and the model or the tries behind it.
+var wordless = regexp.MustCompile(`(^|[;:]\s)the worker printed nothing for \d+ (minutes|seconds)\b`)
+
 // rules are asked in this order, and the first one that fits counts. The worker and the forge come
 // before the money, because a worker that dies costs money too.
 var rules = []struct {
@@ -82,6 +88,7 @@ var rules = []struct {
 	{"ci", regexp.MustCompile(`^the CI of .* fails, and no repair round is left`)},
 	{"half", regexp.MustCompile(`requests exist already, so a person has to look`)},
 
+	{"stalled", wordless},
 	{"memory", regexp.MustCompile(`(?i)exit code 137\b|OOMKilled|out of memory|cannot allocate memory`)},
 	{"time", regexp.MustCompile(`stopped after \d+ seconds|did not end within|DeadlineExceeded`)},
 	{"run money", regexp.MustCompile(`reached its spending limit|would pass its limit`)},
@@ -102,6 +109,9 @@ var rules = []struct {
 func match(reason string) *Cause {
 	for _, r := range rules {
 		if r.fits.MatchString(reason) {
+			if r.fits == wordless {
+				return stalled
+			}
 			return causes[r.cause]
 		}
 	}

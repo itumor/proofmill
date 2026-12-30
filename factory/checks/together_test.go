@@ -93,7 +93,7 @@ func TestReposTogether(t *testing.T) {
 				in = append(in, ports.CheckIn{Repo: repo, Clone: clone, Plan: own, Image: "i", Sandbox: box})
 			}
 			slices.SortFunc(in, func(a, b ports.CheckIn) int { return strings.Compare(a.Repo, b.Repo) })
-			r := tests{&runner{base: map[string]outcome{}}}
+			r := tests{runner: &runner{base: map[string]outcome{}}}
 
 			// The round of each repo leaves these checks out.
 			for _, x := range in {

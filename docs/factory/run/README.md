@@ -11,7 +11,22 @@ When two requests change the same lines there, that is a [merge conflict](#merge
 `features.scheduler.shared` names more files that nobody waits for, such as a settings file that nearly every
 change extends: `shared: [settings.json, "api/*.go"]`. A `*` stays inside one folder. Jobs then work side by side
 and conflict more often, so use it together with `resolve_conflicts: true`.
-When more tickets wait than `limits.parallel` allows, a free place is filled within ten seconds.
+When more tickets wait than `limits.parallel` allows, a free place is filled within ten seconds. With more than four
+jobs it takes longer, 25 seconds for ten jobs and at most a minute, so that a forge with a limit of calls is not asked too often.
+
+With `features.after_labels: { on: true }`, a ticket can wait for another one. It is off by default, and then such labels are ignored.
+A ticket with the label `after:KEY` does not start, and costs no plan, until the ticket KEY is closed or one of its requests is merged.
+Until then its state is `waiting` with the reason `waits for KEY`, which `proofmill results` shows. Every run asks again.
+
+- KEY is the name of the job, such as `KAN-12` on Jira or `acme-app-7` for issue 7 of `acme/app`, in upper or lower case. It must be a
+  ticket of the same project, or a file in the same folder. The route does not have to take it.
+- With several `after:` labels the ticket waits for all of them.
+- A ticket that names itself, two tickets that name each other and a KEY that the tracker does not know end as `refused`, and the reason
+  names the keys. The next run after you correct the label starts the ticket. A longer cycle is not found: its tickets wait until you take a label away.
+- A merged request counts when it is in a repo of a route that reads from the same connection and writes to the same one as this route.
+  A ticket file is never closed, so only a merged request ends that wait.
+- An external intake cannot look up a ticket, so there a ticket with such a label is refused.
+- The label only makes a ticket wait. It merges and closes nothing, it changes no lease, and finished work is delivered in any case.
 
 Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
 a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.
@@ -24,6 +39,13 @@ The ledger (`tickets/` in the data folder of a route) remembers two things:
   the worker. When the ticket was edited meanwhile, the new text counts: the job runs again, and its
   commit follows the old one on the same branch. A ticket whose request is already open gets no second one.
   When a person has pushed to the branch, the push fails and the ticket waits for that person.
+
+It does not keep the half-done files of a writer that failed, because they can be wrong. When the job
+[tries again](#recovery), the next writer starts with an empty result folder. Its feedback says as text which
+steps the failed one reached last, eight at most, and that its files are gone. The steps come from a model, so they
+are marked as untrusted, and one with a secret is withheld. The record `recover` in the audit log has the newest of
+them as `last_step`. The page of the job shows it below **Attempts**, and `proofmill results --json` gives it for the job.
+A writer that did not start, or that shows no steps, such as many external programs, leaves no such text.
 
 On GitHub, GitLab and Gitea the new status label goes on before the old one comes off. After a crash between the
 two a ticket keeps both. It counts as in review and is not taken again. The old label goes when the factory closes the ticket after the merge, or remove it by hand.
@@ -113,7 +135,7 @@ somebody else changed or closed a request while the factory was away, nobody rep
 A CI that failed once has to pass. When it gives no result for the repair within 30 minutes, the run ends as
 `failed`, and the next run looks again.
 
-Each try is a record `recover` in the audit log, with step, number, limit and cause. The panel shows "try 2 of 3"
+Each try is a record `recover` in the audit log, with step, number, limit and cause, and with `last_step` when a writer failed. The panel shows "try 2 of 3"
 and what failed. When no try is left, the reason of the job says so.
 
 The number counts for one run of a job. A job that ends as `failed` may start again in a later run, as the
@@ -151,9 +173,9 @@ routes:
     resolve_conflicts: true
 ```
 
-The factory looks while the job waits for the CI of its request, and at the open requests before and after the
-jobs of each run. So a conflict that comes from another merge is found by the next run, and by `run --watch`
-within a few minutes.
+The factory looks while the job waits for the CI of its request, and at the open requests at the start and the
+end of each run and every five minutes between. It solves one conflict at a time beside the tickets, and that takes
+one of the places of `limits.parallel`. When it could not work on a conflict, the next run tries again.
 
 1. The newest base comes into the branch of the request with a merge commit. The factory never rebases and never
    pushes with force.
@@ -186,6 +208,34 @@ a conflict but the base has nothing new, no job starts.
 It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
 person.
 
+### Wait instead of a conflict
+
+`hold_overlap: true` in a route keeps a second job away from a file that an open request already changes. It is
+off by default, `auto_mode` does not turn it on, and it works with and without `resolve_conflicts`.
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    hold_overlap: true
+```
+
+A lease ends with its job, but the request of that job stays open. With the switch on, a job looks at the open
+requests of the factory once it has its plan and its lease, and before it writes. When the plan touches a file or
+folder that a request of another ticket changes, the job ends as `waiting` with the address of that request, and
+writes nothing. `proofmill results` shows the reason and says to merge or close the request. The job keeps its
+plan, and the next run, or the next round of `run --watch`, starts it once the request is merged or closed.
+
+- Files and folders overlap as in the [scheduler](#scheduler): a single Markdown file and the files in
+  `features.scheduler.shared` hold nobody. This also counts when the scheduler is off.
+- Two jobs at the same time are kept apart by the lease: a job gives it back only after its request is stored, so
+  the second one sees that request. With the scheduler off there is no lease, and such a pair is not held.
+- Only requests that the factory opened count. One that an older version opened has no list of files and holds nobody.
+- Finished work whose request could not be opened is held in the same way before the next run delivers it. It is
+  kept, and it is delivered without a new run of the writer once the other request is merged or closed.
+- A job that already has a request of its own is not held, and neither is a repair of that request.
+- Which of two changes is right is not decided here. That stays with the solver above and with a person.
+
 ## Sandbox
 
 A worker is a container (`provider: docker`) or a pod (`provider: kubernetes`). It runs as user 65532
@@ -197,6 +247,14 @@ hold half of it each. When the system kills the worker of a big repo, raise `wor
 cluster needs that much for every job at the same time: a job uses up to one worker, or two checks side by
 side, and a pod that finds no room waits until its time is over. Its only way out is a proxy of its own. Only the start
 flag `--unsafe` allows you to switch the sandbox off.
+
+`limits.worker_quiet_minutes` stops a worker that hangs before its whole time is over: one that prints nothing
+to stderr for that many minutes. The reason of the job then starts with "the worker printed nothing for N
+minutes", and `proofmill results` shows it as stalled. A new try counts as one of `repair_rounds`, as after any
+failure. It is off by default (`0`), and a value from `worker_minutes` on has no effect. Only `docker` and
+`kubernetes` apply it; a sandbox program of your own does not get it. Before you set it, look at one real run
+and check that your harness prints its steps to stderr while it works. One that prints only at its end would be
+stopped in the middle of its work.
 
 When the router is killed, its Docker workers lose the model and the network at once, but the container
 runs on until the next `proofmill run` removes it. In Kubernetes a pod also has its own time limit.
@@ -346,6 +404,8 @@ features:
 - The table and the models that it selects belong to the trust of a route. When one of them changes,
   [autonomy](../govern/README.md) at the levels `shadow` and `auto` starts to count again.
 - The transcript of a profile has its name: `proofmill open JOB --role docs`.
+- A plan can propose a writer too, with the field `profile` and a name from `features.model_choice.profiles`. A
+  label counts more than the plan, because a person set it. This table belongs to the trust of a route as well.
 - The router does not check who set a label. Whoever may label a ticket, also a program with such a right,
   chooses among the profiles in the table, and nothing else.
 

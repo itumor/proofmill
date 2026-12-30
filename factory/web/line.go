@@ -51,6 +51,7 @@ type round struct {
 	CI       string              `json:"ci"`
 	Same     bool                `json:"same"` // the patch of the round before, so its checks were not repeated
 	Try      string              `json:"-"`    // "try 2 of 3", for a step that did not end
+	LastStep string              `json:"-"`    // of the writer that failed before this try: text of a model
 	At       string              `json:"-"`
 }
 
@@ -108,6 +109,7 @@ type row struct {
 type fight struct {
 	router.Conflict
 	Title, At string
+	LastStep  string // of the writer that failed before this try
 }
 
 func (j *row) conflict(r audit.Record, c router.Conflict) {
@@ -467,21 +469,22 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		var t struct {
 			Step, Repo, Cause string
 			Try, Limit        int
+			LastStep          string `json:"last_step"`
 		}
 		read(&t)
 		j.try = fmt.Sprintf("try %d of %d", t.Try, t.Limit)
 		if t.Step == "conflict" {
-			j.Conflicts = append(j.Conflicts, fight{router.Conflict{Repo: t.Repo, Reason: t.Cause}, "T" + j.try[1:] + ", because of this", r.At})
+			j.Conflicts = append(j.Conflicts, fight{router.Conflict{Repo: t.Repo, Reason: t.Cause}, "T" + j.try[1:] + ", because of this", r.At, t.LastStep})
 			break
 		}
 		at := slices.IndexFunc(stations[:], func(s string) bool { return strings.EqualFold(s, t.Step) })
-		if told := j.told; at < 0 || told { // repair shows it
+		if told := j.told && t.LastStep == ""; at < 0 || told { // repair shows it, but not that a writer failed
 			j.told = false
 			break
 		}
 		j.set(at, "now", j.try)
 		j.State, j.Reason = "running", strings.ToUpper(j.try[:1])+j.try[1:]+", because this failed: "+t.Cause
-		j.Rounds = append(j.Rounds, round{Repo: t.Repo, Try: j.try + " at " + stations[at], Refused: t.Cause, At: r.At})
+		j.Rounds = append(j.Rounds, round{Repo: t.Repo, Try: j.try + " at " + stations[at], Refused: t.Cause, LastStep: t.LastStep, At: r.At})
 	case "conflict.found", "conflict.solved", "conflict.kept":
 		var c router.Conflict
 		read(&c)

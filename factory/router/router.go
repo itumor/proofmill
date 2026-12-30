@@ -3,6 +3,7 @@
 package router
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scheduler"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/internal/domain"
@@ -80,6 +82,9 @@ type Router struct {
 	Newest func() *config.Config
 	turn   sync.Mutex
 	next   *Router // made from the newest settings, for the jobs that start now
+
+	tickets sync.Map        // a *sync.Mutex for each key: a ticket has one job at a time
+	sore    map[string]bool // whose conflict could not be worked on in this run, so the next run tries again
 
 	places  sync.Mutex
 	counted bool
@@ -265,6 +270,9 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 	})
 	if j.ticket = ticket; ticket.Key != "" {
 		j.res.Ticket = ticket.Key
+		mine := r.ticket(ticket.Key) // its older request may be in the middle of a repair
+		mine.Lock()
+		defer mine.Unlock()
 	}
 	return j.work(ctx, err, func(ctx context.Context) (string, error) { return j.run(ctx, given) })
 }
@@ -307,13 +315,22 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 	used := domain.TokenUsage{InputTokens: j.usage.InputTokens, OutputTokens: j.usage.OutputTokens, TotalTokens: j.usage.InputTokens + j.usage.OutputTokens}
 	worked := j.worked || used != (domain.TokenUsage{})
 	if !j.settled { // an answer that was given before is not a new event
-		if err := r.record("job."+state, j.res.Ticket, map[string]any{"result": j.res, "usage": j.usage}); err != nil {
+		detail := map[string]any{"result": j.res, "usage": j.usage}
+		if j.named {
+			detail["after"] = true
+		}
+		if err := r.record("job."+state, j.res.Ticket, detail); err != nil {
 			return used, err // without a record, no success
 		}
 		// A job that somebody stopped has no result, one that reached its cost limit has. Without a
 		// print the job did not come as far as its ticket.
 		stopped := ctx.Err() != nil && audit.Limit(ctx) == nil
 		if !stopped && !j.open && j.print != "" {
+			if j.held && state == "failed" { // the log ends with a failure now, so the next look has to say again that the job waits
+				if err := r.ledger.Hold(j.res.Ticket, j.print, j.made, "", j.kept); err != nil {
+					return used, err
+				}
+			}
 			if state == "waiting" || j.gated {
 				err = r.ledger.Hold(j.res.Ticket, j.print, j.made, j.res.Reason, j.plan)
 			} else {
@@ -363,6 +380,11 @@ func (r *Router) known() (out []string) {
 	return out
 }
 
+func (r *Router) ticket(key string) *sync.Mutex {
+	mine, _ := r.tickets.LoadOrStore(key, &sync.Mutex{})
+	return mine.(*sync.Mutex)
+}
+
 func (r *Router) busy(n int) {
 	r.mu.Lock()
 	r.working, r.last = r.working+n, time.Now()
@@ -398,7 +420,8 @@ type job struct {
 	print   string         // what the result depends on
 	made    string         // what the plan depends on
 	settled bool           // the ledger knew the answer
-	open    bool           // the answer depends on who asks, so the ledger must not keep it
+	open    bool           // the answer depends on who asks or on another ticket, so the ledger must not keep it
+	named   bool           // the answer comes from an after label
 	worked  bool           // a worker ran
 	second  bool           // another route had this ticket before, in the same run
 	place   bool           // it holds one of the places of open_requests
@@ -412,6 +435,9 @@ type job struct {
 	refused string         // these plans, and why their changes were refused
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
 	apart   bool           // the acceptance checks wait until every repo is written
+	update  *update        // of a bot, which the change has to contain
+	held    bool           // an open request held it in the run before, and nothing is new so far
+	unsaid  []func() error // the records of what was allowed since then
 }
 
 // unit is the part of a job in one repo.
@@ -430,14 +456,27 @@ type unit struct {
 	leak              bool   // the last patch holds a credential of this factory
 	by                string // what refused the last patch, and how often in a row
 	times             int
-	red               bool // the CI failed before, so there is one, and its silence is no good news
-	given             bool // the files in tree did not come from the writer, so judge them before it runs
-	calm              bool // the forge tells of a conflict, but the base has nothing new
+	red               bool   // the CI failed before, so there is one, and its silence is no good news
+	given             bool   // the files in tree did not come from the writer, so judge them before it runs
+	calm              bool   // the forge tells of a conflict, but the base has nothing new
+	update            []byte // of a bot, which the patch has to contain
 }
 
-func (j *job) branch() string { return proofmill.Name + "/" + j.ticket.Key }
+func (j *job) branch() string { return branchOf(j.ticket.Key) }
+
+// branchOf names the branch of a ticket.
+func branchOf(key string) string { return proofmill.Name + "/" + key }
 
 func (j *job) allowed(d ports.Decision, action string) (bool, error) {
+	if j.held {
+		if d.Allow { // recorded when the job starts, or each look at a job that still waits would be an event
+			j.unsaid = append(j.unsaid, func() error { return j.record("gate."+action, j.ticket.Key, d) })
+			return true, nil
+		}
+		if err := j.free(); err != nil {
+			return false, err
+		}
+	}
 	if j.asked != "" && (action == "start" && d.Allow || action == "plan" && !d.Allow && d.Reason == j.asked) {
 		return d.Allow, nil // recorded when it was said for the first time
 	}
@@ -455,8 +494,8 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts = false // it makes no new work out of a finished ticket
-	j.print = ledger.Print(text, given, route, j.cfg.Features, j.cfg.Models, limits, j.cfg.ExtraProtected)
+	route.ResolveConflicts, route.HoldOverlap, route.Bots = false, false, nil // none makes new work out of a finished ticket
+	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
 	if j.Seen != nil {
@@ -492,6 +531,12 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		return "failed", err
 	} else if ok {
 		j.kept, j.asked = &p, asked
+		j.held = strings.HasSuffix(asked, overlaps)
+	}
+	if ready == nil { // finished work is delivered, whatever its labels say now
+		if state, err := j.after(ctx); state != "" {
+			return state, err
+		}
 	}
 	if state, err := j.mayStart(); state != "" {
 		return state, err
@@ -501,6 +546,9 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		if len(missing) > 0 { // what may be opened now is what counts, not what was right before the crash
 			for _, repo := range missing {
 				if !slices.Contains(j.route.To.Repos, repo) {
+					if err := j.free(); err != nil {
+						return "failed", err
+					}
 					return "refused", fmt.Errorf("%s is not in the route any more, so its part of the finished work gets no request: put the repo back, or take the ticket out of the queue", repo)
 				}
 			}
@@ -515,7 +563,10 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 			}
 			defer j.leave()
 		}
-		if err := j.record("publish.resume", j.ticket.Key, nil); err != nil {
+		resume := func() error { return j.record("publish.resume", j.ticket.Key, nil) }
+		if j.held { // recorded when the work goes on, as in allowed
+			j.unsaid = append(j.unsaid, resume)
+		} else if err := resume(); err != nil {
 			return "failed", err
 		}
 		return j.deliver(ctx, ready)
@@ -550,6 +601,9 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	}
 	class := j.plan.RiskClass
 	level := j.route.Level(class, j.cfg.Protected())
+	if j.update != nil && j.update.Major && level != "observe" {
+		level = "propose" // whatever the project allows, a person looks at a new major version
+	}
 	if level == "observe" {
 		return "planned", errors.New("autonomy is observe, so the job ends with the plan")
 	}
@@ -565,7 +619,12 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if err != nil {
 		return "failed", err
 	}
-	defer release()
+	defer release() // after publish below, which stores the open request in the ledger
+	// Two jobs with the same file cannot miss each other: the second one gets its lease only when the
+	// request of the first one is in the ledger, and looks there now.
+	if state, err := j.hold(ctx); state != "" {
+		return state, err
+	}
 
 	if state, err := j.prepare(ctx); state != "" {
 		return state, err
@@ -705,13 +764,124 @@ func (j *job) lease(ctx context.Context) (release func(), err error) {
 	if j.scheduler == nil {
 		return func() {}, nil
 	}
-	var areas []string
+	var all []string
 	for _, c := range j.plan.Changes {
-		for _, f := range c.Files {
-			areas = append(areas, c.Repo+":"+f)
+		all = append(all, areas(c.Repo, c.Files)...)
+	}
+	return j.scheduler.Acquire(ctx, j.ticket.Key, all)
+}
+
+// overlaps ends the reason of a job that waits for an open request. The package results knows it too.
+const overlaps = "(hold_overlap)"
+
+// hold lets the job wait while an open request of another ticket changes a file of the plan. An empty
+// state means that it may write. Which of the two changes is right is not decided here.
+func (j *job) hold(ctx context.Context) (string, error) {
+	if !j.route.HoldOverlap {
+		if err := j.free(); err != nil {
+			return "failed", err
+		}
+		return "", nil
+	}
+	q, err := j.overlap(ctx)
+	if err != nil {
+		return "failed", err
+	}
+	if q == nil {
+		if err := j.free(); err != nil {
+			return "failed", err
+		}
+		return "", nil
+	}
+	why := fmt.Sprintf("the open request %s of %s changes files of this plan, so the job waits until it is merged or closed %s", q.URL, q.Ticket, overlaps)
+	if j.settled = j.held && why == j.asked; !j.settled {
+		if err := j.free(); err != nil {
+			return "failed", err
 		}
 	}
-	return j.scheduler.Acquire(ctx, j.ticket.Key, areas)
+	return "waiting", errors.New(why)
+}
+
+// free records what was allowed while the job was held.
+func (j *job) free() error {
+	unsaid := j.unsaid
+	j.held, j.unsaid = false, nil
+	for _, say := range unsaid {
+		if err := say(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// overlap returns an open request of another ticket that touches the plan, or nil. A job that has a
+// request of its own is not held, also when finished work in another repo still needs one.
+func (j *job) overlap(ctx context.Context) (*ledger.Request, error) {
+	list, err := j.ledger.Requests()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range j.plan.Changes {
+		where := j.where(c.Repo)
+		for _, q := range list {
+			if q.Where != where || q.Ticket == j.ticket.Key || len(q.Files) == 0 {
+				continue
+			}
+			touch, err := scheduler.Overlap(j.cfg.Feature("scheduler").Settings["shared"], areas(c.Repo, c.Files), areas(c.Repo, q.Files))
+			if err != nil {
+				return nil, err
+			} else if !touch {
+				continue
+			}
+			over, mine := false, false
+			if err := j.attempt(ctx, "build", func() (err error) { over, err = j.over(ctx, q); return }); err != nil {
+				return nil, err
+			} else if over {
+				continue
+			}
+			if err := j.attempt(ctx, "build", func() (err error) { mine, err = j.has(ctx); return }); err != nil || mine {
+				return nil, err
+			}
+			return &q, nil
+		}
+	}
+	return nil, nil
+}
+
+// has reports whether a repo of the plan has a request for this ticket.
+func (j *job) has(ctx context.Context) (bool, error) {
+	for _, c := range j.plan.Changes {
+		base, err := j.forge.Base(ctx, c.Repo)
+		if err != nil {
+			return false, err
+		}
+		if _, err = j.forge.Find(ctx, c.Repo, base, j.branch()); err == nil {
+			return true, nil
+		} else if !errors.Is(err, ports.ErrNotFound) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// over asks the forge whether a request is merged, closed or gone.
+func (r *Router) over(ctx context.Context, q ledger.Request) (bool, error) {
+	s, err := r.forge.State(ctx, q.Repo, q.ID)
+	if errors.Is(err, ports.ErrNotFound) {
+		return true, nil
+	}
+	if s.State != "" { // the CI does not matter here, and the token may not be allowed to read it
+		err = nil
+	}
+	return s.State == "merged" || s.State == "closed", err
+}
+
+// areas names files for the scheduler.
+func areas(repo string, files []string) (out []string) {
+	for _, f := range files {
+		out = append(out, repo+":"+f)
+	}
+	return out
 }
 
 // approved asks the policy of today about the plan. An empty state means yes.
@@ -749,16 +919,7 @@ func (j *job) room(ctx context.Context) (string, error) {
 		for _, repo := range r.route.To.Repos {
 			mine[r.where(repo)] = true
 		}
-		ended := func(q ledger.Request) (bool, error) {
-			s, err := r.forge.State(ctx, q.Repo, q.ID)
-			if errors.Is(err, ports.ErrNotFound) {
-				return true, nil
-			}
-			if s.State != "" { // the CI does not matter here, and the token may not be allowed to read it
-				err = nil
-			}
-			return s.State == "merged" || s.State == "closed", err
-		}
+		ended := func(q ledger.Request) (bool, error) { return r.over(ctx, q) }
 		if err := j.attempt(ctx, "request", func() (err error) {
 			r.taken, err = r.ledger.Open(func(q ledger.Request) bool { return mine[q.Where] }, ended)
 			return
@@ -783,9 +944,17 @@ func (r *Router) where(repo string) string {
 	return ledger.Print(url)
 }
 
-// opened remembers an open request. The first one takes over the place of the job.
-func (j *job) opened(q ledger.Request) error {
-	q.Where = j.where(q.Repo)
+// opened remembers the open request of unit i. The first one takes over the place of the job.
+func (j *job) opened(b *box, i int, open ports.Request) error {
+	u := b.Units[i]
+	q := ledger.Request{Repo: u.Repo, ID: open.ID, Where: j.where(u.Repo), Ticket: j.ticket.Key, URL: open.URL, Files: u.Files}
+	if len(q.Files) == 0 { // an older version finished this work
+		for _, c := range b.Plan.Changes {
+			if c.Repo == u.Repo {
+				q.Files = c.Files
+			}
+		}
+	}
 	j.top.places.Lock()
 	defer j.top.places.Unlock()
 	added, err := j.ledger.Opened(q)
@@ -862,12 +1031,20 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 			var used contract.Usage
 			p, used, err = j.planner.Plan(ctx, in)
 			return j.spent(ctx, used, err)
-		}); err != nil {
+		}); errors.Is(err, config.ErrProfile) {
+			return "refused", err
+		} else if err != nil {
 			return "failed", err
 		}
 	}
+	if j.update != nil {
+		p = j.update.widen(p)
+	}
 	if err := contract.ValidatePlan(p); err != nil {
 		return "refused", err
+	}
+	if _, err := j.cfg.ProfileRole(p.Profile); err != nil { // also from an external planner, or a plan that waited
+		return "refused", fmt.Errorf("refused: %w", err)
 	}
 	seen := map[string]bool{}
 	for _, c := range p.Changes {
@@ -949,6 +1126,11 @@ func (j *job) prepare(ctx context.Context) (string, error) {
 		}); err != nil {
 			return "failed", err
 		}
+		if j.update != nil {
+			if state, err := j.lay(ctx, u); state != "" {
+				return state, err
+			}
+		}
 		j.units = append(j.units, u)
 	}
 	if found == len(j.plan.Changes) {
@@ -965,7 +1147,9 @@ func (j *job) prepare(ctx context.Context) (string, error) {
 // what is wrong: when the same check refuses the change twice in a row, write answers replan.
 func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (string, error) {
 	w, err := j.worker()
-	if err != nil {
+	if errors.Is(err, config.ErrProfile) { // the settings changed since the plan was made
+		return "refused", fmt.Errorf("refused: %w", err)
+	} else if err != nil {
 		return "failed", err
 	}
 	if u.tree == "" {
@@ -1024,8 +1208,22 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 	}
 }
 
+// chosen is the role in models of the profile that the plan names, or empty. A label of the ticket
+// comes from a person, so it counts more than this proposal of a model.
+func (j *job) chosen() (string, error) {
+	role, err := j.cfg.ProfileRole(j.plan.Profile)
+	if err != nil || j.plan.Profile == "" || j.profile != "writer" {
+		return "", err
+	}
+	return role, nil
+}
+
 func (j *job) worker() (ports.Worker, error) {
-	w, err := j.models.Worker(j.profile)
+	role, err := j.chosen()
+	if err != nil {
+		return ports.Worker{}, err
+	}
+	w, err := j.models.Worker(cmp.Or(role, j.profile))
 	if strings.HasPrefix(j.route.Engine, "exec:") {
 		w.Model = j.route.Engine
 	}
@@ -1033,20 +1231,34 @@ func (j *job) worker() (ports.Worker, error) {
 }
 
 // build runs the writer once with the files of source and returns the folder with its answer.
+// When the writer fails, the next one starts anew and gets the last steps of the failed one as text.
 func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, feedback string) (result string, err error) {
-	err = j.attempt(ctx, step, func() error {
+	role, err := j.chosen()
+	if err != nil {
+		return "", err
+	}
+	var steps []trace.Step // of the try before
+	err = j.retry(ctx, step, func() (last string, err error) {
+		told := reached(feedback, steps)
+		steps = nil
 		// Every run of the writer in one repo takes a try, so each one gets an empty folder.
 		result = filepath.Join(j.tmp, fmt.Sprintf("result-%s-%s-%d", step, filepath.Base(u.clone), j.tries), "tree")
 		if err := os.MkdirAll(result, 0o700); err != nil {
-			return err
+			return "", err
 		}
-		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
-			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, Result: result})
+		heard, ended := trace.Listen(ctx, j.profile)
+		o, err := j.writer.Run(heard, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: told, Guide: j.guide,
+			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: j.profile, ModelRole: role, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {
 			err = fmt.Errorf("the worker ended with exit code %d", o.ExitCode)
 		}
-		return j.spent(ctx, o.Usage, err)
+		if err != nil {
+			if steps = ended(); len(steps) > 0 {
+				last = steps[len(steps)-1].Text
+			}
+		}
+		return last, j.spent(ctx, o.Usage, err)
 	})
 	return result, err
 }
@@ -1075,6 +1287,16 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	}
 	if c, by := risk.OfPatch(u.files, text); risk.Rank(c) > risk.Rank(j.plan.RiskClass) {
 		return fmt.Sprintf("refused: the change belongs to class %s, the plan says %s: %s", c, j.plan.RiskClass, by), nil
+	}
+	if u.update == nil && j.box != nil { // an earlier run laid the update, and revive does not bring it back
+		if i := slices.IndexFunc(j.box.Units, func(b boxUnit) bool { return b.Repo == u.repo }); i >= 0 {
+			u.update = j.box.Units[i].Update
+		}
+	}
+	if gone, err := u.undone(); err != nil {
+		return "", err
+	} else if len(gone) > 0 {
+		return fmt.Sprintf("refused: the change takes a part of the update back, in %q: keep every line that the update adds, and repair what it breaks", gone), u.redo(ctx, gone)
 	}
 	if u.good == patch.Sum(u.patch) {
 		u.evidence = slices.Clone(u.proof) // each check passed for exactly this patch, on the same base
@@ -1122,8 +1344,10 @@ func (b *box) UnmarshalJSON(raw []byte) error {
 type boxUnit struct {
 	Repo, Base, Git, Commit, Text string
 	Patch                         []byte
+	Files                         []string `json:",omitempty"` // that Patch changes; an older version did not store them
 	Evidence                      []contract.Evidence
-	Red                           bool `json:",omitempty"` // the CI failed for an earlier commit
+	Red                           bool   `json:",omitempty"` // the CI failed for an earlier commit
+	Update                        []byte `json:",omitempty"` // of a bot, which Patch has to contain
 
 	From  string    `json:",omitempty"` // the commit of the base that Patch belongs to; empty: HEAD of Git
 	Merge *Conflict `json:",omitempty"` // Commit is a merge that is stored, and perhaps not pushed or recorded
@@ -1266,6 +1490,9 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 	}
 	for i, u := range j.units {
 		text := body(j.ticket, j.plan, u, seq, hash)
+		if j.update != nil {
+			text = j.update.note() + text
+		}
 		if j.res.Warning != "" {
 			text = "**" + j.res.Warning + "**\n\n" + text
 		}
@@ -1284,7 +1511,7 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 		if err := os.CopyFS(filepath.Join(dir, name), os.DirFS(filepath.Join(u.clone, ".git"))); err != nil {
 			return "failed", err
 		}
-		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, From: from, Commit: u.pushed, Text: text, Patch: u.patch, Evidence: u.evidence})
+		b.Units = append(b.Units, boxUnit{Repo: u.repo, Base: u.base, Git: name, From: from, Commit: u.pushed, Text: text, Patch: u.patch, Files: u.files, Evidence: u.evidence, Update: u.update})
 	}
 	if j.stale != nil {
 		if b.Old = j.stale.Old; b.Old == nil {
@@ -1322,6 +1549,19 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 		}
 		return err
 	}
+	if later {
+		// The run that finished this work has ended, and its lease too. Since then another job may have
+		// opened a request for the same files, and one that starts now must see the request of this job.
+		// Without a plan here, all requests of the job are open, and nothing holds it.
+		if j.route.HoldOverlap && len(j.plan.Changes) > 0 {
+			if err := j.attempt(ctx, "request", hold); err != nil {
+				return "failed", err
+			}
+		}
+		if state, err := j.hold(ctx); state != "" {
+			return state, err
+		}
+	}
 	opened := make([]ports.Request, len(b.Units))
 	for i, u := range b.Units {
 		if err := j.attempt(ctx, "request", func() (err error) {
@@ -1339,6 +1579,9 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			if len(j.res.Requests) > 0 {
 				text += "\nMerge first: " + strings.Join(j.res.Requests, ", ") + "\n"
 			}
+			if on, _ := j.cfg.Feature("request").Settings["impact"].(bool); on {
+				text += "\n" + j.impact(ctx, dir, u) + "\n"
+			}
 			first := true
 			if err := j.attempt(ctx, "request", func() (err error) {
 				if !first { // the forge may have opened it, and only the answer got lost
@@ -1355,13 +1598,13 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			}
 		}
 		j.res.Requests = append(j.res.Requests, opened[i].URL)
-		if err := j.opened(ledger.Request{Repo: u.Repo, ID: opened[i].ID}); err != nil {
+		if err := j.opened(b, i, opened[i]); err != nil {
 			return "failed", err
 		}
 	}
 	over := make([]bool, len(b.Units))
 	for i := range b.Units {
-		id, url := opened[i].ID, opened[i].URL
+		id, url, files := opened[i].ID, opened[i].URL, b.Units[i].Files
 		var err error
 		if over[i], err = j.ended(ctx, b.Units[i].Repo, id); err != nil {
 			return "failed", err
@@ -1399,11 +1642,16 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			}
 			if !clash {
 				if u := &b.Units[i]; mine != nil {
-					u.Commit, u.Patch, u.Evidence = mine.pushed, mine.patch, mine.evidence
+					u.Commit, u.Patch, u.Files, u.Evidence = mine.pushed, mine.patch, mine.files, mine.evidence
 				}
 				break
 			}
 			if mine, err = j.clash(ctx, b, i, mine, id, url, hold); err != nil {
+				return "failed", err
+			}
+		}
+		if !slices.Equal(files, b.Units[i].Files) { // a repair changed other files than the first commit
+			if err := j.opened(b, i, opened[i]); err != nil {
 				return "failed", err
 			}
 		}
@@ -1426,9 +1674,13 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			continue
 		}
 		opened[i].Head = u.Commit // what was judged; somebody may have pushed since
+		var checks []string
+		for _, c := range b.Plan.ChecksOf(u.Repo) {
+			checks = append(checks, c.Name)
+		}
 		var d ports.Decision
 		if err := j.attempt(ctx, "request", func() (err error) {
-			d, err = j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.Repo, Class: b.Class, Level: b.Level, Request: opened[i], Evidence: u.Evidence, Patch: u.Patch, Forge: j.forge})
+			d, err = j.gates.Opened(ctx, ports.Opened{Job: j.ticket.Key, Repo: u.Repo, Class: b.Class, Level: b.Level, Request: opened[i], Evidence: u.Evidence, Checks: checks, Patch: u.Patch, Forge: j.forge})
 			return
 		}); err != nil {
 			return "failed", err
@@ -1506,6 +1758,12 @@ var (
 	ciEnd   = 30 * time.Minute
 )
 
+// ciPause is the time until the next look at a CI that already runs for this long. Each look costs some calls
+// of the forge, and nobody needs the result of a long CI to the second.
+func ciPause(waited time.Duration) time.Duration {
+	return max(ciPoll, min(waited/10, time.Minute))
+}
+
 // red says that the CI fails and that the job gives up.
 func (j *job) red() error {
 	return fmt.Errorf("the CI of %s fails, and no repair round is left%s", j.res.Requests, j.used())
@@ -1528,7 +1786,7 @@ func (j *job) keep(ctx context.Context, b *box, i int, mine *unit) error {
 	if _, err := patch.Git(ctx, mine.clone, nil, nil, "push", "--quiet", git, mine.pushed+":refs/heads/repair-"+strconv.Itoa(mine.round)); err != nil {
 		return err
 	}
-	u.Commit, u.Patch, u.Evidence = mine.pushed, mine.patch, mine.evidence
+	u.Commit, u.Patch, u.Files, u.Evidence = mine.pushed, mine.patch, mine.files, mine.evidence
 	return j.store(b)
 }
 
@@ -1688,7 +1946,7 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 		select {
 		case <-ctx.Done():
 			return s, ctx.Err()
-		case <-time.After(ciPoll):
+		case <-time.After(ciPause(waited)):
 		}
 	}
 }

@@ -66,6 +66,7 @@ type Plan struct {
 	RiskClass        string   `json:"risk_class"`
 	AcceptanceChecks []Check  `json:"acceptance_checks"`
 	ExpectedResult   string   `json:"expected_result"`
+	Profile          string   `json:"profile,omitempty"` // a name in model_choice.profiles; empty: the writer
 }
 
 type Evidence struct {
@@ -79,6 +80,7 @@ type Limits struct {
 	CPU      float64 `json:"cpu"`
 	MemoryMB int     `json:"memory_mb"`
 	TimeoutS int     `json:"timeout_s"`
+	QuietS   int     `json:"-"` // the worker is stopped when it prints nothing for so long; 0 is off. External programs do not know it.
 	USD      Amount  `json:"usd"`
 }
 

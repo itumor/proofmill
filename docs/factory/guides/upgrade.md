@@ -8,6 +8,7 @@ The commands below are for a program on your machine, in the folder of its `data
 ## Before
 
 1. Read the part of the new version in `CHANGELOG.md`. "Changed" and "Removed" are what can surprise you.
+   For a version that is not released yet, run `make schema-compat` in its clone, with the release tags fetched. It prints each required field and each enum value of `factory.yaml` that the latest release has and this version no longer has. It only prints, and it does not see a change of meaning.
 2. Store the position of the log somewhere else:
 
 ```bash
