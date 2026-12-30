@@ -198,6 +198,14 @@ cluster needs that much for every job at the same time: a job uses up to one wor
 side, and a pod that finds no room waits until its time is over. Its only way out is a proxy of its own. Only the start
 flag `--unsafe` allows you to switch the sandbox off.
 
+`limits.worker_quiet_minutes` stops a worker that hangs before its whole time is over: one that prints nothing
+to stderr for that many minutes. The reason of the job then starts with "the worker printed nothing for N
+minutes", and `proofmill results` shows it as stalled. A new try counts as one of `repair_rounds`, as after any
+failure. It is off by default (`0`), and a value from `worker_minutes` on has no effect. Only `docker` and
+`kubernetes` apply it; a sandbox program of your own does not get it. Before you set it, look at one real run
+and check that your harness prints its steps to stderr while it works. One that prints only at its end would be
+stopped in the middle of its work.
+
 When the router is killed, its Docker workers lose the model and the network at once, but the container
 runs on until the next `proofmill run` removes it. In Kubernetes a pod also has its own time limit.
 

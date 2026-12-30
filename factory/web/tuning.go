@@ -42,17 +42,18 @@ func burden(c *config.Config) string {
 // hints says below a field what the limit does.
 func hints(c *config.Config) map[string]string {
 	return map[string]string{
-		"parallel":         burden(c),
-		"open_requests":    "Above it a job waits until a person merges one.",
-		"repair_rounds":    "How often a job may try again after a failure, in every project without a number of its own. There is always a limit, because a change that can never pass would go round for ever.",
-		"usd_per_run":      "A job over it is stopped.",
-		"usd_per_day":      "For all jobs of a day together.",
-		"worker_cpus":      "For the planner, the writer and the reviewer, each in its own container.",
-		"worker_memory_mb": "A writer that compiles a big repo needs more than the default. Without enough memory the system kills it.",
-		"worker_minutes":   "After them the worker is stopped.",
-		"check_cpus":       "For one check. Two of them can run side by side.",
-		"check_memory_mb":  "For one check.",
-		"transcript_days":  "What Claude Code did for each job, to look at later. 0 keeps none and removes those that are there.",
+		"parallel":             burden(c),
+		"open_requests":        "Above it a job waits until a person merges one.",
+		"repair_rounds":        "How often a job may try again after a failure, in every project without a number of its own. There is always a limit, because a change that can never pass would go round for ever.",
+		"usd_per_run":          "A job over it is stopped.",
+		"usd_per_day":          "For all jobs of a day together.",
+		"worker_cpus":          "For the planner, the writer and the reviewer, each in its own container.",
+		"worker_memory_mb":     "A writer that compiles a big repo needs more than the default. Without enough memory the system kills it.",
+		"worker_minutes":       "After them the worker is stopped.",
+		"worker_quiet_minutes": "A worker that prints nothing for so long is stopped as stalled. 0 is off. Only the docker and kubernetes sandboxes do this. Look at one real run first: the harness has to print its steps to stderr.",
+		"check_cpus":           "For one check. Two of them can run side by side.",
+		"check_memory_mb":      "For one check.",
+		"transcript_days":      "What Claude Code did for each job, to look at later. 0 keeps none and removes those that are there.",
 	}
 }
 

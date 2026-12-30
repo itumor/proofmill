@@ -270,7 +270,7 @@ func (l *Limits) UnmarshalJSON(b []byte) error {
 // WorkerLimits is what one container with a model may use: the planner, the writer or the reviewer.
 func (c *Config) WorkerLimits() contract.Limits {
 	return contract.Limits{CPU: c.Limit("worker_cpus"), MemoryMB: int(c.Limit("worker_memory_mb")), TimeoutS: 60 * int(c.Limit("worker_minutes")),
-		USD: contract.Amount(c.Limit("usd_per_run"))}
+		QuietS: 60 * int(c.Limit("worker_quiet_minutes")), USD: contract.Amount(c.Limit("usd_per_run"))}
 }
 
 // Peak is the most that one job uses at a time, without the small proxies: its worker, or two checks
@@ -285,7 +285,7 @@ func (c *Config) Limit(name string) float64 {
 		return v
 	}
 	return map[string]float64{"parallel": 4, "open_requests": 10, "repair_rounds": 3, "usd_per_run": 5, "usd_per_day": 20, "transcript_days": 14,
-		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "check_cpus": 2, "check_memory_mb": 2048}[name]
+		"worker_cpus": 1, "worker_memory_mb": 1024, "worker_minutes": 10, "worker_quiet_minutes": 0, "check_cpus": 2, "check_memory_mb": 2048}[name]
 }
 
 // MaxRecover is the highest number of tries that a project can set.

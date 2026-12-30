@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"sync/atomic"
 	"time"
 
 	"github.com/itumor/proofmill/factory/audit"
@@ -25,22 +26,30 @@ func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (o
 	log := &provider.Tail{Max: 64 << 10}
 	seen := trace.Begin(ctx, r.Role)
 	defer seen.End()
-	cmd.Stderr = io.MultiWriter(log, seen)
+	last := &pulse{from: time.Now()}
+	cmd.Stderr = io.MultiWriter(last, log, seen)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return out, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	output, err := cmd.StdoutPipe()
 	if err != nil {
 		return out, err
 	}
 	if err := cmd.Start(); err != nil {
 		return out, err
 	}
+	// Files on their way count as a sign of life too: before them the worker has not begun, and behind
+	// them it has ended.
+	stdout := io.TeeReader(output, last)
+	silent := func() bool { return false }
+	if r.Limits.QuietS > 0 {
+		silent = last.guard(ctx, cancel, time.Duration(r.Limits.QuietS)*time.Second)
+	}
 	sent := make(chan error, 1)
 	go func() {
 		defer stdin.Close()
-		sent <- feed(stdin, r)
+		sent <- feed(io.MultiWriter(stdin, last), r)
 	}()
 	var unpackErr error
 	if r.Result != "" {
@@ -53,11 +62,14 @@ func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (o
 	}
 	io.Copy(io.Discard, stdout)
 	err = cmd.Wait()
+	quiet := silent()
 	sendErr := <-sent
 
 	out.Log = log.String()
 	var exit *exec.ExitError
 	switch {
+	case quiet:
+		return out, fmt.Errorf("the worker printed nothing for %s", span(r.Limits.QuietS))
 	case cause(ctx) != nil:
 		return out, fmt.Errorf("stopped: %w", cause(ctx))
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -76,6 +88,55 @@ func exchange(ctx context.Context, cancel func(), cmd *exec.Cmd, r ports.Run) (o
 		return out, unpackErr
 	}
 	return out, sendErr
+}
+
+// pulse remembers when something was last written to it.
+type pulse struct {
+	from time.Time
+	last atomic.Int64 // the time since from
+}
+
+func (p *pulse) Write(b []byte) (int, error) {
+	p.last.Store(int64(time.Since(p.from)))
+	return len(b), nil
+}
+
+// guard calls cancel when nothing was written for the time limit. The function that it returns ends
+// the guard and says whether it did that.
+func (p *pulse) guard(ctx context.Context, cancel func(), limit time.Duration) (silent func() bool) {
+	p.Write(nil)
+	over, result := make(chan struct{}), make(chan bool, 1)
+	go func() {
+		for {
+			left := limit - (time.Since(p.from) - time.Duration(p.last.Load()))
+			if left <= 0 {
+				stops := ctx.Err() == nil // or something else has ended the run already
+				if stops {
+					cancel()
+				}
+				result <- stops
+				return
+			}
+			select {
+			case <-time.After(left):
+			case <-ctx.Done():
+				result <- false
+				return
+			case <-over:
+				result <- false
+				return
+			}
+		}
+	}()
+	return func() bool { close(over); return <-result }
+}
+
+// span is a limit in words. The settings know only whole minutes.
+func span(seconds int) string {
+	if seconds%60 == 0 {
+		return fmt.Sprintf("%d minutes", seconds/60)
+	}
+	return fmt.Sprintf("%d seconds", seconds)
 }
 
 // wanted is what the script in the sandbox gets to know about a transcript.
