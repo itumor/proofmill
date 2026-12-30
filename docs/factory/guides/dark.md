@@ -7,6 +7,10 @@ that needs nobody. It is off by default.
 > **The risk:** as in auto mode, nobody looks at a change before it is on the main branch. The numbers say how good the
 > last 30 days were, not whether the next change is right.
 
+> **Not usable yet:** this version has no check that compares the numbers with their targets, so nobody can turn a
+> project dark. The command and the page answer `This version cannot tell whether a project is ready to run without
+> people.` The rest of this page says what happens once that check is there.
+
 ## Before you turn it on
 
 1. Set up everything that [auto mode](auto-mode.md#what-to-set-up-first) needs.
@@ -70,6 +74,7 @@ changed, and a plan that your policy file sends to a person.
 The factory asks for every condition again whenever it reads its settings, which includes the moment before each merge.
 When one is not met any more:
 
+- The factory still asks for the checks of the main branch after its last merge.
 - Nothing merges without a person from that moment on. Running jobs go on to their end and open a request.
 - The log gets the record `dark.off` with each condition and its number, and the output of `run` says the same.
 - `doctor`, the page Automation and the first page of the panel say why.
@@ -78,8 +83,10 @@ When one is not met any more:
 
 The permission ends too when somebody takes `mode: dark` out of the file, and when the project gets another repo, label
 or connection. Putting the old line back does not bring it back.
-The factory sees a change by hand when it looks the next time: with `run`, `run --watch` or `autonomy`. A line that you
-take out and put back before that changes nothing.
+
+The factory writes the end down when it looks: with `run`, `run --watch`, `autonomy`, a saved change on a page, and
+before each merge. A line that you take out by hand and put back before that changes nothing, and neither does a number
+that is low only between two looks.
 
 A broken main branch is not the end of the dark. Then merging stops until the branch is green again, as in
 [auto mode](auto-mode.md#after-a-merge-that-broke-the-main-branch).
