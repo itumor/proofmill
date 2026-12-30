@@ -1185,6 +1185,13 @@
           "default": 10,
           "description": "Minutes after which such a worker is stopped, up to 480."
         },
+        "worker_quiet_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 480,
+          "default": 0,
+          "description": "Minutes without any output on stderr after which such a worker is stopped as stalled, up to 480. 0 is off. Only the sandboxes `docker` and `kubernetes` apply it. Before you set it, check in one real run that the harness prints its steps to stderr."
+        },
         "check_cpus": {
           "type": "number",
           "minimum": 0.1,

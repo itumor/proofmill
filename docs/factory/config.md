@@ -249,6 +249,7 @@ What the factory may use. A run that is under way takes a new value for its next
 | `worker_cpus` | number, 0.1 or more | `1` | CPUs of one worker with a model: the planner, the writer or the reviewer. |
 | `worker_memory_mb` | whole number, 256 or more | `1024` | Memory of such a worker in MB. Half of it is the largest size of its `/tmp`. A writer that compiles a big repo needs more than the default. |
 | `worker_minutes` | whole number, 1 to 480 | `10` | Minutes after which such a worker is stopped, up to 480. |
+| `worker_quiet_minutes` | whole number, 0 to 480 | `0` | Minutes without any output on stderr after which such a worker is stopped as stalled, up to 480. 0 is off. Only the sandboxes `docker` and `kubernetes` apply it. Before you set it, check in one real run that the harness prints its steps to stderr. |
 | `check_cpus` | number, 0.1 or more | `2` | CPUs of one check. A job runs up to two checks side by side. |
 | `check_memory_mb` | whole number, 256 or more | `2048` | Memory of one check in MB. |
 | `transcript_days` | whole number, 0 or more | `14` | Days that the data folder keeps the transcripts of Claude Code. 0 keeps none and removes those that are there. |
