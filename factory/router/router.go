@@ -99,6 +99,7 @@ type Router struct {
 
 // New makes the providers of one route. data is a private folder of the route.
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
+	binary() // now, because an update may replace the file while this process runs
 	project := results.Name(route)
 	route.Name, route.CloseTicket = "", nil // neither makes new work out of a finished ticket
 	r := &Router{cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data}
@@ -301,6 +302,7 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			os.RemoveAll(j.tmp)
 		}
 	}()
+	outer := ctx // goes on when the job reached a limit
 	ctx, done := audit.WatchProject(ctx, r.log, r.actor, j.res.Ticket, j.project,
 		j.cfg.Limit("usd_per_run"), j.cfg.Limit("usd_per_day"), j.cfg.Limit("usd_per_project_day"))
 	defer done()
@@ -366,6 +368,9 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 				if err := os.RemoveAll(r.ledger.Outbox(j.res.Ticket)); err != nil {
 					return used, err
 				}
+			}
+			if err := j.tell(outer); err != nil { // the last step, so that no later run says it again
+				return used, err
 			}
 		}
 	}
@@ -458,14 +463,16 @@ type job struct {
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
 	leaked  bool           // one of these plans held a secret, so the next one that does ends the job
+	comment string         // for the ticket, once the end of the job is stored
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
 	apart   bool           // the acceptance checks wait until every repo is written
 	update  *update        // of a bot, which the change has to contain
 	held    bool           // an open request held it in the run before, and nothing is new so far
 	unsaid  []func() error // the records of what was allowed since then
 
-	wrote  *testsFor // by the tester
-	probes []probe   // those of its tests that did not pass before the change
+	wrote  *testsFor     // by the tester
+	probes []probe       // those of its tests that did not pass before the change
+	hung   time.Duration // how long its tests ran that were killed
 
 	back func(context.Context) error // set while the job rests
 
@@ -503,9 +510,14 @@ func (j *job) branch() string { return branchOf(j.ticket.Key) }
 func branchOf(key string) string { return proofmill.Name + "/" + key }
 
 func (j *job) allowed(d ports.Decision, action string) (bool, error) {
+	say := func() error { return j.record("gate."+action, j.ticket.Key, d) }
+	if action == "start" {
+		detail := startRecord{d, j.setup()} // of now, also when it is written later
+		say = func() error { return j.record("gate.start", j.ticket.Key, detail) }
+	}
 	if j.held {
 		if d.Allow { // recorded when the job starts, or each look at a job that still waits would be an event
-			j.unsaid = append(j.unsaid, func() error { return j.record("gate."+action, j.ticket.Key, d) })
+			j.unsaid = append(j.unsaid, say)
 			return true, nil
 		}
 		if err := j.free(); err != nil {
@@ -515,7 +527,7 @@ func (j *job) allowed(d ports.Decision, action string) (bool, error) {
 	if j.asked != "" && (action == "start" && d.Allow || action == "plan" && !d.Allow && d.Reason == j.asked) {
 		return d.Allow, nil // recorded when it was said for the first time
 	}
-	err := j.record("gate."+action, j.ticket.Key, d)
+	err := say()
 	return d.Allow && err == nil, err
 }
 
@@ -1150,6 +1162,8 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 			return j.spent(ctx, used, err)
 		}); errors.Is(err, config.ErrProfile) {
 			return "refused", err
+		} else if none, ok := errors.AsType[*ports.NoPlan](err); ok {
+			return "refused", j.planless(ctx, none.Reason)
 		} else if err != nil {
 			return "failed", err
 		}
@@ -1195,6 +1209,35 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 		return "failed", err
 	}
 	return "", nil
+}
+
+// planless is the reason of a job for which the planner found that no plan is possible. It keeps the comment
+// for the ticket until the end of the job is stored.
+func (j *job) planless(ctx context.Context, said string) error {
+	why := j.withheld(oneLine(Visible(said))) // hidden characters could split a secret
+	if patch.FindSecret([]byte(said), j.known()) != "" {
+		why = j.withheld(said)
+	}
+	err := error(&ports.NoPlan{Reason: why})
+	if j.update == nil { // the request of a bot has no ticket
+		j.comment = "Proofmill: " + Inert(err.Error())
+	}
+	if limit := audit.Limit(ctx); limit != nil { // the answer reached it, and stays an answer
+		return fmt.Errorf("%w; %w", limit, err)
+	}
+	return err
+}
+
+// tell writes the comment of the job on its ticket. When the tracker refuses it, only the log says so.
+func (j *job) tell(ctx context.Context) error {
+	c, ok := j.Intake.(ports.Commenter)
+	if j.comment == "" || !ok {
+		return nil
+	}
+	if err := c.Comment(ctx, j.ticket, j.comment); err != nil {
+		return j.record("comment.failed", j.res.Ticket, map[string]any{"cause": j.withheld(err.Error())})
+	}
+	return nil
 }
 
 func lessonPaths(l []ports.Lesson) []string {
@@ -1494,6 +1537,8 @@ type box struct {
 	Tries int `json:",omitempty"` // how many tries the job used, so that a restart gives no new ones
 	// Tests are those of the tester, for a later run that repairs the change. No request shows them.
 	Tests []probe `json:",omitempty"`
+	// Hung is how much of the time for tests that hang is gone, so that a later run gets no new one.
+	Hung time.Duration `json:",omitempty"`
 	// Origin is the one of Ticket, whose JSON is what the writer reads and does not hold it.
 	Origin *contract.Origin `json:",omitempty"`
 }
@@ -1662,7 +1707,7 @@ func (j *job) text(p contract.Plan, u *unit, seq int, hash string) string {
 
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
-	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title(), Tests: j.probes}
+	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title(), Tests: j.probes, Hung: j.hung}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
@@ -1707,7 +1752,10 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 
 // deliver pushes every repo and opens the requests in merge order. It skips what an earlier run did.
 func (j *job) deliver(ctx context.Context, b *box) (string, error) {
-	j.box, j.probes = b, b.Tests
+	j.box, j.probes, j.hung = b, nil, b.Hung
+	if j.cfg.Tester() { // else somebody switched it off since the work was finished
+		j.probes = b.Tests
+	}
 	dir := j.ledger.Outbox(j.ticket.Key)
 	later := len(j.units) == 0 // a later run delivers what an earlier one finished
 	leased := !later           // the writer may run again
