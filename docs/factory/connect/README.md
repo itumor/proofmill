@@ -80,6 +80,34 @@ Webhooks of the trackers themselves are not needed, because polling finds the sa
 
 A ticket file with `schedule: { every: 168h, at: 3h }` makes a new ticket each week on Monday 03:00 UTC. Missed periods are not made up. The first ticket comes at the first such time after the file was written.
 
+## Check draft tasks: `tasks check`
+
+`proofmill tasks check tasks.yaml` checks how a person split one objective into small tasks. It writes no ticket and no other file, asks no tracker and no forge, and calls no model. Read the list, and create the tickets by hand.
+
+```yaml
+objective: Customers can see their orders
+tasks:
+  - { key: orders-api, title: List the orders of a customer, repo: group/sub/api }
+  - { key: orders-page, title: Show the orders, repo: group/sub/web, after: [orders-api] }
+  - { key: orders-help, title: Explain the page, repo: group/sub/web, after: [orders-page] }
+```
+
+`after` names the tasks that a task waits for. The command prints one line for each task: its place, key, repo and the tasks it waits for, or `-` for none. A task stands after those it waits for, and otherwise the order of the file stays.
+
+```text
+1  orders-api  group/sub/api  waits for: -
+2  orders-page  group/sub/web  waits for: orders-api
+3  orders-help  group/sub/web  waits for: orders-page
+```
+
+The repos come from the routes of `factory.yaml`; `--config` names another file and may also stand behind the command. The command ends with exit code 1 and says why when
+
+- the objective or the list is empty, or the file has a field that is not in the example;
+- a key is missing, is there twice or does not fit into the name of a branch, or `after` names an unknown task or the same one twice;
+- tasks wait for each other in a cycle. The error names each of them;
+- a repo is not in the route. With several routes, one of them must have all repos of the file;
+- a task waits for one in a repo that comes later in the `order` of the route, or in `repos` when there is no `order`. If several routes have all repos, it is enough that the tasks fit one of them.
+
 ## Forges
 
 | | GitHub | GitLab | Gitea |
