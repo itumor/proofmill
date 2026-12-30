@@ -57,7 +57,8 @@ const usage = `usage: proofmill [flags] <command>
   tasks check FILE   check draft tasks for one objective and print their order; it writes no ticket
   bench compare --threshold PERCENT BEFORE AFTER
                      compare two saved outputs of go test -bench -benchmem
-  cleanup            list the branches that are left of closed requests; deletes nothing`
+  cleanup            list the branches that are left of closed requests; deletes nothing
+  version            print the version of this program`
 
 // Engine starts the orchestrator with its own arguments and returns its exit code.
 type Engine func(ctx context.Context, args []string, stdout, stderr io.Writer) int
