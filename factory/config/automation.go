@@ -76,8 +76,14 @@ func (r Route) Switched(o Route) Route {
 	return r
 }
 
-// SameSwitches reports whether r and o do the same without a person.
-func (r Route) SameSwitches(o Route) bool { return equal(Route{}.Switched(r), Route{}.Switched(o)) }
+// SameSwitches reports whether r and o do the same without a person. Auto mode covers every other switch, so
+// that only the number of tries can still make a difference.
+func (r Route) SameSwitches(o Route) bool {
+	if r.AutoMode && o.AutoMode {
+		return equal(Route{Recover: r.Recover}, Route{Recover: o.Recover})
+	}
+	return equal(Route{}.Switched(r), Route{}.Switched(o))
+}
 
 // attended returns r with every merge left to a person.
 func (r Route) attended() Route {
