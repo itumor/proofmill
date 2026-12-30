@@ -16,11 +16,14 @@ import (
 )
 
 func init() {
-	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--target 0.05] [--json], and what the project used today", Run: run}
+	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--target 0.05] [--json], and what the project used today | compare OLD.json NEW.json: which version of a workflow passes more [--max-usd N] [--min 20]", Run: run}
 	command.All["roadmap"] = command.Command{Help: "print a roadmap in Markdown: next, in progress and shipped [--days 30]", Run: roadmap}
 }
 
 func run(_ context.Context, e command.Env, args []string) error {
+	if len(args) > 0 && args[0] == "compare" {
+		return compare(args[1:])
+	}
 	fs := flag.NewFlagSet("results", flag.ContinueOnError)
 	days := fs.Int("days", 30, "tickets that began in the last days")
 	project := fs.String("project", "", "only the tickets of this project, and what it used today (UTC)")
