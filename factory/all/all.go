@@ -12,6 +12,7 @@ import (
 	_ "github.com/itumor/proofmill/factory/plan"
 	_ "github.com/itumor/proofmill/factory/provider"
 	_ "github.com/itumor/proofmill/factory/sandbox"
+	_ "github.com/itumor/proofmill/factory/scan"
 	_ "github.com/itumor/proofmill/factory/scheduler"
 	_ "github.com/itumor/proofmill/factory/upgrades"
 )

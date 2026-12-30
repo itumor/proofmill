@@ -34,6 +34,23 @@ mistakes of this kind: **where does a test make life easier than the real world?
 10. The kind cluster `onprem-lab`, its context, and containers that you did not start belong to other
     work. Do not touch them.
 
+## Scan a whole repo: `scan`
+
+The checks of a job look at one change. `proofmill scan DIR` runs the `go vet ./...` step of the Go pack over every Go module in `DIR` and prints each finding with its file and line. It changes no code, writes no file in `DIR`, starts no job and needs no `factory.yaml`.
+
+```text
+$ proofmill scan ~/src/shop
+tools/report.go:6: fmt.Printf format %d has arg "x" of wrong type string
+proofmill: go vet findings: 1
+```
+
+- The exit code is 0 only when every module was checked and nothing was found. Then it prints `clean`.
+- A module that could not be checked in full is reported as `failed` with the reason, never as clean. The usual reason is a library that is not on this machine, because the scan downloads nothing: run `go mod download` in that module first.
+- `proofmill scan --json DIR` prints one finding for each file for [`detect`](../config.md#detect), which needs `scan` in `features.detect.sources` and prints the ticket that each one would make. Nothing becomes a ticket by itself: choose one, and create it in your tracker.
+- Nothing in the repo can add or change a command. Go code of the repo is compiled and never started, and no C compiler, git or other program runs. The command runs on your machine and not in a sandbox, and it needs Go there. The image of the factory has no Go.
+
+Known limits: only Go, and only the files for the system of this machine. Files with cgo are left out. `go.work` is not used, so a module that needs an unpublished module next to it, without a `replace`, is reported as `failed`.
+
 ## Hand-back
 
 `docs/factory/proof/<session>.md`, at most 150 lines, committed on your branch, with your last

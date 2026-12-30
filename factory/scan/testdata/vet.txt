@@ -1,0 +1,10 @@
+# example.com/m/bad
+vet: bad/c.go:3:23: undefined: undefinedName
+# example.com/m
+# [example.com/m]
+sub/b.go:7:9: L passes lock by value: example.com/m/sub.T contains sync.Mutex
+./a.go:6:14: fmt.Printf format %d has arg "x" of wrong type string
+	more about the line before
+/etc/passwd:7: fmt.Printf format %d has arg "x" of wrong type string
+miss/d.go:3:8: no required module provides package example.com/none; to add it:
+	go get example.com/none
