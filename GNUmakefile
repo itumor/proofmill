@@ -9,7 +9,7 @@ include Makefile
 .PHONY: factory factory-test demo demo-clean ui-demo
 
 factory: ## Build bin/proofmill
-	CGO_ENABLED=0 $(GO) build -trimpath -o bin/proofmill ./cmd/sortie
+	CGO_ENABLED=0 $(GO) build $(BUILDFLAGS) -ldflags "$(LDFLAGS)" -o bin/proofmill ./cmd/sortie
 
 factory-test: ## Test the factory itself; needs Go, git and Docker
 	$(GO) vet ./cmd/sortie ./packs ./factory/... ./internal/agent/factoryjob ./e2e/...

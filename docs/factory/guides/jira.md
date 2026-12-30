@@ -1,6 +1,6 @@
 # Jira with GitHub or GitLab
 
-The tickets are in Jira, the code is somewhere else. The steps for models, images, packs and the forge are in the guides for [GitHub](github.md) and [GitLab](gitlab.md).
+The tickets are in Jira, the code is somewhere else. The steps for models, images, packs and the forge are in the guides for [GitHub](github.md) and [GitLab](gitlab.md). The program `proofmill` is installed [as the README says](../../../README.md#use-it-for-real).
 
 ## 1. Make a token
 
@@ -33,6 +33,8 @@ routes:
     to: { connection: gl, repos: [team/app] }
 ```
 
+To run it, add the blocks `models`, `features` and `limits` from the [GitHub guide, step 3](github.md#3-write-factoryyaml), and `pack` to the route. Without models `doctor` reports a problem; `pack` picks the checks.
+
 Cloud, to GitHub:
 
 ```yaml
@@ -45,12 +47,28 @@ routes:
     to: { connection: gh, repos: [acme/website] }
 ```
 
+The same blocks and `pack` are needed here.
+
 - `statuses` are the names in your workflow. The factory reads tickets in `todo` and moves them to `review` when the request is open. The workflow must allow that step for the account, or the job says so.
 - `query` is JQL that is added to the project, the labels and the status.
 - The ticket `APP-12` becomes the branch `proofmill/APP-12`, so Jira links the request by itself when it is connected to the forge.
 - Two Jira servers with the same project key need a factory with its own data folder each, because a job is named after its ticket.
 
 ## 3. Check it and start
+
+In the folder of your `factory.yaml`, set the variables. With the models of the GitHub guide, Data Center to GitLab needs:
+
+```bash
+export PROOFMILL_JIRA_TOKEN=... PROOFMILL_GITLAB_TOKEN=... PROOFMILL_ANTHROPIC_KEY=... PROOFMILL_OPENAI_KEY=...
+```
+
+Cloud to GitHub needs:
+
+```bash
+export PROOFMILL_JIRA_TOKEN=... PROOFMILL_GITHUB_TOKEN=... PROOFMILL_ANTHROPIC_KEY=... PROOFMILL_OPENAI_KEY=...
+```
+
+Then check and run. `doctor` should end with `no problems found`. `run` should say `This run worked on` and the number of tickets.
 
 ```bash
 proofmill doctor && proofmill run

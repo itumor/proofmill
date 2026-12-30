@@ -2,7 +2,7 @@
 
 With auto mode a project does everything itself that the factory can do: it tries again after a failure,
 solves merge conflicts, merges when every check passes, and closes the ticket. It is off by default. Turn it on
-only for a project whose checks you would trust without looking.
+only for a project whose checks you would trust without looking. The program `proofmill` is installed [as the README says](../../../README.md#use-it-for-real).
 
 > **The risk:** nobody looks at a change before it is on the main branch. A mistake that neither your checks nor the second
 > model find goes there too, with everything that your CI releases from it.
@@ -20,13 +20,13 @@ only for a project whose checks you would trust without looking.
 5. **Both limits of money,** `usd_per_run` and `usd_per_day`. They always count, also in auto mode. When one is
    `none`, the page says so in clear words.
 6. **A way to see a bad release:** targets for [`after_merge`](../learn/README.md#watch-a-release-and-undo-it).
-7. **Some time with a person.** Let the project run at the level `shadow` or `auto` first. The page Autonomy then shows how
+7. **Some time with a person.** Let the project run at the [level](../govern/README.md#autonomy) `shadow` or `auto` first. The page Autonomy then shows how
    often the factory would have been right.
 
 ## Turn it on
 
 Open **Setup** in the [panel](../govern/README.md#web-panel) and press **Automation** beside the project. Only an admin can save.
-The page has one switch for everything, and the single ones:
+The page has one switch for everything, and the single ones. In `factory.yaml`, their keys go into an entry of `routes`:
 
 | Switch | In `factory.yaml` | Without it |
 |---|---|---|
@@ -34,7 +34,7 @@ The page has one switch for everything, and the single ones:
 | Try again after a failure | `recover: 3`, and 0 is off | `limits.repair_rounds` counts |
 | [Solve merge conflicts](../run/README.md#merge-conflicts) | `resolve_conflicts: true` | a person solves them |
 | [Repair the main branch](../learn/README.md#repair-the-main-branch) | `repair_main: true` | a person repairs it after a merge that broke it |
-| Who merges | `autonomy: propose`, `auto` or `auto_now` | a person merges |
+| Who merges | `autonomy:` with a [level](../govern/README.md#autonomy): `propose`, `auto` or [`auto_now`](../govern/README.md#merge-at-once) | a person merges |
 | Close the ticket after the merge | `close_ticket: false` turns it off | it is on |
 
 The review says what will happen without a person and what still waits. Each step that lets the factory merge more
@@ -128,7 +128,19 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/proofmill.plist
 
 To remove it, run `launchctl bootout gui/$(id -u)/proofmill` and delete the file. It starts when you log in.
 
-**Linux,** as `/etc/systemd/system/proofmill.service`:
+**Linux.** The service has a user of its own. Make the user:
+
+```bash
+sudo useradd --system --create-home --groups docker proofmill
+```
+
+Make its folder, and put `factory.yaml` and `.env` there:
+
+```bash
+sudo install -d -o proofmill /srv/factory
+```
+
+Then write `/etc/systemd/system/proofmill.service`:
 
 ```ini
 [Unit]
@@ -153,12 +165,24 @@ WantedBy=multi-user.target
 sudo systemctl enable --now proofmill
 ```
 
+Only that user can write the data folder, so run `stop` as that user:
+
+```bash
+sudo -u proofmill /usr/local/bin/proofmill --config /srv/factory/factory.yaml --data /srv/factory/data stop
+```
+
+Start again the same way:
+
+```bash
+sudo -u proofmill /usr/local/bin/proofmill --config /srv/factory/factory.yaml --data /srv/factory/data start
+```
+
 To remove it, run `sudo systemctl disable --now proofmill` and delete the file. The Compose file and the Helm chart
 have a timer of their own and need none of this.
 
 ## Stop it
 
-Press **Stop** on the first page of the panel, or run:
+Press **Stop** on the first page of the panel, or run the command below in the folder of the factory. From another folder, name its data folder: `proofmill --data <folder>/data stop`. In a wrong folder it also says `Stopped`.
 
 ```bash
 proofmill stop
@@ -225,4 +249,4 @@ failed for good. Look at it each day at first:
 - **Merged without a person:** open some of the requests and read them as you would have before the merge.
 - **Waits for a person:** nobody else will do these.
 - **Cost:** the use of today stands beside the limit.
-- **The log:** `proofmill audit verify` says whether somebody changed it.
+- **The log:** `proofmill --seq N --hash H audit verify` says whether somebody changed it. `N` and `H` come from an earlier `proofmill audit checkpoint`.

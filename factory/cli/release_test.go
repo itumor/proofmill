@@ -25,7 +25,7 @@ func TestRelease(t *testing.T) {
 		return string(out), err
 	}
 	// The files as they are now, so that the test also sees a change that has no commit yet.
-	if out, err := sh(`cd ../.. && mkdir "$REPO" && cp -R scripts deploy go.mod LICENSE NOTICE THIRD_PARTY.md .gitignore "$REPO" && cd "$REPO" &&
+	if out, err := sh(`cd ../.. && mkdir "$REPO" && cp -R scripts deploy go.mod LICENSE NOTICE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt .gitignore "$REPO" && cd "$REPO" &&
 		git init -q && git add -A && git -c user.name=a -c user.email=a@localhost commit -qm all`, "REPO="+repo); err != nil {
 		t.Fatal(out)
 	}
@@ -85,7 +85,7 @@ esac
 		t.Error("the chart is not complete:", names)
 	}
 	sums, _ := os.ReadFile(filepath.Join(repo, "dist", "SHA256SUMS"))
-	if n := strings.Count(string(sums), "\n"); n != 9 { // four programs, the chart, the modules, three licence files
+	if n := strings.Count(string(sums), "\n"); n != 10 { // four programs, the chart, the modules, four licence files
 		t.Errorf("%d sums:\n%s", n, sums)
 	}
 }

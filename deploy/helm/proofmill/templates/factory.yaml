@@ -1,9 +1,9 @@
-{{- /* A ConfigMap is no place for a secret, wherever in the config it is. */}}
+{{- /* A ConfigMap is no place for a secret, wherever in the config it is. The pull_secret of the sandbox is only the name of one. */}}
 {{- define "factory.secrets" }}
 {{- $at := .at }}
 {{- if kindIs "map" .v }}
 {{- range $key, $x := .v }}
-{{- if and (regexMatch "(?i)(token|key|secret|password)$" $key) (kindIs "string" $x) $x (not (regexMatch "^(env|file|exec):" $x)) }}
+{{- if and (not (and (eq $key "pull_secret") (hasSuffix "features.sandbox" $at))) (regexMatch "(?i)(token|key|secret|password)$" $key) (kindIs "string" $x) $x (not (regexMatch "^(env|file|exec):" $x)) }}
 {{- fail (printf "%s.%s must name a variable, as in env:PROOFMILL_..." $at $key) }}
 {{- end }}
 {{- include "factory.secrets" (dict "at" (printf "%s.%s" $at $key) "v" $x) }}
