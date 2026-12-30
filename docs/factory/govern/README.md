@@ -373,7 +373,7 @@ release, or when the change is taken back with `undo`, `reverted` or the button,
 `propose` for every class, and so does every other project that writes to one of its repos. The config stays as it is.
 In [auto mode](../guides/auto-mode.md) `run --watch` turns it on again by itself, when nothing but a broken main
 branch had turned it off, and the checks of its newest commit have passed for ten minutes. A project outside auto mode that merges at once in the
-same repo prevents that. In every other case only an admin turns it on again, with the button on the page Automation or with:
+same repo prevents that. Only the request that repairs the broken branch is merged while it is off. In every other case only an admin turns it on again, with the button on the page Automation or with:
 
 ```bash
 proofmill --role admin merge-again acme/app

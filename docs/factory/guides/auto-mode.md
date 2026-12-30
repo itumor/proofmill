@@ -54,8 +54,12 @@ In a file that `extends` a company file, `auto_mode` and `auto_now` are refused 
 
 The project merges nothing without a person as long as the main branch is broken. When the checks of its newest
 commit have passed for ten minutes, the factory goes back to merging by itself, and nobody looks at it first. The log
-says so as `autonomy.on`, with the commit. The request that repairs the branch waits for a person too, unless the
-failed checks pass when they run once more.
+says so as `autonomy.on`, with the commit.
+
+One request may be merged while the branch is broken: the one for the ticket that the factory wrote to
+[repair it](../learn/README.md#repair-the-main-branch). It needs the same as every other merge without a person: its
+own checks, the review of a second model, the CI of its request and an unprotected class. When the branch is still
+broken after that, a person merges until it is green.
 
 After a change that was taken back, or a release that broke, only an admin turns merging on again. To decide that
 after each broken branch too, turn auto mode off and use the single switches.

@@ -504,7 +504,7 @@ func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
 	level := r.Level(u.Class, c.Protected())
 	atOnce := u.Level == "auto_now" && level == "auto_now"
 	if atOnce || u.Level != "shadow" && level == "auto" { // only these merge without a person
-		off := state.Locked(c, r)
+		off := state.Holds(c, r, u)
 		switch {
 		case u.Failed():
 			return "the forge refused the merge too often, so a person merges it"

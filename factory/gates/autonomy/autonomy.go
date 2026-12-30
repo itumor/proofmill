@@ -156,6 +156,8 @@ type State struct {
 	Units []*Unit
 	Trust map[Key]Trust
 	Off   []Off // projects that do not merge at once any more, because a merge went wrong
+
+	repairs map[string]string // jobs whose ticket the factory wrote to repair a target branch, with its repo
 }
 
 // Off is the end of merging at once in the repos of a project, until an admin turns them on again.
@@ -201,6 +203,20 @@ func (s State) Broken(c *config.Config, r config.Route) (repos []string) {
 		}
 	}
 	return repos
+}
+
+// Holds returns the lock that keeps the factory from merging u at once, or nil. It is the one of the project,
+// but not for the job that repairs the broken branch, because the branch would stay broken without it. After
+// a repair that broke the branch as well, a person has to look.
+func (s State) Holds(c *config.Config, r config.Route, u *Unit) *Off {
+	lock := s.Locked(c, r)
+	repo := s.repairs[u.Job]
+	if lock == nil || repo == "" || !strings.EqualFold(repo, u.Repo) ||
+		!slices.ContainsFunc(s.Broken(c, r), func(x string) bool { return strings.EqualFold(x, repo) }) ||
+		slices.ContainsFunc(s.Off, func(o Off) bool { return s.repairs[o.Job] != "" && o.has(repo) }) {
+		return lock
+	}
+	return nil
 }
 
 // Until says what ends a lock.
@@ -259,8 +275,23 @@ func (s State) watched(u *Unit) bool {
 
 // Replay computes the state. Records marked as test data count only when test is true.
 func Replay(recs []audit.Record, test bool) State {
-	s := State{Trust: map[Key]Trust{}}
+	s := State{Trust: map[Key]Trust{}, repairs: map[string]string{}}
+	tickets := map[string]string{} // by address: the repo that it repairs
 	for _, r := range recs {
+		switch r.Action {
+		case "main.ticket":
+			var d struct{ Repo, URL string }
+			if json.Unmarshal(r.Detail, &d) == nil && d.URL != "" {
+				tickets[d.URL] = d.Repo
+			}
+			continue
+		case "plan":
+			var d struct{ Ticket struct{ URL string } }
+			if json.Unmarshal(r.Detail, &d) == nil && tickets[d.Ticket.URL] != "" {
+				s.repairs[r.Job] = tickets[d.Ticket.URL]
+			}
+			continue
+		}
 		if state, ok := strings.CutPrefix(r.Action, "job."); ok && state == "opened" {
 			for _, u := range s.Units {
 				if u.Job == r.Job {

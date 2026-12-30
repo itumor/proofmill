@@ -247,9 +247,9 @@ func alone(ctx context.Context, data string) (func(), error) {
 type remembering struct {
 	ports.Forge
 	got  map[string]remembered
-	down bool         // it gave no answer about the checks of a commit
-	may  func() error // directly before a merge
-	off  func() error // the same for a lock, which another process can write during a sweep
+	down bool                        // it gave no answer about the checks of a commit
+	may  func() error                // directly before a merge
+	off  func(repo, id string) error // the same for a lock, which another process can write during a sweep
 }
 
 type remembered struct {
@@ -273,7 +273,7 @@ func (r *remembering) State(ctx context.Context, repo, id string) (ports.Request
 func (r *remembering) Unwrap() ports.Forge { return r.Forge }
 
 func (r *remembering) Merge(ctx context.Context, repo, id, head string) error {
-	if err := cmp.Or(r.may(), r.off()); err != nil {
+	if err := cmp.Or(r.may(), r.off(repo, id)); err != nil {
 		return err
 	}
 	delete(r.got, repo+" "+id)
@@ -321,7 +321,7 @@ func (l *look) forge(route int) (*remembering, error) {
 				return errors.New("the settings changed a moment ago")
 			}
 			return nil
-		}, off: func() error {
+		}, off: func(repo, id string) error {
 			if l.Config.Routes[route].MayMerge() < 2 {
 				return nil
 			}
@@ -329,7 +329,14 @@ func (l *look) forge(route int) (*remembering, error) {
 			if err != nil {
 				return err
 			}
-			if off := autonomy.Replay(recs, false).Locked(l.Config, l.Config.Routes[route]); off != nil {
+			state, here := autonomy.Replay(recs, false), l.Config.Routes[route]
+			u := &autonomy.Unit{} // one that the log does not know repairs nothing
+			for _, x := range state.Units {
+				if x.ID == id && strings.EqualFold(x.Repo, repo) && x.Route == autonomy.RouteID(l.Config, here) {
+					u = x
+				}
+			}
+			if off := state.Holds(l.Config, here, u); off != nil {
 				return errors.New("merging without a person was turned off a moment ago: " + off.Why)
 			}
 			return nil

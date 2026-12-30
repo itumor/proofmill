@@ -28,6 +28,16 @@ else:
 const repair = `for f in a b; do if grep -q "repair $f.py" /work/job/ticket.json; then sed -i 's/+/*/' $f.py; fi; done
 if grep -q WITHCI /work/job/ticket.json; then mkdir -p .gitea/workflows; echo 'on: push' > .gitea/workflows/ci.yml; fi`
 
+// mender plans the ticket that the factory writes about a broken main branch. The others bring their plan along.
+const mender = `import json, sys
+q = json.load(sys.stdin)
+if sys.argv[1] == "start":
+    print(json.dumps({"output": {"handle": q["idempotency_key"]}}))
+else:
+    print(json.dumps({"output": {"state": "succeeded", "plan": {"scope": "Repair the branch", "risk_class": "code", "expected_result": "works",
+      "changes": [{"repo": "REPO", "files": ["a.py"]}], "acceptance_checks": [{"name": "unit test", "command": "grep -q mended a.py"}]}}}))
+`
+
 // line is a project that merges at once, with its tickets and its code in one repo.
 type line struct {
 	*server
@@ -309,6 +319,47 @@ func TestMergeAtOnceOnGitea(t *testing.T) {
 			t.Error(on)
 		}
 		l.merges(two)
+	})
+	t.Run("only the repair of a broken main branch", func(t *testing.T) {
+		t.Parallel()
+		l := newLine(t)
+		planner := strings.ReplaceAll(mender, "REPO", l.full)
+		if err := os.WriteFile(filepath.Join(l.dir, "planner.py"), []byte(planner), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd, _ := json.Marshal([]string{"sh", "-c", "if grep -q 'Repair the main branch' /work/job/ticket.json; then echo '# mended' >> a.py; exit; fi\n" + repair})
+		old, _ := json.Marshal([]string{"sh", "-c", repair})
+		config := strings.Replace(l.config, "autonomy: auto_now", "auto_mode: true", 1)
+		config = strings.Replace(config, string(old), string(cmd), 1)
+		l.save(config + "  plan: { on: true, provider: \"exec:python3 -I planner.py\" }\n  after_merge: { on: true, settle_minutes: 0 }\n")
+		one, two := l.write(l.server, l.text("a.py", "")), l.write(l.server, l.text("b.py", ""))
+		l.opened(one, two)
+		l.until("the first merge", func() bool { return l.request(one).Merged || l.request(two).Merged })
+		if l.request(two).Merged {
+			one, two = two, one
+		}
+		l.ci(l.request(one).Commit, "failure")
+		l.stays(two, "the CI of the main branch failed")
+
+		os.Remove(filepath.Join(l.dir, "data", "asked.json")) // as if the last question were long ago
+		var ticket struct{ URL string }
+		var n int
+		l.watch(func() bool {
+			json.Unmarshal([]byte(l.last(0, "main.ticket")), &ticket)
+			fmt.Sscan(ticket.URL[strings.LastIndex(ticket.URL, "/")+1:], &n)
+			return n != 0 && l.last(n, "job.opened") != ""
+		})
+		mend := l.request(n)
+		if mend.Merged || l.last(0, "autonomy.on") != "" {
+			t.Fatalf("merged before its CI passed, or the lock is gone: %+v", mend)
+		}
+		l.ci(mend.Head.SHA, "success")
+		l.merges(n)
+		if l.request(two).Merged || l.last(0, "autonomy.on") != "" {
+			t.Error("the lock ended with the merge of the repair")
+		}
+		l.ci(l.request(n).Commit, "failure") // the repair did not help, so a person has to look
+		l.stays(two, "the CI of the main branch failed")
 	})
 	t.Run("a branch protection and a second account", func(t *testing.T) {
 		t.Parallel()

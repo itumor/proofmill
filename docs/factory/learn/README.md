@@ -172,8 +172,8 @@ there as a job of its own.
 - Each merged commit gets one repeat and one ticket. Merges that fail while a repair is under way share its ticket
   for a day.
 - A log that holds a secret is not copied. The ticket then says so and has the link only.
-- The factory merges the repair only where it merges other changes too. A repair of the CI or of another protected
-  class waits for a person.
+- The factory merges the repair only where it merges other changes too. In auto mode it does so while the broken
+  branch holds back every other merge. A repair of the CI or of another protected class waits for a person.
 - The token must be allowed to write issues with labels, and on GitHub to run Actions again. Without the second
   right the repeat is left out.
 - `proofmill stop` stops this too. To switch it off, take `repair_main` out. A ticket that is written already stays:

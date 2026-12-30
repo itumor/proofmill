@@ -10,7 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
-- In auto mode the factory merges without a person again by itself, when only a broken main branch had ended that and the checks of its newest commit have passed for ten minutes. Before, an admin had to turn it on each time. After a change that was taken back, that stays so.
+- In auto mode the factory merges without a person again by itself, when only a broken main branch had ended that and the checks of its newest commit have passed for ten minutes. Before, an admin had to turn it on each time. After a change that was taken back, that stays so. The request that repairs the broken branch is the only one that is merged before that.
 - Intake from Jira Cloud and Data Center, GitHub, GitLab, Gitea, Linear, files, a schedule and a signed webhook. The same event three times is one job.
 - A plan step with a risk class. A plan without checks that can fail is refused, and a protected class waits for a person.
 - `features.plan.coverage.on: true`, off by default, refuses a plan when a `- [ ]` line of the ticket holds the name of no check. The reason names the line: `not covered: <line>`.
