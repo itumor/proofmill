@@ -632,3 +632,44 @@ func TestALongCIIsAskedLessOften(t *testing.T) {
 		t.Error("the first pause is", ciPause(0), "and a late one", ciPause(time.Hour))
 	}
 }
+
+// unhurried is a forge whose CI has not finished when somebody looks at a commit for the first time.
+type unhurried struct {
+	*plant
+	seen map[string]bool
+}
+
+func (s unhurried) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
+	st, err := s.plant.State(ctx, repo, id)
+	if !s.seen[st.Head] {
+		s.seen[st.Head], st.CI = true, "pending"
+	}
+	return st, err
+}
+
+// While the CI runs, the place of the job belongs to somebody else. The job has it again before it works.
+func TestAJobRestsWhileItOnlyWaits(t *testing.T) {
+	rests, resting, idle := 0, false, 0
+	p := &plant{ci: []string{"failed", "passed"}, writes: []string{"one\n", "two\n"}, talk: func(context.Context) {
+		if resting {
+			idle++
+		}
+	}}
+	p.start(t)
+	r := p.router(t)
+	r.forge = unhurried{p, map[string]bool{}}
+	r.Rest = func() func(context.Context) error {
+		if resting {
+			t.Error("it rests twice")
+		}
+		rests, resting = rests+1, true
+		return func(ctx context.Context) error { resting = false; return ctx.Err() }
+	}
+	r.Do(t.Context(), domain.Issue{Identifier: "1"})
+	if got := r.Results(); len(got) != 1 || got[0].State != "opened" {
+		t.Fatalf("%+v", got)
+	}
+	if len(p.fed) != 2 || rests != 2 || idle != 0 || resting {
+		t.Errorf("%d runs of the writer, %d of them without a place, %d rests, still resting: %v", len(p.fed), idle, rests, resting)
+	}
+}

@@ -163,23 +163,24 @@ func usable(c, old *config.Config) error {
 var look = 5 * time.Second
 
 // follow gives the orchestrator of one route the new limits. It reads its file again before it
-// starts a job, so more places are filled while other jobs still work.
-func follow(ctx context.Context, l *running, c *config.Config, flow string) {
-	for {
+// starts a job, so more places are filled while other jobs still work. extra is how many jobs it may start
+// above the limit, because others only wait.
+func follow(ctx context.Context, l *running, c *config.Config, flow string, extra func() int) {
+	for had := 0; ; {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(look):
 		}
-		n := l.newest()
-		if n == c {
+		n, more := l.newest(), extra()
+		if n == c && more == had {
 			continue
 		}
-		if err := limit(flow, n); err != nil {
+		if err := limit(flow, n, more); err != nil {
 			fmt.Fprintln(os.Stderr, "the new limits do not reach the orchestrator, and the next look tries again:", err)
 			continue
 		}
-		c = n
+		c, had = n, more
 	}
 }
 
@@ -237,7 +238,7 @@ func ceiling(c *config.Config, name string) float64 {
 // limit writes the limits of c into the orchestrator's own config. The router enforces the money, for
 // each job with the limits that it began with. The orchestrator only stands behind that, so its
 // amounts never go down while jobs from before may still run.
-func limit(flow string, c *config.Config) error {
+func limit(flow string, c *config.Config, extra int) error {
 	b, err := os.ReadFile(flow)
 	if err != nil {
 		return err
@@ -254,7 +255,7 @@ func limit(flow string, c *config.Config) error {
 	if !ok {
 		return errors.New("the orchestrator's config has no agent")
 	}
-	agent["max_concurrent_agents"] = places(c)
+	agent["max_concurrent_agents"] = places(c) + extra
 	for key, name := range map[string]string{"max_cost_usd": "usd_per_run", "max_daily_cost_usd": "usd_per_day"} {
 		was, _ := agent[key].(float64)
 		if now := ceiling(c, name); was == 0 || now == 0 {

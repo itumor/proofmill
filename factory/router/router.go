@@ -79,8 +79,11 @@ type Router struct {
 	data  string // the folder of the route
 	// Newest returns the settings of the next job. The same pointer means that nothing changed.
 	Newest func() *config.Config
-	turn   sync.Mutex
-	next   *Router // made from the newest settings, for the jobs that start now
+	// Rest tells that a job only waits, so that another one may work in its place. back waits until the job may
+	// work again. Nil: nobody counts.
+	Rest func() (back func(context.Context) error)
+	turn sync.Mutex
+	next *Router // made from the newest settings, for the jobs that start now
 
 	tickets sync.Map        // a *sync.Mutex for each key: a ticket has one job at a time
 	sore    map[string]bool // whose conflict could not be worked on in this run, so the next run tries again
@@ -280,6 +283,11 @@ func (r *Router) job(name string) *job {
 // work does run below the limits of the job, and stores and records its end. err is what went wrong before.
 func (j *job) work(ctx context.Context, err error, run func(context.Context) (string, error)) (domain.TokenUsage, error) {
 	r := j.top
+	defer func() { // whoever started the job takes its place back, so it must have one, but nothing is left to do in it
+		ended, end := context.WithCancel(ctx)
+		end()
+		j.wake(ended)
+	}()
 	defer func() {
 		if j.tmp != "" {
 			os.RemoveAll(j.tmp)
@@ -410,29 +418,30 @@ type job struct {
 	plan    contract.Plan
 	units   []*unit
 
-	kept    *contract.Plan // the plan of an earlier run for the same text
-	asked   string         // the answer that was given to it so far
-	gated   bool           // the policy or a person refused the plan, and may say something else later
-	print   string         // what the result depends on
-	made    string         // what the plan depends on
-	settled bool           // the ledger knew the answer
-	open    bool           // the answer depends on who asks or on another ticket, so the ledger must not keep it
-	named   bool           // the answer comes from an after label
-	worked  bool           // a worker ran
-	second  bool           // another route had this ticket before, in the same run
-	place   bool           // it holds one of the places of open_requests
-	done    bool           // the finished work is not needed any more
-	stale   *box           // finished work for an earlier text of the ticket
-	tries   int            // how often a step was tried again, all steps together
-	box     *box           // the finished work, once it is on disk
-	mending bool           // its requests are open since an earlier run, and one of them has a conflict
-	ruled   bool           // a rule allowed the plan, so no person looked at it
-	plans   int            // how many plans of this run did not work
-	refused string         // these plans, and why their changes were refused
-	profile string         // the entry in models that writes, chosen by the labels of the ticket
-	update  *update        // of a bot, which the change has to contain
-	held    bool           // an open request held it in the run before, and nothing is new so far
-	unsaid  []func() error // the records of what was allowed since then
+	kept    *contract.Plan              // the plan of an earlier run for the same text
+	asked   string                      // the answer that was given to it so far
+	gated   bool                        // the policy or a person refused the plan, and may say something else later
+	print   string                      // what the result depends on
+	made    string                      // what the plan depends on
+	settled bool                        // the ledger knew the answer
+	open    bool                        // the answer depends on who asks or on another ticket, so the ledger must not keep it
+	named   bool                        // the answer comes from an after label
+	worked  bool                        // a worker ran
+	second  bool                        // another route had this ticket before, in the same run
+	place   bool                        // it holds one of the places of open_requests
+	done    bool                        // the finished work is not needed any more
+	stale   *box                        // finished work for an earlier text of the ticket
+	tries   int                         // how often a step was tried again, all steps together
+	box     *box                        // the finished work, once it is on disk
+	mending bool                        // its requests are open since an earlier run, and one of them has a conflict
+	ruled   bool                        // a rule allowed the plan, so no person looked at it
+	plans   int                         // how many plans of this run did not work
+	refused string                      // these plans, and why their changes were refused
+	profile string                      // the entry in models that writes, chosen by the labels of the ticket
+	update  *update                     // of a bot, which the change has to contain
+	held    bool                        // an open request held it in the run before, and nothing is new so far
+	unsaid  []func() error              // the records of what was allowed since then
+	back    func(context.Context) error // set while the job rests
 }
 
 // unit is the part of a job in one repo.
@@ -658,7 +667,33 @@ func (j *job) lease(ctx context.Context) (release func(), err error) {
 	for _, c := range j.plan.Changes {
 		all = append(all, areas(c.Repo, c.Files)...)
 	}
-	return j.scheduler.Acquire(ctx, j.ticket.Key, all)
+	j.rest()
+	if release, err = j.scheduler.Acquire(ctx, j.ticket.Key, all); err != nil {
+		return nil, err
+	}
+	if err := j.wake(ctx); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+// rest is called before the job waits for something that takes no work here.
+func (j *job) rest() {
+	if j.back == nil && j.top.Rest != nil {
+		j.back = j.top.Rest()
+	}
+}
+
+// wake is called before a worker or a check runs. Until then a job rests on, because after the CI there is
+// often nothing left to do.
+func (j *job) wake(ctx context.Context) error {
+	if j.back == nil {
+		return nil
+	}
+	back := j.back
+	j.back = nil
+	return back(ctx)
 }
 
 // overlaps ends the reason of a job that waits for an open request. The package results knows it too.
@@ -1127,6 +1162,9 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 	if err != nil {
 		return "", err
 	}
+	if err := j.wake(ctx); err != nil {
+		return "", err
+	}
 	var steps []trace.Step // of the try before
 	err = j.retry(ctx, step, func() (last string, err error) {
 		told := reached(feedback, steps)
@@ -1156,6 +1194,9 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 // judge computes the patch, applies it to the clean clone and runs every check.
 // It returns why the patch is refused, or "".
 func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error) {
+	if err := j.wake(ctx); err != nil {
+		return "", err
+	}
 	u.files, u.evidence = nil, nil
 	for _, args := range [][]string{{"reset", "--quiet", "--hard", "HEAD"}, {"clean", "--quiet", "-ffdx"}} {
 		if _, err := patch.Git(ctx, u.clone, nil, nil, args...); err != nil {
@@ -1842,6 +1883,7 @@ func (j *job) waitCI(ctx context.Context, u *unit, id string) (ports.RequestStat
 			}
 			return s, nil
 		}
+		j.rest()
 		select {
 		case <-ctx.Done():
 			return s, ctx.Err()

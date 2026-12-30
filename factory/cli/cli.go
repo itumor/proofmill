@@ -436,6 +436,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			}
 			return nil
 		}, places: func() int { return places(now.newest()) }}
+		r.Rest = g.rest
 		factoryjob.Active = g
 		orchestrator.First = afterwards.Urgent
 		turn, end := context.WithCancel(ctx)
@@ -467,7 +468,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		followed := make(chan struct{})
 		go func() {
 			defer close(followed)
-			follow(turn, now, c, flow)
+			follow(turn, now, c, flow, g.extra)
 		}()
 		mend := func() { // open requests first, because they are nearly done
 			if err := r.Mend(turn, func() (func(), bool) { return g.leave, g.enter(turn) }); err != nil && turn.Err() == nil {

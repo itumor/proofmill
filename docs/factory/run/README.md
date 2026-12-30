@@ -11,6 +11,8 @@ When two requests change the same lines there, that is a [merge conflict](#merge
 `features.scheduler.shared` names more files that nobody waits for, such as a settings file that nearly every
 change extends: `shared: [settings.json, "api/*.go"]`. A `*` stays inside one folder. Jobs then work side by side
 and conflict more often, so use it together with `resolve_conflicts: true`.
+A job that only waits, for the CI of its request or for the files of another job, does not count for `limits.parallel`.
+Another job may work in its place, so up to twice as many jobs can be under way. Before it works again, it waits for a free place.
 When more tickets wait than `limits.parallel` allows, a free place is filled within ten seconds. With more than four
 jobs it takes longer, 25 seconds for ten jobs and at most a minute, so that a forge with a limit of calls is not asked too often.
 

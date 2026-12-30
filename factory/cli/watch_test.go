@@ -411,3 +411,53 @@ func TestAPlaceIsForTicketsAndConflicts(t *testing.T) {
 		t.Error("a job starts after the end")
 	}
 }
+
+// A job that only waits leaves its place to another one, and gets the next free one before any new job.
+func TestARestingJobLeavesItsPlace(t *testing.T) {
+	old := glance
+	glance = time.Millisecond
+	defer func() { glance = old }()
+	var stop error
+	g := &gate{may: func() error { return stop }, places: func() int { return 1 }}
+	g.enter(t.Context())
+	back := g.rest()
+	if g.extra() != 1 {
+		t.Error("the orchestrator may not start another job:", g.extra())
+	}
+	if !g.enter(t.Context()) {
+		t.Fatal("nobody gets the place")
+	}
+	woke := make(chan error, 1)
+	go func() { woke <- back(t.Context()) }()
+	for waking := 0; waking == 0; time.Sleep(time.Millisecond) {
+		g.mu.Lock()
+		waking = g.waking
+		g.mu.Unlock()
+	}
+	select {
+	case <-woke:
+		t.Error("two jobs work in one place")
+	case <-time.After(20 * time.Millisecond):
+	}
+	g.leave()
+	if in, _ := g.try(); in {
+		t.Error("a new job goes before the one that rested")
+	}
+	if err := waittest.Receive(t, woke, "the place of the other job"); err != nil || g.extra() != 0 {
+		t.Error(err, g.extra())
+	}
+	back = g.rest()
+	stop = errSwitched
+	g.try()
+	if g.empty() {
+		t.Error("the turn ends below a job that rests")
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if back(ended) == nil {
+		t.Error("a job goes on after its end")
+	}
+	if g.leave(); !g.empty() {
+		t.Error("a place is lost:", g.working, g.resting)
+	}
+}
