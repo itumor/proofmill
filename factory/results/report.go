@@ -38,6 +38,7 @@ type Report struct {
 	Landed  Money  `json:"cost_merged"`  // of those that were merged
 	Wasted  Money  `json:"cost_stopped"` // of those that stopped or were closed
 	Stopped []Stop `json:"stopped"`      // they add up to the tickets that stopped
+	Roles   []Role `json:"roles"`        // by the time of each usage record, so also of older tickets; they can differ from Cost
 
 	Today *Day `json:"today,omitempty"` // what Project used today, whenever its tickets began
 
@@ -112,6 +113,15 @@ func (m *Money) add(j *Job) {
 	m.Estimated, m.Highest = m.Estimated || j.Estimated, m.Highest || j.Highest
 }
 
+// text writes an amount with the mark of m.
+func (m Money) text(usd float64) string {
+	s := fmt.Sprintf("%.2f US dollars", usd)
+	if mark := m.Mark(); mark != "" {
+		s += " (" + mark + ")"
+	}
+	return s
+}
+
 // Each is the cost for one ticket.
 func (m Money) Each() float64 {
 	if m.N == 0 {
@@ -137,6 +147,54 @@ func (m Money) Mark() string {
 	return ""
 }
 
+// Role is what one role used with one model.
+type Role struct {
+	Role      string  `json:"role"`
+	Model     string  `json:"model"`    // empty when the log does not name it
+	Calls     int     `json:"calls"`    // usage records
+	NoPrice   int     `json:"no_price"` // those of them whose price is not known; USD is without them
+	USD       float64 `json:"usd"`
+	Estimated bool    `json:"estimated,omitempty"`
+	Highest   bool    `json:"highest,omitempty"`
+
+	guess float64 // the part of USD that is an estimate
+}
+
+func (o *Role) add(s spend) {
+	o.Calls++
+	u := s.Usage
+	if u.USD <= 0 {
+		if !u.Measured {
+			o.NoPrice++
+		}
+		return
+	}
+	o.USD += u.USD
+	if u.Estimated {
+		o.Estimated, o.guess = true, o.guess+u.USD
+	}
+	o.Highest = o.Highest || !u.Measured && !u.Estimated
+}
+
+func (o Role) name() string {
+	return Plain(cmp.Or(o.Role, "role not known")) + ", " + Plain(cmp.Or(o.Model, "model not known"))
+}
+
+func (o Role) String() string {
+	calls := plural(o.Calls, "call") + ", "
+	if o.NoPrice == o.Calls {
+		return calls + "no price"
+	}
+	s := calls + Money{USD: o.USD, Estimated: o.Estimated, Highest: o.Highest, guess: o.guess}.text(o.USD)
+	switch {
+	case o.NoPrice == 1:
+		s += ", 1 call has no price"
+	case o.NoPrice > 1:
+		s += fmt.Sprintf(", %d calls have no price", o.NoPrice)
+	}
+	return s
+}
+
 // Stop is one cause at one station.
 type Stop struct {
 	Cause
@@ -146,8 +204,9 @@ type Stop struct {
 }
 
 // Sum counts the tickets that began in the last days, of one project or, when it is empty, of all.
+// Only Roles goes by the time of each usage record, whenever its ticket began.
 func Sum(jobs []*Job, now time.Time, days int, project string) Report {
-	r := Report{Days: days, Since: now.AddDate(0, 0, -days), Project: project, Projects: []string{}, Stopped: []Stop{},
+	r := Report{Days: days, Since: now.AddDate(0, 0, -days), Project: project, Projects: []string{}, Stopped: []Stop{}, Roles: roles(jobs, now.AddDate(0, 0, -days), project),
 		How: map[string]int{First: 0, Repaired: 0, Recovered: 0, Restarted: 0, Red: 0}}
 	n := map[Outcome]int{}
 	var ready, landed []time.Duration
@@ -198,6 +257,30 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 		return cmp.Or(cmp.Compare(slices.Index(Groups, a.Group), slices.Index(Groups, b.Group)), cmp.Compare(b.N, a.N))
 	})
 	return r
+}
+
+// roles adds up the usage records since a time, for each pair of role and model.
+func roles(jobs []*Job, since time.Time, project string) []Role {
+	out := []Role{}
+	for _, j := range jobs {
+		if project != "" && !strings.EqualFold(project, j.Project) {
+			continue
+		}
+		for _, s := range j.spends {
+			if s.at.Before(since) {
+				continue
+			}
+			i := slices.IndexFunc(out, func(o Role) bool { return o.Role == s.Role && o.Model == s.Model })
+			if i < 0 {
+				i, out = len(out), append(out, Role{Role: s.Role, Model: s.Model})
+			}
+			out[i].add(s)
+		}
+	}
+	slices.SortFunc(out, func(a, b Role) int {
+		return cmp.Or(cmp.Compare(a.Role, b.Role), cmp.Compare(a.Model, b.Model))
+	})
+	return out
 }
 
 func (r *Report) stop(j *Job) {
@@ -254,20 +337,24 @@ func (r Report) Text(w io.Writer) {
 		what = Plain(r.Project)
 	}
 	fmt.Fprintf(w, "Tickets that began in the last %d days, %s: %d\n%s\n", r.Days, what, r.Tickets, Is)
-	cost := func(m Money, usd float64) string {
-		s := fmt.Sprintf("%.2f US dollars", usd)
-		if mark := m.Mark(); mark != "" {
-			s += " (" + mark + ")"
-		}
-		return s
-	}
 	if d := r.Today; d != nil {
-		fmt.Fprintf(w, "Used today, %s (UTC): %s\n", d.Date, cost(Money{USD: d.USD, Estimated: d.Estimated, Highest: d.Highest, guess: d.guess}, d.USD))
-	}
-	if r.Tickets == 0 {
-		return
+		m := Money{USD: d.USD, Estimated: d.Estimated, Highest: d.Highest, guess: d.guess}
+		fmt.Fprintf(w, "Used today, %s (UTC): %s\n", d.Date, m.text(d.USD))
 	}
 	line := func(name, value string) { fmt.Fprintf(w, "  %-44s %s\n", name, value) }
+	perRole := func() {
+		if len(r.Roles) == 0 {
+			return
+		}
+		fmt.Fprintf(w, "\nModel calls of the last %d days, also for tickets that began before\n", r.Days)
+		for _, o := range r.Roles {
+			line(o.name(), o.String())
+		}
+	}
+	if r.Tickets == 0 {
+		perRole()
+		return
+	}
 	fmt.Fprintln(w, "\nHow far they came")
 	line("got a request", Share(r.Requested, r.Tickets))
 	line("were merged", Share(r.Merged, r.Tickets))
@@ -300,10 +387,11 @@ func (r Report) Text(w io.Writer) {
 	line("from start to request, median", r.ToRequest.String())
 	line("from request to merge, median", r.ToMerge.String())
 	if r.Landed.N > 0 {
-		line("cost for each merged change", cost(r.Landed, r.Landed.Each()))
+		line("cost for each merged change", r.Landed.text(r.Landed.Each()))
 	}
-	line("cost of what stopped or was closed", cost(r.Wasted, r.Wasted.USD))
-	line("cost of all these tickets", cost(r.Cost, r.Cost.USD))
+	line("cost of what stopped or was closed", r.Wasted.text(r.Wasted.USD))
+	line("cost of all these tickets", r.Cost.text(r.Cost.USD))
+	perRole()
 	group := ""
 	for _, s := range r.Stopped {
 		if s.Group != group {

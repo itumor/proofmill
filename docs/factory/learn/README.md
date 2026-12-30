@@ -88,12 +88,25 @@ These eight add up to all tickets. The other numbers:
 | cost for each merged change | what the merged tickets cost, divided by their number. What failed is not in it |
 | cost of what stopped or was closed | money without a merged change |
 | used today | only with `--project`: the sum of the usage records of this day (UTC) that name the project, whenever its tickets began. `usd_per_project_day` counts the same records. In the JSON it is `today` |
+| model calls of the last days | one line for each role and model: the calls and their cost in US dollars, see below |
 | where the others stopped | the step, the cause, how often, the newest job, and one next step |
 
 A cause belongs to one of four groups: the change was not good enough, the factory had trouble, a limit
 was reached, or a person or a rule said no. A reason that the factory does not know is shown as not known.
 A percentage appears from 20 tickets on. Dollars that are an estimate say so. "The highest possible price"
 means that a worker did not say what it used, so the most that it could have used was counted.
+
+The lines for each role and model, such as `writer, claude-sonnet-5-5   12 calls, 3.40 US dollars`, are in
+`proofmill results` and in the list `roles` of `--json`, and not in the panel.
+
+- A call is one usage record of the log. It counts by its own time, also when its ticket began before the
+  period. So these lines can add up to more or less than "cost of all these tickets".
+- A call whose price nobody knows is never shown as 0.00. A line with only such calls says "no price", and
+  another line shows the known sum and how many calls have no price. In the JSON, `no_price` is that number,
+  and `usd` is without them.
+- The role `rest` is what a worker reported only at its end. The log names no model for it, so the line says
+  "model not known".
+- They only show what was spent. No route, limit or stop uses them, and they do not say how good a model is.
 
 **What the numbers do not prove.** They count the work of the factory. "Good" says that your checks passed
 after the merge, and no more: a mistake that no check finds counts as good. They do not say whether the
@@ -173,8 +186,8 @@ there as a job of its own.
 - Each merged commit gets one repeat and one ticket. Merges that fail while a repair is under way share its ticket
   for a day.
 - A log that holds a secret is not copied. The ticket then says so and has the link only.
-- The factory merges the repair only where it merges other changes too. A repair of the CI or of another protected
-  class waits for a person.
+- The factory merges the repair only where it merges other changes too. In auto mode it does so while the broken
+  branch holds back every other merge. A repair of the CI or of another protected class waits for a person.
 - The token must be allowed to write issues with labels, and on GitHub to run Actions again. Without the second
   right the repeat is left out.
 - `proofmill stop` stops this too. To switch it off, take `repair_main` out. A ticket that is written already stays:
@@ -250,6 +263,43 @@ already merged or closed, is left out, and the output says why. It never forces 
 a branch that exists. As soon as a draft is open, the class of the job loses its right to merge alone.
 For a planned exercise, use `proofmill undo --practised <job>`, which counts as the practised revert
 instead.
+
+`proofmill suspects <job>` helps you to decide what to take back. It lists the merged requests of the
+job that came before its first broken record, newest first, each with its repo, address and time of the
+merge. When the forge did not say that time, the time of the record in the audit log counts. The list is
+only a hint: the order in time can point at the wrong change, so read the changes before you revert one.
+The command reads the audit log and nothing else. It changes nothing, opens no revert and needs no
+setting. For a job with no broken record, or with no merge before it, it says that there is no suspect
+and ends with an error.
+
+## See which alerts fire now
+
+This is off by default. Name one source of alerts to use it:
+
+```yaml
+features:
+  incidents: { on: true, source: "https://alerts.example.com/api/v2/alerts" }
+```
+
+`proofmill incidents` asks this address once, without a token, and prints one line for each alert: the time since
+which it fires, in UTC, and its name.
+
+```text
+2026-12-30T08:15:00Z  ShopDown
+```
+
+| The source | What the command prints |
+|---|---|
+| lists alerts | the lines, as a fenced block of plain text, because the text of an alert comes from outside |
+| answers with an empty list | `no alert is firing` |
+| does not answer, sends a redirect or any other status than 2xx, or sends no JSON list | a line that starts with `unknown`, and the command ends with an error |
+| is not asked, because the feature is off | that it is off, and the command ends without an error |
+
+The answer must be a JSON list in the form of Alertmanager, with `labels.alertname` and `startsAt`. Alertmanager also
+lists silenced and inhibited alerts, unless the address ends in `?silenced=false&inhibited=false`.
+
+The command only reads. It creates no ticket, pages nobody, and writes nothing to the audit log. It does not read
+metrics, logs or traces.
 
 ## Approve recovery steps in a runbook
 

@@ -85,6 +85,8 @@ func TestEveryResult(t *testing.T) {
 		"no room":               {[]string{start, `job.waiting {"result":{"reason":"limit open_requests is 1"}}`}, cfg, late, Waiting, "close some open requests"},
 		"request open":          {done, cfg, late, Waiting, "merge or close it"},
 		"it merges by itself":   {with(`autonomy.opened {"level":"auto_now"}`), &alone, late, Waiting, "The factory merges it"},
+		"merging is locked":     {with(`autonomy.opened {"level":"auto_now"}`, `autonomy.held {"why":"merging without a person is off for this project until an admin turns it on again: x"}`), &alone, late, Waiting, "An admin turns it on again"},
+		"main is broken":        {with(`autonomy.opened {"level":"auto_now"}`, `autonomy.held {"why":"merging without a person is off for this project until the checks of the main branch pass again: x"}`), &alone, late, Waiting, "goes on when its checks pass again"},
 		"a protected class":     {with(`autonomy.opened {"level":"propose"}`), &alone, late, Waiting, "merge or close it"},
 		"switched back":         {with(`autonomy.opened {"level":"auto_now"}`), cfg, late, Waiting, "merge or close it"},
 		"request conflict":      {with(`request.state {"url":"` + url + `","state":"open","conflict":true}`), cfg, late, Waiting, "Solve it, or close"},
@@ -115,6 +117,7 @@ func TestEveryResult(t *testing.T) {
 		"ticket closed at work": {[]string{start, plan, `job.failed {"result":{"reason":"stopped: issue reached terminal state"}}`}, cfg, late, Closed, "closed the ticket"},
 		"label taken at work":   {[]string{start, plan, `job.failed {"result":{"reason":"stopped: issue left the active states"}}`}, cfg, late, Closed, "took its label"},
 		"cut off":               {done[:4], cfg, late, Stopped, "the log ends"},
+		"ended by a restart":    {[]string{start, plan, `job.failed {"result":{"reason":"stopped: terminated signal received"}}`}, cfg, late, Stopped, "the next run goes on"},
 		"started again":         {[]string{start, `job.failed {"result":{"reason":"EOF"}}`, start, plan}, cfg, soon, Running, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -168,6 +171,7 @@ func TestEveryCause(t *testing.T) {
 		{cause: "unread", reason: "the request is open, but its CI cannot be read: x"},
 		{cause: "half", reason: "1 of 2 requests exist already, so a person has to look"},
 		{cause: "ended", reason: "context canceled"},
+		{cause: "ended", reason: "stopped: terminated signal received\nstopped: terminated signal received"},
 		{cause: "ci", state: "refused", reason: "the CI of [x] fails, and no repair round is left"},
 		{cause: "review", state: "refused", reason: `refused: check "review" failed with exit code 1: no`},
 		{cause: "check", state: "refused", reason: `refused: check "test" failed with exit code 1: connection refused, 401 Unauthorized`},
@@ -361,6 +365,45 @@ func TestPeople(t *testing.T) {
 	People(&b, nil, nil, begin)
 	if b.Len() > 0 {
 		t.Error(b.String())
+	}
+}
+
+// Nobody is asked about a request that the factory merges or whose conflict it solves. When it cannot go on, or
+// says nothing for a day, somebody is.
+func TestWhatTheFactoryHasInHandNeedsNobody(t *testing.T) {
+	alone := *cfg
+	alone.Routes = []config.Route{route("Shop", "a/app")}
+	alone.Routes[0].AutoMode = true
+	alone.Routes[0].Autonomy = "auto_now"
+	atOnce, person := `autonomy.opened {"level":"auto_now"}`, `autonomy.opened {"level":"propose"}`
+	held := func(why string) string { return `autonomy.held {"why":"` + why + `"}` }
+	state := func(more string) string { return `request.state {"url":"` + url + `","state":"open",` + more + `}` }
+	soon := begin.Add(2 * time.Hour)
+	for name, c := range map[string]struct {
+		cfg   *config.Config
+		now   time.Time
+		lines []string
+		needs bool
+	}{
+		"just opened":                  {&alone, soon, []string{atOnce}, false},
+		"a moment of quiet":            {&alone, soon, []string{atOnce, held("a check may still appear, so the factory waits a moment after the last new one")}, false},
+		"after another merge":          {&alone, soon, []string{atOnce, held("the CI of the main branch has not finished after the merge of a-app-2")}, false},
+		"a broken main branch":         {&alone, soon, []string{atOnce, held("merging without a person is off for this project until the checks of the main branch pass again: x")}, false},
+		"a lock for an admin":          {&alone, soon, []string{atOnce, held("merging without a person is off for this project until an admin turns it on again: x")}, true},
+		"nobody reviewed it":           {&alone, soon, []string{atOnce, held("no second model reviewed the change")}, true},
+		"a day of silence":             {&alone, begin.Add(30 * time.Hour), []string{atOnce}, true},
+		"red checks":                   {&alone, soon, []string{atOnce, state(`"ci":"failed"`)}, true},
+		"a protected class":            {&alone, soon, []string{person}, true},
+		"its conflict":                 {&alone, soon, []string{person, state(`"conflict":true`)}, false},
+		"a conflict, a person merges":  {cfg, soon, []string{atOnce, state(`"conflict":true`)}, true},
+		"a conflict that it gave up":   {&alone, soon, []string{atOnce, `conflict.kept {"url":"` + url + `"}`, state(`"conflict":true`)}, true},
+		"a person merges in this repo": {cfg, soon, []string{atOnce}, true},
+	} {
+		jobs := Of(tape("a-app-1", append([]string{start, plan, allowed, written, passed, opened}, c.lines...)...), c.cfg, c.now)
+		j := jobs[0]
+		if got := len(Need(jobs, c.now, 7*24*time.Hour)) > 0; got != c.needs || got != (j.Next != "") || !got && (j.Outcome != Running || !strings.Contains(j.Note, "nobody has to do anything")) {
+			t.Errorf("%s: %s, needs a person: %v, next %q, note %q", name, j.Outcome, got, j.Next, j.Note)
+		}
 	}
 }
 

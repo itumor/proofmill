@@ -10,6 +10,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Added
 
+- In auto mode the factory merges without a person again by itself, when only a broken main branch had ended that and the checks of its newest commit have passed for ten minutes. Before, an admin had to turn it on each time. After a change that was taken back, that stays so. The request that repairs the broken branch is the only one that is merged before that.
 - Intake from Jira Cloud and Data Center, GitHub, GitLab, Gitea, Linear, files, a schedule and a signed webhook. The same event three times is one job.
 - A plan step with a risk class. A plan without checks that can fail is refused, and a protected class waits for a person.
 - `features.plan.coverage.on: true`, off by default, refuses a plan when a `- [ ]` line of the ticket holds the name of no check. The reason names the line: `not covered: <line>`.
@@ -58,10 +59,13 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - `autonomy: auto_now` merges a request as soon as everything passes, without earned trust. It is off by default. It needs a CI that passed for the judged commit, a review by a second model, and a ticket whose authors and labellers may write to the repo and whose text did not change after the last label. A failure or a revert afterwards turns it off in the repos of the project until an admin runs `merge-again REPO` or presses the button. `approver` in a connection is a second account for the approving review.
 - The first page of the panel shows whether the factory runs, the money of today, what merged without a person, what waits for one and what failed for good.
 - `after-merge` watches a merged change and drafts a revert. `undo JOB` does the same on request.
+- `suspects JOB` lists the merged requests of a job that came before its first broken record, newest first. It only reads the audit log. The list is a hint, because the order in time can point at the wrong change.
 - `after-merge JOB` prints the last healthy revision of the job, or that none is known. Each healthy and synced answer of an Argo CD target stores its revision in the audit log. Nothing is rolled back.
 - A target of `after_merge` with `kind: http` can name a text in `expect` that must appear in the answer. A 2xx answer without it is failing, and `after-merge JOB` shows the expected and the seen text, without secrets. A target without `expect` works as before.
 - `runbook <file> [kind]` checks a file with recovery steps for each kind of signal and prints them. It refuses an entry without an approver, and a shell command or any other step that is not on its short list. It runs nothing, and without such a file nothing changes.
+- `incidents` asks the alert source in `features.incidents.source` once and prints the time and the name of each alert that fires now. A source without a usable answer is printed as unknown, and the command ends with an error. It only reads: no audit record, no ticket and no page to anyone. Off by default.
 - `results` and the page Results say what became of every ticket: merged and still good, broken, waiting or stopped, with the time, the cost, the cause and the next step. `run` and the first page of the panel name the jobs that need a person.
+- `proofmill results` shows the calls and the cost in US dollars for each role and model, also as `roles` in `--json`. A call counts by its own time, also when its ticket began before the period. Calls without a price say `no price`, and estimates stay marked. Nothing is routed or stopped by these numbers.
 - `proofmill roadmap [--days 30]` prints a roadmap in Markdown from the audit log, with the sections Next, In progress and Shipped: each job with its key, its title when the log has one, and the links of its merged requests. It writes no file and changes no ticket.
 - After a merge the factory follows the checks of the merged commit on the target branch, without any setting. The page of the job shows a broken result with its log, and a person can draft the revert there. `after_merge: { on: false }` turns it off.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
@@ -86,6 +90,9 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- "What needs a person now" no longer lists a request that the factory is about to merge, or whose conflict it solves by itself. When the factory says nothing about it for a day, the request is listed.
+- A switch that auto mode covers anyway no longer keeps a running round from starting new jobs when somebody changes it. `repair_main` also no longer makes a job throw its finished work away.
+- A job that ended only because the factory was stopped or restarted is no longer listed under "What needs a person now". The next run goes on with it. A finished request that waits because merging without a person is off now says so, and where an admin turns it on again.
 - On a machine without a network each `git` step of a job no longer waits five seconds for the DNS.
 - Ten jobs at the same time no longer use up the 5000 calls that GitHub allows in an hour. With more than four jobs the factory looks at the tracker less often, and it asks a long CI less often.
 - A job over `usd_per_day` or `usd_per_run` starts no further model call. Before, its worker went on calling the model until its container was removed, which on a busy machine could cost much more than the limit.

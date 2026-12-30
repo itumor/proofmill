@@ -382,7 +382,7 @@ func TestAFailureInASharedRepo(t *testing.T) {
 	if !off(1, "broken a/one") {
 		t.Error("a failure in the same repo turned nothing off")
 	}
-	if err := autonomy.TurnOn(s.Record, conf, conf.Routes[0]); err != nil {
+	if err := autonomy.TurnOn(s.Record, conf, conf.Routes[0], autonomy.ByAdmin); err != nil {
 		t.Fatal(err)
 	}
 	if off(1, "broken a/one") {

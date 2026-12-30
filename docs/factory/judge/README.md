@@ -133,6 +133,7 @@ New tests run in a second pass, so they cannot replace the old ones. A test file
 - The image `python` has no pytest. Tests written for pytest are then `skipped: no test found`, or fail when a new one imports it. Name an image that has it under `images`.
 - A page that loads a file from another host is a finding, because the sandbox has no network and nobody reviewed that file.
 - A page is watched for one second, and at most 100 pages are opened, changed ones first.
+- `make docs-refs` reads only this doc for now. It does not see a path whose first folder is gone from the root of the repo.
 
 ## Checks of a repo
 

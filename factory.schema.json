@@ -1183,6 +1183,26 @@
             }
           },
           "description": "Thresholds of a breaker for the whole factory, counted over all routes from the audit log. `proofmill doctor` prints one line for each with the count in the window and whether it would trip, also while `on` is `false` and without this block. This version only reports: nothing stops the factory on its own yet, also not with `on: true`. It has no provider."
+        },
+        "incidents": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source"
+          ],
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "default": false,
+              "description": "Whether `proofmill incidents` asks the source."
+            },
+            "source": {
+              "type": "string",
+              "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@\\s]+([/?#]\\S*)?$",
+              "description": "The `http` or `https` address that answers a GET with a JSON list of the firing alerts, in the form of Alertmanager, such as `https://alerts.example.com/api/v2/alerts`. It is asked without a token, and a user name or password in the address is refused."
+            }
+          },
+          "description": "The alerts that fire now. `proofmill incidents` asks one source once and prints the time and the name of each alert. A source that gives no usable answer is printed as unknown. The command only reads: it writes no audit record, creates no ticket and pages nobody. It has no provider."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."
