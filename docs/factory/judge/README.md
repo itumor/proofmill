@@ -49,6 +49,8 @@ A plan that leaves a line open is refused, and the reason names the first such l
 
 `skipped` does not stop a job, but it is not a proof. A person has to look at it, and a job that runs without a person must not count it as passed. It appears for a changed test, a test suite that failed before the change too, a check that does not work in the repo, and a root or page that a check could not look at, and new test files that bring no test that passes. A suite fails before the change for example when it needs a dependency that is neither in the repo nor in the image, because the sandbox has no network. Name an image that has it under `images`.
 
+A missing acceptance check blocks auto merge: each check of the plan needs a `passed` entry `plan: <name>` in the evidence, or a person merges and the reason names the first check without one.
+
 ## Settings
 
 ```yaml

@@ -361,14 +361,14 @@ func Open(record Record, route, server, declared, level string, protected []stri
 	if level != "shadow" && level != "auto" && level != "auto_now" {
 		return "level propose: a person merges", nil
 	}
-	why := green(o.Evidence)
+	why := green(o.Evidence, o.Checks)
 	reason := "level " + level + ": the merge decision follows when the CI of the forge ends"
 	review := ""
 	if level == "auto_now" {
 		reason = "level auto_now: the factory merges when the CI of the forge passes and nothing speaks against it"
 		review = reviewed(o.Evidence)
 		if why == "" { // the word of a model is no check
-			why = green(slices.DeleteFunc(slices.Clone(o.Evidence), func(e contract.Evidence) bool { return e.Name == "review" }))
+			why = green(slices.DeleteFunc(slices.Clone(o.Evidence), func(e contract.Evidence) bool { return e.Name == "review" }), o.Checks)
 		}
 	} else {
 		origin = nil
@@ -382,8 +382,9 @@ func Open(record Record, route, server, declared, level string, protected []stri
 }
 
 // green returns why the evidence is not enough, or "". Besides the patch check, at least one
-// check must have run, and a skipped one is not a green one.
-func green(ev []contract.Evidence) string {
+// check must have run, and a skipped one is not a green one. names are the acceptance checks of the
+// plan: each needs a passed entry, and the first one without it is the reason.
+func green(ev []contract.Evidence, names []string) string {
 	checks := 0
 	for _, e := range ev {
 		if e.Result != "passed" {
@@ -391,6 +392,12 @@ func green(ev []contract.Evidence) string {
 		}
 		if e.Name != "patch" {
 			checks++
+		}
+	}
+	for _, name := range names {
+		// Every entry passed, or the loop above had returned. So it is enough that there is one.
+		if !slices.ContainsFunc(ev, func(e contract.Evidence) bool { return e.Name == "plan: "+name }) {
+			return fmt.Sprintf("plan: %s: no evidence", name)
 		}
 	}
 	if checks == 0 {
