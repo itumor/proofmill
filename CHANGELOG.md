@@ -134,6 +134,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Changed
 
+- The panel has a new look. The first page opens with the jobs that need a person, and a job that broke the target branch shows it at its last station.
 - Every route of the JSON API and the health endpoints, with its parameters, status codes, and response bodies, is now described in `docs/openapi.json`, an OpenAPI 3.2 document that replaces the JSON Schema file of response bodies. ([#1493](https://github.com/sortie-ai/sortie/issues/1493))
 - `agent-client-protocol.model` now selects the model on an agent that lists a model choice, so a model that agent does not offer, or refuses, fails the session start with an error saying so, where it was previously ignored for selection. An agent that lists no model choice keeps the model its launch selects and logs a warning. ([#1711](https://github.com/sortie-ai/sortie/issues/1711))
 

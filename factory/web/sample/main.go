@@ -84,7 +84,7 @@ func (j *job) spend(role string, usd float64) *job {
 }
 
 func (j *job) plan() contract.Plan {
-	return contract.Plan{Scope: j.title + ". Nothing else on these pages changes.", RiskClass: j.class,
+	return contract.Plan{Scope: j.title + ".", RiskClass: j.class,
 		Changes:          []contract.Change{{Repo: j.repo, Files: []string{"src/cart/total.ts", "src/cart/total.test.ts", "docs/cart.md"}}},
 		AcceptanceChecks: []contract.Check{{Name: "the new behaviour works", Command: "npm test -- cart"}, {Name: "the old carts still load", Command: "npm test -- migration"}},
 		ExpectedResult:   "A customer sees the right total before the payment."}
