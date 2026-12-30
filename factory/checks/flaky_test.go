@@ -159,6 +159,15 @@ func typed(t *testing.T, dir string, box ports.Sandbox, name string, args ...str
 	t.Helper()
 	ports.Register("sandbox", "typed", func(ports.Env) (ports.Sandbox, error) { return box, nil })
 	t.Chdir(dir)
+	c := &config.Config{Routes: []config.Route{{}}, Features: map[string]config.Feature{"sandbox": {On: true, Settings: map[string]any{"provider": "typed"}}}}
+	return printed(t, func() error {
+		return command.All[name].Run(t.Context(), command.Env{Config: c}, append([]string{"--image", "i"}, args...))
+	})
+}
+
+// printed gives what a command prints, and its error.
+func printed(t *testing.T, run func() error) (string, error) {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -170,8 +179,7 @@ func typed(t *testing.T, dir string, box ports.Sandbox, name string, args ...str
 	}()
 	old := os.Stdout
 	os.Stdout = w
-	c := &config.Config{Routes: []config.Route{{}}, Features: map[string]config.Feature{"sandbox": {On: true, Settings: map[string]any{"provider": "typed"}}}}
-	err = command.All[name].Run(t.Context(), command.Env{Config: c}, append([]string{"--image", "i"}, args...))
+	err = run()
 	os.Stdout = old
 	w.Close()
 	return <-text, err

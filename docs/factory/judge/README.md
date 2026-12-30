@@ -562,6 +562,7 @@ After the cases, in which `missed` and `false alarm` name every miss, come these
 | Line | Meaning |
 |---|---|
 | `model: PROVIDER/MODEL` | who was asked |
+| `prompt: sha256 ...` | only with `--prompt`: which text took the place of the built-in prompt |
 | `date: YYYY-MM-DD` | the day, in UTC |
 | `cost: ...` | US dollars and tokens of all cases. It says when the figure is not measured or only an estimate |
 | `no usable answer: N of M cases` | cases in which the reviewer did not answer, or not in the right form. They count as wrong |
@@ -569,7 +570,7 @@ After the cases, in which `missed` and `false alarm` name every miss, come these
 
 - **Some cases have no usable answer:** the score may show a broken setup and not the model. The line of each such case ends with the reason. Repair it and measure again.
 - **All cases have an answer:** copy the model, the date, the score, the cost and every miss into [RESULTS.md](../../../RESULTS.md#review-agent). Then a person sets the state of the review agent in [STATUS.md](../../../STATUS.md) to `proven` or `failed`.
-- **The score is too low:** improve the prompt [review.md](../../../factory/checks/review.md), build the program again and measure again. Never change the cases to fit the model.
+- **The score is too low:** improve the prompt [review.md](../../../factory/checks/review.md). [`--prompt FILE`](../learn/README.md#measure-a-new-review-prompt-review-score---prompt) measures a changed copy without a new build. Never change the cases to fit the model.
 
 ## Test it
 

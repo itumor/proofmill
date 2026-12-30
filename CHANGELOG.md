@@ -89,6 +89,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 - After a merge the factory follows the checks of the merged commit on the target branch, without any setting. The page of the job shows a broken result with its log, and a person can draft the revert there. `after_merge: { on: false }` turns it off.
 - Fewer changes wait for a person because of a false alarm: a `.schema.json` file that only gets new settings which are off, a document called `config.md`, and Go code in `config.go` or `settings.go`. Every other change counts as before.
 - When the checks of a merged commit were cancelled or did not finish, the factory looks at the newest commit of the target branch. When that commit contains the merge and its checks have passed for `settle_minutes`, the job is good, and its record names that commit. Before, such a job was "not checked" after 7 days.
+- `proofmill review-score <folder> --prompt FILE` measures a changed review prompt on the planted defects before anybody merges it, and prints its SHA-256 next to the score. The built-in prompt and the config stay as they are.
 - Lessons from jobs as reviewed files, and `lesson replay`, which proposes to remove those that do not help.
 - Roles, OIDC login, a versioned policy file, approvals, and `autonomy` with the levels observe, propose, shadow and auto.
 - `autonomy --queue` prints the open requests of each repo in their order, each with the reason why it waits, or `nothing waits`. It reads only the config and the audit log, asks no forge and merges nothing.

@@ -152,6 +152,33 @@ settings changed can lose its older tickets to "unknown project".
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
 
+## Try a change of the factory before you keep it
+
+A command says in numbers whether a change of the factory itself does better. It changes no file, no setting and
+no prompt. The decision is a person's, in a normal review.
+
+### Measure a new review prompt: `review-score --prompt`
+
+`review-score` asks the reviewer about 20 changes, 10 of them with a planted defect
+([Measure a reviewer](../judge/README.md#measure-a-reviewer)). With `--prompt FILE` it does so with your text in
+place of the built-in [review.md](../../../factory/checks/review.md), for this run only. **Each run costs money.**
+
+1. Measure the built-in prompt with `make review-score`, as that guide says. This also builds the program and the images.
+2. Copy `factory/checks/review.md`, change the copy, and measure it in the same way:
+
+```bash
+PROOFMILL_IMAGE=proofmill:review-score bin/proofmill --config e2e/judge/reviewer.yaml --data bin/review-score review-score e2e/judge/testdata/review --prompt my-review.md
+```
+
+3. Compare the last line of both runs, `found N of 10 defects, N false alarms on 10 clean changes`.
+
+- The line `prompt: sha256 ...` ties the numbers to the text. It is what `shasum -a 256 my-review.md` prints. Without `--prompt` the line is missing, and the output is as before.
+- The command fails below 8 found defects or above 2 false alarms, with every prompt. It does not know what the built-in one reached: when that found 10, a new one with 8 is worse and still passes.
+- An empty file is refused before the first question.
+- The cost is booked and limited as without the flag. Use the same model for both runs. One run of 20 cases can be luck, so repeat it before you trust a small difference.
+- Keep the part of the prompt that describes the answer. Without it the cases end with "no usable answer".
+- To keep a prompt, change `review.md` in a request, with both results in its text.
+
 ## See what a ticket was meant to reach: `objective`
 
 `proofmill objective KEY` prints the success checks that the plan of a ticket names, and what the factory
