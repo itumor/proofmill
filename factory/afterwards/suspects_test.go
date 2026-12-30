@@ -83,7 +83,7 @@ func TestSuspects(t *testing.T) {
 	if n := strings.Count(out, "/pulls/"); n != 2 {
 		t.Errorf("%d merges instead of 2:\n%s", n, out)
 	}
-	for _, want := range []string{newer.MergedAt.Format(time.RFC3339) + "  acme/app  " + newer.URL, "only a hint", "wrong change"} {
+	for _, want := range []string{newer.MergedAt.Format(time.RFC3339) + "  acme/app  " + newer.URL, "only a hint", "wrong change", "proofmill timeline shop-1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}

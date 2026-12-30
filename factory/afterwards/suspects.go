@@ -50,6 +50,7 @@ func suspects(_ context.Context, e command.Env, args []string) error {
 		fmt.Printf("  %s  %s  %s%s\n", s.at.UTC().Format(time.RFC3339), s.Repo, s.URL, note)
 	}
 	fmt.Println("This is only a hint: the order in time can point at the wrong change. Read the changes before you revert one.")
+	fmt.Printf("For what happened after that, see proofmill timeline %s.\n", key)
 	return nil
 }
 
