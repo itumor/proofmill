@@ -51,6 +51,7 @@ const usage = `usage: proofmill [flags] <command>
   stop               no job starts and nothing merges until start; --now ends running jobs too
   start              let a stopped factory work again
   detect             print the ticket that each entry of --findings would make; writes nothing
+  detect --write     write one ticket for a cause that stopped or repeated three jobs in 7 days, when features.detect.on is true
   audit checkpoint   print the position to store outside this machine
   audit verify       check the log against --seq and --hash
   restore DIR        with --check: verify the backup folder DIR and list what a restore would copy; it writes nothing
@@ -85,6 +86,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	end := fs.Bool("now", false, "stop: end the running jobs too, and the next start goes on with them")
 	threshold := fs.String("threshold", "", "bench compare: growth in `percent` above which a benchmark is marked; it has no default")
 	findings := fs.String("findings", "", "detect: JSON file with a list of findings, each with source, title and an optional body")
+	write := fs.Bool("write", false, "detect: write one ticket for a cause that comes back, at most one a day; not together with --findings")
 	queue := fs.Bool("queue", false, "autonomy: only print the open requests of each repo in their order and why each one waits; merges nothing")
 	check := fs.Bool("check", false, "restore: only check the backup and list its files; restoring itself is not in this version")
 	fs.Usage = func() {
@@ -203,7 +205,13 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		if err != nil {
 			return err
 		}
-		return detect(c, *findings)
+		if !*write {
+			return detect(c, *findings)
+		}
+		if *findings != "" {
+			return errors.New("detect --write does not take --findings in this version, and nothing was written")
+		}
+		return writeOwn(ctx, c, *data, logFile, actor(), *role)
 	case "restore":
 		if !*check {
 			return errors.New("restore only works with --check in this version, and nothing was changed")
@@ -411,6 +419,46 @@ func detect(c *config.Config, file string) error {
 	tickets, err := intake.Detect(list, intake.Sources(c.Feature("detect").Settings))
 	for _, t := range tickets {
 		fmt.Printf("%s  %s\n", t.Key, t.Title)
+	}
+	return err
+}
+
+// writeOwn writes a ticket for a cause that comes back, or says why it does not.
+func writeOwn(ctx context.Context, c *config.Config, data, logFile, who, role string) error {
+	if !c.Feature("detect").On {
+		return errors.New("nothing was written, because features.detect.on is not true")
+	}
+	if err := control.Check(data); err != nil {
+		return err
+	}
+	if err := mayStart(c, who, role); err != nil {
+		return err
+	}
+	if p := c.Problems(); len(p) > 0 {
+		return fmt.Errorf("the config has problems, run doctor: %s", p[0])
+	}
+	if !c.Feature("audit").On {
+		return errors.New("detect --write needs the feature audit, whose log holds the causes and the limit of a day")
+	}
+	if _, err := os.Stat(logFile); err != nil { // an empty log would look like a valid answer
+		return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
+	}
+	// Two of these at once could both find that today has no ticket. A run may work meanwhile.
+	lock, err := os.OpenFile(filepath.Join(data, "detect.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return fmt.Errorf("another detect --write works with the data folder %s", data)
+	}
+	log, err := audit.Open(logFile)
+	if err != nil {
+		return err
+	}
+	said, err := intake.WriteOwn(ctx, c, log, who, time.Now())
+	for _, l := range said {
+		fmt.Println(l)
 	}
 	return err
 }

@@ -225,12 +225,15 @@ Compares the ticket with the repos before a model writes the plan. A term in sin
 
 ### detect
 
-Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. The flag `--write`, which will write the tickets only when `on` is `true`, is planned and not in this version.
+Turns findings into tickets. `proofmill detect --findings FILE` reads a JSON list of findings with `source`, `title` and an optional `body`, and prints the key and the title of the ticket that each one would make. It writes nothing, and it works also while `on` is `false`. `proofmill detect --write` takes no findings: when `on` is `true`, it writes one ticket for a cause that comes back in the jobs of a project, at most one a day. Writing the tickets of `--findings` is not in this version.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
-| `on` | `true` or `false` | `false` | Whether detected tickets may be written. This version only prints them, so it changes nothing yet. |
+| `on` | `true` or `false` | `false` | Whether `proofmill detect --write` may write a ticket. Without it the command writes nothing. |
 | `sources` | list of text |  | The sources that a finding may name, such as `lint`. A finding from any other source is refused, and without this list every finding is. |
+| `own_problems` | entries |  | For each project, by its name, where `proofmill detect --write` writes a ticket about a cause that stopped or repeated three different jobs in 7 days. A project without an entry gets no ticket. |
+| `own_problems.<name>.repo` | text | **required** | The repo that gets the ticket, as `owner/name`, on the tracker connection of the project. It works on GitHub, GitLab and Gitea. |
+| `own_problems.<name>.label` | `true` or `false` | `false` | Whether the ticket gets the labels that start work, so that a job takes it: those of the project that reads its tickets from this repo, or else of this project. |
 
 ### rollout
 
