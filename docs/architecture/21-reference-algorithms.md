@@ -148,8 +148,9 @@ on_tick(state, once):
   # The first tick dispatches every candidate and remembers their IDs. A later
   # tick dispatches only the candidates of that poll still waiting in
   # once.deferred, evaluated against this fetch; a deferred ID this fetch did
-  # not return is dropped, and a candidate it returns that the poll did not is
-  # never dispatched.
+  # not return is not dispatched. It keeps waiting while no global slot is free,
+  # and is dropped when two fetches with a free slot come without it. A
+  # candidate this fetch returns that the poll did not is never dispatched.
   if once != null:
     if not once.polled:
       once.candidates = ids(sorted)

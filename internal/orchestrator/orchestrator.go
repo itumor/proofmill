@@ -1205,7 +1205,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 
 	sorted := firstOnes(SortForDispatch(issues))
 	o.once.setCandidates(sorted)
-	input := o.once.dispatchInput(sorted)
+	input := o.once.dispatchInput(sorted, GlobalAvailableSlots(o.state.MaxConcurrentAgents, len(o.state.Running)) > 0)
 
 	o.rebuildBudgetExhausted(ctx, cfg, sorted)
 	o.fillRetryIdentity(sorted)
