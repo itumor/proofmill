@@ -13,6 +13,20 @@ change extends: `shared: [settings.json, "api/*.go"]`. A `*` stays inside one fo
 and conflict more often, so use it together with `resolve_conflicts: true`.
 When more tickets wait than `limits.parallel` allows, a free place is filled within ten seconds.
 
+With `features.after_labels: { on: true }`, a ticket can wait for another one. It is off by default, and then such labels are ignored.
+A ticket with the label `after:KEY` does not start, and costs no plan, until the ticket KEY is closed or one of its requests is merged.
+Until then its state is `waiting` with the reason `waits for KEY`, which `proofmill results` shows. Every run asks again.
+
+- KEY is the name of the job, such as `KAN-12` on Jira or `acme-app-7` for issue 7 of `acme/app`, in upper or lower case. It must be a
+  ticket of the same project, or a file in the same folder. The route does not have to take it.
+- With several `after:` labels the ticket waits for all of them.
+- A ticket that names itself, two tickets that name each other and a KEY that the tracker does not know end as `refused`, and the reason
+  names the keys. The next run after you correct the label starts the ticket. A longer cycle is not found: its tickets wait until you take a label away.
+- A merged request counts when it is in a repo of a route that reads from the same connection and writes to the same one as this route.
+  A ticket file is never closed, so only a merged request ends that wait.
+- An external intake cannot look up a ticket, so there a ticket with such a label is refused.
+- The label only makes a ticket wait. It merges and closes nothing, it changes no lease, and finished work is delivered in any case.
+
 Leases are in `leases.json` in the data folder. Each router holds a lock file while it lives, so after
 a crash the same ticket takes its lease back at once, and other tickets wait at most one minute.
 

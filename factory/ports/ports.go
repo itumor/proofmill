@@ -52,6 +52,20 @@ type Watcher interface {
 	Closed(ctx context.Context, t contract.Ticket) (bool, error)
 }
 
+// Finder is an intake that can look up any ticket of its tracker by the key that a job has, also one that
+// the route does not take. Upper and lower case do not matter. ErrNotFound says that the tracker has no
+// such ticket. An external program does not have it.
+type Finder interface {
+	FindTicket(ctx context.Context, key string) (Found, error)
+}
+
+// Found is a ticket that another one names.
+type Found struct {
+	Key    string // as the tracker writes it
+	Labels []string
+	Closed bool
+}
+
 // Opener is an intake that can write a ticket which its own route takes. An external program does not have
 // it. The first line of body tells the ticket from all others: when it is there already, Open returns it.
 type Opener interface {

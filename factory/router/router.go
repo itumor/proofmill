@@ -303,7 +303,11 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 	used := domain.TokenUsage{InputTokens: j.usage.InputTokens, OutputTokens: j.usage.OutputTokens, TotalTokens: j.usage.InputTokens + j.usage.OutputTokens}
 	worked := j.worked || used != (domain.TokenUsage{})
 	if !j.settled { // an answer that was given before is not a new event
-		if err := r.record("job."+state, j.res.Ticket, map[string]any{"result": j.res, "usage": j.usage}); err != nil {
+		detail := map[string]any{"result": j.res, "usage": j.usage}
+		if j.named {
+			detail["after"] = true
+		}
+		if err := r.record("job."+state, j.res.Ticket, detail); err != nil {
 			return used, err // without a record, no success
 		}
 		// A job that somebody stopped has no result, one that reached its cost limit has. Without a
@@ -394,7 +398,8 @@ type job struct {
 	print   string         // what the result depends on
 	made    string         // what the plan depends on
 	settled bool           // the ledger knew the answer
-	open    bool           // the answer depends on who asks, so the ledger must not keep it
+	open    bool           // the answer depends on who asks or on another ticket, so the ledger must not keep it
+	named   bool           // the answer comes from an after label
 	worked  bool           // a worker ran
 	second  bool           // another route had this ticket before, in the same run
 	place   bool           // it holds one of the places of open_requests
@@ -429,7 +434,10 @@ type unit struct {
 	calm              bool // the forge tells of a conflict, but the base has nothing new
 }
 
-func (j *job) branch() string { return proofmill.Name + "/" + j.ticket.Key }
+func (j *job) branch() string { return branchOf(j.ticket.Key) }
+
+// branchOf names the branch of a ticket.
+func branchOf(key string) string { return proofmill.Name + "/" + key }
 
 func (j *job) allowed(d ports.Decision, action string) (bool, error) {
 	if j.asked != "" && (action == "start" && d.Allow || action == "plan" && !d.Allow && d.Reason == j.asked) {
@@ -486,6 +494,11 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		return "failed", err
 	} else if ok {
 		j.kept, j.asked = &p, asked
+	}
+	if ready == nil { // finished work is delivered, whatever its labels say now
+		if state, err := j.after(ctx); state != "" {
+			return state, err
+		}
 	}
 	if state, err := j.mayStart(); state != "" {
 		return state, err

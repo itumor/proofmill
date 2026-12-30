@@ -982,6 +982,20 @@
             }
           },
           "description": "How each role reaches its model: harness, model, access and price."
+        },
+        "after_labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "on"
+          ],
+          "properties": {
+            "on": {
+              "type": "boolean",
+              "description": "Whether the feature works."
+            }
+          },
+          "description": "Lets a ticket with the label `after:KEY` wait until the ticket KEY is closed or has a merged request. Without this block it is off, and such labels are ignored."
         }
       },
       "description": "Switch each feature on or off, choose its provider and set it up. A feature that is not listed is on when it has a builtin provider. A misspelled setting is an error, unless an external provider is listed."

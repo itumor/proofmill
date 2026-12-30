@@ -127,6 +127,7 @@ type Job struct {
 	mend          string          // the last step to repair the target branch: rerun, ticket or kept
 	mended        time.Time
 	unmended      string // why a person has to do it
+	label         bool   // an after label gave the last answer
 }
 
 type followed struct {
@@ -371,9 +372,13 @@ func (j *Job) end(r audit.Record, state string, at time.Time) {
 			Requests []string
 			Reason   string
 		}
+		After bool // the answer comes from an after label
 	}
 	json.Unmarshal(r.Detail, &d)
 	j.state, j.ended = state, true
+	if j.label = d.After; j.label { // it did not begin, even when an earlier run had a plan
+		j.at = atStart
+	}
 	if d.Result.Reason != "" || state != "failed" { // a limit is known already
 		j.reason = d.Result.Reason
 	}
@@ -417,13 +422,18 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.Outcome, j.Note = Closed, cmp.Or(j.gone, "somebody closed the ticket or took its label while the factory worked on it")
 	case j.state == "refused" || j.state == "failed":
 		j.Outcome, j.Step, j.Reason = Stopped, j.at, j.reason
-		j.Cause = j.why()
+		if j.Cause = j.why(); j.label {
+			j.Cause = wrongLabel
+		}
 		j.Next = j.Cause.Next
 	default:
 		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
 		j.waits(c)
 	}
 }
+
+// wrongLabel is the cause of a job that an after label refused.
+var wrongLabel = &Cause{Person, "an after label of the ticket cannot work", "Read the reason, and correct or take away the label. The next run asks again."}
 
 // taken fits the reason of a run that ended because its ticket was closed, moved or lost its label.
 var taken = regexp.MustCompile(`^(stopped: )?issue (left the active states|reached terminal state)\b`)
@@ -571,6 +581,8 @@ func (j *Job) waits(c *config.Config) {
 			j.Next = "Merge or close some open requests. Then start a run."
 		case strings.Contains(j.reason, "another route"):
 			j.Next = "Take away one label, so that only one project takes this ticket."
+		case strings.HasPrefix(j.reason, "waits for "):
+			j.Next = "Merge the request of " + strings.TrimPrefix(j.reason, "waits for ") + ", or close the ticket. The next run after that starts this one. To start it now, take away its after label."
 		default:
 			j.Next = "Read the plan, and approve or reject it."
 		}

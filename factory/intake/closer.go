@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -76,7 +77,7 @@ func (t *tracker) now(ctx context.Context, a domain.TrackerAdapter, ticket contr
 	if err != nil {
 		return out, fmt.Errorf("%w: %w", ports.ErrOtherTicket, err)
 	}
-	if _, err := strconv.Atoi(id); err != nil && t.labelled() || !t.labelled() && !strings.HasPrefix(strings.ToLower(id), strings.ToLower(t.project)+"-") {
+	if !t.owns(id) {
 		return out, fmt.Errorf("%w: %s is no ticket of %s", ports.ErrOtherTicket, ticket.Key, t.project)
 	}
 	if out.Issue, err = a.FetchIssueByID(ctx, id); err != nil {
@@ -85,15 +86,59 @@ func (t *tracker) now(ctx context.Context, a domain.TrackerAdapter, ticket contr
 	if out.URL != ticket.URL {
 		return out, fmt.Errorf("%w: its address was %s, and %s is at %s", ports.ErrOtherTicket, ticket.URL, ticket.Key, out.URL)
 	}
-	out.done = strings.EqualFold(out.State, t.status["done"])
+	out.done, err = t.over(ctx, out.Issue)
+	return out, err
+}
+
+// owns says whether id, as number returns it, can be a ticket of this project.
+func (t *tracker) owns(id string) bool {
 	if t.labelled() {
-		var now struct{ State string }
-		if err := t.read(ctx, t.address(out.Identifier), &now); err != nil {
-			return out, err
-		}
-		out.done = now.State == "closed"
+		_, err := strconv.Atoi(id)
+		return err == nil
 	}
-	return out, nil
+	return strings.HasPrefix(strings.ToLower(id), strings.ToLower(t.project)+"-")
+}
+
+// over says whether the ticket is closed, or in the status "done".
+func (t *tracker) over(ctx context.Context, issue domain.Issue) (bool, error) {
+	if !t.labelled() {
+		return strings.EqualFold(issue.State, t.status["done"]), nil
+	}
+	var now struct{ State string }
+	err := t.read(ctx, t.address(issue.Identifier), &now)
+	return now.State == "closed", err
+}
+
+// FindTicket looks up a ticket that a label names. The adapters return labels in lower case, so the key
+// may have lost its capitals.
+func (t *tracker) FindTicket(ctx context.Context, key string) (ports.Found, error) {
+	var out ports.Found
+	zero, err := t.key("0")
+	if err != nil {
+		return out, ports.Final(err)
+	}
+	place := strings.TrimSuffix(zero, "0") // what key puts before the number; nothing on Jira and Linear
+	if len(key) < len(place) || !strings.EqualFold(key[:len(place)], place) || !t.owns(key[len(place):]) {
+		return out, fmt.Errorf("%w: %s is no ticket of %s", ports.ErrNotFound, key, t.project)
+	}
+	a, err := t.adapter(t.status["todo"], t.status["review"])
+	if err != nil {
+		return out, err
+	}
+	issue, err := a.FetchIssueByID(ctx, strings.ToUpper(key[len(place):])) // Jira and Linear write their keys so
+	if err != nil {
+		// GitHub answers 410 for a ticket that somebody deleted.
+		if te, ok := errors.AsType[*domain.TrackerError](err); domain.IsNotFound(err) || ok && te.Status == http.StatusGone {
+			err = fmt.Errorf("%w: %w", ports.ErrNotFound, err)
+		}
+		return out, err
+	}
+	if out.Key, err = t.key(issue.Identifier); err != nil {
+		return out, ports.Final(err)
+	}
+	out.Labels = issue.Labels
+	out.Closed, err = t.over(ctx, issue)
+	return out, err
 }
 
 // Close comments first and moves the ticket then. So the comment tells a call that was cut off from
