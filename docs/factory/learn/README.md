@@ -386,6 +386,26 @@ lists silenced and inhibited alerts, unless the address ends in `?silenced=false
 The command only reads. It creates no ticket, pages nobody, and writes nothing to the audit log. It does not read
 metrics, logs or traces.
 
+## See the drift in a plan file
+
+`proofmill drift <plan>` reads a file with the output of `terraform show -json <plan>` or
+`tofu show -json <plan>` and lists the resources that differ from the code. For each it says what happened to
+it outside the code and what an apply would do. The watch after a merge uses the same list.
+
+- It applies nothing, runs no Terraform and reads no cloud login. A person approves a plan, and your own
+  pipeline applies it.
+- A plan that was made before the newest merge in the audit log is called old. The command then lists no
+  resource and ends with an error, because such a plan says nothing about drift. It compares with the merges of
+  all repos, because a plan does not name its repo.
+- A file without a `format_version`, and a plan that ended with an error, are refused.
+- It ends without an error when resources differ. Read the output, not the exit code.
+- Like most commands it needs the config file, and `--data` names the folder with the audit log. When that log
+  knows no merge, the command says that nobody checked the age of the plan.
+
+`proofmill doctor` prints one line, such as `drift of acme/shop: none in the plan of 2026-12-28T17:04:32Z`, for
+each `terraform_state` target that is a file. It compares that plan with the merges of its own repo only. It is
+information and no `PROBLEM:`, and a target that is an address is not asked.
+
 ## Approve recovery steps in a runbook
 
 Runbooks are off unless a person adds one. A runbook is a file in your policy repo. It lists what may be done

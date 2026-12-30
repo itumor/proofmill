@@ -912,6 +912,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	for _, line := range breakerLines(c, data) {
 		fmt.Println(line)
 	}
+	for _, line := range afterwards.DriftLines(c, data) {
+		fmt.Println(line)
+	}
 	for _, line := range chainLines(c) {
 		fmt.Println(line)
 	}
