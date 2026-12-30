@@ -536,12 +536,12 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 			break
 		}
 	}
-	before, known := s.objected(m.reviews)
+	earlier, known := s.objected(m.reviews)
 	pointed := func(e contract.Evidence) (bool, string) {
 		switch {
 		case !s.pointed(e):
 			return false, "the review refused the change, but no serious finding points to the mistake"
-		case before:
+		case earlier:
 			return false, "the review found fault with the same lines without the mistake too, so its finding does not count"
 		case !known:
 			return true, "the audit log does not show what the reviewer said without the mistake, so nobody knows whether it found fault with these lines before"
