@@ -247,7 +247,7 @@ func bounded(ctx context.Context, data string, work func(context.Context) error)
 	defer end()
 	done := make(chan error, 1)
 	go func() { done <- work(ctx) }()
-	for {
+	for told := false; ; {
 		select {
 		case err := <-done:
 			return err, false
@@ -258,10 +258,11 @@ func bounded(ctx context.Context, data string, work func(context.Context) error)
 			continue
 		}
 		switch rest := time.Until(d.Until); {
-		case rest <= 0:
+		case rest <= 0 && told: // a short limit can be over at the first look, and the jobs still have to store their work
 			return nil, true
 		case rest <= min(mercy, d.Until.Sub(d.At)/4):
 			end()
+			told = true
 		}
 	}
 }

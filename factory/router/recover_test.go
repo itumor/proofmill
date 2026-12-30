@@ -27,6 +27,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	drainLook = time.Hour // or a slow step would look for a drain while its test sets one; see unhurriedly
 	recoverWait, ciPoll, ciBegin, ciEnd, forgeEnd = time.Millisecond, time.Millisecond, 10*time.Millisecond, 300*time.Millisecond, 300*time.Millisecond
 	m.Run()
 }

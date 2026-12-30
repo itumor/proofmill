@@ -35,6 +35,7 @@ type relay struct {
 	*exam
 	c     *copier
 	order error
+	lag   int                                // how often somebody still asks for the order before it arrives
 	steps []string                           // of a model
 	on    func(step string)                  // runs in the middle of each of them, and of each command, whose name is ""
 	says  func(review int) contract.Evidence // nil: the reviewer finds nothing
@@ -108,7 +109,13 @@ func (r *relay) once(ctx context.Context, t *testing.T) Result {
 	f := r.router(t)
 	f.Intake, f.models, f.forge, f.gates = examIntake{r.exam}, examModels{r.exam}, examForge{r.exam}, examGates{exam: r.exam}
 	f.planner, f.sandbox, f.writer = relayPlanner{relay: r}, relayBox{relay: r}, relayBox{relay: r}
-	f.checks, f.guide, f.Drain = []ports.Check{relayReviewer{r}}, "the packs", func() error { return r.order }
+	f.checks, f.guide, f.Drain = []ports.Check{relayReviewer{r}}, "the packs", func() error {
+		if r.order != nil && r.lag > 0 {
+			r.lag--
+			return nil
+		}
+		return r.order
+	}
 	f.Do(ctx, domain.Issue{Identifier: "1"})
 	return f.Results()[0]
 }
@@ -320,10 +327,10 @@ func TestADrainEndsTheWaitForTheForge(t *testing.T) {
 }
 
 // A job that is drained in each step of a model does what one does that nobody drains: the same steps, tries and
-// rounds, with the same evidence.
+// rounds, with the same evidence. The same holds when the order comes between a try that is taken and its writer.
 func TestADrainInEachStepChangesNothing(t *testing.T) {
 	const both = "two\ntheirs\n"
-	job := func(t *testing.T, drained bool) (r *relay, runs int) {
+	job := func(t *testing.T, drained bool, lag int) (r *relay, runs int) {
 		p := &plant{writes: []string{"one\n", "two\n", "two!\n", mark + both, both}, ci: []string{"failed", "passed"}, solves: true,
 			cfg: &config.Config{Limits: config.Limits{"repair_rounds": 6}}}
 		r = newRelay(t, p)
@@ -335,7 +342,7 @@ func TestADrainInEachStepChangesNothing(t *testing.T) {
 		if drained {
 			r.on = func(step string) {
 				if step != "" {
-					r.order = errDrained
+					r.order, r.lag = errDrained, lag
 				}
 			}
 		}
@@ -348,27 +355,61 @@ func TestADrainInEachStepChangesNothing(t *testing.T) {
 			}
 		}
 	}
-	want, _ := job(t, false)
+	want, _ := job(t, false, 0)
 	if len(want.wrote) != 5 || len(want.tries(t)) != 4 {
 		t.Fatalf("%q, tries %+v", want.steps, want.tries(t))
 	}
-	got, runs := job(t, true)
-	if runs < 8 {
-		t.Errorf("only %d runs", runs)
+	for name, c := range map[string]struct{ lag, runs int }{"in the step": {0, 8}, "after a try is taken": {1, 3}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, runs := job(t, true, c.lag)
+			if runs < c.runs {
+				t.Errorf("only %d runs", runs)
+			}
+			if !slices.Equal(got.steps, want.steps) {
+				t.Errorf("the steps\n%q, want\n%q", got.steps, want.steps)
+			}
+			if !reflect.DeepEqual(got.seen, want.seen) {
+				t.Errorf("the gate got\n%+v, want\n%+v", got.seen, want.seen)
+			}
+			// A try that is given back stays in the log, and the next one has its number.
+			if a, b := got.tries(t), want.tries(t); a[len(a)-1] != b[len(b)-1] || c.lag == 0 && !slices.Equal(a, b) {
+				t.Errorf("tries\n%+v, want\n%+v", a, b)
+			}
+			if a, b := got.count(t, "round"), want.count(t, "round"); a != b {
+				t.Errorf("%d rounds, want %d", a, b)
+			}
+			if got.file(t, "x") != want.file(t, "x") || !slices.Equal(got.c.fed, want.c.fed) {
+				t.Errorf("x is %q, the writers heard\n%q, want\n%q", got.file(t, "x"), got.c.fed, want.c.fed)
+			}
+		})
 	}
-	if !slices.Equal(got.steps, want.steps) {
-		t.Errorf("the steps\n%q, want\n%q", got.steps, want.steps)
-	}
-	if !reflect.DeepEqual(got.seen, want.seen) {
-		t.Errorf("the gate got\n%+v, want\n%+v", got.seen, want.seen)
-	}
-	if !reflect.DeepEqual(got.tries(t), want.tries(t)) {
-		t.Errorf("tries\n%+v, want\n%+v", got.tries(t), want.tries(t))
-	}
-	if a, b := got.count(t, "round"), want.count(t, "round"); a != b {
-		t.Errorf("%d rounds, want %d", a, b)
-	}
-	if got.file(t, "x") != want.file(t, "x") || !slices.Equal(got.c.fed, want.c.fed) {
-		t.Errorf("x is %q, the writers heard\n%q, want\n%q", got.file(t, "x"), got.c.fed, want.c.fed)
-	}
+}
+
+// Kept work may not fit the newest base. Its reason still counts, and a conflict that is solved anew takes a new try.
+func TestKeptWorkThatDoesNotFitAnyMore(t *testing.T) {
+	t.Run("refused by the review", func(t *testing.T) {
+		t.Parallel()
+		d := newDrains(t, &plant{writes: []string{"one\n", "two\n"}})
+		d.says = []string{"too slow"}
+		r, _ := d.once(t, "review 1")
+		d.waits(t, r, 0)
+		d.push(t, "main", "x", "theirs\n")
+		if r, steps := d.once(t, ""); r.State != "opened" || steps != "write 1, test 1, review 1" || len(d.tries(t)) != 1 {
+			t.Fatalf("%s: %s, it did %s, tries %+v", r.State, r.Reason, steps, d.tries(t))
+		}
+		if !strings.Contains(d.feeds[0], "too slow") || d.sources[0] != "theirs\n" || d.file(t, "x") != "two" {
+			t.Errorf("the next writer began with %q and heard %q", d.sources[0], d.feeds[0])
+		}
+	})
+	t.Run("a solved conflict", func(t *testing.T) {
+		t.Parallel()
+		d := &drains{plant: clashing(t, &plant{writes: []string{"ours\n", "ours\ntheirs\n", "all\n"}})}
+		r, _ := d.once(t, "write 2")
+		d.waits(t, r, 1)
+		d.push(t, "main", "x", "newer\n")
+		if r, steps := d.once(t, ""); r.State != "opened" || r.Reason != "" || steps != "write 1, test 1, review 1" || len(d.tries(t)) != 2 || d.file(t, "x") != "all" {
+			t.Errorf("%s: %s, it did %s, tries %+v", r.State, r.Reason, steps, d.tries(t))
+		}
+	})
 }

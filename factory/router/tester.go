@@ -61,7 +61,7 @@ type testsFor struct {
 // tester lets the model of the role tester write tests from the ticket, before the writer starts, and
 // keeps those that do not pass yet. An empty state means that the job goes on.
 func (j *job) tester(ctx context.Context) (string, error) {
-	j.probes = nil
+	j.probes, j.tested = nil, true
 	// The ticket of an update is made by the factory and holds the diff of the bot, which the tester must not see.
 	if !j.cfg.Tester() || j.update != nil {
 		return "", nil

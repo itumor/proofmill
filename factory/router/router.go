@@ -70,6 +70,7 @@ type Router struct {
 	gates     ports.Gates
 	models    ports.Models
 	guide     string // what the packs tell the writer
+	program   string // which build of this program runs
 	ledger    *ledger.Ledger
 
 	mu      sync.Mutex
@@ -104,7 +105,7 @@ type Router struct {
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
 	project := results.Name(route)
 	route.Name, route.CloseTicket = "", nil // neither makes new work out of a finished ticket
-	r := &Router{cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data}
+	r := &Router{cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data, program: program()}
 	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
 	var err error
 	if r.ledger, err = ledger.Open(data); err != nil {
@@ -214,7 +215,7 @@ func (r *Router) newest() *Router {
 		return now
 	}
 	n := &Router{cfg: c, route: r.route, project: r.project, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
-		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, ledger: r.ledger}
+		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, program: r.program, ledger: r.ledger}
 	if err := n.provide(ports.Env{Config: c, Route: r.route, Data: r.data, Record: r.record}); err != nil {
 		fmt.Fprintln(os.Stderr, "the new settings cannot be used, so the ones before stay:", err)
 		return now
@@ -291,7 +292,7 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 }
 
 func (r *Router) job(name string) *job {
-	return &job{Router: r.newest(), top: r, res: Result{Ticket: name, Warning: policy.Warning(r.cfg)}}
+	return &job{Router: r.newest(), top: r, res: Result{Ticket: name, Warning: policy.Warning(r.cfg)}, seen: map[string][]string{}}
 }
 
 // work does run below the limits of the job, and stores and records its end. err is what went wrong before.
@@ -371,7 +372,7 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			if err != nil {
 				return used, err
 			}
-			if err := r.dropStep(j.res.Ticket); err != nil { // after the result, or a crash in between would give new tries
+			if err := j.endStep(state); err != nil { // after the result, or a crash in between would give new tries
 				return used, err
 			}
 			if j.done { // only now, or a crash before the lines above would lose the result
@@ -484,8 +485,11 @@ type job struct {
 
 	back func(context.Context) error // set while the job rests
 
-	did  map[string]*effort // the last finished writer of each repo
-	left *saved             // what a drain left of an earlier run and this one has not taken up yet
+	did     map[string]*effort // the last finished writer of each repo
+	left    *saved             // what a drain left of an earlier run and this one has not taken up yet
+	drained bool               // there was something of that kind
+	tested  bool               // the tests of the tester were used, or there are none
+	gone    string             // a sum of the last plan that did not work
 
 	// For each repo the sums of its refused patches, one for each try; see repeated.
 	seen map[string][]string
@@ -568,7 +572,8 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	}
 	if last != nil {
 		j.tries = max(j.tries, *last.Tries) // a restart gives no new tries, and takes none
-		j.left, j.wrote = last, last.Tests
+		j.left, j.drained, j.wrote = last, last.byDrain(), last.Tests
+		j.refused, j.plans, j.gone = last.Refused, last.Plans, last.Gone
 	}
 	ready, err := j.unpacked()
 	if errors.Is(err, errOther) {
@@ -599,7 +604,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	var p contract.Plan
 	if ok, asked, err := j.ledger.Planned(j.ticket.Key, j.print, j.made, &p); err != nil {
 		return "failed", err
-	} else if ok {
+	} else if ok && (j.gone == "" || ledger.Print(p) != j.gone) {
 		j.kept, j.asked = &p, asked
 		j.held = strings.HasSuffix(asked, overlaps)
 	}
@@ -671,7 +676,8 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		if err != nil {
 			return "failed", err
 		}
-		j.did = nil // it belongs to the plan that is gone
+		clear(j.did) // it belongs to the plan that is gone, and so does what a drain left
+		j.left = nil
 	}
 }
 
@@ -1329,7 +1335,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 			if u.tree, err = j.build(ctx, u, w, "build", u.tree, feedback); err != nil {
 				return "failed", err
 			}
-			if err := u.reveal(ctx, u.tree); err != nil {
+			if err := u.reveal(context.WithoutCancel(ctx), u.tree); err != nil { // see finish
 				return "failed", err
 			}
 		}
@@ -1361,7 +1367,7 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 			if u.leak {
 				return "refused", errors.New(why)
 			}
-			did.Why, did.By, did.Times = why, u.by, u.times
+			did.Why = why
 		}
 		back = nil
 		step := "checks"
@@ -1373,6 +1379,12 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 				return "failed", err
 			} else if stop != "" { // not refused, which would say that the ticket is at fault
 				return "failed", errors.New(stop)
+			}
+			if did := j.did[u.repo]; len(u.update) > 0 { // judge may have put a part of the update back
+				if did.Patch, err = patch.Diff(ctx, u.clone, u.tree); err != nil {
+					return "failed", err
+				}
+				did.clean = false
 			}
 		}
 		if !paid {
@@ -1407,8 +1419,12 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 // chosen is the role in models of the profile that the plan names, or empty. A label of the ticket
 // comes from a person, so it counts more than this proposal of a model.
 func (j *job) chosen() (string, error) {
-	role, err := j.cfg.ProfileRole(j.plan.Profile)
-	if err != nil || j.plan.Profile == "" || j.profile != "writer" {
+	profile := j.plan.Profile
+	if j.box != nil { // the plan of finished work is not read again before a repair
+		profile = j.box.Plan.Profile
+	}
+	role, err := j.cfg.ProfileRole(profile)
+	if err != nil || profile == "" || j.profile != "writer" {
 		return "", err
 	}
 	return role, nil
@@ -1442,16 +1458,9 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 	if did := j.did[u.repo]; did != nil {
 		did.Paid = true // the try after it begins now
 	}
-	if j.box != nil {
-		if err := j.dropStep(j.ticket.Key); err != nil { // what a drain left is older than this writer
-			return "", err
-		}
-	}
-	if j.box == nil { // before the writer, or a kill would lose the tries
-		if err := j.saveStep(); err != nil {
-			return "", err
-		}
-		j.saving = true
+	j.saving = j.saving || j.box == nil
+	if err := j.saveStep(ctx); err != nil { // before the writer, or a kill would lose the tries
+		return "", err
 	}
 	var steps []trace.Step // of the try before
 	err = j.retry(ctx, step, func() (last string, err error) {
@@ -1482,6 +1491,9 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 // judge computes the patch, applies it to the clean clone and runs every check.
 // It returns why the patch is refused, or "".
 func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error) {
+	if err := j.finish(ctx, u, w.Model); err != nil { // first, because everything below may end with the time of the job
+		return "", err
+	}
 	if err := j.wake(ctx); err != nil {
 		return "", err
 	}
@@ -1492,11 +1504,8 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 			return "", err
 		}
 	}
+	did := j.did[u.repo]
 	var err error
-	if u.patch, err = patch.Diff(ctx, u.clone, u.tree); err != nil {
-		return "", err
-	}
-	did := j.finished(u)
 	if u.files, err = patch.Apply(ctx, u.clone, u.patch, u.scope, append(slices.Clone(u.secrets), j.known()...)); err != nil {
 		var secret patch.SecretError
 		u.leak = errors.As(err, &secret) && secret.Own
@@ -1505,6 +1514,7 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 		}
 		return err.Error(), nil
 	}
+	did.clean = true
 	text, err := patch.Text(ctx, u.clone)
 	if err != nil {
 		return "", err
@@ -1531,7 +1541,8 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 	before := 0 // checks that passed before a drain
 	if names := j.checkNames(); known != nil && len(known.Checks) <= len(names) && slices.Equal(known.Checks, names[:len(known.Checks)]) {
 		before, u.evidence = len(known.Checks), slices.Clone(known.Evidence)
-		did.Checks, did.Evidence = slices.Clone(known.Checks), slices.Clone(known.Evidence)
+	} else {
+		did.Checks, did.Evidence = nil, nil
 	}
 	for i, c := range j.checks {
 		if i < before {
@@ -1784,10 +1795,14 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 
 // deliver pushes every repo and opens the requests in merge order. It skips what an earlier run did.
 func (j *job) deliver(ctx context.Context, b *box) (string, error) {
-	j.box, j.probes, j.did = b, b.Tests, nil
+	j.box, j.probes = b, b.Tests
+	clear(j.did)
 	dir := j.ledger.Outbox(j.ticket.Key)
 	later := len(j.units) == 0 // a later run delivers what an earlier one finished
 	leased := !later           // the writer may run again
+	if !later {
+		j.left = nil // it was of the time before this work was finished
+	}
 	release := func() {}
 	defer func() { release() }()
 	hold := func() error {

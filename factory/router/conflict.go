@@ -110,6 +110,7 @@ func (j *job) clash(ctx context.Context, b *box, i int, mine *unit, id, url stri
 // giveUp leaves the conflict to a person and says why.
 func (j *job) giveUp(b *box, i int, c Conflict, why string) error {
 	c.Reason = j.withheld(why)
+	delete(j.did, b.Units[i].Repo) // nobody goes on from it
 	if err := j.record("conflict.kept", j.ticket.Key, c); err != nil {
 		return err
 	}
@@ -290,6 +291,7 @@ func (j *job) combine(ctx context.Context, u *unit, c *Conflict, from string, le
 
 	j.owed = false // the try is used, also when git needed no writer
 
+	ctx = context.WithoutCancel(ctx) // as in finish
 	// The result becomes the files of a round on the newest base, so that every check sees what it
 	// always sees: that base, and on it the whole change of the request.
 	tree, err := patch.Git(ctx, u.clone, nil, nil, "write-tree")
@@ -306,7 +308,18 @@ func (j *job) combine(ctx context.Context, u *unit, c *Conflict, from string, le
 			return "", err
 		}
 	}
-	return "", j.clear(ctx, u, c.Base)
+	if err := j.clear(ctx, u, c.Base); err != nil {
+		return "", err
+	}
+	model := ""
+	if c.By == "writer" {
+		w, err := j.worker()
+		if err != nil {
+			return "", err
+		}
+		model = w.Model
+	}
+	return "", j.finish(ctx, u, model)
 }
 
 // clear puts the clean files of a commit into the clone. HEAD is that commit then.
@@ -601,7 +614,7 @@ func (j *job) solve(ctx context.Context, u *unit, size int, files []string, side
 	again := func(problem string) string { return "The last answer was refused: " + problem + "\n\n" + task }
 	feedback := task
 	if left != nil && left.Solve {
-		j.left.drop(left)
+		j.adopt(u, left)
 		if !left.Paid {
 			if ok, err := j.again(ctx, "conflict", u.repo, left.Why); err != nil {
 				return "", err
@@ -616,12 +629,15 @@ func (j *job) solve(ctx context.Context, u *unit, size int, files []string, side
 		if err != nil {
 			return "", err
 		}
-		problem, err := j.take(ctx, u, size, clone, result, files, sides)
+		problem, err := j.take(context.WithoutCancel(ctx), u, size, clone, result, files, sides)
 		if err != nil || problem == "" {
 			return "", err
 		}
-		did := j.finished(u)
-		did.Lost, did.Solve, did.Why = true, true, problem                    // the next writer begins from the conflict, not from this answer
+		did, err := j.finished(ctx, u, w.Model)
+		if err != nil {
+			return "", err
+		}
+		did.Patch, did.Lost, did.Solve, did.Why = nil, true, true, problem    // the next writer begins from the conflict, not from this answer
 		if ok, err := j.again(ctx, "conflict", u.repo, problem); err != nil { // without a pause: the writer has something new to go on
 			return "", err
 		} else if !ok {
@@ -834,7 +850,7 @@ func (r *Router) mend(ctx context.Context, b *box) (state string) {
 		if last, err := j.savedStep(j.ticket.Key); err != nil {
 			return "failed", err
 		} else if last != nil && last.Print == j.print {
-			j.tries, j.left = max(j.tries, *last.Tries), last
+			j.tries, j.left, j.drained = max(j.tries, *last.Tries), last, last.byDrain()
 		}
 		if err := j.record("publish.resume", j.ticket.Key, nil); err != nil {
 			return "failed", err

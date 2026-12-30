@@ -53,7 +53,7 @@ func (j *job) attempt(ctx context.Context, step string, do func() error) error {
 // retry is attempt for a step that can also say what the last thing was that it did before it failed.
 func (j *job) retry(ctx context.Context, step string, do func() (last string, err error)) error {
 	for out := (outage{}); ; {
-		last, err := do()
+		last, err := j.during(ctx, step, do)
 		if again, bad := out.wait(ctx, j, step, err); again {
 			continue
 		} else {
@@ -66,6 +66,11 @@ func (j *job) retry(ctx context.Context, step string, do func() (last string, er
 			return errors.Join(err, bad)
 		} else if !ok {
 			return ports.Final(fmt.Errorf("%w%s", err, j.used())) // an attempt around this one must not start over
+		}
+		// What the next run begins with is this try, so a drain does not give it back. Only a step of finished work
+		// that no writer worked on asks for a new one.
+		if j.box == nil || len(j.did) > 0 {
+			j.owed = false
 		}
 		if !j.pause(ctx) {
 			return err
@@ -101,7 +106,7 @@ func (j *job) next(ctx context.Context, step, repo, cause, last string) (bool, e
 			return false, err
 		}
 	} else if j.saving {
-		if err := j.saveStep(); err != nil {
+		if err := j.saveStep(ctx); err != nil {
 			return false, err
 		}
 	}

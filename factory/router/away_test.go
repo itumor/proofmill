@@ -16,9 +16,9 @@ import (
 
 // unhurriedly runs f with the real pauses and limits, on a clock that jumps as soon as everybody waits.
 func unhurriedly(t *testing.T, f func(t *testing.T)) {
-	wait, poll, begin, end, away := recoverWait, ciPoll, ciBegin, ciEnd, forgeEnd
-	defer func() { recoverWait, ciPoll, ciBegin, ciEnd, forgeEnd = wait, poll, begin, end, away }()
-	recoverWait, ciPoll, ciBegin, ciEnd, forgeEnd = 10*time.Second, 10*time.Second, 30*time.Second, 30*time.Minute, time.Hour
+	wait, look, poll, begin, end, away := recoverWait, drainLook, ciPoll, ciBegin, ciEnd, forgeEnd
+	defer func() { recoverWait, drainLook, ciPoll, ciBegin, ciEnd, forgeEnd = wait, look, poll, begin, end, away }()
+	recoverWait, drainLook, ciPoll, ciBegin, ciEnd, forgeEnd = 10*time.Second, time.Second, 10*time.Second, 30*time.Second, 30*time.Minute, time.Hour
 	synctest.Test(t, f)
 }
 

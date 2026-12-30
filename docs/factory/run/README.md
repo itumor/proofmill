@@ -176,7 +176,7 @@ stored plan and starts the writer. The restart itself uses no try, so after try 
 - What the checks said about a change that was not finished is lost too, so a kill during them also goes back to `build`.
 - When the ticket or the settings changed, the job has new tries.
 - A run that ends by itself removes the file, so a job that `failed` has new tries in its next run. A run that only finds that the
-  ticket still has to wait, such as for `limits.open_requests`, leaves the file as it is.
+  ticket still has to wait, such as for `limits.open_requests`, leaves the file as it is. Work that a drain left there has its own rule, see [After a drain](#after-a-drain).
 - When `step.json` cannot be read, the job ends as `failed` before any writer starts, in every run. The reason names the file. Look at it, and
   remove it to start over with new tries.
 - Once the work is finished, its `job.json` holds the tries, and a restart goes on with the request.
@@ -188,7 +188,8 @@ and `--json` has the step as `resumed` of the job.
 
 [`proofmill drain`](../govern/README.md#stop-or-drain-the-factory) ends each job after the step that it is in. What a finished planner made is
 stored anyway. For a finished writer, `step.json` has the step `checks`: the patch of each repo and the commit it belongs to, the checks that
-passed since, and, when one refused the patch, what the next writer has to hear.
+passed since, and, when one refused the patch, what the next writer has to hear. The work of a finished writer is stored within a second or
+two of the order, while the step that is running goes on, and again at the end of the job.
 
 - The next run puts the patch on the newest base and goes on with the first check that is missing, or with the next writer.
 - When the base has moved, every check runs again, also a review. When the patch does not fit there any more, the writer starts again.
@@ -198,6 +199,13 @@ passed since, and, when one refused the patch, what the next writer has to hear.
   finished change in the next run, also when every other check passed before the drain. The writer does not see them.
 - [Hidden scenarios](../judge/README.md#scenarios) stay hidden from the next writer, and the saved patch does not delete them.
 - A changed ticket, plan or setting makes another job, as above, and the saved work does not count for it.
+- Checks that passed count only for the same build of `proofmill` and the same settings. After an update of the program they run again,
+  also a review, but the writer does not. When another model writes now, for example because the ticket has another label, the writer
+  starts again, because no model may review its own work.
+- When the next run fails or waits before it comes to the saved work, for example because the forge is away, the work stays for the run after
+  it. Work that the run did take up is removed when the job ends.
+- A plan that did not work stays thrown away, and the next planner hears why.
+- `usd_per_run` begins at zero in the next run. `usd_per_day` and `usd_per_project_day` go on.
 - A repair of the CI and a solved merge conflict are kept in the same way, next to the `job.json` of the finished work.
 
 ### A new plan
