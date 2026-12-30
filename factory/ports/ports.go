@@ -111,6 +111,10 @@ type Run struct {
 	Limits   contract.Limits
 	Role     string // model role that may be used; empty: no model
 	Result   string // folder that receives the changed files; empty: nothing comes back
+
+	// ModelRole is the role in models whose way, model and key the run uses in place of those of Role,
+	// because the plan names a profile. Usage and transcripts stay with Role. Empty: Role.
+	ModelRole string
 }
 
 type Outcome struct {

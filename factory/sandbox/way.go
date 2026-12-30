@@ -101,7 +101,7 @@ func (c *core) way(r ports.Run) (*proxy.Config, error) {
 	}
 	p := &proxy.Config{Allow: c.set.AllowHosts, Private: c.set.PrivateRanges}
 	if r.Role != "" {
-		up, err := model.Upstream(c.cfg, r.Role)
+		up, err := model.Upstream(c.cfg, cmp.Or(r.ModelRole, r.Role))
 		if err != nil {
 			return nil, err
 		}

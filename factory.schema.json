@@ -922,6 +922,17 @@
               },
               "description": "Another provider for single roles, such as `reviewer: builtin`. All other roles use `provider`."
             },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              },
+              "propertyNames": {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
+              },
+              "description": "Names for the writers that a plan may choose with `profile`, each with a role in `models`, such as `docs: docs-writer`. Without the table no plan can name one."
+            },
             "programs": {
               "type": "array",
               "items": {
@@ -1035,7 +1046,7 @@
           }
         }
       },
-      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A run that is under way takes a new model for its next job."
+      "description": "The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A plan may name a profile from `model_choice.profiles`, and then the job uses the role of that profile in place of the writer. Without a name it uses `writer`. A profile adds no provider, key, price or image: its role must stand here. A run that is under way takes a new model for its next job."
     },
     "limits": {
       "type": "object",

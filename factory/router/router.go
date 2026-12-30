@@ -745,12 +745,17 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 			var used contract.Usage
 			p, used, err = j.planner.Plan(ctx, in)
 			return j.spent(ctx, used, err)
-		}); err != nil {
+		}); errors.Is(err, config.ErrProfile) {
+			return "refused", err
+		} else if err != nil {
 			return "failed", err
 		}
 	}
 	if err := contract.ValidatePlan(p); err != nil {
 		return "refused", err
+	}
+	if _, err := j.cfg.ProfileRole(p.Profile); err != nil { // also from an external planner, or a plan that waited
+		return "refused", fmt.Errorf("refused: %w", err)
 	}
 	seen := map[string]bool{}
 	for _, c := range p.Changes {
@@ -848,7 +853,9 @@ func (j *job) prepare(ctx context.Context) (string, error) {
 // what is wrong: when the same check refuses the change twice in a row, write answers replan.
 func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (string, error) {
 	w, err := j.worker()
-	if err != nil {
+	if errors.Is(err, config.ErrProfile) { // the settings changed since the plan was made
+		return "refused", fmt.Errorf("refused: %w", err)
+	} else if err != nil {
 		return "failed", err
 	}
 	if u.tree == "" {
@@ -908,7 +915,11 @@ func (j *job) write(ctx context.Context, u *unit, feedback string, other bool) (
 }
 
 func (j *job) worker() (ports.Worker, error) {
-	w, err := j.models.Worker("writer")
+	role, err := j.cfg.ProfileRole(j.plan.Profile)
+	if err != nil {
+		return ports.Worker{}, err
+	}
+	w, err := j.models.Worker(role)
 	if strings.HasPrefix(j.route.Engine, "exec:") {
 		w.Model = j.route.Engine
 	}
@@ -917,6 +928,12 @@ func (j *job) worker() (ports.Worker, error) {
 
 // build runs the writer once with the files of source and returns the folder with its answer.
 func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, feedback string) (result string, err error) {
+	role := "" // without a profile the run says no more than before
+	if j.plan.Profile != "" {
+		if role, err = j.cfg.ProfileRole(j.plan.Profile); err != nil {
+			return "", err
+		}
+	}
 	err = j.attempt(ctx, step, func() error {
 		// Every run of the writer in one repo takes a try, so each one gets an empty folder.
 		result = filepath.Join(j.tmp, fmt.Sprintf("result-%s-%s-%d", step, filepath.Base(u.clone), j.tries), "tree")
@@ -924,7 +941,7 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 			return err
 		}
 		o, err := j.writer.Run(ctx, ports.Run{Image: w.Image, Repo: u.repo, Source: source, Plan: j.plan, Ticket: j.ticket, Feedback: feedback, Guide: j.guide,
-			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: "writer", Result: result})
+			Command: w.Command, Limits: j.cfg.WorkerLimits(), Role: "writer", ModelRole: role, Result: result})
 		j.worked = j.worked || !errors.Is(err, ports.ErrNotStarted)
 		if err == nil && o.ExitCode != 0 {
 			err = fmt.Errorf("the worker ended with exit code %d", o.ExitCode)
