@@ -76,6 +76,12 @@ when the password changes, and
 when the policy file names another provider or claim. A person who is taken out of the policy file is
 refused on the next click.
 
+**What it can do, and what is on:** the page Setup lists every feature in three groups, with the number of all entries
+in the title. A setting of a project names the projects that have it on, also when auto mode or dark turned it on. An
+entry that is off says what it does and links to the page Automation or to its guide. A part of a feature that is off is
+off too. The [self-update](../guides/self-update.md) is set up outside the panel, so the list does not say whether it is
+on. The list only shows and changes no setting.
+
 **On Kubernetes** the chart starts the panel when you [ask for it](../run/README.md#self-host).
 
 ### Log in with a password
