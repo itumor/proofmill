@@ -138,6 +138,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- `proofmill review-score` no longer calls a reviewer not good enough when only the price of its model is missing. After the first case that ends for this reason no further case starts, and the error names the model and the setting `features.model_choice.prices`. Before, it asked about all 20 cases and printed a score.
 - The Codex image holds the second program that Codex needs to run commands with the models of OpenAI. Without it every command of a job failed, so build the image again with `make -C deploy harness`. After a failover the log names the model of each call, also the one that failed. A new [guide](docs/factory/guides/codex.md) says how to use Codex as reviewer and as writer.
 - A forge that takes a question and never answers no longer keeps the requests on other forges from being looked at. After two questions without an answer in time, a look skips the other requests on that forge and names it as their problem. The next look asks again.
 - When the forge makes the factory wait before a merge, the factory reads the checks and the reviews once more. Before, it merged with what it had read before the wait, so a check that turned red in that time was not seen.

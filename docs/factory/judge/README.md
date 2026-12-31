@@ -721,6 +721,8 @@ make review-score CONFIG="$HOME/my-factory/factory.yaml"
 
 What the questions cost is booked in `bin/review-score`, not in the data folder of a factory. `limits.usd_per_run` (default 5) holds for each question and not for all 20 cases together. `limits.usd_per_day` (default 20) counts all that this folder booked on this day (UTC). When it is reached, the other cases get no answer.
 
+Without a price for the model these limits cannot be checked. After the first case that ends for this reason no further case starts, and the command ends with an error that names the model, and without a score. Set the price in `features.model_choice.prices` and measure again.
+
 After the cases, in which `missed` and `false alarm` name every miss, come these lines:
 
 | Line | Meaning |
