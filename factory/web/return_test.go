@@ -46,7 +46,7 @@ func TestLoginReturns(t *testing.T) {
 	pending := func(c *http.Client) login {
 		t.Helper()
 		for _, k := range c.Jar.Cookies(home) {
-			if k.Name == "login" {
+			if k.Name == p.s.cookie("login", "", 0).Name {
 				if l, ok := p.s.unseal(k.Value); ok {
 					return l
 				}
@@ -121,7 +121,7 @@ func TestLoginReturns(t *testing.T) {
 		t.Error("the limit is not maxReturn")
 	}
 	full := login{State: random(), Nonce: random(), Verifier: random(), Expires: soon, Return: fits}
-	if n := len("__Host-login=" + p.s.seal(full)); n > 4096 {
+	if n := len("__Host-login-65535=" + p.s.seal(full)); n > 4096 {
 		t.Error("the cookie has", n, "bytes")
 	}
 

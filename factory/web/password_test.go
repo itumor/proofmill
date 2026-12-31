@@ -368,7 +368,7 @@ func TestGuessing(t *testing.T) {
 		if w := p.try(proxy, fakePassword, mine...); w.Code != 303 {
 			t.Error("the attacker locks the admin out:", w.Code)
 		}
-		if w := p.try(proxy, fakePassword, &http.Cookie{Name: "browser", Value: "me." + strings.Repeat("0", 64)}); w.Code != 429 {
+		if w := p.try(proxy, fakePassword, &http.Cookie{Name: p.s.cookie("browser", "", 0).Name, Value: "me." + strings.Repeat("0", 64)}); w.Code != 429 {
 			t.Error("a forged cookie has tries:", w.Code)
 		}
 		if w := p.try("198.51.100.7:1", fakePassword); w.Code != 303 {

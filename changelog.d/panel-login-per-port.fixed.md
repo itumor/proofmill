@@ -1,0 +1,1 @@
+- Two panels on one machine no longer log each other out. A browser shares the cookies of all ports of a host, so each panel now puts its port into the names of its cookies. After the update everybody logs in once more.

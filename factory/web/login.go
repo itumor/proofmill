@@ -89,6 +89,9 @@ func (s *server) unseal(v string) (l login, ok bool) {
 }
 
 func (s *server) cookie(name, value string, age time.Duration) *http.Cookie {
+	if port := s.public.Port(); port != "" {
+		name += "-" + port // a browser sends the cookies of one port to every other port of the same host
+	}
 	c := &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: int(age.Seconds()), HttpOnly: true, SameSite: http.SameSiteLaxMode}
 	if s.public.Scheme == "https" {
 		c.Name, c.Secure = "__Host-"+name, true

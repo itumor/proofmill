@@ -655,9 +655,10 @@ func peopleBrowser(t *testing.T) {
 		back, _ := url.Parse(resp.Header.Get("Location"))
 		return b, back.RequestURI()
 	}
+	cookie := "session-" + home.Port()
 	p.idp.As("vera@example.com", nil, nil)
 	victim, own := begin()
-	victim.Jar.SetCookies(home, []*http.Cookie{{Name: "session", Value: "planted", Path: "/"}})
+	victim.Jar.SetCookies(home, []*http.Cookie{{Name: cookie, Value: "planted", Path: "/"}})
 	_, foreign := begin()
 	saved := victim.Jar.Cookies(home)
 	if code, _ := p.do(victim, "GET", foreign, nil); code != 403 {
@@ -669,7 +670,7 @@ func peopleBrowser(t *testing.T) {
 	}
 	session := ""
 	for _, c := range victim.Jar.Cookies(home) {
-		if c.Name == "session" {
+		if c.Name == cookie {
 			session = c.Value
 		}
 	}
@@ -682,7 +683,7 @@ func peopleBrowser(t *testing.T) {
 		t.Error("a callback worked twice:", code)
 	}
 	stolen, _ := cookiejar.New(nil)
-	stolen.SetCookies(home, []*http.Cookie{{Name: "session", Value: session, Path: "/"}})
+	stolen.SetCookies(home, []*http.Cookie{{Name: cookie, Value: session, Path: "/"}})
 	if code, _ := p.do(stop(stolen), "GET", "/cost", nil); code != 200 {
 		t.Error("control: the cookie is the session:", code)
 	}
