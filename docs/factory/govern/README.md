@@ -477,8 +477,8 @@ tickets/untitled.yaml refused, not compared: a ticket needs a title and an autho
   of it that runs is stopped like one over `usd_per_day`, and the other projects go on. The refused job is
   recorded with the name of the cap. Each usage record names its `project`, and
   `proofmill results --project NAME` prints what the project used today. Records from before this cap
-  existed have no project and do not count towards it, and neither do lesson replays and `review-score`,
-  which belong to no project. The cap goes with the name of the project: projects with the same name
+  existed have no project and do not count towards it, and neither do lesson replays, `proofmill replay` and
+  `review-score`, which belong to no project. The cap goes with the name of the project: projects with the same name
   share it, and a new name starts at 0.
 - Dollars of a way that [says so](../run/README.md#how-models-are-reached) are an estimate. Each record of
   them has `estimated: true`, the pages say "estimate, not billed", and the limits count them all the same.

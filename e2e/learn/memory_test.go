@@ -89,6 +89,23 @@ func TestMemoryKeepsTheUsefulLessonAndRemovesTheHarmfulOne(t *testing.T) {
 	}
 	want("data", "refused", "checked", "without lessons")
 
+	// A writer that knows the star repairs T-1. The replay shows that, and leaves no trace in the factory.
+	settings := readFile(t, j.dir+"/factory.yaml")
+	write(t, j.dir+"/new.yaml", strings.Replace(settings, "s/+/-/", "s/+/*/", 1))
+	log := readFile(t, j.dir+"/data/audit.jsonl")
+	shown := j.must(t, "replay", "--with", "new.yaml", "--max-usd", "5", "--out", "bench", "T-1", "T-2")
+	for _, line := range []string{"T-1 with the settings of today: failed: ", "T-1 with new.yaml: passed", "T-2 with the settings of today: passed", "T-2 with new.yaml: passed"} {
+		if !strings.Contains(shown, line) {
+			t.Errorf("no %q in:\n%s", line, shown)
+		}
+	}
+	if out := j.must(t, "results", "compare", "bench/old.json", "bench/new.json"); !strings.Contains(out, "1 of 2 passed") || !strings.Contains(out, "2 of 2 passed") || !strings.Contains(out, "not enough data: 2 tickets") {
+		t.Error(out)
+	}
+	if n := len(s.pulls(t, repo)); n != 0 || readFile(t, j.dir+"/data/audit.jsonl") != log || readFile(t, j.dir+"/factory.yaml") != settings {
+		t.Errorf("the replay changed the factory, or opened one of %d requests", n)
+	}
+
 	write(t, j.dir+"/useful.md", "In times.sh use the star, not the plus.\n")
 	write(t, j.dir+"/harmful.md", "neg.sh must print zero.\n")
 	write(t, j.dir+"/secret.md", "Log in with AK"+"IAFAKEFAKEFAKE1234\n")

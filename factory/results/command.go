@@ -1,11 +1,13 @@
 package results
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/config"
 )
 
 func init() {
@@ -86,12 +89,35 @@ func run(_ context.Context, e command.Env, args []string) error {
 	if jobs == nil {
 		jobs = []*Job{}
 	}
-	return json.NewEncoder(os.Stdout).Encode(struct {
+	return r.encode(os.Stdout, r.budget(*target, jobs, recs), jobs)
+}
+
+// encode writes the numbers and every ticket for a program. compare reads it.
+func (r Report) encode(w io.Writer, b *Budget, jobs []*Job) error {
+	return json.NewEncoder(w).Encode(struct {
 		Report
 		Budget *Budget `json:"broken_target,omitempty"`
 		Note   string  `json:"note"`
 		Jobs   []*Job  `json:"jobs"`
-	}{r, r.budget(*target, jobs, recs), Is, jobs})
+	}{r, b, Is, jobs})
+}
+
+// Save writes what `results --json` prints for the jobs of a data folder to a new file, only for these keys.
+func Save(file, data string, c *config.Config, keys []string) error {
+	recs, err := records(data)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	jobs := slices.DeleteFunc(Of(recs, c, now), func(j *Job) bool { return !slices.Contains(keys, j.Key) })
+	if len(jobs) != len(keys) {
+		return fmt.Errorf("the log in %s has %d of %d jobs", data, len(jobs), len(keys))
+	}
+	var b bytes.Buffer
+	if err := Sum(jobs, now, 30, "").encode(&b, nil, jobs); err != nil {
+		return err
+	}
+	return os.WriteFile(file, b.Bytes(), 0o600)
 }
 
 // parse reads the flags of a command that looks at the last days.

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,8 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/packs"
 )
 
 const replays = 3 // of each kind; the contract asks for at least three
@@ -135,7 +138,7 @@ func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson
 			out     *[]bool
 		}{{with, &out.With}, {without, &out.Without}} { // in turns, so that a slow change of a model hits both
 			dir := filepath.Join(tmp, fmt.Sprintf("%s-%d-%d", path.Base(name), n, len(kind.lessons)))
-			ok, used, err := d.once(ctx, r, kind.lessons, dir)
+			why, used, err := d.once(ctx, r, kind.lessons, dir, "tests")
 			out.Usage = out.Usage.Add(used)
 			if limit := audit.Settle(ctx, used); limit != nil {
 				err = limit
@@ -143,7 +146,7 @@ func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson
 			if err != nil {
 				return out, err
 			}
-			*kind.out = append(*kind.out, ok)
+			*kind.out = append(*kind.out, why == "")
 		}
 	}
 	var err error
@@ -165,92 +168,125 @@ func (d desk) judge(ctx context.Context, repo, name string, files []ports.Lesson
 	return out, err
 }
 
-// once does the job in the way the router does: plan, worker in the sandbox, patch, checks. An error
-// means that nothing was learned; false means that the job failed.
-func (d desk) once(ctx context.Context, r replay, lessons []ports.Lesson, dir string) (bool, contract.Usage, error) {
-	var used contract.Usage
+// once does the job in the way the router does: plan, worker in the sandbox, patch, checks of these ports.
+// It is the first try of a job, without a repair. An error means that nothing was learned; otherwise failed
+// says why the job failed, and is empty when it passed.
+func (d desk) once(ctx context.Context, r replay, lessons []ports.Lesson, dir string, from ...string) (failed string, used contract.Usage, err error) {
 	planner, ok, err := ports.One[ports.Planner](d.env, "plan")
 	if err != nil || !ok {
-		return false, used, errors.Join(errors.New("no planner"), err)
+		return "", used, errors.Join(errors.New("no planner"), err)
 	}
 	box, ok, err := ports.One[ports.Sandbox](d.env, "sandbox")
 	if err != nil || !ok {
-		return false, used, errors.Join(errors.New("no sandbox"), err)
+		return "", used, errors.Join(errors.New("no sandbox"), err)
 	}
 	models, ok, err := ports.One[ports.Models](d.env, "model_choice")
 	if err != nil || !ok {
-		return false, used, errors.Join(errors.New("no model choice"), err)
+		return "", used, errors.Join(errors.New("no model choice"), err)
 	}
-	tests, err := ports.Get[ports.Check](d.env, "tests")
-	if err != nil || len(tests) == 0 {
-		return false, used, errors.Join(errors.New("feature tests is off, so a replay proves nothing"), err)
+	var checks []ports.Check
+	for _, port := range from {
+		list, err := ports.Get[ports.Check](d.env, port)
+		if err != nil || port == "tests" && len(list) == 0 {
+			return "", used, errors.Join(errors.New("feature tests is off, so a replay proves nothing"), err)
+		}
+		checks = append(checks, list...)
 	}
 	writer := box
 	if command, ok := strings.CutPrefix(d.env.Route.Engine, "exec:"); ok {
 		if writer, err = ports.NewEngine(d.env, command); err != nil {
-			return false, used, err
+			return "", used, err
 		}
 	}
-	w, err := models.Worker("writer")
+	list, err := packs.Load(d.Config.Dir, d.env.Route.Pack)
 	if err != nil {
-		return false, used, err
+		return "", used, err
+	}
+	role, err := d.Config.Writer(r.Ticket.Labels)
+	if err != nil {
+		return err.Error(), used, nil // the router refuses such a job too
 	}
 
 	p, u, err := planner.Plan(ctx, ports.PlanIn{Ticket: r.Ticket, Repos: []string{r.Repo}, Lessons: lessons})
 	used = used.Add(u)
 	if err != nil {
-		return false, used, err
+		return "", used, err
 	}
-	if contract.ValidatePlan(p) != nil || len(p.Changes) != 1 || p.Changes[0].Repo != r.Repo {
-		return false, used, nil
+	if err := contract.ValidatePlan(p); err != nil {
+		return "the plan is not valid: " + err.Error(), used, nil
+	}
+	if len(p.Changes) != 1 || p.Changes[0].Repo != r.Repo {
+		return "the plan does not change " + r.Repo + " alone", used, nil
 	}
 	p.AcceptanceChecks = r.Checks
+	model := "" // the role in models of the profile that the plan names; a label counts more
+	if p.Profile != "" && role == "writer" {
+		if model, err = d.Config.ProfileRole(p.Profile); err != nil {
+			return err.Error(), used, nil
+		}
+	}
+	w, err := models.Worker(cmp.Or(model, role))
+	if err != nil {
+		return "", used, err
+	}
 
 	clone, tree := filepath.Join(dir, "clone"), filepath.Join(dir, "result", "tree")
 	if err := os.MkdirAll(tree, 0o700); err != nil {
-		return false, used, err
+		return "", used, err
 	}
 	url, env, secrets := d.forge.Remote(r.Repo)
 	if _, err := patch.Git(ctx, dir, env, nil, "clone", "--quiet", "--no-tags", "--", url, clone); err != nil {
-		return false, used, err
+		return "", used, err
 	}
 	if _, err := patch.Git(ctx, clone, nil, nil, "checkout", "--quiet", "--detach", r.Base); err != nil {
-		return false, used, err
+		return "", used, err
 	}
-	o, err := writer.Run(ctx, ports.Run{Image: w.Image, Source: clone, Plan: p, Ticket: r.Ticket, Command: w.Command, Role: "writer", Result: tree,
-		Limits: d.Config.WorkerLimits()})
+	hidden, err := router.Hide(ctx, d.Config, clone)
+	if err != nil {
+		return "", used, err
+	}
+	o, err := writer.Run(ctx, ports.Run{Image: w.Image, Repo: r.Repo, Source: clone, Plan: p, Ticket: r.Ticket, Guide: hidden.Guide(packs.Text(list, "write")),
+		Command: w.Command, Role: role, ModelRole: model, Result: tree, Limits: d.Config.WorkerLimits()})
 	used = used.Add(o.Usage)
-	if err != nil || o.ExitCode != 0 {
-		return false, used, err
+	if err != nil {
+		return "", used, err
+	}
+	if o.ExitCode != 0 {
+		return fmt.Sprintf("the worker ended with exit code %d", o.ExitCode), used, nil
+	}
+	if err := hidden.Restore(ctx, tree); err != nil {
+		return "", used, err
 	}
 	diff, err := patch.Diff(ctx, clone, tree)
 	if err != nil {
-		return false, used, err
+		return "", used, err
 	}
 	if _, err := patch.Apply(ctx, clone, diff, p.Changes[0].Files, secrets); err != nil {
-		return false, used, nil // refused: that is a failed job, not a failed replay
+		return err.Error(), used, nil // refused: that is a failed job, not a failed replay
 	}
+	var before []contract.Evidence
 	passed := false
-	for _, c := range tests {
+	for _, c := range checks {
 		ev, u, err := c.Check(ctx, ports.CheckIn{Job: r.Ticket.Key, Ticket: r.Ticket, Plan: p, Repo: r.Repo, Clone: clone, Patch: diff,
-			Packs: d.env.Route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: box, Models: models})
+			Packs: d.env.Route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: box, Models: models, Before: before})
 		used = used.Add(u)
 		if err != nil {
-			return false, used, err
+			return "", used, err
 		}
-		if slices.ContainsFunc(ev, func(e contract.Evidence) bool { return e.Result == "failed" }) {
-			return false, used, nil
+		if i := slices.IndexFunc(ev, func(e contract.Evidence) bool { return e.Result == "failed" }); i >= 0 {
+			return fmt.Sprintf("the check %q failed", ev[i].Name), used, nil
 		}
 		for _, e := range ev {
 			mine := slices.ContainsFunc(r.Checks, func(c contract.Check) bool { return c.Name == e.Name })
 			if e.Result != "passed" && (mine || e.Result != "skipped") {
-				return false, used, fmt.Errorf("the check %q gave no verdict", e.Name)
+				return "", used, fmt.Errorf("the check %q gave no verdict", e.Name)
 			}
 			passed = passed || e.Result == "passed"
 		}
+		before = append(before, ev...)
 	}
 	if !passed {
-		return false, used, errors.New("no check gave a verdict")
+		return "", used, errors.New("no check gave a verdict")
 	}
-	return true, used, nil
+	return "", used, nil
 }

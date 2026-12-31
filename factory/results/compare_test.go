@@ -153,7 +153,7 @@ func TestPassed(t *testing.T) {
 		"red request":           {with(`request.state {"repo":"a/app","url":"` + url + `","state":"open","ci":"failed"}`), false, false},
 		"stopped":               {[]string{start, plan, `job.failed {}`}, false, false},
 		"plan to approve":       {[]string{start, plan, `approval.wanted {}`, `job.waiting {"result":{"reason":"approve it"}}`}, false, true},
-		"requests switched off": {[]string{start, plan, `job.checked {}`}, false, true},
+		"requests switched off": {[]string{start, plan, `job.checked {}`}, true, false},
 	} {
 		var j Job
 		b, err := json.Marshal(one(t, cfg, late, c.lines...))

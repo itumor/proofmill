@@ -519,7 +519,7 @@ func (l *learner) replay(held context.Context, p *pupil, recs []audit.Record) (m
 		lessons = append(lessons, ports.Lesson{Path: p.lesson.Lesson, Text: p.lesson.Text})
 		slices.SortFunc(lessons, func(a, b ports.Lesson) int { return strings.Compare(a.Path, b.Path) })
 	}
-	passed, used, err := d.once(ctx, p.lesson.Replay, lessons, filepath.Join(tmp, "job"))
+	why, used, err := d.once(ctx, p.lesson.Replay, lessons, filepath.Join(tmp, "job"), "tests")
 	limit := audit.Settle(ctx, used)
 	if held.Err() != nil {
 		return false, held.Err() // also a failure may only come from that
@@ -541,7 +541,7 @@ func (l *learner) replay(held context.Context, p *pupil, recs []audit.Record) (m
 	if err != nil {
 		return false, err
 	}
-	return true, d.Record("lesson.replayed", name, replayed{p.lesson.Lesson, with, passed})
+	return true, d.Record("lesson.replayed", name, replayed{p.lesson.Lesson, with, why == ""})
 }
 
 // judge asks the keeper, and opens the request when the lesson helped.
