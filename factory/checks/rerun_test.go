@@ -108,7 +108,8 @@ func judged(t *testing.T, b *busy, r tests, list []packs.Pack, plan contract.Pla
 			t.Errorf("a run had the limits %+v, want %+v", l, r.limits)
 		}
 	}
-	if len(b.shared) > 0 {
+	// Only a command that was killed runs alone the second time. The runs that look for a flaky one go in pairs.
+	if len(b.shared) > 0 && !r.flaky {
 		t.Errorf("second runs beside another one: %q", b.shared)
 	}
 	return out
