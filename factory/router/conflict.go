@@ -21,6 +21,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 func init() { config.Can["resolve_conflicts"] = true }
@@ -926,11 +927,11 @@ func (r *Router) mend(ctx context.Context, b *box) (state string) {
 // reopen makes finished work out of what is known about open requests. The commits come from the forge.
 func (j *job) reopen(ctx context.Context, b *box) error {
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new"
-	tmp, err := os.MkdirTemp("", "proofmill-open-")
+	tmp, remove, err := scratch.Dir("proofmill-open-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}

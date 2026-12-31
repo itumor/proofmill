@@ -23,6 +23,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/provider"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 const help = "draft <job> | propose <job> <repo> <file> | replay <repo> [lesson.md]"
@@ -233,11 +234,11 @@ func (d desk) request(ctx context.Context, c change) (url, state string, err err
 	if !errors.Is(err, ports.ErrNotFound) {
 		return "", "", err
 	}
-	tmp, err := os.MkdirTemp("", "proofmill-lesson-")
+	tmp, remove, err := scratch.Dir("proofmill-lesson-")
 	if err != nil {
 		return "", "", err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	url, env, secrets := d.forge.Remote(d.store)
 	dir := filepath.Join(tmp, "clone")
 	if _, err := patch.Git(ctx, tmp, env, nil, "clone", "--quiet", "--no-tags", "--branch", base, "--", url, dir); err != nil {

@@ -21,6 +21,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/plan/ask"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 //go:embed tester.md
@@ -141,11 +142,11 @@ func (j *job) tester(ctx context.Context) (string, error) {
 // tests that can be used and the number of the others. When none can be used, the tester may answer once
 // more, and after that the job goes on without tests: another try would only cost the same again.
 func (j *job) askTester(ctx context.Context, w ports.Worker, repos []string) (out []probe, unusable int, used contract.Usage, err error) {
-	dir, err := os.MkdirTemp(j.tmp, "tester-")
+	dir, remove, err := scratch.In(j.tmp, "tester-")
 	if err != nil {
 		return nil, 0, used, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	var text strings.Builder
 	text.WriteString(testerPrompt + "\n## Repositories\n\n")
 	for _, repo := range repos {
@@ -316,11 +317,11 @@ func (j *job) hangs(d time.Duration) {
 }
 
 func (j *job) probeOnce(ctx context.Context, u *unit, image, tree string, p probe) (fits bool, exit int, err error) {
-	dir, err := os.MkdirTemp(j.tmp, "probe-")
+	dir, remove, err := scratch.In(j.tmp, "probe-")
 	if err != nil {
 		return false, 0, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	source := filepath.Join(dir, "tree")
 	if err := snapshot(ctx, u.clone, tree, source); err != nil {
 		return false, 0, err

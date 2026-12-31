@@ -15,6 +15,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -27,11 +28,11 @@ func (r tests) Count(ctx context.Context, in ports.CheckIn) (out []ports.Counted
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "proofmill-count-")
+	dir, remove, err := scratch.Dir("proofmill-count-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	base, err := c.export(ctx, dir, "base", c.base)
 	if err != nil {
 		return nil, err

@@ -110,6 +110,9 @@ type Job struct {
 	// Remaining is what the plan left of the ticket. It is there once every request is merged.
 	Remaining string `json:"remaining,omitempty"`
 
+	// ByClass are the open requests that wait because of the class of their change, with the place that gave it.
+	ByClass []ByClass `json:"by_class,omitempty"`
+
 	Began     time.Time `json:"began,omitzero"`
 	Last      time.Time `json:"last,omitzero"`
 	Requested time.Time `json:"requested,omitzero"`
@@ -156,7 +159,19 @@ type Job struct {
 	unmended      string // why a person has to do it
 	label         bool   // an after label gave the last answer
 	spends        []spend
+	gates         []verdict // what the gates of the last run said about its requests, in their order
+	gated         bool      // these gates are of the run that is under way
+	asking        verdict   // the request that the next answer is about, when the log has a record of it
 }
+
+// ByClass is an open request that a person has to merge because of its class.
+type ByClass struct {
+	Request string `json:"request,omitempty"` // empty when the log does not say which one it is
+	Reason  string `json:"reason"`            // with the file and the line
+}
+
+// verdict is one answer of the gates about a request. Without a record of the request, repo and id are empty.
+type verdict struct{ repo, id, reason string }
 
 // spend is one usage record of a job with its own time.
 type spend struct {
@@ -218,6 +233,9 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		Allow, Wait bool
 		Reason      string
 		Setup       string
+	}
+	if r.Action == "gate.start" || r.Action == "publish.resume" || strings.HasPrefix(r.Action, "job.") {
+		j.gated, j.asking = false, verdict{} // the next answer is the first one of another run
 	}
 	switch r.Action {
 	case "gate.start":
@@ -321,6 +339,12 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 			j.at = atRequest
 		}
 	case "gate.merge":
+		read(&d)
+		if !j.gated {
+			j.gates, j.gated = nil, true
+		}
+		j.asking.reason = d.Reason
+		j.gates, j.asking = append(j.gates, j.asking), verdict{}
 		j.at = atMerge
 	case "usage":
 		var s audit.Spend
@@ -349,9 +373,9 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		j.seen[f.URL] = f
 		return f.State != "open"
 	case "autonomy.opened":
-		var o struct{ Level string }
+		var o struct{ Level, Repo, ID string }
 		read(&o)
-		j.opened = true
+		j.opened, j.asking = true, verdict{repo: o.Repo, id: o.ID}
 		j.atOnce, j.locked, j.held = o.Level == "auto_now", "", ""
 		return false // the request itself is in another record
 	case "autonomy.held":
@@ -608,16 +632,46 @@ func (j *Job) alone() bool {
 // merged reports whether the factory merged the request with this address.
 func (j *Job) merged(address string) bool {
 	for name, ours := range j.ours {
-		repo, id, _ := strings.Cut(name, " ")
-		if !ours || repo == "" || id != path.Base(address) {
-			continue
-		}
-		if f, ok := j.seen[address]; ok && strings.EqualFold(f.Repo, repo) ||
-			!ok && strings.Contains(strings.ToLower(address), "/"+strings.ToLower(repo)+"/") {
+		if repo, id, _ := strings.Cut(name, " "); ours && j.is(address, repo, id) {
 			return true
 		}
 	}
 	return false
+}
+
+// is reports whether the request with this address is the one with this number in repo.
+func (j *Job) is(address, repo, id string) bool {
+	if repo == "" || id != path.Base(address) {
+		return false
+	}
+	if f, ok := j.seen[address]; ok {
+		return strings.EqualFold(f.Repo, repo)
+	}
+	return strings.Contains(strings.ToLower(address), "/"+strings.ToLower(repo)+"/")
+}
+
+// placed fits the reason of a request that waits because of its class, when it names the place.
+var placed = regexp.MustCompile(`^class "[^"]*" always needs a person: .`)
+
+// byClass returns the open requests that wait because of their class. Without a place, as in older logs, a
+// request is not among them.
+func (j *Job) byClass() (out []ByClass) {
+	for i, g := range j.gates {
+		if !placed.MatchString(g.reason) {
+			continue
+		}
+		address := ""
+		if at := slices.IndexFunc(j.Requests, func(u string) bool { return j.is(u, g.repo, g.id) }); at >= 0 {
+			address = j.Requests[at]
+		} else if g.repo == "" && len(j.gates) == len(j.Requests) { // the gates answer in the order of the requests
+			address = j.Requests[i]
+		}
+		if s := j.seen[address].State; s == "merged" || s == "closed" {
+			continue
+		}
+		out = append(out, ByClass{Plain(address), Plain(g.reason)})
+	}
+	return out
 }
 
 // checked reports whether the target branch was healthy or broken after the merge of every request.
@@ -716,7 +770,10 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 		j.at, j.Step = atMerge, atMerge
 		j.Next = "Read the request, and merge or close it."
 		hand := "" // what the factory does about it by itself
-		if j.atOnce && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.MayMerge() == 2 }) {
+		j.ByClass = j.byClass()
+		if len(j.ByClass) > 0 { // then a person merges all requests of the job, see autonomy.Open
+			j.Next = "Read the request, and merge or close it, because " + j.ByClass[0].Reason + "."
+		} else if j.atOnce && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.MayMerge() == 2 }) {
 			j.Next = "The factory merges it when everything passes. The page of the job says what speaks against that."
 			if j.held == "" || soon.MatchString(j.held) {
 				hand = "the factory merges it when everything passes, and nobody has to do anything now"

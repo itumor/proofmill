@@ -40,6 +40,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
+	temporary "github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/factory/web"
 	"github.com/itumor/proofmill/internal/agent/factoryjob"
@@ -595,7 +596,7 @@ func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
 	i := slices.IndexFunc(c.Routes, func(r config.Route) bool { return autonomy.RouteID(c, r) == u.Route })
 	switch {
 	case u.Level == "propose" || slices.Contains(c.Protected(), u.Class):
-		return fmt.Sprintf("class %q always needs a person", u.Class)
+		return autonomy.Always(u.Class, u.Place)
 	case u.Siblings != 1:
 		return fmt.Sprintf("the job has %d requests, and only a person can merge them together", u.Siblings)
 	case i < 0:
@@ -1089,18 +1090,18 @@ func scratch(data string) (gone func(), err error) {
 	if old, err := os.ReadFile(file); err == nil && strings.HasPrefix(filepath.Base(string(old)), "proofmill-run-") {
 		os.RemoveAll(string(old))
 	}
-	dir, err := os.MkdirTemp("", "proofmill-run-")
+	dir, remove, err := temporary.Dir("proofmill-run-")
 	if err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(file, []byte(dir), 0o600); err != nil {
-		return nil, errors.Join(err, os.RemoveAll(dir))
+		return nil, errors.Join(err, remove())
 	}
 	before := os.Getenv("TMPDIR") // empty means the same as not set
 	os.Setenv("TMPDIR", dir)
 	return func() {
 		os.Setenv("TMPDIR", before)
-		os.RemoveAll(dir)
+		remove()
 	}, nil
 }
 
@@ -1576,11 +1577,11 @@ func reachTracker(ctx context.Context, env ports.Env) error {
 	if !slices.Contains(config.Trackers, conn.Type) {
 		return nil // Problems already names it
 	}
-	dir, err := os.MkdirTemp("", "proofmill-doctor-")
+	dir, remove, err := temporary.Dir("proofmill-doctor-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	env.Data = dir
 	var refused []error // a run leaves these tickets out and goes on
 	env.Record = func(action, file string, detail any) error {

@@ -77,6 +77,7 @@ type Report struct {
 	Today *Day `json:"today,omitempty"` // what Project used today, whenever its tickets began
 
 	resumed []*Job // that went on after a kill, for Text; the JSON says it at each job
+	byClass []*Job // with a request that waits because of its class, in the same way
 }
 
 // Day is what one project used on one day (UTC). It counts what limits.usd_per_project_day counts.
@@ -264,6 +265,9 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 		if j.Resumed != "" {
 			r.resumed = append(r.resumed, j)
 		}
+		if len(j.ByClass) > 0 {
+			r.byClass = append(r.byClass, j)
+		}
 		if j.How != "" {
 			r.Requested++
 			r.How[j.How]++
@@ -432,6 +436,7 @@ func (r Report) Text(w io.Writer) {
 			line(Plain(j.Key), "resumed at "+j.Resumed)
 		}
 	}
+	r.classes(w)
 	fmt.Fprintln(w, "\nTime and money")
 	line("from start to request, median", r.ToRequest.String())
 	line("from request to merge, median", r.ToMerge.String())
@@ -451,7 +456,26 @@ func (r Report) Text(w io.Writer) {
 	}
 }
 
+// classes writes the open requests that wait because of their class, at most Shown of them.
+func (r Report) classes(w io.Writer) {
+	n := 0
+	for _, j := range r.byClass {
+		for _, c := range j.ByClass {
+			if n++; n == 1 {
+				fmt.Fprintln(w, "\nWaits for a person because of its class")
+			}
+			if n <= Shown {
+				fmt.Fprintf(w, "  %s: %s\n", strings.TrimSpace(Plain(j.Key)+" "+c.Request), c.Reason)
+			}
+		}
+	}
+	if n > Shown {
+		fmt.Fprintf(w, "  and %d more, see proofmill results --json\n", n-Shown)
+	}
+}
+
 // The verdicts about a setup, compared with the one before.
+
 const (
 	Better  = "better"
 	Worse   = "worse"

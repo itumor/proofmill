@@ -25,6 +25,7 @@ import (
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 // ErrRetry is returned when the provider exits with 10.
@@ -238,11 +239,11 @@ func (p *Program) once(ctx context.Context, port, verb, key string, in, out any)
 	if err != nil {
 		return err
 	}
-	home, err := os.MkdirTemp("", "proofmill-provider-")
+	home, remove, err := scratch.Dir("proofmill-provider-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(home)
+	defer remove()
 	name, parent := strings.Join(argv, " "), ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

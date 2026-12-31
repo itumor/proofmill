@@ -22,6 +22,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 // ErrNotMerged means that the request is not on the base branch, so there is nothing to revert.
@@ -502,11 +503,11 @@ type Reverted struct {
 // revert opens one draft request for each merged request of the job, last merged first. Nothing is
 // pushed before every revert is ready. It never forces a push and never merges.
 func revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, error) {
-	tmp, err := os.MkdirTemp("", "proofmill-revert-")
+	tmp, remove, err := scratch.Dir("proofmill-revert-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	var out []Reverted
 	var ready []draft
 	var at []int // position in out

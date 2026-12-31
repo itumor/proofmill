@@ -2,7 +2,9 @@ package autonomy
 
 import (
 	"bytes"
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/itumor/proofmill/factory/patch"
@@ -48,15 +50,34 @@ var block = regexp.MustCompile(`^-\s*(resource|module|data)\s+"|^-\s*kind:`)
 // Detect returns the protected class of the first changed file or line that has one, or "". What
 // it cannot read counts as protected.
 func Detect(diff []byte) string {
+	class, _ := Where(diff)
+	return class
+}
+
+// starts are the first lines of a hunk in the old and in the new file.
+var starts = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+// Where is Detect that also returns the place where a rule matched, such as "main.go line 12", or "" when there is
+// none. It names only the file when its name, its mode or its content as a whole decided. The number of a removed
+// line is the one that it had in the old file, and the place says so. For the text behind the @@ of a hunk it is the
+// first line of the hunk, because the diff does not say more. The place never has the text of the line, which can
+// hold a secret.
+func Where(diff []byte) (class, place string) {
 	if len(diff) == 0 {
-		return "unclassified"
+		return "unclassified", ""
 	}
-	found, inHunk := "", false
+	file, before, now, known := "", 0, 0, false // the numbers of the next line in the old and in the new file, when they are known
+	found, at, inHunk := "", "", false
+	find := func(class string) {
+		if found != class { // else the first place of this class stays
+			found, at = class, file
+		}
+	}
 	var schema []string // the lines of a schema that changed, and nil for every other file
 	inSchema := false
 	leave := func() { // what is known about a schema only when all of it was read
 		if inSchema && !onlyNewSettings(schema) && found == "" {
-			found = "unclassified"
+			find("unclassified")
 		}
 		schema, inSchema = nil, false
 	}
@@ -67,16 +88,16 @@ func Detect(diff []byte) string {
 			name = strings.Trim(name[:len(name)/2], `" `)
 			name = strings.TrimPrefix(name, "a/")
 			leave()
-			inHunk = false
+			file, inHunk = name, false
 			if c := patch.Class([]string{name}); c != "" {
-				return c
+				return c, file
 			}
 			if inSchema = schemaFile.MatchString(name); !inSchema && (!plain.MatchString(name) || configText.MatchString(name) && !noConfig.MatchString(name)) {
-				found = "unclassified"
+				find("unclassified")
 			}
 			for _, r := range rules {
 				if r.path != nil && r.path.MatchString(name) {
-					return r.class
+					return r.class, file
 				}
 			}
 			continue
@@ -86,29 +107,65 @@ func Detect(diff []byte) string {
 		}
 		if !inHunk {
 			if strings.HasPrefix(l, "GIT binary patch") || strings.HasPrefix(l, "Binary files") {
-				found = "unclassified"
+				find("unclassified")
 			}
 			if strings.HasPrefix(l, "new mode") || strings.HasPrefix(l, "new file mode 100755") || inSchema && strings.HasPrefix(l, "new file") {
-				found = "unclassified" // a file becomes a program
+				find("unclassified") // a file becomes a program
 			}
 			if strings.HasPrefix(l, "deleted file") {
-				found = "data_deletion"
+				find("data_deletion")
 			}
 			continue
 		}
 		if inSchema && !strings.HasPrefix(l, "@@") {
 			schema = append(schema, l)
 		}
+		line, old := 0, false // the number of l
+		switch {
+		case strings.HasPrefix(l, "@@"):
+			m := starts.FindStringSubmatch(l)
+			if known = m != nil; known {
+				before, _ = strconv.Atoi(m[1])
+				now, _ = strconv.Atoi(m[2])
+			}
+			if line = now; line == 0 { // nothing is left of the file
+				line, old = before, true
+			}
+		case strings.HasPrefix(l, "-"):
+			line, old = before, true
+			before++
+		case strings.HasPrefix(l, "+"):
+			line = now
+			now++
+		case !strings.HasPrefix(l, `\`): // that is only a remark of git about the line before
+			line = now
+			before++
+			now++
+		}
+		if !known {
+			line = 0
+		}
 		// Unchanged lines count too: a new size matters more when the line above says aws_db_instance.
 		if block.MatchString(l) {
-			return "data_deletion"
+			return "data_deletion", numbered(file, line, old)
 		}
 		for _, r := range rules {
 			if r.line != nil && r.line.MatchString(l) {
-				return r.class
+				return r.class, numbered(file, line, old)
 			}
 		}
 	}
 	leave()
-	return found
+	return found, at
+}
+
+// numbered is the place of a line. old says that the number is of the file before the change.
+func numbered(file string, line int, old bool) string {
+	switch {
+	case file == "" || line == 0:
+		return file
+	case old:
+		return fmt.Sprintf("%s line %d of the old file", file, line)
+	}
+	return fmt.Sprintf("%s line %d", file, line)
 }

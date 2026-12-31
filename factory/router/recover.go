@@ -17,6 +17,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/factory/trace"
 )
 
@@ -228,7 +229,7 @@ func (j *job) revive(ctx context.Context, b *box, i int, why string) (*unit, str
 	}
 	var err error
 	if j.tmp == "" {
-		if j.tmp, err = os.MkdirTemp("", "proofmill-job-"); err != nil {
+		if j.tmp, j.remove, err = scratch.Dir("proofmill-job-"); err != nil {
 			return nil, "failed", err
 		}
 	}

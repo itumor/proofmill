@@ -10,6 +10,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 // Together runs the acceptance checks of a plan with the patched copies of all its repos in
@@ -20,11 +21,11 @@ func (r tests) Together(ctx context.Context, repos []ports.CheckIn) (out [][]con
 	if err != nil {
 		return nil, contract.Usage{}, err
 	}
-	dir, err := os.MkdirTemp("", "proofmill-together-")
+	dir, remove, err := scratch.Dir("proofmill-together-")
 	if err != nil {
 		return nil, contract.Usage{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	out = make([][]contract.Evidence, len(repos))
 	base, now := filepath.Join(dir, "base"), filepath.Join(dir, "new")
 	changes, notes, id := make([]*change, len(repos)), make([]string, len(repos)), "together"
