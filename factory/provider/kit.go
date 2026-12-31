@@ -18,6 +18,7 @@ import (
 	proofmill "github.com/itumor/proofmill"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 //go:embed guide.md
@@ -152,11 +153,11 @@ func samples(archive string) map[string][]step {
 // Check runs every verb with a valid sample and tries what the router relies on. It proves that a
 // program keeps the contract, not that its answers are right.
 func Check(ctx context.Context, p *Program, port string, w io.Writer) error {
-	tmp, err := os.MkdirTemp("", "proofmill-kit-")
+	tmp, remove, err := scratch.Dir("proofmill-kit-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	src := filepath.Join(tmp, "src")
 	os.Mkdir(src, 0o700)
 	os.WriteFile(filepath.Join(src, "times.sh"), []byte("#!/bin/sh\necho $(($1 + $2))\n"), 0o700)

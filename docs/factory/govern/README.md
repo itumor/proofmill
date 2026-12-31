@@ -498,7 +498,7 @@ proofmill autonomy --queue
 ```text
 acme/app on code
   1  app-12  request 31  waits: the CI is not finished
-  2  app-15  request 32  waits: class "production_database" always needs a person
+  2  app-15  request 32  waits: class "production_database" always needs a person: store/orders.go line 12
 acme/docs on code
   nothing waits
 ```
@@ -508,6 +508,14 @@ while the factory is stopped, and it shows what the last look at the forge found
 level `propose` are not in this list, because the log has no merge decision for them: `nothing waits` does not count
 them. The flag does not change how the factory merges, and nothing compares the main branch with the one that the
 judged commit was built on yet.
+
+A request that waits because of the class of its change names the file and the line that a rule found. When the name,
+the mode or the content of a file as a whole decided, it names only the file. A removed line has the number that it had
+`of the old file`. For the text that git shows behind the `@@` of a hunk, it is the first line of the hunk. The text of
+the line is never there, because it can hold a secret. The page of the job shows the same reason, also at the level
+`propose` when the plan has a protected class, and `proofmill results` lists it. The log keeps the place as `place` in
+`autonomy.opened`; a request from an older log shows only its class.
+
 
 ## Tickets that overlap
 

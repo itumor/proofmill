@@ -20,6 +20,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -43,11 +44,11 @@ func replayAll(ctx context.Context, e command.Env, repo string, only []string, s
 	if err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp("", "proofmill-replay-")
+	tmp, remove, err := scratch.Dir("proofmill-replay-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	files, _, err := read(ctx, d.forge, d.store, repo, tmp)
 	if err != nil {
 		return err

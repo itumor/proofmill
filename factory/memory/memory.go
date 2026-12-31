@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -31,6 +30,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/provider"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 const (
@@ -73,11 +73,11 @@ func (b builtin) Recall(ctx context.Context, repo string, _ contract.Ticket) ([]
 	if err != nil {
 		return nil, err
 	}
-	tmp, err := os.MkdirTemp("", "proofmill-lessons-")
+	tmp, remove, err := scratch.Dir("proofmill-lessons-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	files, secrets, err := read(ctx, f, from, repo, tmp)
 	if err != nil {
 		return nil, err

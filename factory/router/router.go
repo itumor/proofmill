@@ -32,6 +32,7 @@ import (
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/scheduler"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/internal/domain"
 	"github.com/itumor/proofmill/packs"
@@ -509,8 +510,8 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 		j.wake(ended)
 	}()
 	defer func() {
-		if j.tmp != "" {
-			os.RemoveAll(j.tmp)
+		if j.remove != nil {
+			j.remove()
 		}
 	}()
 	outer := ctx // goes on when the job reached a limit
@@ -703,7 +704,8 @@ type job struct {
 	name    string  // what the job was called when it began, for a ticket its name in the tracker
 	res     Result
 	usage   contract.Usage
-	tmp     string
+	tmp     string       // the temporary folder of the job, once it needs one
+	remove  func() error // takes it away
 	ticket  contract.Ticket
 	plan    contract.Plan
 	units   []*unit
@@ -1683,7 +1685,7 @@ func (j *job) prepare(ctx context.Context) (string, error) {
 		order = j.route.To.Repos
 	}
 	var err error
-	if j.tmp, err = os.MkdirTemp("", "proofmill-job-"); err != nil {
+	if j.tmp, j.remove, err = scratch.Dir("proofmill-job-"); err != nil {
 		return "failed", err
 	}
 	found := 0

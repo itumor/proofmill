@@ -26,6 +26,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 const benchHelp = "--with NEW.yaml --max-usd N --out DIR [--max-runs 40] [--dry-run] [job...]"
@@ -101,11 +102,11 @@ func newBenchmark(e command.Env, now *config.Config, name, out string, say io.Wr
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
-	tmp, err := os.MkdirTemp("", "proofmill-bench-")
+	tmp, remove, err := scratch.Dir("proofmill-bench-")
 	if err != nil {
 		return nil, nil, err
 	}
-	done = func() { os.RemoveAll(tmp) }
+	done = func() { remove() }
 	b = &benchmark{data: e.Data, tmp: tmp, out: out, say: say}
 	if err = os.WriteFile(audit.File(tmp), log, 0o600); err == nil {
 		b.live.Session, err = afterwards.Open(command.Env{Config: e.Config, Data: tmp, Actor: e.Actor, Role: e.Role})

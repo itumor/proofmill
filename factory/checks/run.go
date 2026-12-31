@@ -21,6 +21,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -175,11 +176,12 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 	word := rand.Text()
 	job.Command = []string{"sh", "-c", wrap, "sh", c.run, c.passed, word, strconv.Itoa(r.limits.TimeoutS - grace), strconv.Itoa(maxNames)}
 	if c.out {
+		var remove func() error
 		var err error
-		if job.Result, err = os.MkdirTemp("", "proofmill-out-"); err != nil {
+		if job.Result, remove, err = scratch.Dir("proofmill-out-"); err != nil {
 			return outcome{}, err
 		}
-		defer os.RemoveAll(job.Result)
+		defer remove()
 	}
 	o, err := in.Sandbox.Run(ctx, job)
 	if err != nil {

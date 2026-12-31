@@ -17,6 +17,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 const maxAnswer = 1 << 20
@@ -64,11 +65,11 @@ func Do(ctx context.Context, q Question) (used contract.Usage, err error) {
 }
 
 func (q Question) once(ctx context.Context, task contract.Plan, feedback string) ([]byte, contract.Usage, error) {
-	result, err := os.MkdirTemp("", "proofmill-answer-")
+	result, remove, err := scratch.Dir("proofmill-answer-")
 	if err != nil {
 		return nil, contract.Usage{}, err
 	}
-	defer os.RemoveAll(result)
+	defer remove()
 	o, err := q.Sandbox.Run(ctx, ports.Run{Image: q.Worker.Image, Source: q.Dir, Plan: task, Ticket: q.Ticket, Feedback: feedback,
 		Command: q.Worker.Command, Limits: q.Limits, Role: q.Role, Result: result})
 	if err == nil && o.ExitCode != 0 {
