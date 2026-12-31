@@ -44,6 +44,7 @@ func (d *drafts) Plan(_ context.Context, in ports.PlanIn) (contract.Plan, contra
 type rules struct {
 	yes
 	person bool // a person approved the plan
+	auto   bool // the project works without a person
 }
 
 func (r rules) Approved(_ context.Context, _ contract.Ticket, p contract.Plan) (ports.Decision, error) {
@@ -53,7 +54,10 @@ func (r rules) Approved(_ context.Context, _ contract.Ticket, p contract.Plan) (
 	case p.RiskClass != "code":
 		return ports.Decision{Wait: true, Reason: "a person has to approve it"}, nil
 	}
-	return ports.Decision{Allow: true, Reason: "by rule: plans of class code need no person"}, nil
+	if r.auto {
+		return ports.Decision{Allow: true, Reason: ports.ByItself + "this project works without a person"}, nil
+	}
+	return ports.Decision{Allow: true, Reason: ports.ByRule + "plans of class code need no person"}, nil
 }
 
 type written struct {
@@ -95,6 +99,7 @@ func TestAPlanThatDoesNotWorkIsReplaced(t *testing.T) {
 		says   string
 	}{
 		"the second plan is right":   {drafts{files: []string{"y", "x"}}, rules{}, nil, nil, "opened", 2, 1, ""},
+		"nobody is asked":            {drafts{files: []string{"y", "x"}}, rules{auto: true}, nil, nil, "opened", 2, 1, ""},
 		"the third plan is right":    {drafts{files: []string{"y", "z", "x"}}, rules{}, tries(5), nil, "opened", 3, 2, ""},
 		"no plan is right":           {drafts{files: []string{"y"}}, rules{}, tries(9), nil, "refused", 3, 2, "outside the plan"},
 		"no try is left":             {drafts{files: []string{"y"}}, rules{}, tries(1), nil, "refused", 1, 0, "no try is left"},

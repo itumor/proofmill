@@ -1,0 +1,1 @@
+- A project that merges at once (`auto_now`, as in auto mode) also gets a new plan when two changes in a row are refused for the same reason. Before, such a project used up all tries on the plan that could not work.

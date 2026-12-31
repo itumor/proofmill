@@ -477,7 +477,7 @@ type job struct {
 	box     *box           // the finished work, once it is on disk
 	saving  bool           // a writer ran, so the tries are on disk before there is finished work
 	mending bool           // its requests are open since an earlier run, and one of them has a conflict
-	ruled   bool           // a rule allowed the plan, so no person looked at it
+	ruled   bool           // no person looked at the plan
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
 	leaked  bool           // one of these plans held a secret, so the next one that does ends the job
@@ -1094,7 +1094,7 @@ func (j *job) approved(ctx context.Context, t contract.Ticket) (string, error) {
 	}
 	if ok, err := j.allowed(d, "plan"); err != nil {
 		return "failed", err
-	} else if j.ruled = strings.HasPrefix(d.Reason, "by rule: "); !ok {
+	} else if j.ruled = d.NoPerson(); !ok {
 		j.gated = true
 		j.settled = d.Reason == j.asked // nothing is new
 		if d.Wait {

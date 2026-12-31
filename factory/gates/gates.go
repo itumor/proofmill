@@ -63,9 +63,9 @@ func (g *gates) Approved(_ context.Context, t contract.Ticket, p contract.Plan) 
 		}
 	}
 	if !g.policy.NeedsPerson(p.RiskClass) {
-		d.Allow, d.Reason = true, "by rule: plans of class "+p.RiskClass+" need no person"
+		d.Allow, d.Reason = true, ports.ByRule+"plans of class "+p.RiskClass+" need no person"
 		if atOnce {
-			d.Reason = "approved automatically: this project works without a person, and the policy sends no plan of class " + p.RiskClass + " to one"
+			d.Reason = ports.ByItself + "this project works without a person, and the policy sends no plan of class " + p.RiskClass + " to one"
 		}
 		return d, nil
 	}
