@@ -110,7 +110,7 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 		return err
 	}
 	l := &look{Session: s, Options: o, asked: AskedOf(e.Data), forges: map[int]*remembering{}}
-	var errs []error
+	errs := []error{s.fall()}
 	if o.Job == "" && e.Config.Feature("gates").On && slices.ContainsFunc(e.Config.Routes, trusting) {
 		if o.Merge {
 			errs = append(errs, l.unlock(ctx))
@@ -201,8 +201,25 @@ func Merge(ctx context.Context, e command.Env) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.fall(); err != nil {
+		return nil, err
+	}
 	did, err := (&look{Session: s, forges: map[int]*remembering{}}).sweep(ctx, true)
 	return did, errors.Join(err, s.pick(""))
+}
+
+// fall writes down where the dark has ended, before anything merges. The settings that a merge reads again
+// know it already; the record is what keeps it that way when the numbers get better.
+func (s Session) fall() error {
+	recs, err := s.log.Records()
+	if err != nil {
+		return err
+	}
+	did, err := autonomy.Fall(s.Config, recs, s.Record, time.Now())
+	for _, line := range did {
+		fmt.Fprintln(os.Stderr, line)
+	}
+	return err
 }
 
 func (l *look) sweep(ctx context.Context, merge bool) ([]string, error) {
@@ -236,7 +253,7 @@ func settled(e command.Env) (*config.Config, bool) {
 // trusting reports whether a route has a level at which a machine may have a say.
 func trusting(r config.Route) bool {
 	b, _ := json.Marshal(r.Autonomy)
-	return strings.Contains(string(b), `"shadow"`) || r.MayMerge() > 0
+	return strings.Contains(string(b), `"shadow"`) || r.MayMerge() > 0 || r.WantsDark()
 }
 
 // ErrBusy says that another process looked at the requests for too long.
@@ -363,6 +380,13 @@ func (l *look) forge(route int) (*remembering, error) {
 			now, ok := settled(l.Env)
 			if err := control.Check(l.Data); err != nil { // the last question before the merge
 				return err
+			}
+			if ok && l.Config.Routes[route].Dark && !now.Routes[route].Dark { // write it down, or a better number brings it back
+				s := l.Session
+				s.Config = now
+				if err := s.fall(); err != nil {
+					return err
+				}
 			}
 			if !ok || !now.Routes[route].SameSwitches(l.Config.Routes[route]) || len(now.ExtraProtected) != len(l.Config.ExtraProtected) {
 				return errors.New("the settings changed a moment ago")

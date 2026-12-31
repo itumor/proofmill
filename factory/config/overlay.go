@@ -389,7 +389,9 @@ func moreTries(base map[string]any, ours []any, refuse func(string, ...any)) {
 func mergesAtOnce(ours []any, refuse func(string, ...any)) {
 	for _, route := range ours {
 		r, _ := route.(map[string]any)
-		if on, _ := r["auto_mode"].(bool); (Route{AutoMode: on, Autonomy: r["autonomy"]}).atOnce() {
+		on, _ := r["auto_mode"].(bool)
+		mode, _ := r["mode"].(string)
+		if (Route{AutoMode: on, Mode: mode, Autonomy: r["autonomy"]}).asksAtOnce() {
 			refuse("a route merges as soon as everything passes, and the base does not set allow_auto_mode")
 		}
 	}

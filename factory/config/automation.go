@@ -17,12 +17,13 @@ type Automation struct {
 	Repair    bool   `json:"repair_main"`
 	Merge     string `json:"merge"` // propose, auto or auto_now; "" leaves what the file says
 	Close     bool   `json:"close_ticket"`
-	Auto      bool   `json:"auto_mode"` // everything above, without a change of it
+	Auto      bool   `json:"auto_mode"`      // everything above, without a change of it
+	Mode      string `json:"mode,omitempty"` // dark, or "" for a project that follows the switches above
 }
 
 // Automation returns the switches of r as they stand, also when auto mode covers them.
 func (r Route) Automation() Automation {
-	a := Automation{Recover: r.Recover, Conflicts: r.ResolveConflicts, Repair: r.RepairMain, Close: r.CloseTicket == nil || *r.CloseTicket, Auto: r.AutoMode}
+	a := Automation{Recover: r.Recover, Conflicts: r.ResolveConflicts, Repair: r.RepairMain, Close: r.CloseTicket == nil || *r.CloseTicket, Auto: r.AutoMode, Mode: r.Mode}
 	switch l := r.Autonomy.(type) {
 	case nil:
 		a.Merge = "propose"
@@ -34,8 +35,14 @@ func (r Route) Automation() Automation {
 	return a
 }
 
+// asksAtOnce reports whether the settings ask for a merge without earning it first, for some class.
+func (r Route) asksAtOnce() bool { return r.WantsDark() || r.atOnce() }
+
 // atOnce reports whether a change of some class merges without earning it first.
 func (r Route) atOnce() bool {
+	if r.WantsDark() {
+		return r.Dark
+	}
 	if m, ok := r.Autonomy.(map[string]any); ok && slices.Contains(slices.Collect(maps.Values(m)), any("auto_now")) {
 		return true
 	}
@@ -48,6 +55,8 @@ func (r Route) MayMerge() int {
 	switch {
 	case r.atOnce():
 		return 2
+	case r.WantsDark():
+		return 0
 	case r.Autonomy == "auto" || slices.Contains(slices.Collect(maps.Values(m)), any("auto")):
 		return 1
 	}
@@ -55,8 +64,10 @@ func (r Route) MayMerge() int {
 }
 
 // MergesMore reports whether r lets a machine merge some kind of change that o leaves to a person, or
-// merge it without the trust that o asks for.
+// merge it without the trust that o asks for. For r it counts what the settings ask for, because an admin can
+// turn the dark on; for o it counts what it does now.
 func (r Route) MergesMore(o Route) bool {
+	r.Dark = r.WantsDark()
 	kinds := []string{"default"}
 	for _, a := range []any{r.Autonomy, o.Autonomy} {
 		m, _ := a.(map[string]any)
@@ -67,19 +78,23 @@ func (r Route) MergesMore(o Route) bool {
 }
 
 // switches are the settings of a route behind Automation, in the order in which they are written.
-var switches = []string{"recover", "resolve_conflicts", "repair_main", "autonomy", "close_ticket", "auto_mode"}
+var switches = []string{"recover", "resolve_conflicts", "repair_main", "autonomy", "close_ticket", "auto_mode", "mode"}
 
 // Switched returns r with the switches of o.
 func (r Route) Switched(o Route) Route {
 	r.Recover, r.ResolveConflicts, r.RepairMain = o.Recover, o.ResolveConflicts, o.RepairMain
 	r.Autonomy, r.CloseTicket, r.AutoMode = o.Autonomy, o.CloseTicket, o.AutoMode
+	r.Mode, r.Dark = o.Mode, o.Dark
 	return r
 }
 
-// SameSwitches reports whether r and o do the same without a person. Auto mode covers every other switch, so
-// that only the number of tries can still make a difference.
+// SameSwitches reports whether r and o do the same without a person. Auto mode and the dark cover every other
+// switch, so that only the number of tries can still make a difference.
 func (r Route) SameSwitches(o Route) bool {
-	if r.AutoMode && o.AutoMode {
+	if r.Dark != o.Dark || r.Mode != o.Mode {
+		return false
+	}
+	if r.Alone() && o.Alone() {
 		return equal(Route{Recover: r.Recover}, Route{Recover: o.Recover})
 	}
 	return equal(Route{}.Switched(r), Route{}.Switched(o))
@@ -93,7 +108,7 @@ func (r Route) attended() Route {
 		}
 		return level
 	}
-	r.AutoMode = false
+	r.AutoMode, r.Dark = false, false // the mode stays, and with it the protections
 	if m, ok := r.Autonomy.(map[string]any); ok {
 		m = maps.Clone(m)
 		for class, level := range m {
@@ -141,7 +156,7 @@ func (c *Config) Follow(n *Config) *Config {
 // block is a as the file has it. A switch that stands at its default is nil, and autonomy is missing
 // when the file keeps it.
 func (a Automation) block() map[string]any {
-	out := map[string]any{"recover": nil, "resolve_conflicts": nil, "repair_main": nil, "close_ticket": nil, "auto_mode": nil}
+	out := map[string]any{"recover": nil, "resolve_conflicts": nil, "repair_main": nil, "close_ticket": nil, "auto_mode": nil, "mode": nil}
 	if a.Recover != nil {
 		out["recover"] = *a.Recover
 	}
@@ -156,6 +171,9 @@ func (a Automation) block() map[string]any {
 	}
 	if a.Auto {
 		out["auto_mode"] = true
+	}
+	if a.Mode != "" {
+		out["mode"] = a.Mode
 	}
 	switch a.Merge {
 	case "":
@@ -189,6 +207,15 @@ func (a Automation) check(old Automation) error {
 	}
 	if a.Auto && !old.Auto && !(Can["auto_now"] && Can["resolve_conflicts"]) {
 		return errors.New("auto mode needs the solving of conflicts and the merge at once, and this version does not have both yet")
+	}
+	switch a.Mode {
+	case "":
+	case "dark":
+		if old.Mode != "dark" && !(Can["auto_now"] && Can["resolve_conflicts"]) {
+			return errors.New("a dark project needs the solving of conflicts and the merge at once, and this version does not have both yet")
+		}
+	default:
+		return errors.New("this is no mode of a project")
 	}
 	return nil
 }

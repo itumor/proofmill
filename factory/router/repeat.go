@@ -20,7 +20,7 @@ const repeats = "repeat_stop: "
 // one before, or "". Finished work has a request or gets one, and its CI can fail by chance, so a
 // repair of it is never a repeat.
 func (j *job) repeated(ctx context.Context, u *unit, step, why string) (string, error) {
-	if !j.route.RepeatStop || j.box != nil {
+	if !j.route.StopsRepeats() || j.box != nil {
 		return "", nil
 	}
 	sum, err := u.meaning(ctx)
