@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -97,7 +98,49 @@ type Watch struct {
 	Next     time.Time `json:"next,omitzero"`
 	Failures int       `json:"failures,omitempty"` // rounds that failed one after the other
 	Problem  string    `json:"problem,omitempty"`  // of the last round
-	Sign     time.Time `json:"sign,omitzero"`      // the last sign of life, see Alive; Watching leaves it out
+	// Places says who has the places while the projects work side by side.
+	Places *Places   `json:"places,omitempty"`
+	Sign   time.Time `json:"sign,omitzero"` // the last sign of life, see Alive; Watching leaves it out
+}
+
+// Places is who has the places of limits.parallel, and who waits for one.
+type Places struct {
+	Taken []Taken  `json:"taken,omitempty"`
+	Waits []Queued `json:"waits,omitempty"` // the tickets that would start if there were a place
+}
+
+// Taken is how many places one project has.
+type Taken struct {
+	Project string `json:"project"`
+	Jobs    int    `json:"jobs"`
+}
+
+// Queued is a ticket that waits for a place.
+type Queued struct {
+	Ticket  string `json:"ticket"` // as the tracker calls it
+	Project string `json:"project"`
+	Why     string `json:"why,omitempty"` // when it is not that all places are taken
+}
+
+// Who says in words which projects have the places.
+func (p *Places) Who() string {
+	var out []string
+	for _, t := range p.Taken {
+		out = append(out, fmt.Sprintf("%s has %d", t.Project, t.Jobs))
+	}
+	if len(out) == 0 {
+		return "no project has one"
+	}
+	return strings.Join(out, ", ")
+}
+
+// Text says in words for what the ticket waits.
+func (q Queued) Text() string {
+	text := fmt.Sprintf("%s of %s waits for a place", q.Ticket, q.Project)
+	if q.Why != "" {
+		text += ": " + q.Why
+	}
+	return text
 }
 
 // Keeper is held by the one process that keeps the factory running.

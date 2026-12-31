@@ -58,6 +58,8 @@ var entries = []entry{
 		Of: func(_ *config.Config, r config.Route) bool { return r.Holds() }},
 	{Group: alone, Name: "Starts the tickets in their order", Setting: "routes[].orchestrate", Off: "Tickets that change the same code file run one after the other.", Guide: "run/README.md#start-the-tickets-in-this-order",
 		Of: func(_ *config.Config, r config.Route) bool { return r.Orchestrate }},
+	{Group: alone, Name: "Works on several projects at the same time", Setting: "features.scheduler.side_by_side", Off: "The projects take turns. With it they share the places.", Guide: "run/README.md#several-projects-side-by-side",
+		All: (*config.Config).SideBySide},
 	{Group: alone, Name: "Stops a writer that repeats itself", Setting: "routes[].repeat_stop", Off: "Ends a job that makes a refused change again.", Guide: "run/README.md#stop-a-repeated-patch",
 		Of: func(_ *config.Config, r config.Route) bool { return r.StopsRepeats() }},
 	{Group: alone, Name: "Takes the failed requests of bots", Setting: "routes[].bots", Off: "Repairs updates of bots such as Renovate when their CI fails.", Guide: "connect/README.md#updates-from-renovate-and-dependabot",

@@ -52,6 +52,7 @@
 {{define "state"}}<div class="laid state-now{{if .Stopped}} stopped{{end}}"><div>
 {{if .Stopped}}<p><b>Stopped</b>{{with .Stopped.By}} by {{t .}}{{end}}. No job starts and nothing merges.{{with .Watch}}{{if .Working}} Running jobs go on to their end.{{end}}{{end}}</p>
 {{else if .Watch}}<p><b>Keeps running</b> since <time datetime="{{stamp .Watch.Since}}">{{when (stamp .Watch.Since)}}</time>. {{if .Watch.Working}}It works now.{{else}}Next look at <time datetime="{{stamp .Watch.Next}}">{{when (stamp .Watch.Next)}}</time>.{{end}}</p>{{if .Watch.Problem}}<p>The last round failed{{if gt .Watch.Failures 1}}, {{.Watch.Failures}} in a row{{end}}: {{t .Watch.Problem}}</p>{{end}}
+{{with .Watch.Places}}{{if .Waits}}<div class="places"><p><b>Waiting for a place:</b> {{t .Who}}.</p><ul>{{range .Waits}}<li>{{t .Text}}</li>{{end}}</ul></div>{{end}}{{end}}
 {{else if .Running}}<p><b>A run is active.</b> It ends when every waiting ticket had its turn.</p>
 {{else}}<p><b>Not running.</b> The factory works when somebody starts it. <code>proofmill run --watch</code> keeps it running.{{if .Last}} {{t .Last}}{{end}}</p>{{end}}
 <p>{{usd .Used}} {{if endless .Limit}}US dollars used today, no limit{{else}}of {{usd .Limit}} US dollars used today{{end}}{{if .Guess}} ({{.Guess}}){{end}}.{{if not .Here}} <a href="/setup/automation">Automation</a>{{end}}</p>

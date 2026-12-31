@@ -11,6 +11,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/ports"
 )
 
@@ -35,7 +38,26 @@ type running struct {
 	c    *config.Config
 	said string // why the newest settings are not in use
 
-	told map[string]string // what the last round printed about each ticket
+	// say changes what the panel sees of this process. Nil: it is a single run.
+	say func(change func(w *control.Watch))
+
+	telling sync.Mutex
+	told    map[string]string // what the last round printed about each ticket
+}
+
+// tell remembers what was said about a ticket, and reports whether it is new.
+func (l *running) tell(ticket, what string) (news bool) {
+	l.telling.Lock()
+	defer l.telling.Unlock()
+	news = l.told[ticket] != what
+	l.told[ticket] = what
+	return news
+}
+
+func (l *running) heard(ticket string) string {
+	l.telling.Lock()
+	defer l.telling.Unlock()
+	return l.told[ticket]
 }
 
 // round takes the whole settings file for a new round: projects and connections too.
@@ -80,11 +102,13 @@ func (l *running) newest() *config.Config {
 	reason := broken
 	if err == nil {
 		with := l.c.Follow(c)
-		if with == l.c && c.SameModels(l.c) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
+		routes, same := shares(with, c)
+		if with == l.c && same && c.SameModels(l.c) && maps.Equal(c.Limits, l.c.Limits) && maps.Equal(c.Ways(), l.c.Ways()) {
 			l.said = ""
 			return l.c
 		}
 		next := *with
+		next.Routes = routes
 		next.Models, next.Further, next.Efforts, next.Limits, next.Features = c.Models, c.Further, c.Efforts, c.Limits, l.c.WithWays(c)
 		if err = usable(&next, l.c); err == nil {
 			// A change that is not in the log must not count.
@@ -101,6 +125,45 @@ func (l *running) newest() *config.Config {
 		l.keep(reason, err)
 	}
 	return l.c
+}
+
+// shares returns the routes of c with the places that each of them may use in now, and whether that is the same.
+func shares(c, now *config.Config) (routes []config.Route, same bool) {
+	own := map[string]int{}
+	for i, r := range now.Routes {
+		own[now.Folder(i)] = r.Parallel
+	}
+	routes, same = slices.Clone(c.Routes), true
+	for i := range routes {
+		if n, there := own[c.Folder(i)]; there && n != routes[i].Parallel {
+			routes[i].Parallel, same = n, false
+		}
+	}
+	return routes, same
+}
+
+// stale reports whether the settings file has something new that only counts from the next round on, such as another
+// project. While the projects work side by side, a round could go on for ever, so then it takes no new tickets.
+func (l *running) stale() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c, err := l.load()
+	if err != nil {
+		return false
+	}
+	fixed := func(routes []config.Route) (out []config.Route) { // without what newest follows
+		for _, r := range routes {
+			r = r.Switched(config.Route{})
+			r.Parallel = 0
+			out = append(out, r)
+		}
+		return out
+	}
+	if reflect.DeepEqual(fixed(c.Routes), fixed(l.c.Routes)) && reflect.DeepEqual(c.Connections, l.c.Connections) &&
+		reflect.DeepEqual(c.Features, l.c.WithWays(c)) {
+		return false
+	}
+	return usable(c, l.c) == nil // else the next round would go on with the settings of now
 }
 
 // shownText is shown for a comparison.
@@ -130,11 +193,22 @@ func shown(c *config.Config) map[string]any {
 			models[role] += ", effort " + level
 		}
 	}
-	automation := map[string]config.Automation{}
+	automation, parallel := map[string]config.Automation{}, map[string]int{}
 	for i, r := range c.Routes {
-		automation[cmp.Or(r.Name, c.Folder(i))] = r.Automation()
+		name := cmp.Or(r.Name, c.Folder(i))
+		automation[name] = r.Automation()
+		if r.Parallel > 0 {
+			parallel[name] = r.Parallel
+		}
 	}
-	return map[string]any{"limits": limits, "models": models, "ways": c.Ways(), "automation": automation, "extra_protected_classes": c.ExtraProtected}
+	out := map[string]any{"limits": limits, "models": models, "ways": c.Ways(), "automation": automation, "extra_protected_classes": c.ExtraProtected}
+	if len(parallel) > 0 {
+		out["parallel"] = parallel
+	}
+	if c.SideBySide() {
+		out["side_by_side"] = true
+	}
+	return out
 }
 
 // usable says why no job could work with the models of c and the ways to reach them, when they differ

@@ -23,8 +23,24 @@ type Runner interface {
 	Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error)
 }
 
-// Active is the runner of this process.
+// Active is the runner of this process. A context from WithRunner has a runner of its own.
 var Active Runner
+
+type runnerKey struct{}
+
+// WithRunner returns a context whose sessions use r instead of Active, so that several orchestrators can work
+// in one process.
+func WithRunner(ctx context.Context, r Runner) context.Context {
+	return context.WithValue(ctx, runnerKey{}, r)
+}
+
+// runner returns the runner for the sessions of ctx, or nil.
+func runner(ctx context.Context) Runner {
+	if r, ok := ctx.Value(runnerKey{}).(Runner); ok {
+		return r
+	}
+	return Active
+}
 
 const defaultSession = "proofmill"
 
@@ -55,7 +71,7 @@ type session struct {
 }
 
 func (adapter) StartSession(ctx context.Context, p domain.StartSessionParams) (domain.Session, error) {
-	if Active == nil {
+	if runner(ctx) == nil {
 		return domain.Session{}, &domain.AgentError{Kind: domain.ErrAgentNotFound, Message: "agent kind proofmill only runs through the proofmill command"}
 	}
 	id, ok := p.Settings["session_id"].(string)
@@ -85,11 +101,11 @@ func (adapter) RunTurn(ctx context.Context, s domain.Session, p domain.RunTurnPa
 	var spend agentcore.TurnSpend
 	var err error
 	if st.verify {
-		err = Active.Verify(ctx)
+		err = runner(ctx).Verify(ctx)
 	} else {
 		agentcore.EmitSessionStarted(p.OnEvent, "", s.ID)
 		var used domain.TokenUsage
-		used, err = Active.Do(ctx, p.Issue)
+		used, err = runner(ctx).Do(ctx, p.Issue)
 		st.usage = agentcore.AddUsage(st.usage, used)
 		p.OnEvent(domain.AgentEvent{Type: domain.EventTokenUsage, Timestamp: time.Now().UTC(), Usage: st.usage})
 		p.OnEvent(domain.AgentEvent{Type: domain.EventToolResult, Timestamp: time.Now().UTC(), ToolName: "factory_job", ToolError: err != nil})

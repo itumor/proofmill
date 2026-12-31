@@ -74,6 +74,9 @@ type Route struct {
 	HoldOverlap bool `json:"hold_overlap,omitempty"`
 	// Orchestrate lets a job start only when the order of the open tickets says that it may.
 	Orchestrate bool `json:"orchestrate,omitempty"`
+	// Parallel is the most places of limits.parallel that this project uses while projects work side by side; see
+	// Config.SideBySide. 0: only limits.parallel counts.
+	Parallel int `json:"parallel,omitempty"`
 	// RepeatStop ends a job when its writer makes a patch again that was refused before.
 	RepeatStop bool `json:"repeat_stop,omitempty"`
 	// RepairMain lets the factory repair the target branch when the checks fail after a merge of its own.
@@ -479,6 +482,13 @@ func (c *Config) Feature(port string) Feature {
 // WantsDark says whether any project asks to run without people. The breaker and failover belong to the whole
 // factory, so they are on then for every project.
 func (c *Config) WantsDark() bool { return slices.ContainsFunc(c.Routes, Route.WantsDark) }
+
+// SideBySide says whether the projects work at the same time and share the places of limits.parallel. One
+// project alone has nobody to share them with.
+func (c *Config) SideBySide() bool {
+	f := c.Feature("scheduler")
+	return len(c.Routes) > 1 && f.On && f.Settings["side_by_side"] == true
+}
 
 // FeatureOf is Feature for the jobs of one project. A project that asks for the dark runs the scenarios of
 // its repos and needs a check for each line of a ticket, whatever the file says about them.

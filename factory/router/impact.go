@@ -28,10 +28,10 @@ const (
 	impactText  = 4000            // bytes of names in a request, whose text has a limit on every forge
 )
 
-// withoutImpact returns the features without the switch for the line and without the breaker. They
-// change no result, so they make no new work out of a finished ticket.
+// withoutImpact returns the features without the switch for the line, without the breaker and without the
+// switch side_by_side. They change no result, so they make no new work out of a finished ticket.
 func withoutImpact(features map[string]config.Feature) map[string]config.Feature {
-	features = withoutBreaker(features)
+	features = withoutSide(withoutBreaker(features))
 	f, ok := features["request"]
 	if _, set := f.Settings["impact"]; !ok || !set {
 		return features
@@ -54,6 +54,52 @@ func withoutBreaker(features map[string]config.Feature) map[string]config.Featur
 		return nil // the same as a file without features
 	}
 	return features
+}
+
+const sideBySide = "side_by_side" // the setting of the scheduler
+
+// withoutSide returns the features without the switch that lets projects work at the same time. A block of the
+// scheduler that somebody wrote only for it goes away too.
+func withoutSide(features map[string]config.Feature) map[string]config.Feature {
+	f, ok := features["scheduler"]
+	if _, set := f.Settings[sideBySide]; !ok || !set {
+		return features
+	}
+	f.Settings = maps.Clone(f.Settings)
+	delete(f.Settings, sideBySide)
+	features = maps.Clone(features)
+	if features["scheduler"] = f; plainScheduler(f) {
+		delete(features, "scheduler")
+	}
+	if len(features) == 0 {
+		return nil // the same as a file without features
+	}
+	return features
+}
+
+// plainScheduler reports whether the block says only that the scheduler is on, as it is without the block.
+func plainScheduler(f config.Feature) bool { return f.On && len(f.Settings) == 1 }
+
+// schedulerTwin returns features that mean the same as these and have another print: with a plain block of the
+// scheduler, or without it. Whoever puts side_by_side into such a block, or takes it out again, may have finished
+// tickets from the time before under the other print. ok is false when a block says more.
+func schedulerTwin(features map[string]config.Feature) (twin map[string]config.Feature, ok bool) {
+	f, there := features["scheduler"]
+	if there && !plainScheduler(f) {
+		return nil, false
+	}
+	twin = maps.Clone(features)
+	if there {
+		if delete(twin, "scheduler"); len(twin) == 0 {
+			twin = nil
+		}
+		return twin, true
+	}
+	if twin == nil {
+		twin = map[string]config.Feature{}
+	}
+	twin["scheduler"] = config.Feature{On: true, Settings: map[string]any{"on": true}}
+	return twin, true
 }
 
 // impact is the line that says which packages of the repo import a changed Go package. It reads the

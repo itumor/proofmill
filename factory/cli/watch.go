@@ -40,6 +40,10 @@ type gate struct {
 	// spare is the place of a replay that tests a lesson. It is one of the places, and a ticket gets it back. Nil: no
 	// lesson is tested.
 	spare *spareRoom
+	// side has the places while other projects work at the same time, and lane is the project there. Nil: the project
+	// has its turn alone.
+	side *side
+	lane *lane
 
 	mu      sync.Mutex
 	active  []string // the tickets of the jobs that started and did not end; empty for a job beside them
@@ -70,6 +74,26 @@ func (t *trial) mine(key string) bool {
 	return is(t.ticket) && !slices.Contains(t.others, key)
 }
 
+// lock takes what guards the counts. The returned function gives it back.
+func (g *gate) lock() (unlock func()) {
+	if g.side == nil {
+		g.mu.Lock()
+		return g.mu.Unlock
+	}
+	g.side.mu.Lock()
+	g.mu.Lock()
+	return func() {
+		g.mu.Unlock()
+		g.side.mu.Unlock()
+	}
+}
+
+// ran reports whether key is a job of this gate. The log has the jobs of all projects, and two trackers can both
+// have a ticket 7.
+func (g *gate) ran(key string) bool {
+	return g.side == nil || g.Router == nil || slices.ContainsFunc(g.Results(), func(r router.Result) bool { return r.Ticket == key })
+}
+
 // Do runs one job. When it may not start, it waits for the end of the turn, which comes when the last
 // running job has ended.
 func (g *gate) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
@@ -85,8 +109,7 @@ func (g *gate) leave() { g.leaveFor(context.Background(), "") }
 
 // leaveFor ends the job of a ticket. ctx is the one it ran with.
 func (g *gate) leaveFor(ctx context.Context, ticket string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	g.working--
 	if i := slices.Index(g.active, ticket); i >= 0 {
 		g.active = slices.Delete(g.active, i, i+1)
@@ -96,7 +119,10 @@ func (g *gate) leaveFor(ctx context.Context, ticket string) {
 		return
 	}
 	g.trial = nil
-	key, state, err := t.State(t.mine)
+	if g.side != nil {
+		g.side.trial = nil
+	}
+	key, state, err := t.State(func(key string) bool { return t.mine(key) && g.ran(key) })
 	drained := g.Router != nil && g.Drain != nil && g.Drain() != nil
 	if state == "failed" && ctx.Err() != nil || state == "waiting" && drained || err != nil {
 		state = "cancelled" // somebody ended it, or nobody knows, so it says nothing about the factory
@@ -110,8 +136,7 @@ func (g *gate) leaveFor(ctx context.Context, ticket string) {
 func (g *gate) enter(ctx context.Context) bool { return g.enterFor(ctx, "") }
 
 func (g *gate) enterFor(ctx context.Context, ticket string) bool {
-	g.want(1)
-	defer g.want(-1)
+	defer g.want(ticket)()
 	for {
 		if in, over := g.tryFor(ticket); in || over {
 			return in
@@ -124,20 +149,40 @@ func (g *gate) enterFor(ctx context.Context, ticket string) bool {
 	}
 }
 
-func (g *gate) want(n int) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.wanting += n
+// want counts a job that waits for a place, until the returned function is called.
+func (g *gate) want(ticket string) (done func()) {
+	defer g.lock()()
+	g.wanting++
+	if g.lane != nil {
+		g.lane.waits = append(g.lane.waits, ticket)
+		g.lane.held = g.lane.held && ticket == "" // from now on the ticket itself claims a place
+	}
+	return func() {
+		defer g.lock()()
+		g.wanting--
+		if g.lane != nil {
+			i := slices.Index(g.lane.waits, ticket)
+			g.lane.waits = slices.Delete(g.lane.waits, i, i+1)
+		}
+	}
+}
+
+// waits reports whether a job waits for a place that another project has.
+func (g *gate) waits() bool {
+	defer g.lock()()
+	return g.side != nil && g.wanting > 0
 }
 
 func (g *gate) try() (in, over bool) { return g.tryFor("") }
 
 func (g *gate) tryFor(ticket string) (in, over bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	if g.over == nil {
 		why := g.may()
-		if p := (*control.Pause)(nil); g.trial != nil && errors.As(why, &p) {
+		if p := (*control.Pause)(nil); (g.trial != nil || g.side != nil && g.side.trial != nil) && errors.As(why, &p) {
+			if g.lane != nil {
+				g.lane.why = "one job tries first whether the factory can go on (breaker)"
+			}
 			return false, false // the end of the trial decides
 		}
 		g.over = why
@@ -145,7 +190,7 @@ func (g *gate) tryFor(ticket string) (in, over bool) {
 	if g.over != nil {
 		return false, true
 	}
-	if g.full(g.working + g.waking) {
+	if g.side == nil && g.full(g.working+g.waking) || g.side != nil && !g.side.take(g.lane) {
 		return false, false
 	}
 	if g.breaker != nil {
@@ -156,7 +201,14 @@ func (g *gate) tryFor(ticket string) (in, over bool) {
 		}
 		if t != nil {
 			g.trial = &trial{Trial: t, ticket: ticket, others: slices.Clone(g.active)}
+			if g.side != nil {
+				g.side.trial = g.trial
+			}
 		}
+	}
+	if g.side != nil {
+		g.side.starts++
+		g.lane.last = g.side.starts
 	}
 	g.active = append(g.active, ticket)
 	g.working++
@@ -173,21 +225,28 @@ func (g *gate) full(jobs int) bool {
 	return jobs+1 >= n && g.spare.yield() || jobs >= n
 }
 
+// crowded reports whether a job that rested has no place yet. The caller holds the lock.
+func (g *gate) crowded() bool {
+	if g.side != nil {
+		return g.side.crowded(g.lane)
+	}
+	return g.full(g.working)
+}
+
 // rest gives the place of a job to another one while it only waits. back waits until it has a place again.
 // When ctx ends first, the job counts as working too, because it comes to its end now.
 func (g *gate) rest() (back func(ctx context.Context) error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	g.working--
 	g.resting++
 	return func(ctx context.Context) error {
-		g.mu.Lock()
-		defer g.mu.Unlock()
+		unlock := g.lock()
+		defer func() { unlock() }()
 		g.waking++
-		for ctx.Err() == nil && g.full(g.working) {
-			g.mu.Unlock()
+		for ctx.Err() == nil && g.crowded() {
+			unlock()
 			sleep(ctx, glance)
-			g.mu.Lock()
+			unlock = g.lock()
 		}
 		g.waking--
 		g.resting--
@@ -199,8 +258,7 @@ func (g *gate) rest() (back func(ctx context.Context) error) {
 // extra is how many more jobs than places the orchestrator may start, because others rest. It is never more
 // than the places, so that jobs do not pile up behind a slow forge.
 func (g *gate) extra() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	return min(g.resting, g.places())
 }
 
@@ -211,30 +269,26 @@ func (g *gate) drain(why error) {
 }
 
 func (g *gate) shut(why error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	if o := (*control.Order)(nil); !errors.As(g.over, &o) {
 		g.over = why
 	}
 }
 
 func (g *gate) closed() error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	return g.over
 }
 
 // empty reports whether no job runs and none will.
 func (g *gate) empty() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	return g.over != nil && g.working == 0 && g.resting == 0
 }
 
 // idle reports whether every job that runs only waits.
 func (g *gate) idle() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	defer g.lock()()
 	return g.working == 0
 }
 
@@ -327,6 +381,7 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 			fmt.Fprintln(os.Stderr, "the panel cannot see what this process does:", err)
 		}
 	}
+	now.say = say
 	fmt.Fprintln(os.Stderr, "the factory keeps running")
 	paused := "" // what was told about the pause of the breaker
 	for failures, told := 0, false; ctx.Err() == nil; {
@@ -474,6 +529,7 @@ type spareRoom struct {
 	mu     sync.Mutex
 	gate   *gate              // of the project that has its turn
 	since  time.Time          // when that turn began
+	side   *side              // instead of gate, while the projects work at the same time
 	idle   bool               // all projects had their turn, and nothing works
 	replay context.CancelFunc // ends the replay that has the place; nil: nobody has it
 }
@@ -486,6 +542,16 @@ func (s *spareRoom) turn(g *gate, idle bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.gate, s.since, s.idle = g, time.Now(), idle
+}
+
+// beside says that the projects of side all work at the same time now.
+func (s *spareRoom) beside(d *side) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.side = d
 }
 
 // yield ends the replay, because somebody wants its place. It reports whether there was one. The caller tries
@@ -516,11 +582,17 @@ func (s *spareRoom) take(ctx context.Context, may func() bool) (held context.Con
 
 func (s *spareRoom) try(ctx context.Context) (held context.Context, free func(), ok bool) {
 	s.mu.Lock()
-	g := s.gate
+	g, d, idle := s.gate, s.side, s.idle
 	// The tickets that wait already come first, and the orchestrator needs a moment to find them.
 	early := g == nil && !s.idle || g != nil && time.Since(s.since) < 10*glance
 	s.mu.Unlock()
-	if early {
+	if d != nil { // its lock comes first too
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if !d.free(idle) {
+			return nil, nil, false
+		}
+	} else if early {
 		return nil, nil, false
 	}
 	if g != nil { // its lock comes first everywhere
@@ -532,7 +604,7 @@ func (s *spareRoom) try(ctx context.Context) (held context.Context, free func(),
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.gate != g || s.replay != nil {
+	if s.gate != g || s.side != d || s.replay != nil {
 		return nil, nil, false
 	}
 	held, s.replay = context.WithCancel(ctx)
@@ -560,7 +632,7 @@ const notBefore = "\x00lessons"
 
 // learn starts it, when c wants it. A nil *lessons does nothing.
 func learn(ctx context.Context, now *running, c *config.Config, data, role string) *lessons {
-	if at, err := time.Parse(time.RFC3339Nano, now.told[notBefore]); !memory.Learns(c) || err == nil && time.Now().Before(at) {
+	if at, err := time.Parse(time.RFC3339Nano, now.heard(notBefore)); !memory.Learns(c) || err == nil && time.Now().Before(at) {
 		return nil
 	}
 	was, err := now.load()
@@ -631,7 +703,7 @@ func (l *lessons) end() {
 	<-l.done
 	if l.err != nil {
 		fmt.Fprintln(os.Stderr, "learning from jobs:", l.err)
-		l.now.told[notBefore] = time.Now().Add(most).Format(time.RFC3339Nano)
+		l.now.tell(notBefore, time.Now().Add(most).Format(time.RFC3339Nano))
 	}
 }
 
