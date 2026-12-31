@@ -383,6 +383,17 @@ type Decision struct {
 	Policy string `json:"policy"`
 }
 
+// What the reason of an approval begins with when no person looked at the plan.
+const (
+	ByRule   = "by rule: "
+	ByItself = "approved automatically: " // the project works without a person
+)
+
+// NoPerson says that no person approved the plan, so another plan may take its place.
+func (d Decision) NoPerson() bool {
+	return d.Allow && (strings.HasPrefix(d.Reason, ByRule) || strings.HasPrefix(d.Reason, ByItself))
+}
+
 type Opened struct {
 	Job, Repo, Class, Level string
 	Request                 Request

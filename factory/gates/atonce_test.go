@@ -183,7 +183,7 @@ func TestAPlanIsApprovedWithoutAPerson(t *testing.T) {
 		}
 		return n
 	}
-	if got := ask("code", nil); !got.Allow || !strings.Contains(got.Reason, "approved automatically") {
+	if got := ask("code", nil); !got.NoPerson() || !strings.Contains(got.Reason, "approved automatically") {
 		t.Errorf("%+v", got)
 	}
 	// A comment of the factory hides the proof on some trackers. The first one stays for the same text and label.
