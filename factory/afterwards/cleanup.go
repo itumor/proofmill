@@ -18,6 +18,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 // Leftover is a branch that the factory pushed, that is still on the forge, and whose request was closed
@@ -202,11 +203,11 @@ func leftIn(ctx context.Context, f ports.Forge, repo string, branches []*pushed)
 	if len(left) == 0 {
 		return nil, errors.Join(errs...)
 	}
-	tmp, err := os.MkdirTemp("", "proofmill-cleanup-")
+	tmp, remove, err := scratch.Dir("proofmill-cleanup-")
 	if err != nil {
 		return nil, errors.Join(append(errs, err)...)
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	const refBase = "refs/" + proofmill.Name + "/base"
 	_, broken := git(ctx, tmp, nil, nil, "init", "--quiet", "--bare")
 	if broken == nil {

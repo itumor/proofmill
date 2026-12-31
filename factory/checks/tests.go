@@ -13,6 +13,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -51,11 +52,11 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 	if f := c.trick(); f != "" {
 		return []contract.Evidence{failed("file names", "the file name %q can take the place of another file", f)}, contract.Usage{}, nil
 	}
-	dir, err := os.MkdirTemp("", "proofmill-tests-")
+	dir, remove, err := scratch.Dir("proofmill-tests-")
 	if err != nil {
 		return nil, contract.Usage{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	base, err := c.export(ctx, dir, "base", c.base)
 	if err != nil {
 		return nil, contract.Usage{}, err

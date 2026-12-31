@@ -10,6 +10,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -45,11 +46,11 @@ func (r deeper) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evi
 		return []contract.Evidence{failed("risk class", "the change belongs to class %s, the plan says %s: %s", class, in.Plan.RiskClass, why)}, contract.Usage{}, nil
 	}
 	out = append(out, contract.Evidence{Name: "risk class", Result: "passed", Summary: fmt.Sprintf("plan: %s, change: %s", in.Plan.RiskClass, class)})
-	dir, err := os.MkdirTemp("", "proofmill-checks-")
+	dir, remove, err := scratch.Dir("proofmill-checks-")
 	if err != nil {
 		return nil, contract.Usage{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	base, err := c.export(ctx, dir, "base", c.base)
 	if err != nil {
 		return nil, contract.Usage{}, err

@@ -24,6 +24,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/quota"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/factory/trace"
 	"github.com/itumor/proofmill/internal/domain"
 	"github.com/itumor/proofmill/packs"
@@ -192,11 +193,11 @@ func (x Sandbox) Ready(context.Context, string) error {
 }
 
 func (x Sandbox) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
-	tmp, err := os.MkdirTemp("", "proofmill-exchange-")
+	tmp, remove, err := scratch.Dir("proofmill-exchange-")
 	if err != nil {
 		return ports.Outcome{}, err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	archive := filepath.Join(tmp, "source.tar")
 	if err := pack(r.Source, archive); err != nil {
 		return ports.Outcome{}, err
@@ -417,7 +418,7 @@ type checkOut struct {
 // base writes the files of the base commit, without the patch. A repo can leave files out of an
 // archive or rewrite them with its attributes, so they are switched off in a clone of its own.
 func base(ctx context.Context, in ports.CheckIn) (file string, remove func(), err error) {
-	tmp, err := os.MkdirTemp("", "proofmill-exchange-")
+	tmp, clean, err := scratch.Dir("proofmill-exchange-")
 	if err != nil {
 		return "", nil, err
 	}
@@ -437,7 +438,7 @@ func base(ctx context.Context, in ports.CheckIn) (file string, remove func(), er
 		file = filepath.Join(tmp, "source.tar")
 		err = os.WriteFile(file, b, 0o600)
 	}
-	return file, func() { os.RemoveAll(tmp) }, err
+	return file, func() { clean() }, err
 }
 
 type tests struct {

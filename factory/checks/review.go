@@ -16,6 +16,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/plan/ask"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -205,11 +206,11 @@ func names(file string) (full, short string) {
 }
 
 func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v verdict, used contract.Usage, err error) {
-	dir, err := os.MkdirTemp("", "proofmill-review-")
+	dir, remove, err := scratch.Dir("proofmill-review-")
 	if err != nil {
 		return v, used, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	diff, err := seen(ctx, in)
 	if err != nil {
 		return v, used, err

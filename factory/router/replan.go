@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/itumor/proofmill/factory/contract"
@@ -54,10 +53,12 @@ func (j *job) restart(told, why string) error {
 	if err := j.record("replan", j.ticket.Key, map[string]any{"plan": j.plans, "limit": maxPlans, "cause": j.withheld(strings.SplitN(why, "\n", 2)[0])}); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(j.tmp); err != nil {
-		return err
+	if j.remove != nil {
+		if err := j.remove(); err != nil {
+			return err
+		}
 	}
-	j.tmp, j.units, j.kept, j.asked = "", nil, nil, ""
+	j.tmp, j.remove, j.units, j.kept, j.asked = "", nil, nil, nil, ""
 	return nil
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 // This file looks at the target branch after a merge when no targets are set. It follows the checks of
@@ -164,11 +165,11 @@ func (l *look) newerPassed(ctx context.Context, b *builtin, forge ports.Forge, c
 	if err != nil {
 		return "", "", err
 	}
-	tmp, err := os.MkdirTemp("", "proofmill-after-")
+	tmp, remove, err := scratch.Dir("proofmill-after-")
 	if err != nil {
 		return "", "", err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	remote, env, _ := forge.Remote(repo)
 	if _, err := git(ctx, tmp, env, nil, "clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", base, "--", remote, tmp); err != nil {
 		return "", "", err
@@ -240,11 +241,11 @@ func failures(ctx context.Context, forge ports.Forge, repo, commit string, secre
 // stateBefore returns the checks of the commit that the target branch had before the merge, or
 // "unknown". It needs a clone, because a rebase can bring several commits.
 func (l *look) stateBefore(ctx context.Context, forge ports.Forge, ci CommitCI, key string, q request) string {
-	tmp, err := os.MkdirTemp("", "proofmill-after-")
+	tmp, remove, err := scratch.Dir("proofmill-after-")
 	if err != nil {
 		return "unknown"
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	m, err := locate(ctx, forge, key, q, tmp)
 	if err != nil {
 		return "unknown"

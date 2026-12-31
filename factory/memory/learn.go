@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,6 +22,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 const (
@@ -368,11 +368,11 @@ func (l *learner) draft(ctx context.Context, p *pupil, recs []audit.Record) erro
 
 // filesAt returns the names of all files of the repo at the commit where the job began.
 func (d desk) filesAt(ctx context.Context, r replay) (map[string]bool, error) {
-	tmp, err := os.MkdirTemp("", "proofmill-learn-")
+	tmp, remove, err := scratch.Dir("proofmill-learn-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	url, env, _ := d.forge.Remote(r.Repo)
 	dir := filepath.Join(tmp, "code.git")
 	if _, err := patch.Git(ctx, tmp, env, nil, "clone", "--quiet", "--bare", "--no-tags", "--", url, dir); err != nil {
@@ -523,11 +523,11 @@ func (l *learner) replay(held context.Context, p *pupil, recs []audit.Record) (m
 	before, _ := usedToday(recs, time.Now())
 	ctx, done := audit.Watch(held, l.log, l.e.Actor, name, min(l.perDay-before, run), day)
 	defer done()
-	tmp, err := os.MkdirTemp("", "proofmill-learn-")
+	tmp, remove, err := scratch.Dir("proofmill-learn-")
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	files, _, err := read(ctx, d.forge, d.store, p.repo, tmp)
 	if err != nil {
 		return false, err

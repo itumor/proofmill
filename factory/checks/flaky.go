@@ -6,13 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 const (
@@ -120,11 +120,11 @@ func flakyCommand(ctx context.Context, e command.Env, args []string) error {
 	if f := c.trick(); f != "" {
 		return fmt.Errorf("the file name %q can take the place of another file", f)
 	}
-	dir, err := os.MkdirTemp("", "proofmill-flaky-")
+	dir, remove, err := scratch.Dir("proofmill-flaky-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	tree, err := c.export(ctx, dir, "tree", c.now)
 	if err != nil {
 		return err

@@ -147,6 +147,12 @@ was reached, or a person or a rule said no. A reason that the factory does not k
 A percentage appears from 20 tickets on. Dollars that are an estimate say so. "The highest possible price"
 means that a worker did not say what it used, so the most that it could have used was counted.
 
+A request that waits for a person because of the class of its change is in a list of its own, with the file and the line
+that a rule found, such as `class "data_deletion" always needs a person: factory/x.go line 12`. The list names at most
+ten. In `--json` each ticket has all of its own in `by_class`, with `request` and `reason`, and its next step says the
+same. A log from an older version does not know the place, so its requests are not in the list.
+
+
 `--target <share>` compares the merged tickets of the period with a share that you choose, from 0 to 1. It adds
 one line at the end, such as `Broken after the merge: 3 of 20 (15.00 %), over the target of 10 %.`
 
