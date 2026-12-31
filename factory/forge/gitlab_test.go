@@ -370,6 +370,12 @@ func TestMergeRefusesBeforeItCalls(t *testing.T) {
 	if notReady = 100; try("1", shaA, nil) == nil || calls != 11 {
 		t.Error("it must give up at some point", calls)
 	}
+	for text, refused := range map[string]bool{"not mergeable": true, "Please try again later": false} {
+		a["PUT /repos/o/a/pulls/1/merge"] = func(m) (int, any) { calls++; return 405, m{"message": text} }
+		if err := try("1", shaA, nil); err == nil || errors.Is(err, ports.ErrRefused) != refused || calls != 11 {
+			t.Errorf("%q after %d calls: %v", text, calls, err)
+		}
+	}
 	a["PUT /repos/o/a/pulls/1/merge"] = m{"merged": false}
 	if !errors.Is(try("1", shaA, nil), ports.ErrRefused) {
 		t.Error("GitHub did not merge, but the call succeeded")

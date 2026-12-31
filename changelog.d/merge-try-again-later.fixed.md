@@ -1,0 +1,1 @@
+- A merge that Gitea answers with "Please try again later" no longer counts as refused. The factory asks again for up to a day, and before three such answers left the request to a person.
