@@ -114,6 +114,9 @@ type PlanIn struct {
 	Given   *contract.Plan
 	Repos   []string
 	Lessons []Lesson
+	// Base is the commit that the planner reads, for a job that is done again. It needs exactly one repo.
+	// Empty: the newest of the default branch.
+	Base string
 	// Refused holds the earlier plans of this run and why their changes were refused. Empty for the first plan.
 	Refused string
 }

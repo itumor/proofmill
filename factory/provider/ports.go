@@ -83,7 +83,8 @@ func (x planner) Plan(ctx context.Context, in ports.PlanIn) (contract.Plan, cont
 		Lessons []string        `json:"lessons,omitempty"`
 		Role    string          `json:"model_role"`
 		Refused string          `json:"refused,omitempty"`
-	}{in.Ticket, in.Repos, nil, x.role, in.Refused}
+		Base    string          `json:"base,omitempty"`
+	}{in.Ticket, in.Repos, nil, x.role, in.Refused, in.Base}
 	for _, l := range in.Lessons {
 		doc.Lessons = append(doc.Lessons, l.Text)
 	}
