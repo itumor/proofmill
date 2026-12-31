@@ -293,10 +293,12 @@ func writeFakeAppServerScript(t *testing.T, dir, descendantScript string) string
 			"read -r _thread_start_req\n"+
 			"printf '{\"id\":3,\"result\":{\"thread\":{\"id\":\"fake-thread-1\"}}}\\n'\n"+
 			"printf '{\"method\":\"thread/started\",\"params\":{}}\\n'\n"+
+			// The trap comes first. The test cancels as soon as the
+			// descendant has published its PID, and without the trap this
+			// script would die at once and let the force kill run.
+			"trap 'wait; exit 0' TERM\n"+
 			"'%s' &\n"+
-			"DESCENDANT_PID=$!\n"+
-			"trap 'wait \"$DESCENDANT_PID\"; exit 0' TERM\n"+
-			"wait \"$DESCENDANT_PID\"\n",
+			"wait\n",
 		descendantScript,
 	)
 	return agenttest.WriteScript(t, dir, "fake-codex-app-server", content)
