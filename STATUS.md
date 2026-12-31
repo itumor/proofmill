@@ -24,7 +24,7 @@ States: `todo`, `working`, `proven`, `failed`, `UNPROVEN`. `proven` means: a sep
 | 4 | Sandbox | proven | `run` TestSandboxDocker, TestSandboxKubernetes (kind, also with gVisor), TestGuardFailsInAnOpenCluster; `security` TestSandboxEscape, TestSandboxModelProxy | gVisor with plain Docker: a Linux host with `runsc` |
 | 5 | Opens PR or MR | proven | `connect` TestRefusedOnGitHub, TestGiteaStateAndMerge, TestPairs; skeleton tests | Live GitHub: `PROOFMILL_GITHUB_TOKEN`, `PROOFMILL_GITHUB_REPO` |
 | 6 | Tests and fixes | proven | `judge` TestTests, TestVanishedTests, TestCoreCI, TestBreakerGo, TestBreakerNode, TestBreakerPython | |
-| 7 | Review agent | UNPROVEN | `judge` TestReview and TestReviewScore prove the measurement with stub models | 8 of 10 defects with a real model: a model key, then `make review-score` |
+| 7 | Review agent | proven | 10 of 10 planted defects and no false alarm with `claude-sonnet-5-6` on 2026-12-31 (`RESULTS.md`); `judge` TestReview and TestReviewScore prove the measurement with stub models | The way with an API key: a model key, then `make review-score`. `gpt-6.2-sol` missed the target with 5 false alarms |
 | 8 | Deeper checks | proven | `judge` TestDeeper, TestPacks, TestBreakerAttacks, TestBreakerScannerBlind | A plan with a cloud provider needs a cloud account |
 | 9 | After merge | proven | `learn` TestBrokenReleaseLeadsToARevert, TestMainPipeline, TestInfrastructureNeedsANewPlan, TestUndoRevertsAllReposInReverseOrder, TestArgoCDReleases (kind) | Reverts on live GitHub |
 | 10 | Memory | proven | `learn` TestMemoryKeepsTheUsefulLessonAndRemovesTheHarmfulOne with a scripted worker | With a real model: a model key |
