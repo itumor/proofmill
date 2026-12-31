@@ -21,6 +21,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 // The steps that a job goes on from.
@@ -406,11 +407,11 @@ func (j *job) scanned(ctx context.Context, w *effort) (bool, error) {
 	if len(w.Patch) == 0 {
 		return true, nil
 	}
-	dir, err := os.MkdirTemp(j.tmp, "scan-")
+	dir, remove, err := scratch.In(j.tmp, "scan-")
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	if err := os.CopyFS(filepath.Join(dir, ".git"), os.DirFS(filepath.Join(w.unit.clone, ".git"))); err != nil {
 		return false, err
 	}

@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itumor/proofmill/factory/ports"
 )
@@ -715,6 +717,25 @@ func TestWhatIsARefusal(t *testing.T) {
 	f = answers(t, "gitlab", m{"GET " + mrPath: func(m) (int, any) { return 500, m{} }})
 	if err := f.Merge(t.Context(), "g/sub/p", "1", shaA); err == nil || errors.Is(err, ports.ErrRefused) {
 		t.Error("a question before the merge has no answer:", err)
+	}
+}
+
+// Somebody stops the factory in the middle of a merge. The forge has to finish what it began.
+func TestStopDuringAMerge(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	one, calls := gitlabMR(nil), 0
+	f := answers(t, "gitlab", m{"GET " + mrPath: one, "PUT " + mrPath + "/merge": func(m) (int, any) {
+		calls++
+		stop()
+		time.Sleep(200 * time.Millisecond) // long enough for a caller that hangs up
+		return 200, m{"state": "merged"}
+	}})
+	if err := f.Merge(ctx, "g/sub/p", "1", shaA); err != nil || calls != 1 {
+		t.Errorf("%d calls: %v", calls, err)
+	}
+	if err := f.Merge(ctx, "g/sub/p", "1", shaA); !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Errorf("a factory that stops began a merge: %d calls: %v", calls, err)
 	}
 }
 

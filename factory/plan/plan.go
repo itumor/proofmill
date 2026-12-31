@@ -23,6 +23,7 @@ import (
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -208,11 +209,11 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	if err != nil || !ok {
 		return out, used, ports.Final(errors.Join(errors.New("the planner needs a sandbox"), err))
 	}
-	dir, err := os.MkdirTemp("", "proofmill-plan-")
+	dir, remove, err := scratch.Dir("proofmill-plan-")
 	if err != nil {
 		return out, used, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	if err := p.clone(ctx, dir, in.Repos, in.Base); err != nil {
 		return out, used, err
 	}
@@ -420,11 +421,11 @@ func (p planner) clone(ctx context.Context, dir string, repos []string, old stri
 		}
 		url, env, _ := f.Remote(r)
 		if old != "" { // the planner must not find the later commits, because they can hold what it is asked for
-			all, err := os.MkdirTemp("", "proofmill-plan-old-")
+			all, remove, err := scratch.Dir("proofmill-plan-old-")
 			if err != nil {
 				return err
 			}
-			defer os.RemoveAll(all)
+			defer remove()
 			if _, err := patch.Git(ctx, all, env, nil, "clone", "--quiet", "--bare", "--no-tags", "--", url, "."); err != nil {
 				return err
 			}

@@ -19,6 +19,7 @@ import (
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 // update is an open request of a bot whose CI failed, as the factory saw it first. It stays on disk, so that
@@ -171,11 +172,11 @@ func (r *Router) unfinished(repo string) (out []*update, err error) {
 
 // fetch reads what the bot changed. Nil means that there is nothing to do, or that the bot pushed since.
 func (r *Router) fetch(ctx context.Context, repo, key string, q ports.BotRequest) (*update, error) {
-	dir, err := os.MkdirTemp("", "proofmill-bot-")
+	dir, remove, err := scratch.Dir("proofmill-bot-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	url, env, _ := r.forge.Remote(repo)
 	git := func(args ...string) (string, error) {
 		out, err := patch.Git(ctx, dir, env, nil, args...)

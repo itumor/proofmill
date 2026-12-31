@@ -22,6 +22,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 func init() { config.Can["resolve_conflicts"] = true }
@@ -166,8 +167,8 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 		return "", nil
 	}
 
-	u.merging = c
-	defer func() { u.merging = nil }()
+	u.merging, u.approval = c, j.approval(ctx, b, i)
+	defer func() { u.merging, u.approval = nil, nil }()
 	left := j.leftOf(u.repo, u.pushed, true) // a writer finished this work before a drain, and its try is taken
 	if left != nil && !left.Solve {
 		if err := j.clear(ctx, u, c.Base); err != nil {
@@ -202,6 +203,11 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	c.Commit = u.pushed
 	done := *c
 	b.Units[i].From, b.Units[i].Guessed, b.Units[i].Merge = c.Base, false, &done
+	if _, ok := j.forge.(ports.Noter); ok { // before the push, or a crash would lose it
+		if text := doubts(u.evidence, c.Commit); text != "" {
+			b.Units[i].Notes = append(slices.Clone(b.Units[i].Notes), text)
+		}
+	}
 	if err := j.keep(ctx, b, i, u); err != nil {
 		return "", err
 	}
@@ -215,7 +221,7 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 		}
 		return "", err
 	}
-	return "", nil
+	return "", j.remark(ctx, b, i, id)
 }
 
 // combine merges the newest base c.Base into the work of u, which began at from, and leaves the result in
@@ -756,9 +762,9 @@ func (j *job) take(ctx context.Context, u *unit, size int, clone *os.Root, resul
 	return "", err
 }
 
-// Mend solves the merge conflicts of requests that earlier runs opened, and ends what a run before
-// this one began. The last look at the forge says which ones have a conflict. start asks before each
-// job whether it may start. With the switch off it asks no forge, and only forgets the requests that
+// Mend solves the merge conflicts of requests that earlier runs opened, ends what a run before this one began, and
+// writes the comments that a forge did not take before. The last look at the forge says which ones have a conflict. start asks before each
+// job whether it may start. With the switch off it only writes comments and forgets the requests that
 // are over. It may run beside the jobs of tickets, but only once at a time.
 func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) error {
 	if !r.cfg.Feature("request").On || !r.cfg.Feature("audit").On {
@@ -809,7 +815,9 @@ func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) e
 		}
 		if !over {
 			if !clash && !(r.route.Conflicts() && r.begun(key)) {
-				return true
+				goOn, err := r.recall(ctx, start, file, raw, b, func(repo string) bool { return seen[key][repo].State == "open" })
+				errs = append(errs, err)
+				return goOn
 			}
 			end, ok := start() // before the ticket is taken, as in Do, or the two could wait for each other
 			if !ok {
@@ -926,11 +934,11 @@ func (r *Router) mend(ctx context.Context, b *box) (state string) {
 // reopen makes finished work out of what is known about open requests. The commits come from the forge.
 func (j *job) reopen(ctx context.Context, b *box) error {
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new"
-	tmp, err := os.MkdirTemp("", "proofmill-open-")
+	tmp, remove, err := scratch.Dir("proofmill-open-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}

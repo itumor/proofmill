@@ -18,6 +18,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -146,11 +147,11 @@ func (s survey) head(ctx context.Context, repo string) (base, commit string, err
 
 // measure counts the tests on the main branch.
 func (s survey) measure(ctx context.Context, repo, where, base string) (*measured, error) {
-	dir, err := os.MkdirTemp("", "proofmill-baseline-")
+	dir, remove, err := scratch.Dir("proofmill-baseline-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	url, env, _ := s.forge.Remote(repo)
 	in := s.in
 	in.Repo, in.Clone = repo, filepath.Join(dir, "clone")

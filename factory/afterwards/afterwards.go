@@ -27,6 +27,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/provider"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 // Watcher looks at a merged commit (port after_merge). The revert is not a part of it: the router
@@ -247,11 +248,11 @@ func (s Session) Before(ctx context.Context, f ports.Forge, repo, key string) (o
 	if err != nil {
 		return o, err
 	}
-	tmp, err := os.MkdirTemp("", "proofmill-before-")
+	tmp, remove, err := scratch.Dir("proofmill-before-")
 	if err != nil {
 		return o, err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	for _, q := range j.requests {
 		if q.repo != repo {
 			continue
@@ -464,11 +465,11 @@ func (s Session) watch(ctx context.Context, j job, final map[string]bool) ([]See
 	if err != nil {
 		return nil, err
 	}
-	tmp, err := os.MkdirTemp("", "proofmill-after-")
+	tmp, remove, err := scratch.Dir("proofmill-after-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	var out []Seen
 	for _, q := range j.requests {
 		if final[j.key+" "+q.repo] {

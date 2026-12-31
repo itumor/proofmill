@@ -2,6 +2,7 @@ package autonomy
 
 import (
 	"bytes"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,29 +65,41 @@ const opaque = "the change of this file is binary, so nobody can read it"
 // Detect returns the protected class of the first changed file or line that has one, or "". What
 // it cannot read counts as protected.
 func Detect(diff []byte) string {
+	class, _ := Where(diff)
+	return class
+}
+
+// starts are the first lines of a hunk in the old and in the new file.
+var starts = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+// Where is Detect that also returns the place where a rule matched, such as "main.go line 12", or "" when there is
+// none. It names only the file when its name, its mode or its content as a whole decided. The number of a removed
+// line is the one that it had in the old file, and the place says so. For the text behind the @@ of a hunk it is the
+// first line of the hunk, because the diff does not say more. The place never has the text of the line, which can
+// hold a secret.
+func Where(diff []byte) (class, place string) {
 	if len(diff) == 0 {
-		return "unclassified"
+		return "unclassified", ""
 	}
-	found := ""
+	var at Place
 	for _, p := range Places(diff) {
 		switch {
 		case !p.weak:
-			return p.Class
-		case !p.schema || found == "":
-			found = p.Class
+			return p.Class, p.where()
+		case p.schema && class != "":
+		case p.Class != class: // else the first place of this class stays
+			class, at = p.Class, p
 		}
 	}
-	return found
+	return class, at.where()
 }
-
-// lineNumbers reads where a part of a diff begins in the old and in the new file.
-var lineNumbers = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 
 // Places returns every place that gives the change a class, in the order of the change. One line can be a place
 // of several classes.
 func Places(diff []byte) (out []Place) {
-	name, inHunk, before, after := "", false, 0, 0 // before and after are the numbers of the next line
-	var schema []string                            // the lines of a schema that changed, and nil for every other file
+	name, inHunk := "", false
+	before, after, known := 0, 0, false // the numbers of the next line in the old and in the new file, when they are known
+	var schema []string                 // the lines of a schema that changed, and nil for every other file
 	inSchema := false
 	add := func(p Place) {
 		p.File = name
@@ -119,10 +132,6 @@ func Places(diff []byte) (out []Place) {
 			}
 			continue
 		}
-		if m := lineNumbers.FindStringSubmatch(l); m != nil {
-			before, _ = strconv.Atoi(m[1])
-			after, _ = strconv.Atoi(m[2])
-		}
 		head := strings.HasPrefix(l, "@@")
 		if head {
 			inHunk = true // the line may name the block that the change is in
@@ -145,13 +154,24 @@ func Places(diff []byte) (out []Place) {
 		at := Place{Line: after, Text: short(l)}
 		switch {
 		case head:
+			m := starts.FindStringSubmatch(l)
+			if known = m != nil; known {
+				before, _ = strconv.Atoi(m[1])
+				after, _ = strconv.Atoi(m[2])
+			}
+			if at.Line = after; known && after == 0 { // nothing is left of the file
+				at.Line, at.Old = before, true
+			}
 		case strings.HasPrefix(l, "-"):
 			at.Line, at.Old = before, true
 			before++
 		case strings.HasPrefix(l, "+"):
 			after++
-		case strings.HasPrefix(l, " "):
+		case !strings.HasPrefix(l, `\`): // that is only a remark of git about the line before
 			before, after = before+1, after+1
+		}
+		if !known {
+			at.Line = 0
 		}
 		// Unchanged lines count too: a new size matters more when the line above says aws_db_instance.
 		deletes := block.MatchString(l)
@@ -177,4 +197,18 @@ func short(l string) string {
 		return strings.ToValidUTF8(l, "?")
 	}
 	return strings.ToValidUTF8(l[:most], "") + " ..."
+}
+
+// where names the place without its text, which can hold a secret.
+func (p Place) where() string { return numbered(p.File, p.Line, p.Old) }
+
+// numbered is the place of a line. old says that the number is of the file before the change.
+func numbered(file string, line int, old bool) string {
+	switch {
+	case file == "" || line == 0:
+		return file
+	case old:
+		return fmt.Sprintf("%s line %d of the old file", file, line)
+	}
+	return fmt.Sprintf("%s line %d", file, line)
 }

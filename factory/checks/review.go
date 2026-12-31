@@ -16,6 +16,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/plan/ask"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 	"github.com/itumor/proofmill/packs"
 )
 
@@ -40,7 +41,8 @@ func init() {
 	})
 }
 
-// review asks another model than the writer's, in a new session. It sees the ticket and the diff.
+// review asks another model than the writer's, in a new session. It sees the ticket and the diff, and after a solved
+// merge conflict also what was approved before.
 type review struct {
 	env    ports.Env
 	packs  []packs.Pack
@@ -93,6 +95,11 @@ func (r review) Check(ctx context.Context, in ports.CheckIn) ([]contract.Evidenc
 	if err != nil {
 		return nil, used, err
 	}
+	said, more, err := r.again(ctx, in, w, &v)
+	used = used.Add(more)
+	if err != nil {
+		return nil, used, err
+	}
 	e := contract.Evidence{Name: "review", Result: "passed", Summary: fmt.Sprintf("%s: %s, %d findings", w.Model, v.Verdict, len(v.Findings))}
 	var changed map[string]bool
 	mark, _ := r.env.Settings["unverified"].(bool)
@@ -103,20 +110,35 @@ func (r review) Check(ctx context.Context, in ports.CheckIn) ([]contract.Evidenc
 		}
 		changed = diffFiles(diff)
 	}
-	unverified, inside := 0, 0 // inside counts the serious findings that are not unverified
-	var log strings.Builder
+	unverified, inside := 0, 0    // inside counts the serious findings that are not unverified
+	var log, last strings.Builder // last is the end of the log, which stays when the log is cut
+	count := map[opinion]int{}
 	items := make([]Finding, 0, len(v.Findings))
-	for _, f := range v.Findings {
-		if mark && outside(f.File, changed) {
+	for i, f := range v.Findings {
+		count[said[i]]++
+		log, file, end := &log, f.File, ""
+		switch said[i] {
+		case agreed:
+			end = " (a second review agreed)"
+		case doubted:
+			log, file, end = &last, strings.Join(strings.Fields(file), " "), ports.Doubted // the router reads this line
+		}
+		if mark && said[i] != agreed && outside(f.File, changed) { // what two reviews see counts
 			unverified++
 			log.WriteString("unverified ")
 		} else if f.Severity != "minor" {
 			inside++
 		}
 		items = append(items, Finding{File: clean(f.File), Line: f.Line, Severity: clean(f.Severity), Problem: clean(f.Problem)})
-		fmt.Fprintf(&log, "%s %s:%d: %s\n", f.Severity, f.File, f.Line, strings.Join(strings.Fields(f.Problem), " "))
+		fmt.Fprintf(log, "%s %s:%d: %s%s\n", f.Severity, file, f.Line, strings.Join(strings.Fields(f.Problem), " "), end)
 	}
-	e.Log = clean(log.String())
+	if n := count[agreed]; n > 0 {
+		e.Summary += fmt.Sprintf(", %d confirmed by a second review", n)
+	}
+	if n := count[doubted]; n > 0 {
+		e.Summary += fmt.Sprintf(", %d only minor because a second review did not agree", n)
+	}
+	e.Log = clean(log.String() + last.String())
 	list, err := json.Marshal(items)
 	if err != nil {
 		return nil, used, fmt.Errorf("the findings of the review: %w", err)
@@ -205,11 +227,11 @@ func names(file string) (full, short string) {
 }
 
 func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v verdict, used contract.Usage, err error) {
-	dir, err := os.MkdirTemp("", "proofmill-review-")
+	dir, remove, err := scratch.Dir("proofmill-review-")
 	if err != nil {
 		return v, used, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	diff, err := seen(ctx, in)
 	if err != nil {
 		return v, used, err
@@ -223,6 +245,12 @@ func (r review) ask(ctx context.Context, in ports.CheckIn, w ports.Worker) (v ve
 			return v, used, err
 		}
 		prompt += survivorsPrompt
+	}
+	if in.Approved != nil {
+		if err := earlier(dir, in.Approved); err != nil {
+			return v, used, err
+		}
+		prompt += approvedPrompt
 	}
 	used, err = ask.Do(ctx, ask.Question{Sandbox: in.Sandbox, Worker: w, Role: r.role(), Ticket: in.Ticket, Dir: dir,
 		Prompt: prompt + packs.Text(r.packs, "review"), Answer: "review.json",

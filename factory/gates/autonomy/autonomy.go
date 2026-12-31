@@ -96,6 +96,7 @@ type (
 		Origin *contract.Origin `json:"origin,omitempty"` // where the text of the ticket comes from
 
 		Server string `json:"server,omitempty"` // of the repo; older records do not have it
+		Place  string `json:"place,omitempty"`  // the file and the line that gave the class, see Where; older records do not have it
 
 		// Only when a second review may decide. The level is propose then, so that an older version leaves it to a person.
 		Second *Second `json:"second,omitempty"`
@@ -516,6 +517,16 @@ func (s State) revert(r audit.Record, practised bool) {
 // Record is ports.Env.Record.
 type Record func(action, job string, detail any) error
 
+// Always is the reason of a request that waits because of its class. place is what Where found, or "" when nobody
+// knows it, as in an older log.
+func Always(class, place string) string {
+	reason := fmt.Sprintf("class %q always needs a person", class)
+	if place != "" {
+		reason += ": " + place
+	}
+	return reason
+}
+
 // Open handles a new request: it records it when a machine may have a say, and explains the
 // decision. It never merges, because the CI of the forge has not run yet.
 func Open(record Record, route, server, declared, level string, protected []string, o ports.Opened, diff []byte, origin *contract.Origin) (string, error) {
@@ -523,12 +534,21 @@ func Open(record Record, route, server, declared, level string, protected []stri
 }
 
 func open(record Record, route, server, declared, level string, protected []string, o ports.Opened, diff []byte, origin *contract.Origin, second *Second) (string, error) {
-	class := declared
-	if c := Detect(diff); c != "" {
-		class = c
+	class, place := Where(diff)
+	if class == "" {
+		class = declared
+	}
+	person := func(class string) bool {
+		return class == "" || class == "unclassified" || slices.Contains(protected, class)
 	}
 	if level != "shadow" && level != "auto" && level != "auto_now" {
-		return "level propose: a person merges", nil
+		if level != "propose" || !slices.Contains(protected, declared) {
+			return "level propose: a person merges", nil
+		}
+		if !person(class) { // then only the class of the plan is the reason, and no line of the change
+			class, place = declared, ""
+		}
+		return Always(class, place), nil
 	}
 	why := green(o.Evidence, o.Checks)
 	reason := "level " + level + ": the merge decision follows when the CI of the forge ends"
@@ -542,11 +562,11 @@ func open(record Record, route, server, declared, level string, protected []stri
 	} else {
 		origin = nil
 	}
-	if class == "" || class == "unclassified" || slices.Contains(protected, class) {
+	if person(class) {
 		// It is recorded all the same, so that the other requests of the job wait for a person too.
-		level, reason = "propose", fmt.Sprintf("class %q always needs a person", class)
+		level, reason = "propose", Always(class, place)
 	}
-	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why, Review: review, Origin: origin, Server: server, Second: second}
+	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why, Review: review, Origin: origin, Server: server, Place: place, Second: second}
 	return reason, record("autonomy.opened", o.Job, d)
 }
 

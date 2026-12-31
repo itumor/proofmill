@@ -20,6 +20,7 @@ import (
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 const (
@@ -416,11 +417,11 @@ func mutantsCommand(ctx context.Context, e command.Env, args []string) error {
 		if r, in, err = byHand(ctx, e, *image); err != nil {
 			return err
 		}
-		dir, err := os.MkdirTemp("", "proofmill-mutants-")
+		dir, remove, err := scratch.Dir("proofmill-mutants-")
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(dir)
+		defer remove()
 		if tree, err = patchedTree(ctx, in.Clone, dir, patch); err != nil {
 			return err
 		}

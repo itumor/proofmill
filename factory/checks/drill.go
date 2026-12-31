@@ -32,6 +32,7 @@ import (
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
+	"github.com/itumor/proofmill/factory/scratch"
 )
 
 func init() {
@@ -299,11 +300,11 @@ const tries = 20
 
 // run plants one mistake in the newest change that fits and writes the result to the log.
 func (d drill) run(ctx context.Context, recs []audit.Record) (Drill, error) {
-	tmp, err := os.MkdirTemp("", "proofmill-drill-")
+	tmp, remove, err := scratch.Dir("proofmill-drill-")
 	if err != nil {
 		return Drill{}, err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove()
 	list := d.merges(recs)
 	var skipped []string
 	for i, m := range list[:min(len(list), tries)] {

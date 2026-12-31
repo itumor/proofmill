@@ -68,6 +68,10 @@ func (p githubPull) request() request {
 
 func (g github) path() string { return "/pull/" }
 
+func (g github) comments(repo, id string) (string, bool) {
+	return "/repos/" + repo + "/issues/" + id + "/comments", true
+}
+
 type githubRepo struct {
 	DefaultBranch string `json:"default_branch"`
 	Permissions   struct {
