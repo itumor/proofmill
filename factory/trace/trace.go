@@ -208,7 +208,7 @@ func (w *Worker) Write(p []byte) (int, error) {
 				for _, s := range steps(w.line) {
 					w.Step(s)
 				}
-				if l, ok := quota.FromClaudeCode(w.line, time.Now()); ok {
+				for _, l := range quota.LimitsFromClaudeCode(w.line, time.Now()) {
 					w.Limit(l)
 				}
 			}
