@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -207,18 +208,68 @@ type Model struct {
 	Key      string `json:"key"`
 }
 
-// chains reads the further models of each role out of the settings.
+// levels holds how hard a model can think, for each harness that can say it, weakest first.
+var levels = map[string][]string{
+	"claude-code": {"low", "medium", "high", "xhigh", "max"},
+	"codex":       {"low", "medium", "high", "xhigh", "max", "ultra"},
+}
+
+// Levels lists the values that `effort` has with a harness. OpenCode and the stub take none.
+func Levels(harness string) []string { return slices.Clone(levels[harness]) }
+
+// CheckEffort says in one sentence why level cannot be the effort of a model with this harness, when allowed are
+// the levels that can. No level is always right.
+func CheckEffort(harness, level string, allowed []string) error {
+	switch {
+	case level == "" || slices.Contains(allowed, level):
+		return nil
+	case len(allowed) == 0:
+		return fmt.Errorf("%s takes no effort, so remove this setting", harness)
+	}
+	return fmt.Errorf("effort %q is no level of %s, which has: %s", level, harness, strings.Join(allowed, ", "))
+}
+
+var levelName = regexp.MustCompile(`^[a-z]+$`)
+
+// efforts refuses everything but a plain word before the schema does, because the message of the schema does not
+// name the levels. Whether a word is a level depends on the way of the role too, see Problems and ports.Reach.
+func efforts(doc any) error {
+	top, _ := doc.(map[string]any)
+	models, _ := top["models"].(map[string]any)
+	for _, role := range slices.Sorted(maps.Keys(models)) {
+		m, _ := models[role].(map[string]any)
+		v, set := m["effort"]
+		if level, ok := v.(string); !set || ok && levelName.MatchString(level) {
+			continue
+		}
+		harness, _ := m["harness"].(string)
+		said := fmt.Sprint(v)
+		if said == "" {
+			said = " " // CheckEffort takes an empty one for no setting
+		}
+		if err := CheckEffort(harness, said, Levels(harness)); err != nil {
+			return fmt.Errorf("factory.yaml: model %s: %w", role, err)
+		}
+	}
+	return nil
+}
+
+// chains reads the further models and the effort of each role out of the settings.
 func (c *Config) chains(settings []byte) error {
 	var in struct {
 		Models map[string]struct {
 			Models []string `json:"models"`
+			Effort string   `json:"effort"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(settings, &in); err != nil {
 		return err
 	}
-	c.Further = map[string][]string{}
+	c.Further, c.Efforts = map[string][]string{}, map[string]string{}
 	for role, m := range in.Models {
+		if m.Effort != "" {
+			c.Efforts[role] = m.Effort
+		}
 		if len(m.Models) > 0 {
 			c.Further[role] = m.Models
 		}
@@ -241,9 +292,9 @@ func (c *Config) Failover() bool {
 	return c.WantsDark() || c.Feature("model_choice").Settings["failover"] == true
 }
 
-// SameModels reports whether every role has the same models in both, the further ones too.
+// SameModels reports whether every role has the same models in both, the further ones and the effort too.
 func (c *Config) SameModels(o *Config) bool {
-	return maps.Equal(c.Models, o.Models) && maps.EqualFunc(c.Further, o.Further, slices.Equal)
+	return maps.Equal(c.Models, o.Models) && maps.EqualFunc(c.Further, o.Further, slices.Equal) && maps.Equal(c.Efforts, o.Efforts)
 }
 
 // chainProblems names each model that the reviewer shares with somebody who writes, when one of the two
@@ -337,6 +388,9 @@ type Config struct {
 	// Further holds the models that a role tries after its first one, in order; see Chain. They stand in
 	// models.<role>.models of the file, and apart from Model here, so that two models compare with ==.
 	Further map[string][]string `json:"-"`
+	// Efforts holds how hard the model of a role thinks. A role without an entry uses the default of its
+	// model. It stands in models.<role>.effort of the file, and apart from Model for the same reason.
+	Efforts map[string]string `json:"-"`
 	// AllowAutoMode says whether a project may merge without earning it first. Without it a file may do
 	// so for its own projects, and a file that extends a company file may not.
 	AllowAutoMode *bool              `json:"allow_auto_mode"`
@@ -581,6 +635,9 @@ func Load(path string, changes ...string) (*Config, error) {
 	if err := recovers(doc); err != nil {
 		return nil, err
 	}
+	if err := efforts(doc); err != nil {
+		return nil, err
+	}
 	if err := contract.ValidateJSON("factory.yaml", proofmill.ConfigSchema, "", doc); err != nil {
 		return nil, err
 	}
@@ -738,6 +795,11 @@ func (c *Config) Problems() []string {
 	for role, m := range c.Models {
 		if !slices.Contains(speaks[m.Harness], m.Provider) {
 			add("Model %s cannot work: %s does not speak the API of %s.", role, m.Harness, m.Provider)
+		}
+		if c.Way(role) == "builtin" { // another way may have levels of its own, see ports.Reach
+			if err := CheckEffort(m.Harness, c.Efforts[role], Levels(m.Harness)); err != nil {
+				add("Model %s cannot work: %v.", role, err)
+			}
 		}
 	}
 	return out

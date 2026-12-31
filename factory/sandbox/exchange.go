@@ -3,6 +3,7 @@ package sandbox
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -232,6 +233,10 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 			free := m.Price == (proxy.Price{})
 			if !free {
 				most = float64(m.LimitUSD)
+			}
+			ctx := ctx
+			if c.cfg != nil {
+				ctx = audit.WithEffort(ctx, c.cfg.Efforts[cmp.Or(r.ModelRole, r.Role)])
 			}
 			book = func(model string, u contract.Usage) error {
 				u.Measured = u.Measured || free // it costs nothing, also when its server counts no tokens
