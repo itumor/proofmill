@@ -32,7 +32,7 @@ func (j *job) turn(ctx context.Context, other bool) (string, error) {
 		if q, err := j.overlap(ctx); err != nil {
 			return "failed", err
 		} else if q != nil {
-			return j.wait(heldBy(q))
+			return j.wait(heldBy(q), true)
 		}
 	}
 	turns.Lock()
@@ -50,7 +50,7 @@ func (j *job) turn(ctx context.Context, other bool) (string, error) {
 		if s.Person {
 			end = byPerson
 		}
-		return j.wait(s.Reason() + end)
+		return j.wait(s.Reason()+end, !s.Person)
 	}
 	// Work that a drain left goes on: it belongs to this plan, and a conflict is solved like any other.
 	if why := s.Outdated(); why != "" && other && len(j.untaken()) == 0 {

@@ -47,6 +47,7 @@ func (j *job) after(ctx context.Context) (string, error) {
 		j.asked = "" // the log shows the wait, so what a person or the policy said before it is news again
 	case state == "waiting" || state == "refused":
 		j.open, j.named = true, true
+		j.res.Again = state == "waiting"
 		j.settled = !begun && last == state+" "+err.Error()
 	}
 	return state, err

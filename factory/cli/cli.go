@@ -699,7 +699,8 @@ func begin(c *config.Config, load func() (*config.Config, error), data, logFile,
 
 // round hands each route to the orchestrator, one after the other, and says how many tickets it saw.
 // With watch it is one of many: it merges too, and prints only what is new.
-// With watch, tickets that come while a job works join the round, see joins.
+// With watch, tickets that come while a job works join the round, see joins, and those that wait for another ticket
+// are asked again, see asks.
 // With side_by_side, all routes work at the same time instead, see side.
 func round(ctx context.Context, now *running, data, role string, engine Engine, watch bool) (total int, err error) {
 	c, log, who := now.newest(), now.log, now.who
@@ -811,12 +812,15 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			}
 			return paused()
 		}, places: most, breaker: breaker, spare: tested.place(), side: s, lane: l}
-		r.Rest, r.Drain = g.rest, draining
+		r.Rest, r.Drain, r.GoesOn = g.rest, draining, g.goesOn
 		ticked := false // the orchestrator started
 		hooks := orchestrator.Hooks{First: afterwards.Urgent, Sign: func() {
 			ticked = true
 			sign(ctx)
 		}}
+		if watch {
+			hooks.Waits, hooks.Ask = r.Waits, asks(now, g, data)
+		}
 		turn, end := context.WithCancel(ctx)
 		defer end()
 		extra := g.extra
@@ -836,6 +840,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			}
 			factoryjob.Active = g
 			orchestrator.First, orchestrator.Again, orchestrator.Sign = hooks.First, hooks.Again, hooks.Sign
+			orchestrator.Waits, orchestrator.Ask = hooks.Waits, hooks.Ask
 		}
 		stuck := false
 		over := make(chan struct{})
@@ -1144,7 +1149,8 @@ func workflowOf(c *config.Config, in ports.Intake, dir string, jobs, looks int) 
 	// reason and which nobody can set in factory.yaml.
 	front["notifications"] = []any{map[string]any{"kind": "tracker_comment", "events": []string{}}}
 	// Repair rounds are inside one run, so the orchestrator starts a job once for each run of the factory.
-	// Without max_sessions it would try for ever to move a ticket that the tracker does not let it move.
+	// Without max_sessions it would try for ever to move a ticket that the tracker does not let it move. A job that
+	// only found that it waits for another ticket is no try, see orchestrator.Waits.
 	front["agent"] = map[string]any{"kind": "proofmill", "max_turns": 1, "max_sessions": 1, "max_retry_backoff_ms": 10_000,
 		// A job gives no sign of life while its worker runs, or while it waits for another writer. The
 		// sandbox has its own time limit.

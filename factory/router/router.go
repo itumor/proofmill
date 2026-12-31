@@ -43,6 +43,10 @@ type Result struct {
 	Requests []string `json:"requests,omitempty"`
 	Reason   string   `json:"reason,omitempty"`
 	Warning  string   `json:"warning,omitempty"` // unsafe mode
+
+	// Again says that the job only waits for another ticket (after:, hold_overlap or orchestrate), so asking again in
+	// the same round makes sense. The log does not get it.
+	Again bool `json:"-"`
 }
 
 // Bad reports whether the job must not be handed over.
@@ -76,6 +80,7 @@ type Router struct {
 
 	mu         sync.Mutex
 	results    []Result
+	waits      map[string]int // by the name in the tracker: which of results says that the ticket waits for another one
 	working    int
 	last       time.Time // when the last job ended
 	blocked    error     // why a job could not start
@@ -91,6 +96,8 @@ type Router struct {
 	// Rest tells that a job only waits, so that another one may work in its place. back waits until the job may
 	// work again. Nil: nobody counts.
 	Rest func() (back func(context.Context) error)
+	// GoesOn tells that a ticket for which Waits said yes got past its wait and works now. Nil: nobody wants to know.
+	GoesOn func()
 	// Drain says why no job may start another step of a model, or nil. Nil itself: nobody ever asks for that.
 	Drain func() error
 	turn  sync.Mutex
@@ -479,7 +486,7 @@ func (r *Router) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage,
 }
 
 func (r *Router) job(name string) *job {
-	return &job{Router: r.newest(), top: r, res: Result{Ticket: name, Warning: policy.Warning(r.cfg)}, seen: map[string][]string{}}
+	return &job{Router: r.newest(), top: r, name: name, res: Result{Ticket: name, Warning: policy.Warning(r.cfg)}, seen: map[string][]string{}}
 }
 
 // work does run below the limits of the job, and stores and records its end. err is what went wrong before.
@@ -537,10 +544,8 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 	if err != nil {
 		j.res.Reason = patch.Hide(err.Error(), j.known()) // a git server can repeat what it was sent
 	}
-	r.mu.Lock()
-	at := len(r.results)
-	r.results = append(r.results, j.res)
-	r.mu.Unlock()
+	j.res.Again = j.res.Again && state == "waiting" && !drained
+	at := r.keep(j.name, j.res)
 	used := domain.TokenUsage{InputTokens: j.usage.InputTokens, OutputTokens: j.usage.OutputTokens, TotalTokens: j.usage.InputTokens + j.usage.OutputTokens}
 	worked := j.worked || used != (domain.TokenUsage{})
 	if !j.settled { // an answer that was given before is not a new event
@@ -550,7 +555,8 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 		}
 		if err := r.record("job."+state, j.res.Ticket, detail); err != nil {
 			r.mu.Lock() // without a record, no success
-			r.results[at].State, r.results[at].Reason = "failed", "the log does not say how the job ended: "+err.Error()
+			r.results[at].State, r.results[at].Reason, r.results[at].Again = "failed", "the log does not say how the job ended: "+err.Error(), false
+			delete(r.waits, j.name)
 			r.mu.Unlock()
 			return used, err
 		}
@@ -591,6 +597,55 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 		return used, errors.New(j.res.Reason)
 	}
 	return used, nil
+}
+
+// keep stores the result of a job and returns its place. It takes the place of an earlier one that only said that the
+// ticket waits for another one, so a ticket counts once however often it was asked.
+func (r *Router) keep(name string, res Result) (at int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at, asked := r.waits[name]
+	if asked {
+		r.results[at] = res
+	} else {
+		at = len(r.results)
+		r.results = append(r.results, res)
+	}
+	delete(r.waits, name)
+	if res.Again {
+		if r.waits == nil {
+			r.waits = map[string]int{}
+		}
+		r.waits[name] = at
+	}
+	return at
+}
+
+// Waits reports whether the last job of a ticket ended because it has to wait for another ticket, and no later one
+// got past that. name is what the tracker calls the ticket.
+func (r *Router) Waits(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at, ok := r.waits[name]
+	return ok && r.results[at].Again
+}
+
+// goesOn says that nothing of another ticket holds the job any more, or that it asks a model, so it works now.
+func (j *job) goesOn() {
+	r := j.top
+	if r == nil { // nobody asked for a job of a round
+		return
+	}
+	r.mu.Lock()
+	at, ok := r.waits[j.name]
+	waited := ok && r.results[at].Again
+	if waited {
+		r.results[at].Again = false // the place in results stays for the end of this job
+	}
+	r.mu.Unlock()
+	if waited && r.GoesOn != nil {
+		r.GoesOn()
+	}
 }
 
 // known are the secrets of this factory, so that no step and no transcript shows one. The sandbox
@@ -645,6 +700,7 @@ func (r *Router) Idle(start time.Time) time.Duration {
 type job struct {
 	*Router         // with the settings of the moment in which the job began
 	top     *Router // with the numbers that all jobs of the route share
+	name    string  // what the job was called when it began, for a ticket its name in the tracker
 	res     Result
 	usage   contract.Usage
 	tmp     string
@@ -1186,31 +1242,30 @@ const overlaps = "(hold_overlap)"
 // hold lets the job wait while an open request of another ticket changes a file of the plan. An empty
 // state means that it may write. Which of the two changes is right is not decided here.
 func (j *job) hold(ctx context.Context) (string, error) {
-	if !j.route.Holds() {
-		if err := j.free(); err != nil {
+	if j.route.Holds() {
+		q, err := j.overlap(ctx)
+		if err != nil {
 			return "failed", err
 		}
-		return "", nil
+		if q != nil {
+			return j.wait(heldBy(q), true)
+		}
 	}
-	q, err := j.overlap(ctx)
-	if err != nil {
+	if err := j.free(); err != nil {
 		return "failed", err
 	}
-	if q == nil {
-		if err := j.free(); err != nil {
-			return "failed", err
-		}
-		return "", nil
-	}
-	return j.wait(heldBy(q))
+	j.goesOn()
+	return "", nil
 }
 
 func heldBy(q *ledger.Request) string {
 	return fmt.Sprintf("the open request %s of %s changes files of this plan, so the job waits until it is merged or closed %s", q.URL, q.Ticket, overlaps)
 }
 
-// wait ends a job that was held. The same reason as in the run before is no event.
-func (j *job) wait(why string) (string, error) {
+// wait ends a job that was held. The same reason as in the run before is no event. again says that another ticket
+// can end the wait, and not only a person.
+func (j *job) wait(why string, again bool) (string, error) {
+	j.res.Again = again
 	if j.settled = j.held && why == j.asked; !j.settled {
 		if err := j.free(); err != nil {
 			return "failed", err
@@ -1467,6 +1522,7 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 		if err := j.ask(); err != nil {
 			return "failed", err
 		}
+		j.goesOn()
 		if err := j.attempt(ctx, "plan", func() (err error) {
 			var used contract.Usage
 			p, used, err = j.planner.Plan(ctx, in)
