@@ -324,6 +324,9 @@ progress { display: block; width: 100%; height: .95rem; accent-color: var(--act)
 .streak { margin: .25rem 0; }
 .streak progress { accent-color: var(--passed); max-width: 20rem; }
 #followed, #features { border-top: 1px solid var(--edge); }
+#features h3 { margin: 1rem 0 .25rem; }
+#features thead th:nth-child(1) { width: 38%; }
+#features thead th:nth-child(2) { width: 18%; }
 #followed > summary, #features > summary { color: var(--act); font-weight: 650; padding: .85rem 0; }
 
 /* Search and scan the log without opening the record bodies. */

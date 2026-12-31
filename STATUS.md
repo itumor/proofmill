@@ -16,6 +16,8 @@ Commands: `make factory-test` (ours, needs Docker), `make test` (Sortie and ours
 
 States: `todo`, `working`, `proven`, `failed`, `UNPROVEN`. `proven` means: a separate Breaker attacked it, the proof has a control that must fail, and the lead ran it again on the joined code. "Live" means a real service on the internet. Test names are below `e2e/` unless a package is named.
 
+The 17 rows are the goals of the first version, not everything that Proofmill can do. The page Setup of the panel lists every feature and whether it is on: [Web panel](docs/factory/govern/README.md#web-panel).
+
 | # | Feature | State | Proof | Not proven, and what it needs |
 |---|---|---|---|---|
 | 1 | Queue intake | proven | `connect` TestSameEventThreeTimes, TestWebhookAndSchedule, TestIntakeSettings, TestATrackerThatRefusesIsAskedPolitely | Live services: variables in `docs/factory/connect/README.md`, then `connect` TestLive |

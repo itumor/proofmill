@@ -409,15 +409,7 @@ func (s *server) setup(v *visit) {
 		conn := c.Connections[name]
 		connections = append(connections, connection{at(name, conn), variable(conn.Token), unset(conn.Token), conn.Type == "file"})
 	}
-	type feature struct {
-		Name, By string
-		On       bool
-	}
-	var features []feature
-	for _, n := range config.Ports {
-		f := c.Feature(n)
-		features = append(features, feature{featureNames[n], strings.Join(f.Names(), ", "), f.On})
-	}
+	features, total := featureList(c)
 	type model struct{ Role, Harness, Provider, Model, Effort string }
 	var models []model
 	for role, m := range c.Models {
@@ -441,10 +433,6 @@ func (s *server) setup(v *visit) {
 	rev, broken := s.revision, s.broken
 	s.mu.Unlock()
 	names, laid := s.laid(c)
-	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "Extends": c.Extends(), "MayAsk": s.mayAsk(v), "Features": features, "Models": models, "Ways": ways(c),
+	s.show(v, "setup", "How this factory is set up", map[string]any{"Routes": routes, "Connections": connections, "MayChange": s.mayChange(v), "Extends": c.Extends(), "MayAsk": s.mayAsk(v), "Features": features, "FeatureCount": total, "Models": models, "Ways": ways(c),
 		"Limits": limits, "Laid": laid, "LaidNames": strings.Join(names, ", "), "Misfit": laid && broken, "Revision": rev})
 }
-
-var featureNames = map[string]string{"intake": "Reads tickets", "plan": "Plans the change", "scheduler": "Keeps jobs out of each other's way", "sandbox": "Isolates the writer",
-	"request": "Opens requests", "tests": "Runs tests and the CI", "review_agent": "Reviews with a model", "deeper_checks": "Runs deeper checks", "after_merge": "Watches after the merge",
-	"memory": "Learns from corrections", "gates": "Asks who may do what", "audit": "Keeps the log and the limits", "model_choice": "Chooses models"}
