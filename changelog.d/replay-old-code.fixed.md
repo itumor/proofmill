@@ -1,0 +1,1 @@
+- A replay plans on the commit at which the job began. Before, `lesson replay`, `replay` and the lessons that the factory drafts by itself gave the planner the newest code. For a merged job that code holds the solution, so the planner found nothing to do. A planner of your own gets the commit as `base`.

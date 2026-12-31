@@ -29,11 +29,12 @@ type fake struct {
 	last    int
 	both    *[2]string // results of the acceptance check and of another one
 	opens   int
+	base    string           // the commit of the last plan
 	checks  []contract.Check // of the last plan that was judged
 }
 
 func (f *fake) Plan(_ context.Context, in ports.PlanIn) (contract.Plan, contract.Usage, error) {
-	f.last, f.lessons = len(in.Lessons), max(f.lessons, len(in.Lessons))
+	f.last, f.lessons, f.base = len(in.Lessons), max(f.lessons, len(in.Lessons)), in.Base
 	return contract.Plan{Scope: "x", Changes: []contract.Change{{Repo: in.Repos[0], Files: []string{"x.txt"}}}, RiskClass: "code",
 		AcceptanceChecks: []contract.Check{{Name: "t", Command: "sh t"}}, ExpectedResult: "ok"}, contract.Usage{}, nil
 }
@@ -349,5 +350,18 @@ func TestTheSizeOfALesson(t *testing.T) {
 	}
 	if got := problem(strings.Repeat("a", 4<<10+1), nil); got != "it has more than 4096 bytes" {
 		t.Errorf("one byte more: %q", got)
+	}
+}
+
+// The default branch holds the solution of a job that was merged, so a planner that reads it finds nothing to do.
+func TestAReplayPlansOnTheCommitOfTheJob(t *testing.T) {
+	f := &fake{verdict: func(int) string { return "passed" }}
+	d, base := fakeDesk(t, f)
+	r := replay{Repo: "a/b", Base: base, Ticket: contract.Ticket{Key: "J-1", Title: "t"}, Checks: []contract.Check{{Name: "t", Command: "sh t"}}}
+	if why, _, err := d.once(t.Context(), r, nil, t.TempDir(), "tests"); why != "" || err != nil {
+		t.Fatal(why, err)
+	}
+	if f.base != base {
+		t.Errorf("the planner got the commit %q, want %s", f.base, base)
 	}
 }

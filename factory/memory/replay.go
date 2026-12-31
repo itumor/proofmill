@@ -207,7 +207,7 @@ func (d desk) once(ctx context.Context, r replay, lessons []ports.Lesson, dir st
 		return err.Error(), used, nil // the router refuses such a job too
 	}
 
-	p, u, err := planner.Plan(ctx, ports.PlanIn{Ticket: r.Ticket, Repos: []string{r.Repo}, Lessons: lessons})
+	p, u, err := planner.Plan(ctx, ports.PlanIn{Ticket: r.Ticket, Repos: []string{r.Repo}, Lessons: lessons, Base: r.Base})
 	used = used.Add(u)
 	if err != nil {
 		return "", used, err
