@@ -100,6 +100,7 @@ type Ended struct {
 	Moved   time.Time       // until then the factory itself may have changed the status
 	Comment string          // its first line names the job, and tells our comment from all others
 	Newest  bool            // no later run of the job began, so a ticket that still has its first status was not given back
+	First   bool            // the job ends before its writer, so the ticket has to have its first status ("todo") still
 }
 
 // ErrOtherTicket says that the tracker of a route has no such ticket, or one with another address.
@@ -338,6 +339,29 @@ type Counted struct {
 	// Files are the patterns of the test files of the pack. Empty: a new test file does not change the count.
 	Files []string
 }
+
+// Solver is an optional part of a provider of tests: it says whether the target branch does what a plan wants
+// although nobody carried the plan out. Without it no ticket counts as solved by another one. An external program
+// does not have it.
+type Solver interface {
+	// Solved runs each acceptance check of the plan on the last commit of in.Clone and on the commit before, which is
+	// in the clone too. It stops after the first check that fails on the last commit. It needs Clone, Plan, Image and Sandbox.
+	Solved(ctx context.Context, in CheckIn, before string) ([]Compared, error)
+}
+
+// Compared is one acceptance check on two commits: Passed, Failed or Unclear on each.
+type Compared struct {
+	Check  string `json:"check"`
+	Before string `json:"before"`
+	Now    string `json:"now"`
+}
+
+// The ends of a check in Compared. Unclear: it ran out of time or memory twice.
+const (
+	Passed  = "passed"
+	Failed  = "failed"
+	Unclear = "unclear"
+)
 
 // OfRepo names an acceptance check that ran with all repos of a plan together. The reason of a job
 // repeats the name, so the results can say which repo failed.

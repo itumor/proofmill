@@ -246,3 +246,69 @@ func (t *ticket) overAt(at time.Time) bool {
 	}
 	return false
 }
+
+// Twin is a merged ticket that wanted the same thing as another one.
+type Twin struct {
+	Key      string    `json:"ticket"`
+	Requests []string  `json:"requests"` // the merged ones, sorted
+	Merged   time.Time `json:"-"`        // the last of them
+}
+
+// Twins returns the tickets for which the ticket key had to wait because both want the same thing, and whose requests
+// were merged after the planner began with its plan, the first merge first. labels are those that it has now. An open
+// request of the ticket itself means that its work is done, so there is none then.
+func Twins(recs []audit.Record, c *config.Config, now time.Time, key string, labels []string) (twins []Twin, err error) {
+	ts, err := read(recs, c, now)
+	if err != nil {
+		return nil, err
+	}
+	t := ts.find(key)
+	if t == nil || t.thought.IsZero() {
+		return nil, nil
+	}
+	for _, state := range t.requests {
+		if state == "open" {
+			return nil, nil
+		}
+	}
+	t.same, t.free = labelKeys(labels, sameLabel), labelKeys(labels, freeLabel)
+	for _, u := range ts.all {
+		if u == t || u.state != merged || len(u.landed) == 0 { // one that was solved itself has no merge
+			continue
+		}
+		at := u.merged
+		if u.ended.Before(at) { // the forge may have another clock, and no merge is still to come
+			at = u.ended
+		}
+		if !at.After(t.thought) || !ts.wantSame(t, u, at) {
+			continue
+		}
+		w := Twin{Key: u.key, Merged: at}
+		for url, state := range u.requests {
+			if state == "merged" {
+				w.Requests = append(w.Requests, url)
+			}
+		}
+		slices.Sort(w.Requests)
+		twins = append(twins, w)
+	}
+	slices.SortStableFunc(twins, func(a, b Twin) int { return a.Merged.Compare(b.Merged) })
+	return twins, nil
+}
+
+// wantSame says whether t had to wait for u until its merge because a label or the model says that both want the same
+// thing. The model may have named the two only after the merge, because the log learns about a merge later.
+func (ts *tickets) wantSame(t, u *ticket, merged time.Time) bool {
+	if waits, _ := inTurn(t, u); waits != t {
+		return false
+	}
+	if names(t.same, u) || names(u.same, t) {
+		return true
+	}
+	if first := ts.first[pair(t, u)]; first.After(merged) {
+		merged = first
+	}
+	return slices.ContainsFunc(ts.said, func(s said) bool {
+		return s.Kind == Same && s.waits == t && s.on == u && ts.counts(s, merged)
+	})
+}

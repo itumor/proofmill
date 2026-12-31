@@ -550,6 +550,8 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.Outcome, j.Step, j.Cause = Stopped, j.at, causes["cut off"]
 	case live:
 		j.Outcome, j.Step = Running, j.at
+	case j.state == "solved":
+		j.Outcome, j.Note = Closed, cmp.Or(j.reason, "another merge solved it already")
 	case (j.state == "refused" || j.state == "failed") && len(j.Requests) == 0 && (j.gone != "" || Withdrawn(j.reason)):
 		j.Outcome, j.Note = Closed, cmp.Or(j.gone, "somebody closed the ticket or took its label while the factory worked on it")
 	case j.state == "refused" || j.state == "failed":

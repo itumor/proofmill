@@ -180,8 +180,12 @@ func (t *tracker) theirs(ctx context.Context, now ending, e ports.Ended, half st
 	case now.done:
 		return "", nil
 	}
-	if !strings.EqualFold(now.State, t.status["review"]) && !(now.said && strings.EqualFold(now.State, half)) && !t.unmoved(now.State, e) {
-		return fmt.Sprintf("somebody moved the ticket: its status is %q and not %q", now.State, t.status["review"]), nil
+	want := t.status["review"]
+	if e.First {
+		want = t.status["todo"]
+	}
+	if !strings.EqualFold(now.State, want) && !(now.said && strings.EqualFold(now.State, half)) && !t.unmoved(now.State, e) {
+		return fmt.Sprintf("somebody moved the ticket: its status is %q and not %q", now.State, want), nil
 	}
 	again, err := t.reopened(ctx, now.Identifier, e)
 	if err != nil || !again {

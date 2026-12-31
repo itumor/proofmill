@@ -125,7 +125,7 @@ Every ticket counts once, in the days in which its first job began, and has exac
 | reverted | a request that takes the change back was merged, or a person reported it |
 | waiting for a person | a plan to approve, or a request to merge |
 | still running | a job works on it |
-| closed without a merge | a person closed a request |
+| closed without a merge | a person closed a request, or [another merge solved the ticket](../run/README.md#a-ticket-that-another-merge-solved) and the note says which one |
 | stopped | the job ended without a request that somebody can merge, or the log ends in the middle of it |
 
 These eight add up to all tickets. The other numbers:
