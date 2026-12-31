@@ -2,6 +2,7 @@
 package checks
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -135,6 +136,9 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			}
 			e := contract.Evidence{Name: p.Name + ": " + k.Name, Log: o.log}
 			e.Result, e.Summary = judge(o)
+			if e.Result == "skipped" && o.exit != 0 { // only old says that
+				e.BrokenBefore, e.FailedTests = true, failedNames(cmp.Or(was.failed, o.failed))
+			}
 			e.Summary += reruns(was, o)
 			if o, err = r.settle(ctx, in, key, base, without, cmd, was, o, &e, judge); err != nil {
 				return out, contract.Usage{}, err

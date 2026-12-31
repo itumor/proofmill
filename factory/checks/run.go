@@ -34,6 +34,8 @@ const (
 	// The sandbox keeps the last 64 kB of the output. ponytail: a suite whose packed names need
 	// more than this, some ten thousand tests, is compared by its count alone.
 	maxNames = 40 << 10
+	// maxFailed is the limit of the lines that name failed tests, as wrap has it.
+	maxFailed = 2000
 )
 
 // wrap runs $1 and keeps the end of its output. With the pattern $2 it also counts matching lines.
@@ -42,11 +44,18 @@ const (
 // calls skipped did not run, so it does not count. The matching lines follow, packed, without what
 // differs between two runs of the same test: its number, time, port or random id, and the folder
 // that python counts from.
+//
+// Of a command that failed, the lines of the whole output that name failed tests come first, between two
+// lines with $3, because the end of a long output often shows only tests that passed.
 const wrap = `log=/tmp/proofmill.log
 t=
 command -v timeout >/dev/null 2>&1 && t="timeout -s KILL $4"
 $t sh -c "$1" >"$log" 2>&1 </dev/null
 rc=$?
+if [ $rc != 0 ]; then
+	f=$(tr -d '\000' <"$log" | LC_ALL=C grep -E -- '--- FAIL: |^FAIL[[:space:]].*\[(build|setup) failed\]|^(FAIL|ERROR): [^ ]+ \(|^(FAILED|ERROR) [^ ]+\.py|::.* FAILED|^ *not ok [0-9]+' | grep -viE ' # (skip|todo)' | cut -c 1-200 | head -c 2000)
+	[ -z "$f" ] || printf '%s:failed\n%s\n%s:end\n' "$3" "$f" "$3"
+fi
 tail -c 20000 "$log"
 if [ -n "$2" ]; then
 	grep -E -- "$2" "$log" | grep -viE ' # (skip|todo)' >/tmp/proofmill.passed
@@ -63,6 +72,7 @@ exit $rc`
 type outcome struct {
 	exit, passed int
 	names        string // the passed tests
+	failed       string // the lines that name failed tests
 	step         int    // the step of a check that ended it
 	again        bool   // whether this is a second run, because the first one was killed
 	cut          bool   // the wrapper did not come to its end, so passed and names say nothing
@@ -174,13 +184,21 @@ func (r *runner) run(ctx context.Context, in ports.CheckIn, tree string, c shell
 		return outcome{}, err
 	}
 	res := outcome{exit: o.ExitCode, log: o.Log, cut: o.ExitCode != 0 && o.Log != ""} // a provider may keep no log
+	if front, rest, ok := strings.Cut(res.log, word+":failed\n"); ok {
+		if lines, end, ok := strings.Cut(rest, "\n"+word+":end\n"); ok {
+			if len(lines) >= maxFailed { // the last one may be cut
+				lines = lines[:max(strings.LastIndex(lines, "\n"), 0)]
+			}
+			res.failed, res.log = strings.TrimSpace(readable(lines)), front+end
+		}
+	}
 	if i := strings.LastIndex(res.log, "\n"+word+" "); i >= 0 {
 		count, names, _ := strings.Cut(res.log[i+len(word)+2:], "\n")
 		res.passed, _ = strconv.Atoi(strings.TrimSpace(count))
 		res.names = unpack(names)
 		res.log, res.cut = res.log[:i], false
 	}
-	res.log = clean(skew.ReplaceAllString(res.log, ""))
+	res.log = withFailed(res.failed, skew.ReplaceAllString(res.log, ""))
 	if res.cut && res.exit != killed { // such as a Docker that was away for a moment
 		return outcome{}, fmt.Errorf("the sandbox ended with exit code %d before the command did: %s", res.exit, res.log)
 	}
@@ -323,9 +341,47 @@ var escape = regexp.MustCompile(`\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|
 
 // clean makes output of untrusted code readable text: no terminal codes, no invisible or
 // reordering characters, and not more than maxLog bytes from its end.
-func clean(s string) string {
+func clean(s string) string { return strings.TrimSpace(end(readable(s), maxLog)) }
+
+// end is the last part of s with at most size bytes and a sign for what is missing.
+func end(s string, size int) string {
+	if len(s) > size {
+		return "[...]\n" + strings.ToValidUTF8(s[len(s)-size:], "")
+	}
+	return s
+}
+
+// withFailed is clean for the output of a command. When the cut takes a line that names a failed test, all of
+// these lines stand in front of the end, and both together are not longer than maxLog.
+func withFailed(failed, s string) string {
+	log := clean(s)
+	if !slices.ContainsFunc(strings.Split(failed, "\n"), func(l string) bool { return !strings.Contains(log, strings.TrimSpace(l)) }) {
+		return log
+	}
+	front := "Failed tests of the whole output:\n" + failed + "\n\n"
+	return front + strings.TrimSpace(end(readable(s), maxLog-len(front)-len("[...]\n")))
+}
+
+// failedName finds the name in a line that wrap took for one of a failed test: of go test, unittest, pytest and TAP.
+var failedName = regexp.MustCompile(`--- FAIL: (\S+)|^FAIL\s+(\S+)|^(?:FAIL|ERROR): (\S+) \(|^(?:FAILED|ERROR) (\S+)|^(\S+::.*?) FAILED|^\s*not ok \d+(?: -)? (.+)`)
+
+// failedNames returns the names in such lines, each once and in its own line.
+func failedNames(lines string) string {
+	var out []string
+	for _, l := range strings.Split(lines, "\n") {
+		if m := failedName.FindStringSubmatch(l); m != nil {
+			if name := strings.TrimSpace(strings.Join(m[1:], "")); name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// readable takes out terminal codes and characters that nobody sees.
+func readable(s string) string {
 	s = escape.ReplaceAllString(strings.ToValidUTF8(s, "?"), "")
-	s = strings.Map(func(c rune) rune {
+	return strings.Map(func(c rune) rune {
 		switch {
 		case c == '\n' || c == '\t':
 			return c
@@ -334,10 +390,6 @@ func clean(s string) string {
 		}
 		return c
 	}, s)
-	if len(s) > maxLog {
-		s = "[...]\n" + strings.ToValidUTF8(s[len(s)-maxLog:], "")
-	}
-	return strings.TrimSpace(s)
 }
 
 func short(names []string) string {

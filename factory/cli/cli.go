@@ -1077,6 +1077,11 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	for _, line := range breakerLines(c, data) {
 		fmt.Println(line)
 	}
+	if recs, err := audit.Read(audit.File(data)); err == nil { // else the lines of the breaker say it
+		for _, b := range results.BrokenBefore(recs, c) {
+			fmt.Println("note:", b)
+		}
+	}
 	for _, line := range afterwards.DriftLines(c, data) {
 		fmt.Println(line)
 	}

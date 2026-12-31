@@ -19,6 +19,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 )
 
@@ -70,6 +71,8 @@ type effort struct {
 	Rules  string              `json:"rules,omitempty"` // a sum of what the checks depend on besides the patch and the base
 	Proof  []contract.Evidence `json:"evidence,omitempty"`
 	Found  string              `json:"findings,omitempty"` // of the evidence that failed
+
+	FailedBefore []results.FailedBefore `json:"failed_before,omitempty"` // of the evidence that was skipped for it
 
 	Evidence []contract.Evidence `json:"-"`
 	unit     *unit               // whose clone has Base
@@ -378,7 +381,7 @@ func (j *job) during(ctx context.Context, step string, do func() (string, error)
 
 // pack fills in what the file needs and the job does not. A patch that may hold a secret stays out.
 func (j *job) pack(ctx context.Context, w *effort) error {
-	w.Proof = w.Evidence
+	w.Proof, w.FailedBefore = w.Evidence, failedBefore(w.Evidence)
 	for _, e := range w.Evidence {
 		if e.Result == "failed" {
 			w.Found = e.Findings
@@ -454,6 +457,11 @@ func (j *job) adopt(u *unit, w *effort) {
 	for i := range w.Evidence {
 		if w.Evidence[i].Result == "failed" {
 			w.Evidence[i].Findings = w.Found
+		}
+		for _, b := range w.FailedBefore {
+			if w.Evidence[i].Name == b.Check && w.Evidence[i].Result == "skipped" {
+				w.Evidence[i].BrokenBefore, w.Evidence[i].FailedTests = true, b.Tests
+			}
 		}
 	}
 	j.latest(w)

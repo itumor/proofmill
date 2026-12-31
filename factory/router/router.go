@@ -819,7 +819,7 @@ func (j *job) joint(ctx context.Context, providers []ports.Together) (string, er
 			bad = why
 		}
 		if err := j.record("round", j.ticket.Key, map[string]any{"repo": u.repo, "round": u.round, "patch_sha256": patch.Sum(u.patch),
-			"files": u.files, "evidence": u.evidence, "refused": bad, "same": false}); err != nil {
+			"files": u.files, "evidence": u.evidence, "failed_before": failedBefore(u.evidence), "refused": bad, "same": false}); err != nil {
 			return "failed", err
 		}
 		if bad != "" {
@@ -837,7 +837,10 @@ func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result !=
 func (u *unit) add(list []contract.Evidence, secrets []string) string {
 	for _, e := range list {
 		if kind := patch.FindSecret([]byte(e.Log+"\n"+e.Summary), secrets); kind != "" {
-			e.Log, e.Summary, e.Findings = "", "[text withheld: it contains a "+kind+"]", ""
+			e.Log, e.Summary, e.Findings, e.FailedTests = "", "[text withheld: it contains a "+kind+"]", "", ""
+		}
+		if patch.FindSecret([]byte(e.FailedTests), secrets) != "" {
+			e.FailedTests = ""
 		}
 		if patch.FindSecret([]byte(plain(e.Findings)), secrets) != "" {
 			e.Findings = "" // the log stays, because it was looked at above
@@ -847,6 +850,18 @@ func (u *unit) add(list []contract.Evidence, secrets []string) string {
 		}
 	}
 	return ""
+}
+
+// failedBefore lists the checks that were skipped because they fail without the change too, for the audit log and
+// for the step on disk, because the evidence itself does not carry it there.
+func failedBefore(list []contract.Evidence) []results.FailedBefore {
+	out := []results.FailedBefore{}
+	for _, e := range list {
+		if e.BrokenBefore {
+			out = append(out, results.FailedBefore{Check: e.Name, Tests: e.FailedTests})
+		}
+	}
+	return out
 }
 
 // plain returns the texts in a JSON value, one below the other, because the escapes of JSON can hide a
@@ -1452,7 +1467,7 @@ func (j *job) try(ctx context.Context, u *unit, w ports.Worker, logged bool) (wh
 	same := why == "" && u.good == patch.Sum(u.patch) // the checks of an earlier round count
 	if !logged {
 		if err := j.record("round", j.ticket.Key, map[string]any{"repo": u.repo, "round": u.round, "patch_sha256": patch.Sum(u.patch),
-			"files": u.files, "evidence": u.evidence, "refused": why, "same": same}); err != nil {
+			"files": u.files, "evidence": u.evidence, "failed_before": failedBefore(u.evidence), "refused": why, "same": same}); err != nil {
 			return "", err
 		}
 	}

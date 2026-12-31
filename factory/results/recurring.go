@@ -15,11 +15,15 @@ import (
 const Often = 3
 
 // Recurring is a cause that stopped or repeated several jobs of one project. It holds fixed words of the
-// factory and the names of the jobs, and no text of a log, a ticket or a check.
+// factory and the names of the jobs, and no text of a log, a ticket or a check. Only the cause of a check that fails
+// without a change also has the name of the check and of its failed tests, in harmless characters.
 type Recurring struct {
 	Cause string // its name, which stays the same
 	Text  string
 	Jobs  []Struck
+	Check string   // the one that fails without a change; empty for every other cause
+	Tests []string // that failed in it, at most mostTests
+	More  int      // how many tests are left out
 }
 
 // Struck is a job that the cause hit, with the step where it did so last.
@@ -32,6 +36,8 @@ type Struck struct{ Key, Step string }
 // No work on code repairs what has no known cause, used up a limit or was the word of a person. The same holds for
 // a run that ended with the factory, or because nobody wants its ticket any more. A repair that the writer is
 // asked for after a check, the CI or a merge conflict is the normal way of a job.
+//
+// A check that fails without a change stops no job, but nothing merges alone. For it OftenBroken jobs are enough.
 func Recur(recs []audit.Record, c *config.Config, name string, now time.Time, skip func(job string) bool, after map[string]time.Time) []Recurring {
 	type hit struct{ cause, step string }
 	jobs, hits, texts := map[string]*Job{}, map[string][]hit{}, map[string]string{}
@@ -98,6 +104,7 @@ func Recur(recs []audit.Record, c *config.Config, name string, now time.Time, sk
 			out = append(out, *f)
 		}
 	}
+	out = append(out, brokenCauses(recs, c, name, now, skip, after)...)
 	slices.SortFunc(out, func(a, b Recurring) int {
 		return cmp.Or(cmp.Compare(len(b.Jobs), len(a.Jobs)), cmp.Compare(a.Cause, b.Cause))
 	})
