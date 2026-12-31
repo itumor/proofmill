@@ -738,7 +738,11 @@ func TestJobsThatDoNotEndPutTheUpdateOff(t *testing.T) {
 		t.Fatal(pids, err)
 	}
 	syscall.Kill(pids[0], syscall.SIGSTOP)
+	// Between two rounds the file says that no job works. So the test says it, and not the moment of the pause.
+	real := s.read("watch.json")
+	s.write("watch.json", fmt.Sprintf(`{"pid":%d,"working":true}`, pids[0]))
 	err = u.stop(waittest.Context(t))
+	s.write("watch.json", real)
 	syscall.Kill(pids[0], syscall.SIGCONT)
 	if err != nil || u.s.Step != "return" {
 		t.Fatal(u.s.Step, err)
