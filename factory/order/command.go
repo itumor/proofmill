@@ -11,6 +11,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
+	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/results"
 )
 
@@ -51,6 +52,9 @@ func run(w io.Writer, e command.Env, args []string, now time.Time) error {
 		if err != nil {
 			return err
 		}
+		if w := control.Watching(e.Data); w != nil {
+			o.Places = w.Places
+		}
 		text = o.String()
 	}
 	_, err = io.WriteString(w, text)
@@ -90,6 +94,12 @@ func (o *Order) String() string {
 	}
 	for _, t := range o.Ready {
 		p.line("  %s", t.facts())
+	}
+	if o.Places != nil && len(o.Places.Waits) > 0 {
+		p.line("Waits for a place now (%s):", o.Places.Who())
+		for _, w := range o.Places.Waits {
+			p.line("  %s", w.Text())
+		}
 	}
 	if len(o.Waiting) > 0 {
 		p.line("Waiting:")

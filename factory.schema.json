@@ -299,6 +299,11 @@
             "default": false,
             "description": "Start a job only when the order that `proofmill order` shows lets it. Tickets that change the same file with code run one after the other: the second one waits until the first one fails, or until its request is merged or closed. A ticket with the label `after:KEY` waits for the merge of KEY. After a merge that changed files of its plan, a waiting ticket gets a new plan before it starts. Fewer jobs then run side by side. It needs `features.audit`, and neither `auto_mode` nor `mode` turns it on."
           },
+          "parallel": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The most jobs of this project that work at the same time, out of the places of `limits.parallel`. It counts only while projects work side by side, see `side_by_side` in `features.scheduler`. Without it, only `limits.parallel` counts."
+          },
           "repeat_stop": {
             "type": "boolean",
             "default": false,
@@ -461,6 +466,11 @@
               "type": "array",
               "items": { "type": "string", "minLength": 1 },
               "description": "Files that several jobs may change at the same time, as paths or patterns such as `api/*.go`. Use it for files that nearly every change extends, together with `resolve_conflicts`."
+            },
+            "side_by_side": {
+              "type": "boolean",
+              "default": false,
+              "description": "Let one round work on all projects at the same time, when there are several. They share the places of `limits.parallel`: a free place goes to the waiting project with the fewest jobs, and `routes[].parallel` is the most that one project gets. With `false` the projects take turns."
             },
             "provider": {
               "anyOf": [

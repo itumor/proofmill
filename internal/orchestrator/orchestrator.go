@@ -775,6 +775,7 @@ func (o *Orchestrator) recordOutcome(result WorkerResult, outcome RunOutcome) {
 // and agent events, waits for in-flight tracker operations, stops pending
 // retry timers, and returns.
 func (o *Orchestrator) Run(ctx context.Context) {
+	o.once.takeHooks(ctx)
 	// A past-due recovered retry can dispatch on the first pass, ahead of
 	// the first tick, so the worker settings it launches under must be in
 	// force before it is activated.
@@ -1203,7 +1204,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 
 	o.pollHealth.record(time.Now(), pollOutcomeSucceeded, nil)
 
-	sorted := firstOnes(SortForDispatch(issues))
+	sorted := o.once.firstOnes(SortForDispatch(issues))
 	o.once.setCandidates(sorted)
 	input := o.once.dispatchInput(sorted, GlobalAvailableSlots(o.state.MaxConcurrentAgents, len(o.state.Running)) > 0)
 
@@ -1466,6 +1467,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 		o.once.dropSlotWaiters()
 	}
 	o.once.endPoll(false)
+	o.once.ticked(len(o.state.Running), input, held.entries())
 
 	o.state.BlockerReadOffset = nextBlockerReadOffset(pass)
 	o.state.Held = held.entries()

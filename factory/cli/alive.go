@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/itumor/proofmill/factory/audit"
@@ -30,8 +31,11 @@ type signKey struct{}
 
 // signing gives the loops of a run a way to say that they still turn, see sign.
 func signing(ctx context.Context, store func() error) context.Context {
+	var mu sync.Mutex // several projects can work at the same time
 	var last time.Time
 	return context.WithValue(ctx, signKey{}, func() {
+		mu.Lock()
+		defer mu.Unlock()
 		if !last.IsZero() && time.Since(last) < signEvery {
 			return
 		}
@@ -42,8 +46,8 @@ func signing(ctx context.Context, store func() error) context.Context {
 	})
 }
 
-// sign gives a sign of life. Only a loop that does the work of the run calls it, one at a time and never from a
-// goroutine beside it. Without signing it does nothing.
+// sign gives a sign of life. Only a loop that does the work of the run calls it, never a
+// goroutine beside it. When projects work side by side, each has a loop of its own, see side.signing. Without signing it does nothing.
 func sign(ctx context.Context) {
 	if give, ok := ctx.Value(signKey{}).(func()); ok {
 		give()

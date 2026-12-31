@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"cmp"
+	"context"
 	"slices"
 
 	"github.com/itumor/proofmill/internal/domain"
@@ -71,6 +72,8 @@ type onceState struct {
 
 	first   map[string]struct{} // the candidates of the single poll, without those that joined later
 	joining bool                // whether this tick takes issues that the run has not seen
+
+	hooks *Hooks // of the context of this run; nil: the variables of the package count
 }
 
 // Again, when set, lets once mode poll again while an issue still waits or works and a slot is free. It is
@@ -86,15 +89,81 @@ var Sign func()
 // run when it appears after the poll, as long as other candidates still wait. It is set before Run.
 var First func(domain.Issue) bool
 
+// Hooks are First, Again and Sign for one orchestrator, so that several can work in one process. Each may be nil.
+type Hooks struct {
+	First func(domain.Issue) bool
+	Again func(first bool) bool
+	Sign  func()
+
+	// Polled is called on the event loop at the end of each tick that fetched the candidates. running is how
+	// many sessions this orchestrator has then, with those that an earlier tick began. waiting are the
+	// identifiers of the issues that only a missing slot holds back, in the order in which they go on.
+	Polled func(running int, waiting []string)
+
+	// Full asks Again also while no slot is free, so that Polled can tell of an issue that came in the meantime.
+	Full bool
+}
+
+type hooksKey struct{}
+
+// WithHooks returns a context whose [Orchestrator.Run] uses h instead of the variables of this package.
+func WithHooks(ctx context.Context, h Hooks) context.Context {
+	return context.WithValue(ctx, hooksKey{}, h)
+}
+
+// takeHooks keeps the hooks of ctx for this run, when it has some.
+func (s *onceState) takeHooks(ctx context.Context) {
+	if h, ok := ctx.Value(hooksKey{}).(Hooks); ok && s != nil {
+		s.hooks = &h
+	}
+}
+
+// hook returns the hooks of this run.
+func (s *onceState) hook() Hooks {
+	if s != nil && s.hooks != nil {
+		return *s.hooks
+	}
+	return Hooks{First: First, Again: Again, Sign: Sign}
+}
+
 // firstOnes moves the issues that First names to the front.
-func firstOnes(sorted []domain.Issue) []domain.Issue {
-	if First != nil {
+func firstOnes(sorted []domain.Issue) []domain.Issue { return toFront(sorted, First) }
+
+// firstOnes moves the issues that the hook First of this run names to the front.
+func (s *onceState) firstOnes(sorted []domain.Issue) []domain.Issue {
+	if s == nil || s.hooks == nil {
+		return firstOnes(sorted)
+	}
+	return toFront(sorted, s.hooks.First)
+}
+
+func toFront(sorted []domain.Issue, first func(domain.Issue) bool) []domain.Issue {
+	if first != nil {
 		slices.SortStableFunc(sorted, func(a, b domain.Issue) int {
 			rank := map[bool]int{true: 0, false: 1}
-			return rank[First(a)] - rank[First(b)]
+			return rank[first(a)] - rank[first(b)]
 		})
 	}
 	return sorted
+}
+
+// ticked tells the hook Polled that a tick is over which fetched the candidates. held are the holds of its pass
+// over input.
+func (s *onceState) ticked(running int, input []domain.Issue, held map[string]*HeldEntry) {
+	if s == nil {
+		return
+	}
+	polled := s.hook().Polled
+	if polled == nil {
+		return
+	}
+	var waiting []string
+	for _, issue := range input {
+		if h := held[issue.ID]; h != nil && h.Reason == SkipAgentSlotsFull {
+			waiting = append(waiting, cmp.Or(issue.Identifier, issue.ID))
+		}
+	}
+	polled(running, waiting)
 }
 
 func newOnceState() *onceState {
@@ -130,12 +199,13 @@ func (s *onceState) lookAgain(state *State) bool {
 	if s == nil {
 		return false
 	}
-	if Sign != nil {
-		Sign()
+	hook := s.hook()
+	if hook.Sign != nil {
+		hook.Sign()
 	}
-	s.joining = Again != nil && s.polled && !s.settled(state) &&
-		GlobalAvailableSlots(state.MaxConcurrentAgents, len(state.Running)) > 0 &&
-		Again(s.firstLeft(state))
+	s.joining = hook.Again != nil && s.polled && !s.settled(state) &&
+		(hook.Full || GlobalAvailableSlots(state.MaxConcurrentAgents, len(state.Running)) > 0) &&
+		hook.Again(s.firstLeft(state))
 	return s.joining
 }
 
@@ -241,12 +311,13 @@ func (s *onceState) dispatchInput(sorted []domain.Issue, free bool) []domain.Iss
 	if s == nil || !s.polled {
 		return sorted
 	}
+	first := s.hook().First
 	input := make([]domain.Issue, 0, len(s.deferred))
 	returned := make(map[string]struct{}, len(sorted))
 	for _, issue := range sorted {
 		returned[issue.ID] = struct{}{}
 		_, waits := s.deferred[issue.ID]
-		if _, seen := s.candidates[issue.ID]; !seen && (s.joining || First != nil && First(issue)) {
+		if _, seen := s.candidates[issue.ID]; !seen && (s.joining || first != nil && first(issue)) {
 			s.candidates[issue.ID] = struct{}{}
 			waits = true
 		}

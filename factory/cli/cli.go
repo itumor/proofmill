@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -698,7 +699,7 @@ func begin(c *config.Config, load func() (*config.Config, error), data, logFile,
 // round hands each route to the orchestrator, one after the other, and says how many tickets it saw.
 // With watch it is one of many: it merges too, and prints only what is new.
 // With watch, tickets that come while a job works join the round, see joins.
-// ponytail: one route at a time, so a new ticket of another route waits for its turn.
+// With side_by_side, all routes work at the same time instead, see side.
 func round(ctx context.Context, now *running, data, role string, engine Engine, watch bool) (total int, err error) {
 	c, log, who := now.newest(), now.log, now.who
 	clean(c, data)
@@ -751,9 +752,30 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 	if watch {
 		tested = learn(ctx, now, c, data, role)
 	}
-	defer tested.end() // before the folders of the round go away
-	one := func(i int) error {
-		dir := filepath.Join(data, c.Folder(i))
+	defer tested.end()        // before the folders of the round go away
+	ordered := func() error { // a person wants no job of any project to start
+		if err := control.Check(data); err != nil {
+			return err
+		}
+		return draining()
+	}
+	paused := func() error {
+		if breaker != nil {
+			return breaker.May()
+		}
+		return nil
+	}
+	shared, printing := router.NewShared(len(c.Routes)), sync.Mutex{}
+	one := func(ctx context.Context, i int, s *side, l *lane) error { // without s, the route has its turn alone
+		dir, joined := filepath.Join(data, c.Folder(i)), false
+		if s != nil {
+			repos := c.Routes[i].To.Repos
+			defer func() { // whatever ends the turn early, the other projects must not wait for this one
+				if !joined {
+					shared.Without(dir, repos)
+				}
+			}()
+		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
@@ -763,42 +785,57 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		if err != nil {
 			return err
 		}
+		if s != nil {
+			shared.Join(r)
+			joined = true
+		}
 		r.Newest = now.newest
-		flow, err := workflow(c, r.Intake, dir)
+		most := func() int { return places(now.newest()) }
+		looks := places(c) // each look asks for the running jobs of a project
+		if s != nil {
+			most = func() int { return l.most(now.newest()) }
+			looks *= len(c.Routes)
+		}
+		flow, err := workflowOf(c, r.Intake, dir, most(), looks)
 		if err != nil {
 			return err
 		}
 		r.Seen, r.Trace = seen, data
 		g := &gate{Router: r, may: func() error {
-			if err := control.Check(data); err != nil {
-				return err
-			}
-			if err := draining(); err != nil {
+			if err := ordered(); err != nil {
 				return err
 			}
 			if !now.newest().Routes[i].SameSwitches(route) {
 				return errSwitched
 			}
-			if breaker != nil {
-				return breaker.May()
-			}
-			return nil
-		}, places: func() int { return places(now.newest()) }, breaker: breaker, spare: tested.place()}
-		tested.place().turn(g, false)
-		defer tested.place().turn(nil, false)
+			return paused()
+		}, places: most, breaker: breaker, spare: tested.place(), side: s, lane: l}
 		r.Rest, r.Drain = g.rest, draining
-		factoryjob.Active = g
-		orchestrator.First, orchestrator.Again = afterwards.Urgent, nil
-		if watch {
-			orchestrator.Again = joins(now, g, r.Intake, len(c.Routes) > 1)
-		}
 		ticked := false // the orchestrator started
-		orchestrator.Sign = func() {
+		hooks := orchestrator.Hooks{First: afterwards.Urgent, Sign: func() {
 			ticked = true
 			sign(ctx)
-		}
+		}}
 		turn, end := context.WithCancel(ctx)
 		defer end()
+		extra := g.extra
+		if s != nil {
+			s.enter(l, g)
+			if watch {
+				hooks.Again, hooks.Full = s.joins(g, r.Intake), true
+			}
+			hooks.Polled = func(running int, waiting []string) { s.polled(l, running, waiting) }
+			turn = factoryjob.WithRunner(orchestrator.WithHooks(turn, hooks), g)
+			extra = func() int { return g.extra() + most() - places(now.newest()) }
+		} else {
+			tested.place().turn(g, false)
+			defer tested.place().turn(nil, false)
+			if watch {
+				hooks.Again = joins(now, g, r.Intake, len(c.Routes) > 1)
+			}
+			factoryjob.Active = g
+			orchestrator.First, orchestrator.Again, orchestrator.Sign = hooks.First, hooks.Again, hooks.Sign
+		}
 		stuck := false
 		over := make(chan struct{})
 		go func() {
@@ -822,6 +859,9 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 				if g.empty() {
 					end()
 				}
+				if g.waits() { // it waits for a place of another project, and not for the tracker
+					start = time.Now()
+				}
 				if r.Idle(start) > idle {
 					stuck = true
 					end()
@@ -831,7 +871,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		followed := make(chan struct{})
 		go func() {
 			defer close(followed)
-			follow(turn, now, c, flow, g.extra)
+			follow(turn, now, c, flow, extra)
 		}()
 		beside := func() { g.leaveFor(turn, "") }
 		// Before every other job, because those of a new project without a test wait for this one.
@@ -874,6 +914,11 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
 		close(worked)
+		if s != nil {
+			if s.polled(l, 0, nil); !ticked {
+				s.noLoop(l)
+			}
+		}
 		moved := moves(log, who)
 		await(ctx, mended, ticked, longestQuiet(c), moved)
 		last, broke := make(chan struct{}), any(nil)
@@ -889,18 +934,25 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		end()
 		<-over
 		<-followed
+		count := [2]int{} // all, and the bad ones
+		printing.Lock()
 		for _, res := range r.Results() {
 			b, _ := json.Marshal(res)
-			if !watch || now.told[res.Ticket] != string(b) {
+			if now.tell(res.Ticket, string(b)) || !watch {
 				fmt.Println(string(b))
 				mine = append(mine, res.Ticket)
 			}
-			now.told[res.Ticket] = string(b)
-			total++
+			count[0]++
 			if res.Bad() {
-				bad++
+				count[1]++
 			}
 		}
+		if s != nil { // only the last turn of a project counts, because it may have many
+			l.total, l.bad = l.total+count[0], l.bad+count[1]
+		} else {
+			total, bad = total+count[0], bad+count[1]
+		}
+		printing.Unlock()
 		if err := g.closed(); err != nil {
 			return err
 		}
@@ -917,15 +969,30 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 	}
 	var problems []error
 	for look := true; look; {
+		if c.SideBySide() {
+			s := newSide(now, c, tested.place(), func() error { return cmp.Or(ordered(), paused()) })
+			wrong, stop := s.run(ctx, watch, func(ctx context.Context, l *lane) error { return one(ctx, l.route, s, l) })
+			for _, l := range s.lanes {
+				total, bad = total+l.total, bad+l.bad
+			}
+			if problems = wrong; stop != nil && !isPause(stop) {
+				return total, stop
+			} else if stop != nil {
+				return total, errors.Join(append(problems, stop)...)
+			}
+			look = len(problems) == 0 && !(bad > 0 && failedSince(log, first)) && tested.wait(ctx)
+			seen = &sync.Map{}
+			continue
+		}
 		for i := range c.Routes { // a tracker that is down must not stop the other routes
-			err := one(i)
+			err := one(ctx, i, nil, nil)
 			for errors.Is(err, errSwitched) && ctx.Err() == nil {
-				err = one(i) // the jobs that did not start yet, with the new switches
+				err = one(ctx, i, nil, nil) // the jobs that did not start yet, with the new switches
 			}
 			if o, d := (*control.Order)(nil), (*control.Drain)(nil); errors.As(err, &o) || errors.As(err, &d) {
 				return total, err
 			}
-			if p := (*control.Pause)(nil); errors.As(err, &p) { // it holds for the other routes too
+			if isPause(err) { // it holds for the other routes too
 				return total, errors.Join(append(problems, err)...)
 			}
 			if err != nil {
@@ -946,6 +1013,12 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		return total, fmt.Errorf("%d of %d runs did not reach a request", bad, total)
 	}
 	return total, ctx.Err()
+}
+
+// isPause reports whether err is the pause of the breaker, and no order of a person.
+func isPause(err error) bool {
+	p := (*control.Pause)(nil)
+	return errors.As(err, &p)
 }
 
 // followEvery is how often a run looks at the open requests while its jobs work.
@@ -1035,6 +1108,12 @@ func lookEvery(jobs int) time.Duration {
 
 // workflow writes the orchestrator's own config for one route and returns its path.
 func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
+	return workflowOf(c, in, dir, places(c), places(c))
+}
+
+// workflowOf is workflow for a route that has jobs places. looks is how many running jobs all orchestrators
+// together ask for in one look, see lookEvery.
+func workflowOf(c *config.Config, in ports.Intake, dir string, jobs, looks int) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
@@ -1054,7 +1133,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		return "", err
 	}
 	front["db_path"] = filepath.Join(pass, "sortie.db")
-	front["polling"] = map[string]any{"interval_ms": lookEvery(places(c)).Milliseconds()}
+	front["polling"] = map[string]any{"interval_ms": lookEvery(looks).Milliseconds()}
 	front["price_table"] = map[string]any{"fetch": false} // no outside call that nobody configured
 	// Without this entry each failed ticket gets a comment about max_sessions below, which is not the
 	// reason and which nobody can set in factory.yaml.
@@ -1065,7 +1144,7 @@ func workflow(c *config.Config, in ports.Intake, dir string) (string, error) {
 		// A job gives no sign of life while its worker runs, or while it waits for another writer. The
 		// sandbox has its own time limit.
 		"stall_timeout_ms": 0, "turn_timeout_ms": int((24 * time.Hour).Milliseconds()),
-		"max_concurrent_agents": places(c), "max_cost_usd": ceiling(c, "usd_per_run"), "max_daily_cost_usd": ceiling(c, "usd_per_day")}
+		"max_concurrent_agents": jobs, "max_cost_usd": ceiling(c, "usd_per_run"), "max_daily_cost_usd": ceiling(c, "usd_per_day")}
 	// JSON is valid YAML, so nothing in a path can change the structure.
 	b, err := json.MarshalIndent(front, "", "  ")
 	if err != nil {

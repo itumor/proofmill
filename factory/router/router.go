@@ -100,6 +100,189 @@ type Router struct {
 	places  sync.Mutex
 	counted bool
 	taken   int // open requests, and jobs that may still open one
+	shared  *Shared
+}
+
+// Shared is what the routers of several projects have in common while they work side by side: the places of
+// open_requests, and which project works on a ticket. The open requests of all projects are in one file, so
+// only one router at a time may change it.
+type Shared struct {
+	mu      sync.Mutex
+	joined  map[string]*member // by the data folder of the project
+	left    int                // projects of which nobody knows yet whether they have a router
+	ready   chan struct{}      // closed when there is none of them any more
+	jobs    int                // that took a place and did not open a request yet
+	working map[string]string  // the data folder of the project that works on a ticket, by the key of the ticket
+
+	asking sync.Mutex // one forge at a time, and each only once
+}
+
+// member is one project in a Shared.
+type member struct {
+	repos []string
+	where map[string]bool // its repos, see Router.where; nil: it has no router
+	r     *Router
+	asked time.Time // when its forge last said which of its requests are open
+}
+
+const (
+	askAgain = 5 * time.Minute  // so old can the answer of a forge about the open requests be
+	askMost  = 30 * time.Second // a forge that is away must not hold the jobs of other projects
+)
+
+// NewShared returns what n projects share. No job counts the open requests before Join or Without was called for
+// each of them.
+func NewShared(n int) *Shared {
+	return &Shared{joined: map[string]*member{}, left: n, ready: make(chan struct{}), working: map[string]string{}}
+}
+
+// Join lets r share with the other projects. A router of the same project takes the place of the one before.
+func (s *Shared) Join(r *Router) {
+	m := &member{repos: r.route.To.Repos, where: map[string]bool{}, r: r}
+	for _, repo := range m.repos {
+		m.where[r.where(repo)] = true
+	}
+	r.shared = s
+	s.add(r.data, m)
+}
+
+// Without says that a project has no router, because its settings do not work now. Its open requests count.
+func (s *Shared) Without(data string, repos []string) { s.add(data, &member{repos: repos}) }
+
+func (s *Shared) add(data string, m *member) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.joined[data]
+	if old == nil {
+		if s.left--; s.left == 0 {
+			close(s.ready)
+		}
+	} else if m.r == nil {
+		return // the router of before still knows more
+	} else {
+		m.asked = old.asked
+	}
+	s.joined[data] = m
+}
+
+// has reports whether q is in a repo of the project.
+func (m *member) has(q ledger.Request) bool {
+	if m.where == nil {
+		return slices.Contains(m.repos, q.Repo)
+	}
+	return m.where[q.Where]
+}
+
+// take gets a place for a job of r, or says no. The requests of all projects count, each of them once.
+func (s *Shared) take(ctx context.Context, r *Router, limit float64) (ok bool, err error) {
+	select {
+	case <-s.ready:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	s.mu.Lock()
+	var old []*member
+	for _, m := range s.joined {
+		if m.r != nil && time.Since(m.asked) > askAgain {
+			old = append(old, m)
+		}
+	}
+	s.mu.Unlock()
+	for _, m := range old {
+		if err := s.ask(ctx, m); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "a forge does not say which requests are still open, so all of them count:", err)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := r.ledger.Requests()
+	if err != nil {
+		return false, err
+	}
+	open := s.jobs
+	for _, q := range list {
+		for _, m := range s.joined {
+			if m.has(q) {
+				open++
+				break
+			}
+		}
+	}
+	if float64(open) >= limit {
+		return false, nil
+	}
+	s.jobs++
+	return true, nil
+}
+
+// ask forgets the requests of m that have ended. The forge is asked without a lock, because it can be slow.
+func (s *Shared) ask(ctx context.Context, m *member) error {
+	s.asking.Lock()
+	defer s.asking.Unlock()
+	ctx, end := context.WithTimeout(ctx, askMost)
+	defer end()
+	s.mu.Lock()
+	fresh := time.Since(m.asked) <= askAgain
+	list, err := m.r.ledger.Requests()
+	s.mu.Unlock()
+	if fresh || err != nil {
+		return err
+	}
+	gone := map[[2]string]bool{}
+	var errs []error
+	for _, q := range list {
+		if !m.has(q) {
+			continue
+		}
+		if over, err := m.r.over(ctx, q); err != nil {
+			errs = append(errs, err)
+		} else if over {
+			gone[[2]string{q.Where, q.ID}] = true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := m.r.ledger.Open(func(q ledger.Request) bool { return gone[[2]string{q.Where, q.ID}] },
+		func(ledger.Request) (bool, error) { return true, nil }); err != nil {
+		errs = append(errs, err)
+	}
+	m.asked = time.Now() // also after an error: the next job must not wait for the same forge
+	return errors.Join(errs...)
+}
+
+// opened stores a request. place says that its job had a place, which the first new request takes over.
+func (s *Shared) opened(l *ledger.Ledger, q ledger.Request, place bool) (added bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if added, err = l.Opened(q); added && place {
+		s.jobs--
+	}
+	return added, err
+}
+
+func (s *Shared) leave() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jobs--
+}
+
+// begin says that the project with the folder data works on a ticket now. Two projects can list the same ticket,
+// and then only one of them works on it at a time. ok is false for the other one.
+func (s *Shared) begin(key, data string) (end func(), ok bool) {
+	if s == nil {
+		return func() {}, true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if by, taken := s.working[key]; taken && by != data {
+		return nil, false
+	}
+	s.working[key] = data
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.working, key)
+	}, true
 }
 
 // New makes the providers of one route. data is a private folder of the route.
@@ -300,6 +483,17 @@ func (r *Router) job(name string) *job {
 // work does run below the limits of the job, and stores and records its end. err is what went wrong before.
 func (j *job) work(ctx context.Context, err error, run func(context.Context) (string, error)) (domain.TokenUsage, error) {
 	r := j.top
+	if err == nil {
+		end, ok := r.shared.begin(j.res.Ticket, r.data)
+		if !ok {
+			j.settled = true // nothing happened to the ticket, and a later look decides
+			run = func(context.Context) (string, error) {
+				return "waiting", errors.New("another project works on this ticket now")
+			}
+		} else {
+			defer end()
+		}
+	}
 	defer func() { // whoever started the job takes its place back, so it must have one, but nothing is left to do in it
 		ended, end := context.WithCancel(ctx)
 		end()
@@ -576,8 +770,17 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
+	route.Parallel = 0
 	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.Orchestrate, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
-	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
+	print := func(features map[string]config.Feature) string {
+		return ledger.Print(text, given, route, features, j.cfg.Models, limits, j.cfg.ExtraProtected)
+	}
+	features := withoutImpact(j.cfg.Features)
+	j.print = print(features)
+	twin := "" // the print of the same settings, written in another way
+	if other, ok := schedulerTwin(features); ok {
+		twin = print(other)
+	}
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
 	if j.Seen != nil {
@@ -587,6 +790,13 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	last, err := j.savedStep(j.ticket.Key) // first, because finished work takes the place of the whole folder
 	if err != nil {
 		return "failed", err
+	}
+	if twin != "" { // what an earlier run stored under it still counts
+		if state, _, err := j.ledger.Settled(j.ticket.Key, twin); err != nil {
+			return "failed", err
+		} else if state != "" || last != nil && last.Print == twin {
+			j.print = twin
+		}
 	}
 	if last != nil && last.Print != j.print {
 		last = nil // for another text or other settings, which get new tries
@@ -605,6 +815,9 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	}
 	missing := []string{} // repos of finished work that have no request yet
 	if ready != nil {
+		if twin != "" && ready.Print == twin {
+			j.print = twin
+		}
 		j.tries = max(j.tries, ready.Tries) // a restart gives no new tries
 		left := j.tries
 		if err = j.attempt(ctx, "request", func() (err error) { missing, err = j.missing(ctx, ready); return }); err != nil {
@@ -1107,8 +1320,8 @@ func (j *job) approved(ctx context.Context, t contract.Ticket) (string, error) {
 
 // room takes one of the places that open_requests allows. An empty state means that it got one.
 // Reviewers are the scarce part, so a job must not even plan when nobody can read its result.
-// ponytail: counted for the repos of the route, and a job in several repos takes one place until its
-// requests are open. Count over all routes when a real setup needs it.
+// ponytail: counted for the repos of the route, or of all projects while they work side by side. A job in several
+// repos takes one place until its requests are open.
 func (j *job) room(ctx context.Context) (string, error) {
 	if !j.cfg.Feature("request").On {
 		return "", nil
@@ -1116,6 +1329,18 @@ func (j *job) room(ctx context.Context) (string, error) {
 	r := j.top
 	r.places.Lock()
 	defer r.places.Unlock()
+	limit := j.cfg.Limit("open_requests")
+	full := fmt.Errorf("%.0f requests wait for a merge, which is the limit open_requests", limit)
+	if s := r.shared; s != nil {
+		ok, err := s.take(ctx, r, limit)
+		if err != nil {
+			return "failed", err
+		}
+		if j.place, j.settled = ok, !ok; !ok {
+			return "waiting", full
+		}
+		return "", nil
+	}
 	if !r.counted { // once for each router; a merge during its run counts at the next one
 		mine := map[string]bool{}
 		for _, repo := range r.route.To.Repos {
@@ -1130,9 +1355,9 @@ func (j *job) room(ctx context.Context) (string, error) {
 		}
 		r.counted = true
 	}
-	if limit := j.cfg.Limit("open_requests"); float64(r.taken) >= limit {
+	if float64(r.taken) >= limit {
 		j.settled = true // nothing happened to the ticket, and a later run looks again
-		return "waiting", fmt.Errorf("%.0f requests wait for a merge, which is the limit open_requests", limit)
+		return "waiting", full
 	}
 	r.taken++
 	j.place = true
@@ -1159,6 +1384,11 @@ func (j *job) opened(b *box, i int, open ports.Request) error {
 	}
 	j.top.places.Lock()
 	defer j.top.places.Unlock()
+	if s := j.top.shared; s != nil {
+		added, err := s.opened(j.ledger, q, j.place)
+		j.place = j.place && !added
+		return err
+	}
 	added, err := j.ledger.Opened(q)
 	if added && !j.place {
 		j.top.taken++
@@ -1171,7 +1401,9 @@ func (j *job) opened(b *box, i int, open ports.Request) error {
 func (j *job) leave() {
 	j.top.places.Lock()
 	defer j.top.places.Unlock()
-	if j.place {
+	if s := j.top.shared; j.place && s != nil {
+		s.leave()
+	} else if j.place {
 		j.top.taken--
 	}
 	j.place = false

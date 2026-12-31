@@ -82,6 +82,85 @@ While the factory is stopped, a run from a timer or a CronJob ends with an error
 
 `features.scheduler.on: false` lets jobs run without leases.
 
+### Several projects side by side
+
+With several `routes`, the projects take turns: while the jobs of one project work, the tickets of the next one wait. Switch
+`side_by_side` on, and one factory works on all of them at the same time:
+
+```yaml
+features:
+  scheduler: { on: true, side_by_side: true }
+limits:
+  parallel: 6          # the places of the whole factory
+routes:
+  - name: Shop
+    from: { connection: gh, labels: [factory], path: acme/shop }
+    to:   { connection: gh, repos: [acme/shop] }
+    parallel: 2        # the most places for this project
+  - name: Website
+    from: { connection: gh, labels: [factory], path: acme/website }
+    to:   { connection: gh, repos: [acme/website] }
+```
+
+It is off by default, and with one project it changes nothing. Neither `side_by_side` nor `parallel` in a route makes a finished ticket run again.
+
+**How the places are shared**
+
+- All projects together never have more jobs than `limits.parallel`, and a project never has more than its `routes[].parallel`. The solving of
+  a merge conflict and the repair of the update of a bot take a place too. A job that only waits, such as for a CI, gives its place away until it goes on.
+- A free place goes to the waiting project with the fewest jobs, and with the same number to the one that waits the longest. When
+  only one project has work, it may use all places.
+- A job is never ended to make room. When one project has all places and another one gets a ticket, the ticket waits until the next
+  job ends. To keep a place free for the others, give the busy project a `parallel` below `limits.parallel`.
+- When a round begins, one place is held back for each project until its first look at the tracker has ended.
+- With `run --watch`, a project without work is looked at again as often as `--every` says while the others work. With many places and many projects,
+  a look comes less often, up to once a minute, because all projects together ask the tracker.
+
+**What stays one for the whole factory**
+
+- **The budget of the day.** While jobs of several projects work or wait, each job counts with its whole `usd_per_run` until it ends. A job waits when
+  that does not fit into `usd_per_day` any more. So near the end of the budget fewer jobs work than there are places, and with `usd_per_run: none` and
+  a limit for the day, one job works at a time as long as two projects have work.
+- **`open_requests`** counts the open requests of all projects together, each of them once. Without the switch, each project counts those of its own repos.
+  With several projects, you may want a higher number.
+- **The [breaker](../guides/auto-mode.md#breaker-for-the-whole-factory)** and its trial, the pause at a [usage limit](#a-usage-limit-of-a-model), `stop` and `drain`. A drain ends the jobs of every project after their
+  step, and the next run goes on with each of them. `stop --now` ends all of them.
+
+When the tracker of one project does not answer, only this project waits. It is looked at again after a pause that grows, and the others go on.
+Two projects that list the same ticket do not work on it at the same time.
+
+While `run --watch` works, the first page of the panel and `proofmill order` name each ticket that waits for a place, and which projects have them:
+
+```text
+Waits for a place now (Shop has 2, Website has 4):
+  12 of Shop waits for a place: the project has all of its 2 (routes[].parallel)
+  31 of Website waits for a place
+```
+
+A new number in `routes[].parallel` or `limits.parallel` counts from the next job on. A new project, another connection or another feature counts from the
+next round. So that this round comes, the factory takes no new tickets after such a change, until those that it knows have ended.
+
+### Move a project into this factory
+
+A project that has a factory of its own can move into this one. The two factories do not know of each other, so make sure that never both of them
+have its route. Then no ticket is done twice:
+
+1. In the old factory, take care of what is under way. Let its open requests be merged or closed, because only the factory that opened a request
+   repairs it, merges it and closes its ticket.
+2. End the old factory. `proofmill --data old/data drain` lets each job end after its step. Take away the service or the timer that would start it again, or
+   run `proofmill --data old/data stop` as well.
+3. Copy the entry of the project from the `routes` of the old `factory.yaml` into the new one, with its connections and the variables of their tokens. A
+   connection with a name that the new file already has needs another name.
+4. Compare `limits`, `models` and `features`: they count for all projects of a factory. Set `side_by_side: true`, and `parallel` in the route if the project needs a limit of its own.
+5. Run `proofmill doctor` with the new file. Then let the factory begin its next round, or start it.
+
+The tracker says what is left to do: a ticket with a request has the status for review, so the new factory does not take it. A ticket that still has the
+status and the labels for new work starts from the beginning, also when the old factory had begun with it or had given it up. Take its label away first if you do not want that.
+Before a job begins, it looks for an open request from the branch of its ticket, and a ticket that has one gets no second one.
+
+Do not copy the data folder or parts of it. The audit log is a chain that cannot be joined with another one. Keep the old folder as long as you need its log:
+the results, the costs and the trust that a project has earned for merging start anew in the new factory.
+
 ### Is it alive
 
 `proofmill alive` ends with 0 when the factory gave a sign of life in the last 10 minutes, and with 1 and the reason
@@ -90,6 +169,7 @@ when it did not or when no run ever gave one. It reads only the data folder: `pr
 
 - The sign is a time in `watch.json` in the data folder. The loop that starts jobs writes it, at most once a minute. So
   a loop that hangs gives none, while a long job that takes every place does not matter.
+- With several projects [side by side](#several-projects-side-by-side), each has such a loop. When one of them gives no sign for 5 minutes, the whole factory gives none.
 - After the last ticket a run can still wait for a merge conflict or the update of a bot. It then gives signs only while such a
   job writes to the log. The job may be silent for two hours, or for twice `worker_minutes` or `check_minutes` when that is
   longer. After that it counts as hanging, the signs end, and 10 minutes later the factory is not alive.

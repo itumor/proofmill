@@ -9,6 +9,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/scheduler"
 )
@@ -52,6 +53,7 @@ type Order struct {
 	Waiting  []Ticket
 	NoPlan   []Ticket // its files are not known, so it has no place in the order yet
 	Pairs    []Pair
+	Places   *control.Places // of a running factory whose projects work side by side; nil: nobody shares places
 }
 
 // Make compares the open tickets of the log. now only decides whether a silent job still runs.
