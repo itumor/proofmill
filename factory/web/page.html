@@ -387,6 +387,13 @@
 <p><span>Repository</span><b>{{t .To.Name}}</b><span>{{t .To.Type}}{{if .To.Host}} at {{t .To.Host}}{{end}}</span><span>{{range $i, $l := .Repos}}{{if $i}}, {{end}}{{t $l}}{{end}}</span></p></div>
 {{if $.MayAsk}}<form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}" class="quiet">Check this project<span class="hidden">: {{t .Name}}</span></button><small>Asks the tracker and the repos, and changes nothing there. It takes up to a minute.</small></form>{{end}}</section>
 {{else}}<p>There is no project yet, so no ticket is read.</p>{{end}}
+{{if .Histories}}<div class="section-title"><h2>Secrets in the history</h2></div>
+<p>gitleaks looks once at the whole history of each repo. What it finds there stops no new change. A person has to revoke it.</p>
+{{range .Histories}}{{if .Reason}}<p class="missing"><b>{{t .Repo}}: not scanned yet.</b> The next run tries again: {{t .Reason}}</p>
+{{else if .Count}}<table><caption>{{t .Repo}}: {{.Count}} found</caption><thead><tr><th scope="col">Rule</th><th scope="col">File</th><th scope="col">Commit</th></tr></thead>
+<tbody>{{range .Findings}}<tr><td>{{t .Rule}}</td><td>{{t .File}}</td><td>{{t .Commit}}</td></tr>{{end}}</tbody></table>{{if .More}}<p>{{.More}} more are not shown.</p>{{end}}
+{{else}}<p>{{t .Repo}}: nothing found.</p>
+{{end}}{{end}}{{end}}
 <div class="section-title"><h2>Connections</h2>
 {{if and .MayChange .Extends}}<p>This file extends another one, so connections change only in the file.</p>{{else if .MayChange}}<p><a href="/setup/connection">Add a connection</a></p>{{end}}</div>
 <table class="names"><thead><tr><th scope="col">Name</th><th scope="col">Server</th><th scope="col">Token</th>{{if and .MayChange (not .Extends)}}<th scope="col">Change</th>{{end}}</tr></thead>

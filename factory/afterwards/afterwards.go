@@ -22,6 +22,7 @@ import (
 	"github.com/itumor/proofmill/factory/contract"
 	_ "github.com/itumor/proofmill/factory/engine" // linked in here, because factory/all imports this package
 	"github.com/itumor/proofmill/factory/gates/autonomy"
+	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/provider"
@@ -133,7 +134,10 @@ func (s Session) Allowed(env ports.Env, job, action string) error {
 // revert drafts the reverts and records the result, also when it stops half way. The class of the
 // job loses its trust as soon as a revert is asked for, not only after somebody merged it.
 func (s Session) revert(ctx context.Context, f ports.Forge, j job, why string, practised bool) ([]Reverted, error) {
-	done, err := revert(ctx, f, j, why)
+	done, err := revert(outgoing.With(ctx, outgoing.New(s.RouteEnv(j.route), nil)), f, j, why)
+	if found := outgoing.Is(err); found != nil && slices.ContainsFunc(found.Findings, func(x outgoing.Finding) bool { return x.What == revertText }) {
+		why = "[text withheld: gitleaks finds a secret in the text of the revert]" // the reason is a part of it
+	}
 	detail := map[string]any{"reverts": done, "reason": why, "practised": practised}
 	if err != nil {
 		var known []string

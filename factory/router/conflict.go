@@ -18,6 +18,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
@@ -200,7 +201,7 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	c.Commit = u.pushed
 	done := *c
-	b.Units[i].From, b.Units[i].Merge = c.Base, &done
+	b.Units[i].From, b.Units[i].Guessed, b.Units[i].Merge = c.Base, false, &done
 	if err := j.keep(ctx, b, i, u); err != nil {
 		return "", err
 	}
@@ -430,8 +431,7 @@ func (j *job) landed(ctx context.Context, b *box, i int, id string) error {
 		url, env, _ := j.forge.Remote(u.Repo)
 		git := filepath.Join(j.ledger.Outbox(j.ticket.Key), u.Git)
 		if err := j.attempt(ctx, "request", func() error {
-			_, err := patch.Git(ctx, git, append([]string{"GIT_DIR=" + git}, env...), nil, "push", "--quiet", url, u.Commit+":refs/heads/"+j.branch())
-			return err
+			return j.scan.Push(ctx, outgoing.Push{Dir: git, Env: append([]string{"GIT_DIR=" + git}, env...), URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()})
 		}); err != nil {
 			return err
 		}

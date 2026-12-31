@@ -131,7 +131,7 @@ func says(kind, key, quote string) string {
 	return string(b)
 }
 
-const holds = `waiting waits for T-1: needs it, the ticket says "Show the table of orders" (orchestrate)`
+const heldByT1 = `waiting waits for T-1: needs it, the ticket says "Show the table of orders" (orchestrate)`
 
 func TestRelationsAskedOnceAfterThePlan(t *testing.T) {
 	m := newMatcher(t)
@@ -139,7 +139,7 @@ func TestRelationsAskedOnceAfterThePlan(t *testing.T) {
 	m.usd = 0.5
 	m.want("T-1", "opened")
 	m.wasAsked() // there was no other ticket
-	m.want("T-2", holds)
+	m.want("T-2", heldByT1)
 	m.wasAsked("T-2")
 	if a := m.actions("T-2"); slices.Index(a, "plan") > slices.Index(a, order.Compared) || slices.Contains(a, "gate.plan") {
 		t.Errorf("the log says %v", a)
@@ -151,8 +151,8 @@ func TestRelationsAskedOnceAfterThePlan(t *testing.T) {
 		t.Errorf("%d records, the last is %+v", n, a)
 	}
 	before := m.size()
-	m.want("T-2", holds)
-	m.want("T-2", holds)
+	m.want("T-2", heldByT1)
+	m.want("T-2", heldByT1)
 	m.wasAsked("T-2")
 	if n := m.size(); n != before {
 		t.Errorf("a ticket that still waits wrote %d records", n-before)
@@ -171,7 +171,7 @@ func TestRelationsAskedOnceAfterThePlan(t *testing.T) {
 	m.answers["T-2"] = says("needed", "T-1", "Show the table of orders")
 	m.want("T-2", "opened")
 	m.ends("T-3", "merged")
-	m.want("T-1", strings.Replace(holds, "T-1", "T-2", 1))
+	m.want("T-1", strings.Replace(heldByT1, "T-1", "T-2", 1))
 	m.ends("T-2", "merged")
 	m.want("T-1", "opened")
 	m.wasAsked("T-1", "T-2")
@@ -192,7 +192,7 @@ func TestRelationsAskedOnceAfterThePlan(t *testing.T) {
 	m = newMatcher(t)
 	m.answers["T-2"] = says("needs", "T-1", "Show the table of orders")
 	m.want("T-1", "opened")
-	m.want("T-2", holds)
+	m.want("T-2", heldByT1)
 	m.labels["T-2"] = "free:T-1"
 	m.want("T-2", "opened")
 

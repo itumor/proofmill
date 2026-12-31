@@ -69,7 +69,11 @@ def work():
                 "changes": [{"repo": inp["repos"][0], "files": ["times.sh"]}], "acceptance_checks": [{"name": "unit test", "command": "sh test.sh"}]}}
     if port == "sandbox":
         d, git = unpacked(inp["source_archive"])
-        r = subprocess.run(inp["command"], cwd=d, capture_output=True, text=True)
+        tools = tempfile.mkdtemp()  # in place of the image: a gitleaks that finds nothing
+        with open(tools + "/gitleaks", "w") as f:
+            f.write("#!/bin/sh\nfor a; do [ \"$last\" = --report-path ] && echo '[]' > \"$a\"; last=$a; done\n")
+        os.chmod(tools + "/gitleaks", 0o700)
+        r = subprocess.run(inp["command"], cwd=d, capture_output=True, text=True, env=dict(os.environ, PATH=tools + ":" + os.environ["PATH"]))
         git("add", "-A")
         ok = r.returncode == 0 and how != "no"
         return {"state": "succeeded" if ok else "failed", "patch": git("diff", "--cached", "--binary", "HEAD").decode(), "usage": usage,

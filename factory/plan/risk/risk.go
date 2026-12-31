@@ -52,7 +52,7 @@ func in(names, class, expr string) rule {
 const kind = `(^|[{,\s])["']?kind["']?\s*:\s*["']?`
 
 var files = []rule{
-	r("factory_policy", `(^|/)(factory\.ya?ml|\.proofmill/|codeowners$|\.gitattributes$|cmd/proofmill-update/|factory/selfupdate/)`),
+	r("factory_policy", `(^|/)(factory\.ya?ml|\.proofmill/|codeowners$|\.gitattributes$|\.gitleaks\.toml$|\.gitleaksignore$|cmd/proofmill-update/|factory/selfupdate/)`),
 	r("factory_policy", `(^|/)docs/([^/]+/)*decisions/[^/]+\.json$`), // only a person accepts a decision
 	r("factory_policy", `^lessons/[^/]+/[^/]+/.*\.md$`),              // later jobs follow a merged lesson, see factory/memory
 	r("ci_config", `(^|/)(\.github/(workflows|actions)/|\.gitea/|\.forgejo/|\.circleci/|\.buildkite/|\.tekton/|\.woodpecker|\.drone\.ya?ml|\.travis\.ya?ml|\.gitlab-ci|\.gitlab/ci|jenkinsfile|azure-pipelines|bitbucket-pipelines|[^/]*\.jenkinsfile$|\.husky/|\.?lefthook[^/]*\.(ya?ml|toml|json)$|cloudbuild[^/]*\.(ya?ml|json)$|buildspec[^/]*\.ya?ml$|\.?appveyor\.ya?ml$|atlantis\.ya?ml|\.pre-commit-config)`),

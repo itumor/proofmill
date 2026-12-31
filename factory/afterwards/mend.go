@@ -12,6 +12,7 @@ import (
 
 	proofmill "github.com/itumor/proofmill"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
+	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/internal/domain"
 )
@@ -137,7 +138,7 @@ func (l *look) mend(ctx context.Context, forge ports.Forge, key string, q reques
 		}
 	}
 	if m.URL, err = l.order(ctx, f, "Repair the main branch of "+q.repo, repairText(q, key, commit, link, twice, failures(ctx, forge, q.repo, failed, secrets))); err != nil {
-		if errors.Is(err, ports.ErrNoTicket) {
+		if errors.Is(err, ports.ErrNoTicket) || outgoing.Is(err) != nil { // the next look would write the same
 			m.Reason = short(err, secrets)
 			return did("kept", m)
 		}
@@ -255,6 +256,9 @@ func (l *look) order(ctx context.Context, f *facts, title, text string) (string,
 		o, can := in.(ports.Opener)
 		if !can || !l.Config.Routes[i].RepairsMain() {
 			continue
+		}
+		if err := outgoing.New(l.RouteEnv(i), nil).Texts(ctx, outgoing.Target{}, outgoing.Text{What: "the title of the ticket", Text: title}, outgoing.Text{What: "the text of the ticket", Text: text}); err != nil {
+			return "", err
 		}
 		return o.Open(ctx, title, text)
 	}

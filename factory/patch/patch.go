@@ -130,7 +130,7 @@ func assigns(b []byte) bool {
 }
 
 // FindSecret names the kind of secret found in b, or returns "". known holds the router's own secrets.
-// ponytail: fixed patterns. A scanner such as gitleaks belongs in the deeper_checks port.
+// ponytail: fixed patterns, a second net behind gitleaks, which looks at everything that is sent. See the package outgoing.
 func FindSecret(b []byte, known []string) string {
 	for _, k := range known {
 		if k != "" && bytes.Contains(b, []byte(k)) {
@@ -183,7 +183,7 @@ var classes = []struct {
 	match *regexp.Regexp
 }{
 	{"ci_config", regexp.MustCompile(`(?i)^(\.github/(workflows|actions)/|\.gitea/|\.forgejo/|\.circleci/|\.gitlab-ci|\.gitlab/ci|jenkinsfile|azure-pipelines|atlantis\.yaml)`)},
-	{"factory_policy", regexp.MustCompile(`(?i)(^|/)(factory\.ya?ml|\.proofmill/|codeowners$)`)},
+	{"factory_policy", regexp.MustCompile(`(?i)(^|/)(factory\.ya?ml|\.proofmill/|codeowners$|\.gitleaks\.toml$|\.gitleaksignore$)`)},
 }
 
 // Class returns the protected class of the first file that has one, or "".
