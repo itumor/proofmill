@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -264,26 +265,85 @@ func FromHeaders(provider string, h http.Header, now time.Time) (out []Limit) {
 // over, because a worker can write any number of them.
 var windows = map[string]string{"five_hour": FiveHours, "seven_day": Week, "seven_day_opus": "week, Opus", "seven_day_sonnet": "week, Sonnet", "overage": "extra usage"}
 
-// FromClaudeCode reads the event rate_limit_event, one line of the output stream-json of Claude Code.
-func FromClaudeCode(line []byte, now time.Time) (l Limit, ok bool) {
+// claudeWindow is what Claude Code says about one window: in the event itself, and for each name in
+// unifiedWindows.
+type claudeWindow struct {
+	Status string   `json:"status"`
+	Used   *float64 `json:"utilization"`
+	Reset  int64    `json:"resetsAt"` // seconds
+}
+
+// LimitsFromClaudeCode reads the event rate_limit_event, one line of the output stream-json of Claude
+// Code. Older versions tell of one window, which rateLimitType names, and newer ones of several in
+// unifiedWindows. The named window comes first, and a share in unifiedWindows counts before the one in
+// the event itself. A window that cannot be right is left out and costs no other one.
+func LimitsFromClaudeCode(line []byte, now time.Time) (out []Limit) {
 	var e struct {
-		Type string `json:"type"`
-		Info struct {
-			Status string   `json:"status"`
-			Window string   `json:"rateLimitType"`
-			Used   *float64 `json:"utilization"`
-			Reset  int64    `json:"resetsAt"` // seconds
-		} `json:"rate_limit_info"`
+		Type string          `json:"type"`
+		Info json.RawMessage `json:"rate_limit_info"`
 	}
 	if json.Unmarshal(line, &e) != nil || e.Type != "rate_limit_event" {
-		return l, false
+		return nil
 	}
-	l = Limit{Provider: Claude, Window: windows[e.Info.Window], Used: e.Info.Used, Seen: now}
-	if e.Info.Reset != 0 {
-		l.Reset = time.Unix(e.Info.Reset, 0)
+	// Each part is read for itself, so that a wrong type in one does not lose the others.
+	var info struct {
+		Window  json.RawMessage `json:"rateLimitType"`
+		Unified json.RawMessage `json:"unifiedWindows"`
 	}
-	if l.Used == nil && e.Info.Status == "rejected" { // the provider refuses calls because nothing is left
-		l.Used = new(1.0)
+	if json.Unmarshal(e.Info, &info) != nil {
+		return nil
 	}
-	return l, l.check(now) == nil
+	var named string
+	var unified map[string]json.RawMessage
+	_ = json.Unmarshal(info.Window, &named)    // without a name there is no named window
+	_ = json.Unmarshal(info.Unified, &unified) // an older version has none
+
+	add := func(key string) {
+		var w claudeWindow
+		if raw, ok := unified[key]; ok && json.Unmarshal(raw, &w) != nil {
+			return
+		}
+		if key == named {
+			var old claudeWindow
+			err := json.Unmarshal(e.Info, &old)
+			switch {
+			case w.Used != nil && err == nil:
+				w.Reset = cmp.Or(w.Reset, old.Reset)
+			case w.Used == nil && err != nil:
+				return
+			case w.Used == nil:
+				w.Used, w.Reset = old.Used, cmp.Or(old.Reset, w.Reset)
+				if old.Status == "rejected" {
+					w.Status = old.Status
+				}
+			}
+		}
+		l := Limit{Provider: Claude, Window: windows[key], Used: w.Used, Seen: now}
+		if w.Reset != 0 {
+			l.Reset = time.Unix(w.Reset, 0)
+		}
+		if l.Used == nil && w.Status == "rejected" { // the provider refuses calls because nothing is left
+			l.Used = new(1.0)
+		}
+		if l.check(now) == nil {
+			out = append(out, l)
+		}
+	}
+	if windows[named] != "" {
+		add(named)
+	}
+	for _, key := range slices.Sorted(maps.Keys(windows)) {
+		if _, ok := unified[key]; ok && key != named {
+			add(key)
+		}
+	}
+	return out
+}
+
+// FromClaudeCode returns the first limit of LimitsFromClaudeCode.
+func FromClaudeCode(line []byte, now time.Time) (l Limit, ok bool) {
+	if all := LimitsFromClaudeCode(line, now); len(all) > 0 {
+		return all[0], true
+	}
+	return l, false
 }

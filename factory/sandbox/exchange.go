@@ -269,6 +269,11 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 	case <-ready:
 		return s, nil
 	case <-ended:
+		select {
+		case <-ready: // it started and has ended already, and end tells how
+			return s, nil
+		default:
+		}
 		cmd.Wait() // problem is complete then
 		s.cmd = nil
 		return s, fmt.Errorf("the proxy did not start: %s", problem)
