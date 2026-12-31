@@ -278,6 +278,11 @@ func (c *core) start(ctx context.Context, cmd *exec.Cmd, way *proxy.Config, r po
 		s.cmd = nil
 		return s, fmt.Errorf("the proxy did not start: %s", problem)
 	case <-ctx.Done():
+		select {
+		case <-ready: // a limit was reached right after the start
+			return s, nil
+		default:
+		}
 		return s, errors.New("the proxy did not start in time")
 	}
 }
