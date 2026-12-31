@@ -153,12 +153,22 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	logFile := audit.File(*data)
 	policy.Unsafe = *unsafe
 	changes := config.ChangesFile(*data)
+	recent := newest(logFile)
 	again := func() (*config.Config, error) {
 		c, err := config.Load(*file, changes)
-		if err == nil {
-			c.Unsafe = *unsafe
+		if err != nil {
+			return nil, err
 		}
-		return c, err
+		c.Unsafe = *unsafe
+		if c.WantsDark() { // the file asks for it, and the log says whether it may
+			recs, err := recent()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "the audit log cannot be read, so no project runs without people:", err)
+			} else {
+				autonomy.Darken(c, recs, time.Now())
+			}
+		}
+		return c, nil
 	}
 	load := func() (*config.Config, error) {
 		c, err := again()
@@ -345,6 +355,33 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	return fmt.Errorf("unknown command %q", cmd)
 }
 
+// newest returns what reads the audit log, and reads it again only after it has grown: a run asks for its
+// settings every few seconds.
+func newest(file string) func() ([]audit.Record, error) {
+	var mu sync.Mutex
+	var recs []audit.Record
+	size := int64(-1)
+	return func() ([]audit.Record, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		info, err := os.Stat(file)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		if info.Size() == size {
+			return recs, nil
+		}
+		read, err := audit.Read(file)
+		if err != nil {
+			return nil, err
+		}
+		recs, size = read, info.Size()
+		return recs, nil
+	}
+}
+
 // cleanup prints one line for each branch that is left of a closed request. It only reads.
 func cleanup(ctx context.Context, e command.Env) error {
 	list, err := afterwards.Cleanup(ctx, e)
@@ -502,7 +539,7 @@ func sweep(ctx context.Context, e command.Env, show func(context.Context, comman
 	quiet := *e.Config
 	quiet.Routes = slices.Clone(quiet.Routes)
 	for i := range quiet.Routes {
-		quiet.Routes[i].Autonomy, quiet.Routes[i].AutoMode = "shadow", false
+		quiet.Routes[i].Autonomy, quiet.Routes[i].AutoMode, quiet.Routes[i].Mode = "shadow", false, ""
 	}
 	e.Config = &quiet
 	return errors.Join(err, show(ctx, e, nil), control.Check(e.Data))
@@ -577,6 +614,8 @@ func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
 		}
 	}
 	switch {
+	case atOnce && state.Early(c, u):
+		return "it was open before an admin turned the dark on, so a person merges it"
 	case atOnce && u.Held != "":
 		return u.Held
 	case !u.Green:
@@ -1102,6 +1141,31 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	return nil
 }
 
+// light names each project that asks to run without people and does not, with everything that is open.
+func light(c *config.Config, data string, only ...int) (out []string) {
+	if !c.WantsDark() {
+		return nil
+	}
+	recs, err := audit.Read(audit.File(data))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return []string{fmt.Sprintf("The audit log cannot be read, so no project runs without people: %v.", err)}
+	}
+	for i := range c.Routes {
+		why, open := autonomy.WhyLight(c, i, recs, time.Now())
+		if why == "" || !wanted(only, i) {
+			continue
+		}
+		line := fmt.Sprintf("Route %d asks for mode: dark, but a person merges, because %s.", i+1, strings.TrimSuffix(why, "."))
+		if len(open) > 0 && !strings.Contains(why, open[0]) {
+			line += " Open now: " + strings.Join(open, " ")
+		} else if len(open) == 0 {
+			line += " Every condition is met now, so an admin can turn it on with dark-on."
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
 // breakerLines says for each threshold of the breaker whether it would trip now, and tells of a pause. It changes
 // nothing in the data folder, and it is no problem when one would.
 func breakerLines(c *config.Config, data string) (lines []string) {
@@ -1225,7 +1289,7 @@ func problems(ctx context.Context, c *config.Config, data string, offline bool, 
 	for _, x := range ports.Reach(ports.Env{Config: c}) {
 		out = append(append(out, x.Unfit...), x.Missing...)
 	}
-	out = append(out, reviewer(c)...)
+	out = append(append(out, reviewer(c)...), light(c, data, only...)...)
 	if !offline {
 		out = append(out, live(ctx, c, only...)...)
 	}

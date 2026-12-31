@@ -46,7 +46,7 @@ func (r Route) Project() Project {
 	if len(r.To.Order) > 0 {
 		p.Repos = r.To.Order
 	}
-	if r.AutoMode {
+	if r.AutoMode || r.WantsDark() {
 		return p // it merges alone, whatever the level says
 	}
 	switch l := r.Autonomy.(type) {
@@ -157,6 +157,7 @@ func EditProject(file, revision string, i int, p *Project, changes ...string) (*
 		put(r, "recover", whole(p.Recover))
 		if p.Level != "" { // a person merges at both levels
 			put(r, "auto_mode", nil)
+			put(r, "mode", nil)
 		}
 		if p.Level != "" && !(p.Level == "propose" && child(r, "autonomy") == nil) {
 			put(r, "autonomy", text(p.Level))

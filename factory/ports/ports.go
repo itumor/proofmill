@@ -433,7 +433,7 @@ func made[T any](env Env, port, name string) (p T, err error) {
 	if !ok {
 		return p, fmt.Errorf("feature %s has no provider %q", port, name)
 	}
-	env.Name, env.Settings = name, env.Config.Feature(port).Settings
+	env.Name, env.Settings = name, env.Config.FeatureOf(port, env.Route).Settings
 	if p, err = make(env); err != nil {
 		return p, fmt.Errorf("feature %s: %w", port, err)
 	}

@@ -401,11 +401,12 @@ h3 a, h3 small { font-weight: 400; margin-left: .75rem; }
 .fields:is([action="/setup/ways"], [action="/setup/connection"], [action="/setup/automation"]) > :is(p, .bar) { grid-column: 1 / -1; margin: 0; }
 .fields.narrow fieldset { margin-bottom: 0; }
 .fields[action="/setup/automation"] { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.fields[action="/setup/automation"] > fieldset:last-of-type { grid-column: 2; grid-row: 1 / span 2; }
 .switches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1.5rem; }
-.fields .override { padding: .8rem 1rem; border-left: 4px solid var(--amber); background: var(--floor); max-width: none; }
-.fields:has([name="auto_mode"]:not(:checked)) .override { display: none; }
-.fields:has([name="auto_mode"]:checked) fieldset + fieldset { border-color: var(--edge); }
-.fields:has([name="auto_mode"]:checked) .switches .group { color: var(--soft); }
+.fields .override { clear: both; padding: .8rem 1rem; border-left: 4px solid var(--amber); background: var(--floor); max-width: none; }
+.fields:has([name="auto_mode"]:not(:checked)) .by-auto, .fields:has([name="mode"]:checked) .by-auto, .fields:has([name="mode"]:not(:checked)) .by-dark { display: none; }
+.fields:has([name="auto_mode"]:checked) fieldset:last-of-type { border-color: var(--edge); }
+.fields:has([name="auto_mode"]:checked):has([name="mode"]:not(:checked)) .switches .group, .fields:has([name="mode"]:checked):has(.live) .switches .group { color: var(--soft); }
 .fields[action="/setup/limits"] { max-width: none; border-top: 3px solid var(--machine); }
 .fields[action="/setup/limits"] > p { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) 9rem minmax(0, 2fr) 8rem; gap: .5rem 1.5rem; max-width: none; margin: 0; padding: .85rem 1rem; border-bottom: 1px solid var(--rule); background: var(--sheet); }
 .fields[action="/setup/limits"] p > :is(label, small) { margin: 0; }
@@ -545,7 +546,8 @@ button.halt { background: var(--stop); border-color: var(--stop); color: var(--o
   .cost-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cost-grid > :first-child, .cost-grid > :nth-child(2) { grid-column: 1 / -1; }
   .fields[action="/setup/automation"] { grid-template-columns: minmax(0, 1fr); }
-  .fields[action="/setup/automation"] > fieldset:first-of-type > p { max-width: none; }
+  .fields[action="/setup/automation"] > fieldset:last-of-type { grid-column: auto; grid-row: auto; }
+  .fields[action="/setup/automation"] > fieldset:not(:last-of-type) > p { max-width: none; }
   .cards fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 62rem) {

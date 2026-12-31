@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/packs"
 )
@@ -262,7 +263,7 @@ func capital(t string) string {
 
 // save asks for the right, records the change and writes the file, in this order: a change that is
 // not in the log must not exist.
-func (s *server) save(v *visit, d *config.Draft, detail map[string]any) {
+func (s *server) save(v *visit, d *config.Draft, detail map[string]any, after ...func() error) {
 	if !s.allowed(v, ports.AuthRequest{Action: "configure"}) {
 		return
 	}
@@ -284,6 +285,19 @@ func (s *server) save(v *visit, d *config.Draft, detail map[string]any) {
 		}
 		s.fail(v.w, err)
 		return
+	}
+	after = append([]func() error{func() error { // every change can end the dark of a project, also one that is taken back later
+		recs, err := s.log.Records()
+		if err == nil {
+			_, err = autonomy.Fall(d.New, recs, s.recorder(v), time.Now())
+		}
+		return err
+	}}, after...)
+	for _, f := range after {
+		if err := f(); err != nil {
+			s.fail(v.w, err)
+			return
+		}
 	}
 	s.reload()
 	http.Redirect(v.w, v.r, "/setup", http.StatusSeeOther)

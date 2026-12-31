@@ -45,7 +45,7 @@ It prints one line for each condition, `met`, `not met` or `not known`, and what
 The last three are the numbers of `proofmill results` for the tickets that began in the last 30 days. With fewer than 20
 merged tickets they are `not known`, and the last one also with fewer than 20 that are old enough. The targets are fixed.
 
-The command only reads the settings and the audit log, and turns nothing on. It ends with the exit code 0 only when every
+The command only reads the settings and the audit log, and turns nothing on. [Dark](dark.md) asks the same conditions. It ends with the exit code 0 only when every
 condition is met: `not known` never counts as met. It does not check the points 2, 3 and 7 above, so look at them yourself.
 
 ## Turn it on
@@ -68,6 +68,9 @@ needs an extra tick. Auto mode does not change the single switches. When you tur
 A change counts from the next job, also while the factory runs. A switch that you turn off counts at once
 for merges, and so does a class that you add to `extra_protected_classes`. When you change the labels, repos or
 connections of a project during a round, that round keeps its old switches but merges nothing of it without a person.
+
+A project whose numbers are good can go one step further: [Dark](dark.md) adds more protection, and goes back to a
+person by itself when the results get worse.
 
 What has to be true for a merge at once, and what a second account for approvals does, is in
 [Merge at once](../govern/README.md#merge-at-once).

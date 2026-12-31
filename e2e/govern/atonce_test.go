@@ -66,6 +66,8 @@ func (l *line) account(writer bool) *server {
 func newLine(t *testing.T) *line {
 	t.Helper()
 	s := gitea(t)
+	own := *s // a test can give its line another program
+	s = &own
 	l := &line{server: s, t: t, repo: s.emptyRepo(t), dir: t.TempDir()}
 	l.full = "factory/" + l.repo
 	for _, f := range []string{"a", "b"} {

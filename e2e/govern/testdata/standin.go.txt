@@ -1,0 +1,23 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"time"
+
+	"github.com/itumor/proofmill/factory/audit"
+	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
+)
+
+// The program of the test in dark_test.go gets this file with -overlay, so no other build has it. The lines of
+// open.txt in the working folder are the conditions that are open. A new repo has no 30 days of results.
+func init() {
+	autonomy.OpenConditions = func(*config.Config, int, []audit.Record, time.Time) (open []string) {
+		b, _ := os.ReadFile("open.txt")
+		for line := range strings.Lines(string(b)) {
+			open = append(open, strings.TrimSpace(line))
+		}
+		return open
+	}
+}

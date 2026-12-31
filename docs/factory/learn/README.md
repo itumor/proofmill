@@ -71,6 +71,7 @@ proofmill results --json                 the same numbers for a program, with ev
 proofmill results --target 0.05          also: did more than 5 % of the merged tickets break something?
 proofmill results --by version           the numbers for each version of the factory: better or worse than before?
 proofmill results compare a.json b.json  which of two versions of a workflow passes more tickets?
+proofmill replay --with new.yaml ...     run past tickets with both versions, and write these two files
 ```
 
 The report begins with five numbers that say how well the factory works alone. Each one is `n of m`:
@@ -189,8 +190,8 @@ line says that nothing is measured yet. In `--json` a picked ticket has `sample`
 
 ## Try a change of the factory before you keep it
 
-Two commands say in numbers whether a change of the factory itself does better. Neither of them changes a file, a
-setting or a prompt. The decision is a person's, in a normal review.
+Three commands say in numbers whether a change of the factory itself does better. None of them changes a setting or a
+prompt. The decision is a person's, in a normal review.
 
 ### Measure a new review prompt: `review-score --prompt`
 
@@ -214,10 +215,46 @@ PROOFMILL_IMAGE=proofmill:review-score bin/proofmill --config e2e/judge/reviewer
 - Keep the part of the prompt that describes the answer. Without it the cases end with "no usable answer".
 - To keep a prompt, change `review.md` in a request, with both results in its text.
 
+### Run past tickets with a changed workflow: `replay`
+
+Change a check, a role, a prompt of a pack or another setting in a copy of `factory.yaml`, and do past jobs again: once
+with the settings of today and once with the copy. **Each run costs money**, about as much as the first try of the job.
+
+1. Copy `factory.yaml` to `new.yaml` in the same folder, because paths such as `./my-pack` start there. Change the copy.
+   For a changed pack, copy its folder too, and name the new folder in `new.yaml`.
+2. Look at what would run. This costs nothing:
+
+```bash
+proofmill replay --with new.yaml --max-usd 30 --out bench --dry-run
+```
+
+3. Run the same line without `--dry-run`. It ends with the command that compares the two versions:
+
+```bash
+proofmill results compare 'bench/old.json' 'bench/new.json'
+```
+
+| Word | Meaning |
+|---|---|
+| `--with FILE` | the changed settings. Changes that you made in the panel count for both versions |
+| `--max-usd N` | the most that all runs together may cost. When `usd_per_day` leaves less for today, that counts |
+| `--max-runs N` | the most runs, 40 without the flag. A job takes two, so 40 is enough for the 20 jobs that a comparison needs |
+| `--out DIR` | a new folder for the two files. `DIR/old` and `DIR/new` are the data folders of the two versions, with the log and the cost of each run and the text of the tickets |
+| `job...` | the jobs. Without names: the newest ones that have a result |
+
+- **Nothing of the factory changes.** The command opens no request, merges nothing, and writes to no setting, log, ticket or branch. It reads a copy of the log and works in clones. Because the log does not change, its cost does not count for `usd_per_day` of later runs.
+- **Where a job starts:** a merged job from the commit before its merge, every other one from the newest commit that the default branch had when its plan was made. A job whose plan changes several repos is left out.
+- **What a job has to pass:** the acceptance checks of its old plan, with both versions, and then all checks of that version: `tests`, `deeper_checks` and `review_agent`. When the new version lacks a check, the command warns: then more tickets can pass just because less is checked.
+- It is the first try only. A real job may repair its change after a failed check, and a person may have to approve its plan. So both versions pass fewer tickets here than in real work.
+- A job without a verdict, such as after an error of the sandbox, is in neither file. The command names it and ends with an error, and the files hold the other jobs.
+- When the money is used up, or somebody ran `proofmill stop`, no other run starts. The files hold the jobs that ran with both versions. A call that is on its way can cost a little more than the cap.
+- Below 20 jobs the command says that the sample is too small, before it starts and at the end.
+- The built-in review prompt is no setting. Measure it with [`review-score --prompt`](#measure-a-new-review-prompt-review-score---prompt).
+
 ### Compare two versions of a workflow: `results compare`
 
-When you have run the same tickets with the old and with the new version of a check, a prompt or a role, save what
-became of them and compare. It reads two files, calls no model and costs nothing:
+`results compare` reads the two files of a replay, calls no model and costs nothing. It also takes what `results --json`
+printed for two data folders with the same tickets:
 
 ```bash
 proofmill --data old-data results --json > old.json
@@ -238,12 +275,11 @@ This is an estimate from past tickets. A person decides.
 | `do not propose` | it passes as many or fewer, it costs more, or some of its calls have no price |
 | `not enough data` | fewer than 20 tickets. `--min` sets a higher number, never a lower one |
 
-- **A ticket passed** when its change is merged and did not break anything, or when its request waits for the merge and no check of it failed. What stopped, broke something, was reverted or was closed did not pass.
+- **A ticket passed** when its change is merged and did not break anything, or when its request waits for the merge and no check of it failed. With requests switched off, as in a replay, it passed when its change passed every check. What stopped, broke something, was reverted or was closed did not pass.
 - **Refused with an error:** two files that are not about the same tickets, by the name of the job; a ticket that still runs or waits for something before its request; and a file that is not from `results --json`.
 - Each verdict ends the command without an error. A script has to read the line.
 - `propose` means more tickets, also when it is only one more. The two numbers at the end of the line show how many changed sides: 5 to 0 says more than 6 to 5.
 - Past tickets were written for the old version, so the result is an estimate and no proof.
-- Nothing runs the tickets again for you yet. You need two data folders with the same tickets.
 
 ### Compare the versions of the factory: `results --by version`
 
@@ -654,7 +690,8 @@ file to `lesson propose`. For a job that did not stop it prints `no failure to l
 A replay repeats the job of the lesson from the same base commit. The lesson stays only when more runs
 pass with it than without it, and most runs with it pass. Otherwise, also when it makes no
 difference, the command drafts a request that removes it, and a person decides. Three runs show a
-clear effect only.
+clear effect only. Like a job, it gives the writer the text of the packs and hides
+[hidden scenarios](../judge/README.md) from it.
 
 A lesson from a ticket or a repo is hostile text until somebody has read it. Read it like code.
 
