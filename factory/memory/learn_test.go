@@ -16,6 +16,7 @@ import (
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 )
@@ -113,6 +114,9 @@ func recovered(n int) (out []step) {
 	}
 	return out
 }
+
+// byDrain is the reason of a job that a drain ended.
+var byDrain = (&control.Drain{By: "otto", At: time.Now()}).Error()
 
 func merged(url string) []step {
 	return []step{ended("opened", "", url), {"request.state", map[string]any{"url": url, "state": "merged", "merged_at": time.Now()}}}
@@ -288,16 +292,20 @@ func TestLearnPicksJobs(t *testing.T) {
 		steps []step
 		want  bool
 	}{
-		"merged after three tries": {slices.Concat(planned("J-1", "a/b"), recovered(2), merged(url)), true},
-		"merged after two tries":   {slices.Concat(planned("J-1", "a/b"), recovered(1), merged(url)), false},
-		"not merged yet":           {slices.Concat(planned("J-1", "a/b"), recovered(2), []step{ended("opened", "", url)}), false},
-		"stopped":                  {append(planned("J-1", "a/b"), refusedBy("Go: test")...), true},
-		"goes on in the next run":  {append(planned("J-1", "a/b"), ended("failed", "context canceled")), false},
-		"still works":              {append(planned("J-1", "a/b"), recovered(4)...), false},
-		"two repos":                {append(planned("J-1", "a/b", "a/c"), refusedBy("Go: test")...), false},
-		"a repo of no route":       {append(planned("J-1", "x/y"), refusedBy("Go: test")...), false},
-		"stopped before a plan":    {[]step{{"gate.start", map[string]any{"allow": true}}, ended("failed", "the model server is away")}, false},
-		"a person was faster":      {slices.Concat(planned("J-1", "a/b"), refusedBy("Go: test"), []step{{"lesson.proposed", map[string]any{}}}), false},
+		"merged after three tries":     {slices.Concat(planned("J-1", "a/b"), recovered(2), merged(url)), true},
+		"merged after two tries":       {slices.Concat(planned("J-1", "a/b"), recovered(1), merged(url)), false},
+		"a try that a drain gave back": {slices.Concat(planned("J-1", "a/b"), recovered(1), []step{ended("waiting", byDrain)}, recovered(1), merged(url)), false},
+		"a try after a drain":          {slices.Concat(planned("J-1", "a/b"), recovered(1), []step{ended("waiting", byDrain)}, recovered(2)[1:], merged(url)), true},
+		"new tries after a question":   {slices.Concat(planned("J-1", "a/b"), recovered(1), []step{ended("waiting", "a person has to approve the plan")}, recovered(1), merged(url)), true},
+		"new tries after a failure":    {slices.Concat(planned("J-1", "a/b"), recovered(1), []step{ended("failed", "EOF")}, recovered(1), merged(url)), true},
+		"not merged yet":               {slices.Concat(planned("J-1", "a/b"), recovered(2), []step{ended("opened", "", url)}), false},
+		"stopped":                      {append(planned("J-1", "a/b"), refusedBy("Go: test")...), true},
+		"goes on in the next run":      {append(planned("J-1", "a/b"), ended("failed", "context canceled")), false},
+		"still works":                  {append(planned("J-1", "a/b"), recovered(4)...), false},
+		"two repos":                    {append(planned("J-1", "a/b", "a/c"), refusedBy("Go: test")...), false},
+		"a repo of no route":           {append(planned("J-1", "x/y"), refusedBy("Go: test")...), false},
+		"stopped before a plan":        {[]step{{"gate.start", map[string]any{"allow": true}}, ended("failed", "the model server is away")}, false},
+		"a person was faster":          {slices.Concat(planned("J-1", "a/b"), refusedBy("Go: test"), []step{{"lesson.proposed", map[string]any{}}}), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSchool(t, func(bool) bool { return true })

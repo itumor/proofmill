@@ -110,6 +110,7 @@ func (j *job) clash(ctx context.Context, b *box, i int, mine *unit, id, url stri
 // giveUp leaves the conflict to a person and says why.
 func (j *job) giveUp(b *box, i int, c Conflict, why string) error {
 	c.Reason = j.withheld(why)
+	delete(j.did, b.Units[i].Repo) // nobody goes on from it
 	if err := j.record("conflict.kept", j.ticket.Key, c); err != nil {
 		return err
 	}
@@ -164,43 +165,30 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 		return "", nil
 	}
 
-	size, sides, err := j.merge(ctx, u, from, c.Base)
-	if err != nil {
-		return "", err
-	}
-	for f := range sides {
-		c.Files = append(c.Files, f)
-	}
-	slices.Sort(c.Files)
-	if err := j.record("conflict.found", j.ticket.Key, c); err != nil {
-		return "", err
-	}
-	if ok, err := j.again(ctx, "conflict", u.repo, "the request has a merge conflict"); err != nil {
-		return "", err
-	} else if !ok {
-		return "no try is left" + j.used(), nil
-	}
-	c.Try = j.tries
-
-	if why, err := u.lost(ctx, from, c.Base); why != "" || err != nil {
-		return why, err
-	}
-	c.By = "git"
-	if len(sides) > 0 {
-		if kept, err := j.keepBoth(ctx, u.clone, size, c.Files, from, c.Base, u.pushed); err != nil {
+	u.merging = c
+	defer func() { u.merging = nil }()
+	left := j.leftOf(u.repo, u.pushed, true) // a writer finished this work before a drain, and its try is taken
+	if left != nil && !left.Solve {
+		if err := j.clear(ctx, u, c.Base); err != nil {
 			return "", err
-		} else if !kept {
-			c.By = "writer"
-			if why, err := j.solve(ctx, u, size, c.Files, sides, from, c.Base); why != "" || err != nil {
-				return why, err
-			}
+		}
+		if err := j.takeUp(ctx, u); err != nil {
+			return "", err
+		}
+		if u.back == nil {
+			left = nil // it does not fit any more, so another writer solves the conflict, with a try of its own
 		}
 	}
-
-	if err := j.onto(ctx, u, c.Base); err != nil {
-		return "", err
+	if u.back != nil {
+		c.Files, c.Try, c.By = left.Merge.Files, left.Merge.Try, left.Merge.By
+		u.good = "" // what was proven on the old base does not count
+		u.round++
+	} else {
+		if why, err := j.combine(ctx, u, c, from, left); why != "" || err != nil {
+			return why, err
+		}
+		u.given = true
 	}
-	u.given = true
 	if state, err := j.write(ctx, u, "", false); state == "refused" {
 		return err.Error(), nil
 	} else if state != "" {
@@ -218,7 +206,7 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	if err := j.landed(ctx, b, i, id); errors.Is(err, errMoved) {
 		return err.Error(), nil
-	} else if errors.Is(err, errAway) {
+	} else if errors.Is(err, errAway) || errors.As(err, new(drain)) {
 		return "", err // nobody can ask it now
 	} else if err != nil {
 		if there, unknown := j.tip(ctx, u.repo, j.branch()); unknown == nil && there != c.Head && there != c.Commit {
@@ -227,6 +215,62 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 		return "", err
 	}
 	return "", nil
+}
+
+// combine merges the newest base c.Base into the work of u, which began at from, and leaves the result in
+// the tree of u and that base in its clone. left is what a drain left of this work, or nil. why says why a
+// person has to go on.
+func (j *job) combine(ctx context.Context, u *unit, c *Conflict, from string, left *effort) (why string, err error) {
+	size, sides, err := j.merge(ctx, u, from, c.Base)
+	if err != nil {
+		return "", err
+	}
+	for f := range sides {
+		c.Files = append(c.Files, f)
+	}
+	slices.Sort(c.Files)
+	if err := j.record("conflict.found", j.ticket.Key, c); err != nil {
+		return "", err
+	}
+	if left == nil {
+		if ok, err := j.again(ctx, "conflict", u.repo, "the request has a merge conflict"); err != nil {
+			return "", err
+		} else if !ok {
+			return "no try is left" + j.used(), nil
+		}
+	}
+	c.Try = j.tries
+
+	if why, err := u.lost(ctx, from, c.Base); why != "" || err != nil {
+		return why, err
+	}
+	c.By = "git"
+	if len(sides) > 0 {
+		if kept, err := j.keepBoth(ctx, u.clone, size, c.Files, from, c.Base, u.pushed); err != nil {
+			return "", err
+		} else if !kept {
+			c.By = "writer"
+			if why, err := j.solve(ctx, u, size, c.Files, sides, left, from, c.Base); why != "" || err != nil {
+				return why, err
+			}
+		}
+	}
+
+	j.owed = false // the try is used, also when git needed no writer
+
+	ctx = context.WithoutCancel(ctx) // as in finish
+	if err := j.onto(ctx, u, c.Base); err != nil {
+		return "", err
+	}
+	model := ""
+	if c.By == "writer" {
+		w, err := j.worker()
+		if err != nil {
+			return "", err
+		}
+		model = w.Model
+	}
+	return "", j.finish(ctx, u, model)
 }
 
 // tipOfBase fetches the newest commit of the base branch into the clone of u.
@@ -569,9 +613,9 @@ func added(ctx context.Context, clone, base, side string) (more map[int][]byte, 
 }
 
 // solve gives the files in conflict to the writer, and nothing else of the repo. The answer is staged
-// in the clone. why says why a person has to go on: also for a scenario of one of the bases, which the
-// writer must neither see nor change.
-func (j *job) solve(ctx context.Context, u *unit, size int, files []string, sides map[string][2]bool, bases ...string) (why string, err error) {
+// in the clone. left is what a drain left of this work, or nil. why says why a person has to go on: also for
+// a scenario of one of the bases, which the writer must neither see nor change.
+func (j *job) solve(ctx context.Context, u *unit, size int, files []string, sides map[string][2]bool, left *effort, bases ...string) (why string, err error) {
 	w, err := j.worker()
 	if err != nil {
 		return "", err
@@ -630,21 +674,39 @@ func (j *job) solve(ctx context.Context, u *unit, size int, files []string, side
 		}
 		task += "\n- " + oneLine(Visible(f)) + ": " + what
 	}
-	for feedback := task; ; {
+	again := func(problem string) string { return "The last answer was refused: " + problem + "\n\n" + task }
+	feedback := task
+	if left != nil && left.Solve {
+		j.adopt(u, left)
+		if !left.Paid {
+			if ok, err := j.again(ctx, "conflict", u.repo, left.Why); err != nil {
+				return "", err
+			} else if !ok {
+				return left.Why + j.used(), nil
+			}
+		}
+		feedback = again(left.Why)
+	}
+	for {
 		result, err := j.build(ctx, u, w, "conflict", source, feedback)
 		if err != nil {
 			return "", err
 		}
-		problem, err := j.take(ctx, u, size, clone, result, files, sides)
+		problem, err := j.take(context.WithoutCancel(ctx), u, size, clone, result, files, sides)
 		if err != nil || problem == "" {
 			return "", err
 		}
+		did, err := j.finished(ctx, u, w.Model)
+		if err != nil {
+			return "", err
+		}
+		did.Patch, did.Lost, did.Solve, did.Why = nil, true, true, problem    // the next writer begins from the conflict, not from this answer
 		if ok, err := j.again(ctx, "conflict", u.repo, problem); err != nil { // without a pause: the writer has something new to go on
 			return "", err
 		} else if !ok {
 			return problem + j.used(), nil
 		}
-		feedback = "The last answer was refused: " + problem + "\n\n" + task
+		feedback = again(problem)
 	}
 }
 
@@ -848,6 +910,11 @@ func (r *Router) mend(ctx context.Context, b *box) (state string) {
 			return "failed", err
 		}
 		j.tries = max(j.tries, ready.Tries)
+		if last, err := j.savedStep(j.ticket.Key); err != nil {
+			return "failed", err
+		} else if last != nil && last.Print == j.print {
+			j.tries, j.left, j.drained = max(j.tries, *last.Tries), last, last.byDrain()
+		}
 		if err := j.record("publish.resume", j.ticket.Key, nil); err != nil {
 			return "failed", err
 		}

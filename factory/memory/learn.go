@@ -174,16 +174,43 @@ func usedToday(recs []audit.Record, now time.Time) (mine, all float64) {
 	return mine, all
 }
 
+// tried counts the new tries of a job, of the writer or of another step, in all its runs.
+type tried struct{ n, last, back int }
+
+func (t *tried) take(r audit.Record) {
+	switch {
+	case r.Action == "recover":
+		var d struct{ Try int }
+		json.Unmarshal(r.Detail, &d)       // what does not fit stays empty
+		if d.Try == 0 || d.Try != t.back { // else a drain gave this try back, and it is told a second time
+			t.n++
+		}
+		t.last, t.back = d.Try, 0
+	case r.Action == "job.waiting" && t.last > 0:
+		var d struct{ Result struct{ Reason string } }
+		json.Unmarshal(r.Detail, &d) // what does not fit stays empty
+		if t.back = 0; results.Drained(d.Result.Reason) {
+			t.back = t.last
+		}
+		t.last = 0
+	case r.Action == "job.waiting": // it did not begin, so the try is still to come
+	case strings.HasPrefix(r.Action, "job."):
+		t.last, t.back = 0, 0
+	}
+}
+
 func hardest(recs []audit.Record, c *config.Config, now time.Time) *pupil {
 	known := map[string]*pupil{}
 	var begun []*pupil
-	tries, repos := map[string]int{}, map[string][]string{}
+	tries, repos := map[string]*tried{}, map[string][]string{}
 	for _, r := range recs {
 		job, mine := strings.CutPrefix(r.Job, learnJob)
 		if !mine {
+			if tries[job] == nil {
+				tries[job] = &tried{}
+			}
+			tries[job].take(r)
 			switch r.Action {
-			case "recover": // each of them is one more try, of the writer or of another step
-				tries[job]++
 			case "plan":
 				var d struct{ Plan contract.Plan }
 				json.Unmarshal(r.Detail, &d) // what does not fit stays empty
@@ -215,7 +242,7 @@ func hardest(recs []audit.Record, c *config.Config, now time.Time) *pupil {
 		}
 	}
 	for _, j := range results.Of(recs, c, now) {
-		hard := j.Outcome.Merged() && 1+tries[j.Key] >= hardTries
+		hard := j.Outcome.Merged() && 1+tries[j.Key].n >= hardTries
 		stopped := j.Outcome == results.Stopped && j.Needs() // else the next run goes on with it
 		p := known[j.Key]
 		if !hard && !stopped || p != nil && p.ended || now.Sub(j.Last) > learnedFor || len(repos[j.Key]) != 1 {
@@ -377,7 +404,7 @@ func lessonFrom(recs []audit.Record, c *config.Config, job string, t contract.Ti
 			once(&reasons, fixed(x.Text))
 		}
 	}
-	tries := 1
+	tries := tried{n: 1}
 	for _, r := range recs {
 		if r.Job != job {
 			continue
@@ -388,9 +415,9 @@ func lessonFrom(recs []audit.Record, c *config.Config, job string, t contract.Ti
 			Plan            contract.Plan
 		}
 		json.Unmarshal(r.Detail, &d) // what does not fit stays empty
+		tries.take(r)
 		switch r.Action {
 		case "recover":
-			tries++
 			cause(causeOf(r, d.Repo, d.Cause, c))
 		case "ci":
 			if d.CI == "failed" {
@@ -414,7 +441,7 @@ func lessonFrom(recs []audit.Record, c *config.Config, job string, t contract.Ti
 			}
 		}
 	}
-	head := fmt.Sprintf("# Job %s needed %d tries\n\n", job, tries)
+	head := fmt.Sprintf("# Job %s needed %d tries\n\n", job, tries.n)
 	for _, j := range results.Of(recs, c, time.Now()) {
 		if j.Key == job && j.Outcome == results.Stopped {
 			head = fmt.Sprintf("# Job %s stopped\n\n", job)

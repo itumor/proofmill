@@ -727,7 +727,7 @@ project, and does not change the cost of the job. A call that was under way at t
 
 **Tickets come first.** A replay runs only in a place of `parallel` that is free, one at a time. When a ticket wants the
 place, the replay ends and is done again later; what it cost is spent. While no job works, the round stays open for
-the replays and looks for tickets at the interval of `--every`. No replay starts after `stop`, during a pause of the breaker,
+the replays and looks for tickets at the interval of `--every`. No replay starts after `stop` or `drain`, during a pause of the breaker,
 or after a change of the settings file, until the next round.
 
 **Turn it off** with `learn: false`, or `learn_usd_per_day: 0`. The commands above work as before, and merged lessons stay in

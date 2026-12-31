@@ -28,9 +28,6 @@ func (j *job) repeated(ctx context.Context, u *unit, step, why string) (string, 
 		return "", err
 	}
 	earlier := slices.Index(j.seen[u.repo], sum) + 1
-	if j.seen == nil {
-		j.seen = map[string][]string{}
-	}
 	j.seen[u.repo] = append(j.seen[u.repo], sum) // also over a new plan, which begins with a new unit
 	if earlier == 0 {
 		return "", nil

@@ -51,7 +51,7 @@ func (j *job) waits(step string) bool {
 // wait takes the result of a step. When the forge is away, it pauses and says that the step has to run again.
 // That uses no try, because the tries belong to the writer. Else bad is the result.
 func (o *outage) wait(ctx context.Context, j *job, step string, err error) (again bool, bad error) {
-	if !j.waits(step) || ctx.Err() != nil {
+	if !j.waits(step) || ctx.Err() != nil || errors.As(err, new(drain)) {
 		return false, err
 	}
 	if !away(ctx, err) {
@@ -73,10 +73,11 @@ func (o *outage) wait(ctx context.Context, j *job, step string, err error) (agai
 		return false, ports.Final(fmt.Errorf("%w (%w for %.0f minutes; the work is kept, and the next run goes on with it)", err, errAway, forgeEnd.Minutes()))
 	}
 	j.rest()
-	select {
-	case <-ctx.Done():
+	if !j.nap(ctx, ciPause(waited)) {
 		return false, err
-	case <-time.After(ciPause(waited)):
-		return true, nil
 	}
+	if why := j.draining(); why != nil { // the work is kept, and the next run waits again
+		return false, errors.Join(err, drain{why})
+	}
+	return true, nil
 }

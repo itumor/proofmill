@@ -110,6 +110,11 @@ func play(v string) {
 	}
 	working := false
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if control.Draining(data) != nil {
+			write("route-shop/step.json", "saved by "+v)
+			fail(k.Close())
+			return
+		}
 		if stopped := control.Stopped(data) != nil; stopped == !working {
 			continue
 		} else if stopped { // the job that works comes to its end first
@@ -590,6 +595,70 @@ func TestAStopOfAPersonStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.alone("good")
+}
+
+// A person who drains the new version during its watch wants it to end. That says nothing against the version, and
+// what the drain saved stays where the next run looks for it.
+func TestADrainOfAPersonIsNoFault(t *testing.T) {
+	t.Parallel()
+	drain := func(s *scene) {
+		s.Helper()
+		s.person(func(log *audit.Log, data, who string) error {
+			_, err := control.DrainKeeper(log, data, who, time.Hour)
+			return err
+		})
+	}
+	goesOn := func(s *scene) {
+		s.Helper()
+		if s.read("route-shop/step.json") != "saved by good" {
+			s.Fatal("what the drain saved is gone")
+		}
+		if pids, err := s.updater().running(); err != nil || len(pids) != 0 {
+			s.Fatalf("processes %v run after the drain: %v", pids, err)
+		}
+		if err := s.updater().start(waittest.Context(s)); err != nil {
+			s.Fatal(err)
+		}
+		s.update()
+		s.alone("good")
+		if got := s.actions(); !slices.Equal(got, []string{"update.began", "update.stays"}) {
+			s.Errorf("the log says %q", got)
+		}
+	}
+	t.Run("between two updaters", func(t *testing.T) {
+		t.Parallel()
+		s := started(t, "good")
+		s.dies("released")
+		drain(s)
+		waittest.Until(t, func() error {
+			if pids, err := s.updater().running(); err != nil || len(pids) > 0 {
+				return fmt.Errorf("processes %v still run: %v", pids, err)
+			}
+			return nil
+		})
+		s.update()
+		goesOn(s)
+	})
+	t.Run("while one watches", func(t *testing.T) {
+		t.Parallel()
+		s := started(t, "good")
+		s.dies("ordered")
+		s.person(halt) // keeps the watch open
+		over := make(chan error, 1)
+		go func() { over <- s.process("").Run() }()
+		waittest.Until(t, func() error {
+			if b, _ := os.ReadFile(filepath.Join(s.dir, "state.json")); !strings.Contains(string(b), `"tried": true`) {
+				return errors.New("the trial has not passed yet")
+			}
+			return nil
+		})
+		drain(s)
+		if err := waittest.Receive(t, over, "the end of the updater"); err != nil {
+			t.Fatal(err)
+		}
+		s.person(control.Release)
+		goesOn(s)
+	})
 }
 
 // A stop that the same person took back again is no reason to stay stopped.
