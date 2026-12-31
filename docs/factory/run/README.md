@@ -119,6 +119,50 @@ The score is impact + urgency - risk - cost:
 Tickets with equal scores keep the order in which they came. A ticket whose class is not known, such as one that has no plan
 yet, is always last. With `--watch`, only a round that worked on a ticket prints the block.
 
+### The order of the tickets
+
+`proofmill order` shows which open tickets wait for each other and why, and which would start next. It only reads the
+audit log and the settings: it writes nothing, asks no forge, tracker or model, and **changes no start**. The factory still
+starts jobs as described above.
+
+```bash
+proofmill --data data order
+```
+
+```text
+Would start next (4 of 4 places are free):
+  a-app-1: needed by 1, files in its plan: 2
+  a-app-4: needed by 0, files in its plan: 1
+Waiting:
+  a-app-2 waits for a-app-1: label after:a-app-1 (person)
+  a-app-3 waits for a-app-1: both change page.html (files)
+One after the other, in either order:
+  a-app-2 and a-app-3: both change page.html (files)
+This only informs. It changes no start.
+```
+
+Each reason ends with its source. There are two relations:
+
+- **needs** comes from a person, with the label `after:KEY`. The command counts it also when `features.after_labels` is off. In
+  this order only a merge of KEY ends it. That is stricter than the label today, which also lets a ticket start when KEY
+  is closed. A KEY that is not in the log is named as unknown.
+- **same place** comes from the files of the two plans, compared as in the [scheduler](#scheduler), so a single Markdown file and
+  `features.scheduler.shared` hold nobody. It ends when the request of the other ticket is merged or closed, or when that
+  ticket fails without a request.
+
+Of the tickets that wait for nothing, the one goes first that most others need, also through others, then the one with
+fewer files in its plan, then the older one. A ticket goes before all of them when 5 others began to write while it was ready.
+Two tickets with the same place never start together, and `limits.parallel` is the most that work at once. The limit
+`open_requests` and the budget do not count here.
+
+- Tickets whose labels form a circle wait for a person, and the line names all of them. The others go on.
+- A plan that waits for its approval has no place yet, and holds no files.
+- A ticket without a plan comes last, as `no plan yet`, because nobody knows its files.
+
+`proofmill order --past` looks at the merge conflicts in the log and says how many of them this order would have avoided. A
+conflict counts as avoided only when merged tickets explain it and the order would have kept each of them apart from the
+ticket with the conflict. Each line says why, or that the log does not show the cause.
+
 ## Recovery
 
 When a step of a job fails, the job tries it again, up to three times. Set another number from 0 to 5 for a
