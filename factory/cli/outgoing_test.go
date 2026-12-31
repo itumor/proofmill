@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,20 +8,8 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
-	"github.com/itumor/proofmill/factory/outgoing"
-	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
 )
-
-func init() { outgoing.Stand = noScanner{} }
-
-// noScanner takes the place of gitleaks, because these tests have no Docker. It leaves no report, so nothing is sent.
-type noScanner struct{ ports.Sandbox }
-
-func (noScanner) Ready(context.Context, string) error { return nil }
-func (noScanner) Run(context.Context, ports.Run) (ports.Outcome, error) {
-	return ports.Outcome{}, nil
-}
 
 func TestDoctorShowsHistoryFindings(t *testing.T) {
 	data := t.TempDir()
