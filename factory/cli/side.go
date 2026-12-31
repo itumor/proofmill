@@ -132,6 +132,37 @@ func (s *side) take(l *lane) bool {
 	return busy+held+1 < all || !s.spare.yield()
 }
 
+// spares reports whether a place is left for l that no job wants. The caller holds both locks.
+func (s *side) spares(l *lane) bool {
+	c := s.now.newest()
+	if most := l.most(c); l.jobs(most) >= most {
+		return false
+	}
+	busy, others := 0, false
+	for _, o := range s.lanes {
+		theirs := o.jobs(o.most(c))
+		if o.wants() && theirs < o.most(c) {
+			return false
+		}
+		if busy += theirs; o != l {
+			if o.held && theirs == 0 {
+				busy++
+			}
+			others = others || o.started() > 0
+		}
+	}
+	return busy < places(c) && (!others || s.money(c) == "")
+}
+
+// packed reports whether the jobs that work have all places. The caller holds the lock of s.
+func (s *side) packed() bool {
+	busy := 0
+	for _, l := range s.lanes {
+		busy += l.gate.working
+	}
+	return busy >= places(s.now.newest())
+}
+
 // money says why the budget of the day allows no further job while others work, or "". Each job can use the whole
 // usd_per_run, and two that start in the same moment would both see the same rest of the day.
 func (s *side) money(c *config.Config) string {

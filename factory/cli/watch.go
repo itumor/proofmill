@@ -95,9 +95,14 @@ func (g *gate) ran(key string) bool {
 }
 
 // Do runs one job. When it may not start, it waits for the end of the turn, which comes when the last
-// running job has ended.
+// running job has ended. A ticket that is only asked again whether it still waits for another one does not wait here:
+// without a free place it is asked later.
 func (g *gate) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
-	if !g.enterFor(ctx, issue.Identifier) {
+	if g.Waits(issue.Identifier) {
+		if in, _ := g.start(issue.Identifier, true); !in {
+			return domain.TokenUsage{}, errors.New("no place is free to ask whether the ticket still waits")
+		}
+	} else if !g.enterFor(ctx, issue.Identifier) {
 		<-ctx.Done()
 		return domain.TokenUsage{}, ctx.Err()
 	}
@@ -175,7 +180,11 @@ func (g *gate) waits() bool {
 
 func (g *gate) try() (in, over bool) { return g.tryFor("") }
 
-func (g *gate) tryFor(ticket string) (in, over bool) {
+func (g *gate) tryFor(ticket string) (in, over bool) { return g.start(ticket, false) }
+
+// start gives a place to a job, when there is one. With asks, the ticket may have to wait on for another one, so it
+// only gets a place that nobody else wants, and a replay goes on beside it, see goesOn.
+func (g *gate) start(ticket string, asks bool) (in, over bool) {
 	defer g.lock()()
 	if g.over == nil {
 		why := g.may()
@@ -190,7 +199,16 @@ func (g *gate) tryFor(ticket string) (in, over bool) {
 	if g.over != nil {
 		return false, true
 	}
-	if g.side == nil && g.full(g.working+g.waking) || g.side != nil && !g.side.take(g.lane) {
+	switch {
+	case asks && g.side != nil:
+		if !g.side.spares(g.lane) {
+			return false, false
+		}
+	case asks:
+		if g.wanting > 0 || g.places != nil && g.working+g.waking >= g.places() {
+			return false, false
+		}
+	case g.side == nil && g.full(g.working+g.waking) || g.side != nil && !g.side.take(g.lane):
 		return false, false
 	}
 	if g.breaker != nil {
@@ -213,6 +231,15 @@ func (g *gate) tryFor(ticket string) (in, over bool) {
 	g.active = append(g.active, ticket)
 	g.working++
 	return true, false
+}
+
+// goesOn is told when a ticket that was asked again got past its wait. From now on it is a job like any other, so a
+// replay that has its place goes.
+func (g *gate) goesOn() {
+	defer g.lock()()
+	if g.side != nil && g.side.packed() || g.side == nil && g.places != nil && g.working >= g.places() {
+		g.spare.yield()
+	}
 }
 
 // full reports whether so many jobs leave no place for one more. When a replay has the last place, it has to go,
@@ -521,6 +548,19 @@ func joins(now *running, g *gate, in ports.Intake, others bool) func(first bool)
 			}
 		}
 		return true
+	}
+}
+
+// asks says whether tickets that wait for another one may be asked again now. A pause of the breaker counts until its
+// trial has ended, because a ticket that may only wait on is no trial.
+func asks(now *running, g *gate, data string) func() bool {
+	return func() bool {
+		if g.breaker != nil {
+			if p, err := control.Paused(data); p != nil || err != nil {
+				return false
+			}
+		}
+		return g.closed() == nil && g.may() == nil && spent(now, now.newest()) == nil && (g.side == nil || !now.stale())
 	}
 }
 

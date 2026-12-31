@@ -745,6 +745,7 @@ func (o *Orchestrator) handleWorkerExit(ctx context.Context, workerExit WorkerRe
 			MergeCompletionReactionConfigured: o.mergeCompletionReactionConfigured,
 		})
 		o.recordOutcome(result, outcome)
+		o.once.ended(result.IssueID, result.Identifier)
 	}
 	reservedByState := make(map[string]int)
 	for _, result := range exits {
@@ -1209,6 +1210,7 @@ func (o *Orchestrator) handleTick(ctx context.Context) {
 	input := o.once.dispatchInput(sorted, GlobalAvailableSlots(o.state.MaxConcurrentAgents, len(o.state.Running)) > 0)
 
 	o.rebuildBudgetExhausted(ctx, cfg, sorted)
+	o.once.release(o.state)
 	o.fillRetryIdentity(sorted)
 	o.refreshParkedIssues(ctx, sorted, cfg.Tracker.TerminalStates)
 	o.parkExhaustedAbsences(ctx, cfg, sorted)
