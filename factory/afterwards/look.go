@@ -24,6 +24,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
@@ -716,6 +717,9 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 		if settling {
 			return nil
 		}
+		if strings.HasPrefix(kept, withheld) { // it is a part of the comment
+			delete(detail, "remaining")
+		}
 		detail["reason"] = kept
 		return l.Record("ticket.kept", key, detail)
 	}
@@ -774,6 +778,9 @@ func (l *look) sources(f *facts) []int {
 	return routes
 }
 
+// withheld begins the reason of a comment that gitleaks does not let through.
+const withheld = "gitleaks finds a secret in the comment, so it was not sent: "
+
 // tell gives the work to the tracker that the ticket came from. asked is false when no route may close
 // this ticket.
 func (l *look) tell(ctx context.Context, what string, e ports.Ended, f *facts) (asked bool, kept string, secrets []string, err error) {
@@ -799,6 +806,12 @@ func (l *look) tell(ctx context.Context, what string, e ports.Ended, f *facts) (
 			continue
 		}
 		asked = true
+		if bad == nil {
+			bad = outgoing.New(l.RouteEnv(i), nil).Texts(ctx, outgoing.Target{}, outgoing.Text{What: "the comment on the ticket", Text: e.Comment})
+			if found := outgoing.Is(bad); found != nil { // the next look would write the same
+				return true, withheld + found.List(), nil, nil
+			}
+		}
 		if bad == nil {
 			switch what {
 			case "close":

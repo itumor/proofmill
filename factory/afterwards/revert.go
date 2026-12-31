@@ -19,6 +19,7 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
+	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/router"
@@ -499,8 +500,13 @@ type Reverted struct {
 	Existed bool     `json:"existed,omitempty"`
 }
 
+// push is the revert as the gate wants it. HEAD is the revert, and below it is the base branch from the forge.
+func (d draft) push(key string) outgoing.Push {
+	return outgoing.Push{Dir: d.dir, Env: d.env, URL: d.remote, Commit: "HEAD", Branch: d.branch(key), Base: "HEAD~1"}
+}
+
 // revert opens one draft request for each merged request of the job, last merged first. Nothing is
-// pushed before every revert is ready. It never forces a push and never merges.
+// pushed before every revert is ready. It never forces a push and never merges. The gate comes with ctx.
 func revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, error) {
 	tmp, err := os.MkdirTemp("", "proofmill-revert-")
 	if err != nil {
@@ -549,9 +555,25 @@ func revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, 
 	}
 	// The subject can come from a person who added a commit, and it must not close an issue.
 	title := func(d draft) string { return "Revert " + router.Inert(oneLine(d.title)) }
+	gate := outgoing.From(ctx)
+	texts := func(d draft, first []string) error {
+		if err := gate.Texts(ctx, outgoing.Target{Dir: d.dir, Commit: "HEAD~1"}, outgoing.Text{What: "the title of the revert", Text: title(d)},
+			outgoing.Text{What: revertText, Text: revertBody(j, d, why, first)}); err != nil {
+			return fmt.Errorf("%s: %w", d.repo, err)
+		}
+		return nil
+	}
 	for _, d := range ready { // all of them, before the first push
 		if kind := patch.FindSecret([]byte(title(d)+"\n"+revertBody(j, d, why, nil)), d.secrets); kind != "" {
 			return nil, fmt.Errorf("refused: the text of the revert in %s contains a %s", d.repo, kind)
+		}
+		if err := texts(d, nil); err != nil {
+			return nil, err
+		}
+		if len(ready) > 1 && !d.again {
+			if _, err := gate.Check(ctx, d.push(j.key)); err != nil {
+				return nil, fmt.Errorf("%s: %w", d.repo, err)
+			}
 		}
 	}
 	for i, d := range ready {
@@ -562,7 +584,12 @@ func revert(ctx context.Context, f ports.Forge, j job, why string) ([]Reverted, 
 			}
 		}
 		if !d.again {
-			if _, err := git(ctx, d.dir, d.env, nil, "push", "--quiet", d.remote, "HEAD:refs/heads/"+d.branch(j.key)); err != nil {
+			if err := gate.Push(ctx, d.push(j.key)); err != nil {
+				return out, fmt.Errorf("%s: %w", d.repo, err)
+			}
+		}
+		if len(first) > 0 { // the text has got the addresses of the others
+			if err := texts(d, first); err != nil {
 				return out, err
 			}
 		}
@@ -581,6 +608,8 @@ func infrastructure(files []string) bool {
 		return slices.Contains([]string{".tf", ".tfvars", ".hcl", ".tofu"}, filepath.Ext(strings.TrimSuffix(f, ".json")))
 	})
 }
+
+const revertText = "the text of the revert"
 
 func revertBody(j job, d draft, why string, first []string) string {
 	var b strings.Builder

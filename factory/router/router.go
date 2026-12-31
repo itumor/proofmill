@@ -1,5 +1,5 @@
 // Package router takes one ticket through plan, sandbox, checks and request. It knows the ports
-// and no provider. It is the only part that pushes.
+// and no provider. Everything that it sends goes through the package outgoing.
 package router
 
 import (
@@ -25,6 +25,7 @@ import (
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
@@ -68,6 +69,7 @@ type Router struct {
 	memory    ports.Memory
 	gates     ports.Gates
 	models    ports.Models
+	scan      *outgoing.Gate
 	guide     string // what the packs tell the writer
 	program   string // which build of this program runs
 	ledger    *ledger.Ledger
@@ -348,7 +350,7 @@ func (r *Router) provide(env ports.Env) (err error) {
 	if r.sandbox, err = need[ports.Sandbox](env, "sandbox"); err != nil {
 		return err
 	}
-	r.writer = r.sandbox
+	r.writer, r.scan = r.sandbox, outgoing.New(env, r.sandbox)
 	if command, ok := strings.CutPrefix(env.Route.Engine, "exec:"); ok {
 		if ports.NewEngine == nil {
 			return errors.New("this version cannot use an external engine yet")
@@ -675,6 +677,7 @@ type job struct {
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
 	leaked  bool           // one of these plans held a secret, so the next one that does ends the job
+	private bool           // the text of the ticket holds a secret, so the log does not repeat it
 	comment string         // for the ticket, once the end of the job is stored
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
 	apart   bool           // the acceptance checks wait until every repo is written
@@ -1483,6 +1486,9 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	if state, err := j.clean(ctx, p, given == nil && j.kept == nil); state != "" {
 		return state, err
 	}
+	if state, err := j.sifted(ctx, p, given == nil && j.kept == nil); state != "" {
+		return state, err
+	}
 	if err := contract.ValidatePlan(p); err != nil {
 		return "refused", err
 	}
@@ -1510,13 +1516,57 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	}
 	detail := map[string]any{"plan": p, "lessons": lessonPaths(in.Lessons)}
 	// The replay of a lesson needs the ticket as it was, and the tracker only has the text of today.
-	if patch.FindSecret([]byte(j.ticket.Title+"\n"+j.ticket.Body), nil) == "" {
+	if !j.private && patch.FindSecret([]byte(j.ticket.Title+"\n"+j.ticket.Body), nil) == "" {
 		detail["ticket"] = j.ticket
 	}
 	if err := j.record("plan", j.ticket.Key, detail); err != nil {
 		return "failed", err
 	}
 	return "", nil
+}
+
+// sifted is clean with gitleaks. A plan of an earlier run was looked at when it was made. publish looks at every
+// text once more, with the settings of the target branch, which nobody has here yet.
+func (j *job) sifted(ctx context.Context, p contract.Plan, other bool) (string, error) {
+	if j.kept != nil {
+		return "", nil
+	}
+	const ticket, plan = "the ticket", "the text about the plan"
+	texts := []outgoing.Text{{What: ticket, Text: j.ticket.Title + "\n" + j.ticket.Body}, {What: requestTitle, Text: j.title()}}
+	for _, c := range p.Changes {
+		texts = append(texts, outgoing.Text{What: plan, Text: j.text(p, &unit{repo: c.Repo, scope: c.Files}, 0, "")})
+	}
+	err := j.attempt(ctx, "plan", func() error { return j.scan.Texts(ctx, outgoing.Target{}, texts...) })
+	found := outgoing.Is(err)
+	if found == nil && err != nil {
+		return "failed", err
+	} else if found == nil {
+		return "", nil
+	}
+	sent := &outgoing.Found{} // without the ticket itself, which is not sent
+	title := false
+	for _, f := range found.Findings {
+		if f.What == ticket {
+			j.private = true
+			continue
+		}
+		title = title || f.What == requestTitle
+		sent.Findings = append(sent.Findings, f)
+	}
+	if len(sent.Findings) == 0 {
+		return "", nil
+	}
+	where := "secret that gitleaks finds: " + sent.List()
+	leak, refused := planSecret{where}, fmt.Errorf("refused: the ticket or plan contains a %s", where)
+	if !other || title || j.leaked || j.plans >= maxPlans { // no plan takes it out of the title of the ticket
+		return "refused", refused
+	}
+	if ok, err := j.again(ctx, "plan", "", leak.Error()); err != nil {
+		return "failed", err
+	} else if !ok {
+		return "refused", refused
+	}
+	return replan, leak
 }
 
 // planless is the reason of a job for which the planner found that no plan is possible. It keeps the comment
@@ -1530,19 +1580,27 @@ func (j *job) planless(ctx context.Context, said string) error {
 	if j.update == nil { // the request of a bot has no ticket
 		j.comment = "Proofmill: " + Inert(err.Error())
 	}
+	// The log repeats the reason. The comment is looked at once more before it is sent, and then not sent.
+	if found := outgoing.Is(j.scan.Texts(ctx, outgoing.Target{}, outgoing.Text{What: "the answer of the planner", Text: why})); found != nil {
+		err = &ports.NoPlan{Reason: "[text withheld: gitleaks finds a secret: " + found.List() + "]"}
+	}
 	if limit := audit.Limit(ctx); limit != nil { // the answer reached it, and stays an answer
 		return fmt.Errorf("%w; %w", limit, err)
 	}
 	return err
 }
 
-// tell writes the comment of the job on its ticket. When the tracker refuses it, only the log says so.
+// tell writes the comment of the job on its ticket. When gitleaks or the tracker refuses it, only the log says so.
 func (j *job) tell(ctx context.Context) error {
 	c, ok := j.Intake.(ports.Commenter)
 	if j.comment == "" || !ok {
 		return nil
 	}
-	if err := c.Comment(ctx, j.ticket, j.comment); err != nil {
+	err := j.scan.Texts(ctx, outgoing.Target{}, outgoing.Text{What: "the comment on the ticket", Text: j.comment})
+	if err == nil {
+		err = c.Comment(ctx, j.ticket, j.comment)
+	}
+	if err != nil {
 		return j.record("comment.failed", j.res.Ticket, map[string]any{"cause": j.withheld(err.Error())})
 	}
 	return nil
@@ -1849,6 +1907,14 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 		return err.Error(), nil
 	}
 	did.clean = true
+	if u.good != patch.Sum(u.patch) { // else it was looked at on the same base
+		err := j.attempt(ctx, "checks", func() error { return j.scan.Change(ctx, u.clone) })
+		if found := outgoing.Is(err); found != nil {
+			return "refused: the patch adds a secret that gitleaks finds: " + found.List(), nil
+		} else if err != nil {
+			return "", err
+		}
+	}
 	text, err := patch.Text(ctx, u.clone)
 	if err != nil {
 		return "", err
@@ -1940,6 +2006,8 @@ type boxUnit struct {
 	From  string    `json:",omitempty"` // the commit of the base that Patch belongs to; empty: HEAD of Git
 	Merge *Conflict `json:",omitempty"` // Commit is a merge that is stored, and perhaps not pushed or recorded
 	Kept  bool      `json:",omitempty"` // a person solves the conflict of this request
+
+	Guessed bool `json:",omitempty"` // From was HEAD of Git, which can be the work itself
 }
 
 // unpacked returns the finished work of an earlier run, or nil.
@@ -2064,9 +2132,34 @@ func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
 			j.units[i].pushed = u.Commit
 		}
 	}
-	_, err = patch.Git(ctx, git, env, nil, "push", "--quiet", url, u.Commit+":"+ref) // the same commit again changes nothing
-	return err
+	return j.scan.Push(ctx, outgoing.Push{Dir: git, Env: env, URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()}) // the same commit again changes nothing
 }
+
+// base is the commit of the target branch that the work belongs to, as the gate wants it. It is empty when nobody
+// stored that commit: HEAD of Git can be the work itself, and then no scan would see it. An earlier version stored
+// HEAD without a word about it.
+func (u *boxUnit) base() string {
+	if u.Guessed || u.From == u.Commit {
+		return ""
+	}
+	return u.From
+}
+
+// barred is the end of a job after an error of something that was to be sent. What gitleaks found stays in the
+// finished work, so that work is thrown away and never sent.
+func (j *job) barred(err error) (string, error) {
+	if outgoing.Is(err) != nil {
+		j.done = true
+		return "refused", err
+	}
+	return "failed", err
+}
+
+// What the texts of a request are called in a finding.
+const (
+	requestTitle = "the title of the request"
+	requestText  = "the text of the request"
+)
 
 func (j *job) title() string {
 	return j.ticket.Key + ": " + Inert(oneLine(Visible(j.ticket.Title)))
@@ -2096,6 +2189,14 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 		text := j.text(j.plan, u, seq, hash)
 		if kind := patch.FindSecret([]byte(b.Title+"\n"+text), u.secrets); kind != "" {
 			return "refused", fmt.Errorf("refused: the ticket or plan contains a %s", kind)
+		}
+		// The title is the message of the commit too.
+		if err := j.attempt(ctx, "request", func() error {
+			return j.scan.Texts(ctx, outgoing.Target{Dir: u.clone, Commit: "HEAD"}, outgoing.Text{What: requestTitle, Text: b.Title}, outgoing.Text{What: requestText, Text: text})
+		}); outgoing.Is(err) != nil {
+			return "refused", fmt.Errorf("refused: the ticket or plan contains a secret that gitleaks finds: %s", outgoing.Is(err).List())
+		} else if err != nil {
+			return "failed", err
 		}
 		base, err := patch.Git(ctx, u.clone, nil, nil, "rev-parse", "HEAD")
 		if err != nil {
@@ -2175,7 +2276,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			}
 			return j.push(ctx, dir, b, i)
 		}); err != nil {
-			return "failed", err
+			return j.barred(err)
 		}
 	}
 	for i, u := range b.Units {
@@ -2195,11 +2296,16 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 					}
 				}
 				first = false
+				git := filepath.Join(dir, u.Git)
+				if err := j.scan.Texts(ctx, outgoing.Target{Dir: git, Env: []string{"GIT_DIR=" + git}, Commit: u.base()},
+					outgoing.Text{What: requestTitle, Text: b.Title}, outgoing.Text{What: requestText, Text: text}); err != nil {
+					return err
+				}
 				opened[i], err = j.forge.Open(ctx, ports.OpenIn{Repo: u.Repo, Base: u.Base, Branch: j.branch(), Title: b.Title, Body: text, DependsOn: slices.Clone(j.res.Requests),
 					PatchSHA256: patch.Sum(u.Patch), Evidence: u.Evidence})
 				return err
 			}); err != nil {
-				return "failed", err
+				return j.barred(err)
 			}
 		}
 		j.res.Requests = append(j.res.Requests, opened[i].URL)
@@ -2222,7 +2328,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 				return "failed", err
 			}
 		} else if err != nil {
-			return "failed", err
+			return j.barred(err)
 		}
 		var mine *unit
 		if !later {
@@ -2240,6 +2346,9 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 				}
 			}
 			if err != nil {
+				if outgoing.Is(err) != nil {
+					return j.barred(err)
+				}
 				if ctx.Err() != nil {
 					state = "failed"
 				}
@@ -2252,7 +2361,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 				break
 			}
 			if mine, err = j.clash(ctx, b, i, mine, id, url, hold); err != nil {
-				return "failed", err
+				return j.barred(err)
 			}
 		}
 		if !slices.Equal(files, b.Units[i].Files) { // a repair changed other files than the first commit
@@ -2268,7 +2377,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			if err != nil {
 				return "failed", err
 			}
-			u.From = strings.TrimSpace(string(from))
+			u.From, u.Guessed = strings.TrimSpace(string(from)), true
 		}
 	}
 	if err := j.store(b); err != nil { // a later run may have to solve a conflict, with the tries that are left
@@ -2491,14 +2600,13 @@ func (j *job) ci(ctx context.Context, u *unit, id string, b *box, i int) (state 
 			return "failed", false, err
 		}
 		if base != "" {
-			b.Units[i].From = base
+			b.Units[i].From, b.Units[i].Guessed = base, false
 		}
 		if err := j.keep(ctx, b, i, u); err != nil {
 			return "failed", false, err
 		}
 		if err := j.attempt(ctx, "request", func() error {
-			_, err := patch.Git(ctx, u.clone, u.env, nil, "push", "--quiet", u.url, u.pushed+":refs/heads/"+j.branch())
-			return err
+			return j.scan.Push(ctx, outgoing.Push{Dir: u.clone, Env: u.env, URL: u.url, Commit: u.pushed, Branch: j.branch(), Base: b.Units[i].base()})
 		}); err != nil {
 			return "failed", false, err
 		}
@@ -2587,8 +2695,7 @@ func (j *job) lateCI(ctx context.Context, dir string, u *boxUnit, id string) (e 
 		if follows {
 			url, env, _ := j.forge.Remote(u.Repo)
 			if err := j.attempt(ctx, "request", func() error {
-				_, err := patch.Git(ctx, git, append([]string{"GIT_DIR=" + git}, env...), nil, "push", "--quiet", url, u.Commit+":refs/heads/"+j.branch())
-				return err
+				return j.scan.Push(ctx, outgoing.Push{Dir: git, Env: append([]string{"GIT_DIR=" + git}, env...), URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()})
 			}); err != nil {
 				return e, false, false, err
 			}

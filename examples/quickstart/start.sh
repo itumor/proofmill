@@ -16,8 +16,11 @@ done
 docker version --format '{{.Server.Version}}' >/dev/null || { say "Docker does not answer"; exit 1; }
 
 sh "$here/stop.sh"
-say "getting two images: the forge and the system for the workers"
-docker image inspect alpine:3.25 >/dev/null 2>&1 || docker pull -q alpine:3.25 >/dev/null
+say "getting three images: the forge, the system for the workers and gitleaks, which looks at everything before it is sent"
+gitleaks=$(sed -n 's/^gitleaks: *//p' "$here/../../packs/images.yaml")
+for image in alpine:3.25 "$gitleaks"; do
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null
+done
 docker run -d --name $name --label proofmill.demo=1 -p "127.0.0.1:$port:3000" \
   -e GITEA__security__INSTALL_LOCK=true -e GITEA__database__DB_TYPE=sqlite3 \
   -e "GITEA__server__ROOT_URL=$url/" -e GITEA__server__OFFLINE_MODE=true \
