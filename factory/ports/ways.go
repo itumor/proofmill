@@ -63,6 +63,11 @@ func (w Way) Levels(harness string) []string {
 	return config.Levels(harness)
 }
 
+// Levels keeps those of all that the model has, and every one when its provider reports nothing.
+func (o Offer) Levels(all []string) []string {
+	return slices.DeleteFunc(slices.Clone(all), func(name string) bool { return o.Efforts != nil && !slices.Contains(o.Efforts, name) })
+}
+
 // CheckEffort says in one sentence why the model of role cannot think as hard as the settings want, or nil.
 func CheckEffort(env Env, role string) error {
 	c := env.Config

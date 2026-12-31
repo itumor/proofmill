@@ -391,6 +391,10 @@ h3 a, h3 small { font-weight: 400; margin-left: .75rem; }
 .fields > .bar { padding-top: 1rem; border-top: 1px solid var(--edge); margin-top: 1.25rem; }
 .fields .bar [value="remove"] { margin-left: auto; }
 .fields :is(select, input, textarea) { min-width: 0; }
+.fields .other { display: block; margin-top: .6rem; }
+.fields .other > label { display: block; font-weight: 600; margin-bottom: .25rem; }
+.fields .other > input { width: 100%; }
+.fields p:has(> select > option[value=""]:not(:checked)) > .other { display: none; } /* a browser without :has() always shows it */
 .fields :is(input, textarea)::placeholder { color: var(--soft); opacity: 1; }
 .fields [aria-labelledby="l-pack"] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); }
 .fields [aria-labelledby="l-pack"] > span { grid-column: 1 / -1; }

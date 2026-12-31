@@ -394,6 +394,17 @@ type Way struct {
 	// Efforts are the levels that `effort` of a role on this way can have, each a plain word in lower case,
 	// weakest first. Empty: those of the harness.
 	Efforts []string
+	// Offers lists the models that a role on this way can have, for example those of a subscription. The panel
+	// shows them in place of the lists of the providers, at most 200, and keeps them for an hour. It has 5 seconds,
+	// and its error is not shown. Nil: the providers are asked.
+	Offers func(context.Context, Env) ([]Offer, error)
+}
+
+// Offer is one model that a person can choose.
+type Offer struct {
+	Name string // as the server calls it
+	// Efforts are the levels that the provider reports for it. Nil: it reports nothing. Empty: it has none.
+	Efforts []string
 }
 
 type Worker struct {

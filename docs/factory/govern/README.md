@@ -280,8 +280,14 @@ What the page does not do, on purpose:
 
 **Setup, Change the models** sets for each role the program, the provider, the name of the model, the
 address of the server and the **name** of the variable that holds the key. The page offers only the pairs
-that work together, and never asks for a key. **Setup, Change the limits** sets the values of `limits`.
-An empty field means the default, which the page shows.
+that work together, and never asks for a key. The name of the model is a choice from a list with one group
+for each provider, which [comes from the provider](../run/README.md#models) when its key is set for the
+panel. For a name that is missing there, choose **Another name** and type it. The page says when a model
+needs a price in `model_choice.prices` before a job can use it. **Read the list again** asks the providers
+at once and keeps what you typed.
+
+**Setup, Change the limits** sets the values of `limits`. An empty field means the default, which the page
+shows.
 
 **No limit** is a choice for the jobs at the same time, the open requests and both amounts of money. In the
 file it is the word `none`, such as `usd_per_day: none`. The review says what you give up. Without both
