@@ -18,6 +18,8 @@ import (
 
 // opened is an issue in the words of GitHub, GitLab and Gitea.
 type opened struct {
+	Number      int
+	IID         int    // GitLab: the number in its project
 	URL         string `json:"html_url"`
 	WebURL      string `json:"web_url"` // GitLab
 	Body        string
@@ -65,30 +67,50 @@ func (t *tracker) Open(ctx context.Context, title, body string) (string, error) 
 			return o.link(), nil
 		}
 	}
-	in := map[string]any{"title": title}
-	switch t.conn.Type {
-	case "github":
-		in["body"], in["labels"] = body, t.needed()
-	case "gitlab":
-		in["description"], in["labels"] = body, strings.Join(t.needed(), ",")
-	case "gitea":
-		ids, err := t.labelIDs(ctx)
-		if err != nil {
-			return "", err
-		}
-		in["body"], in["labels"] = body, ids
+	made, err := t.write(ctx, title, body, true)
+	if err == nil {
+		err = t.unlabelled(made)
 	}
-	var made opened
-	if err := t.create(ctx, list, in, &made); err != nil {
+	if err != nil {
 		return "", err
 	}
-	have := made.labels()
-	for _, want := range t.needed() { // GitHub leaves out the labels of an account that may not set them
-		if !slices.ContainsFunc(have, func(l string) bool { return strings.EqualFold(l, want) }) {
-			return "", fmt.Errorf("%w: %s got no label %q, so no job takes it. Does the account of the token have write access?", ports.ErrNoTicket, made.link(), want)
+	return made.link(), nil
+}
+
+// write makes a ticket. Only with start it asks for the labels with which a job takes it.
+func (t *tracker) write(ctx context.Context, title, body string, start bool) (made opened, err error) {
+	in := map[string]any{"title": title, "body": body}
+	if t.conn.Type == "gitlab" {
+		in = map[string]any{"title": title, "description": body}
+	}
+	if start {
+		switch t.conn.Type {
+		case "github":
+			in["labels"] = t.needed()
+		case "gitlab":
+			in["labels"] = strings.Join(t.needed(), ",")
+		case "gitea":
+			ids, err := t.labelIDs(ctx)
+			if err != nil {
+				return made, err
+			}
+			in["labels"] = ids
 		}
 	}
-	return made.link(), nil
+	err = t.create(ctx, strings.TrimSuffix(t.address("1"), "/1"), in, &made)
+	return made, err
+}
+
+// unlabelled is the error for a new ticket that no job takes. GitHub leaves out the labels of an account that
+// may not set them.
+func (t *tracker) unlabelled(made opened) error {
+	have := made.labels()
+	for _, want := range t.needed() {
+		if !slices.ContainsFunc(have, func(l string) bool { return strings.EqualFold(l, want) }) {
+			return fmt.Errorf("%w: %s got no label %q, so no job takes it. Does the account of the token have write access?", ports.ErrNoTicket, made.link(), want)
+		}
+	}
+	return nil
 }
 
 // labelIDs returns the numbers of the labels that a ticket of this route needs, which Gitea asks for.

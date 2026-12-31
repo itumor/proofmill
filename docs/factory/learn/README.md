@@ -69,11 +69,12 @@ proofmill results                        the last 30 days, all projects
 proofmill results --days 7 --project Shop   one project, and what it used today
 proofmill results --json                 the same numbers for a program, with every ticket
 proofmill results --target 0.05          also: did more than 5 % of the merged tickets break something?
+proofmill results --by version           the numbers for each version of the factory: better or worse than before?
 proofmill results compare a.json b.json  which of two versions of a workflow passes more tickets?
 proofmill replay --with new.yaml ...     run past tickets with both versions, and write these two files
 ```
 
-The report begins with four numbers that say how well the factory works alone. Each one is `n of m`:
+The report begins with five numbers that say how well the factory works alone. Each one is `n of m`:
 
 | Number | What n and m are |
 |---|---|
@@ -81,14 +82,16 @@ The report begins with four numbers that say how well the factory works alone. E
 | merged without a person | n: tickets of which the factory merged every request. m: all merged tickets, also those that broke something or were reverted |
 | checked after the merge | n: merged tickets for which the checks of the target branch gave a clear answer, good or broken, for every request. m: all merged tickets |
 | still good 7 days after the merge | n: those with the result "merged and good" today. m: merged tickets whose last merge is at least 7 days old |
+| judged samples that were wrong | n: samples in which a person found a mistake. m: all samples that a person judged, see [Judge a sample after the merge](#judge-a-sample-after-the-merge) |
 
 - Who merged comes from the records `autonomy.merging`, `autonomy.merge_failed` and `autonomy.outcome`. A log
   without them, a merge that the forge refused, and a merge of another commit count as merged by a person.
 - A merge that nobody checked, that broke something or that was reverted is not still good. A merge whose time
   the log does not know is left out of the last number.
-- When m is 0, the line says `not measured yet`. Without any ticket the four lines are left out.
-- In `--json` they are in `alone`, as `first_try`, `without_person`, `checked` and `still_good`, each with `n`
-  and `of`. An `of` of 0 means that nothing was measured. The panel does not show them.
+- When m is 0, the line says `not measured yet`. Without any ticket the five lines are left out.
+- In `--json` the first four are in `alone`, as `first_try`, `without_person`, `checked` and `still_good`, each with `n`
+  and `of`. The last one is `sample`, with the same two fields. An `of` of 0 means that nothing was measured. The panel
+  shows only the samples.
 
 Every ticket counts once, in the days in which its first job began, and has exactly one result:
 
@@ -153,6 +156,37 @@ settings changed can lose its older tickets to "unknown project".
 
 `run` ends with the same words on standard error: what became of its tickets, and what needs a person now.
 The JSON lines on standard output are as before. The first page of the panel names the same jobs.
+
+### Judge a sample after the merge
+
+Nobody reads a change that merged without a person. So the factory picks about one in ten of them for a look
+afterwards, and the share of wrong ones tells how good the others are.
+
+- A hash of the name of the job decides, so the pick is always the same and nobody can choose. Only a job counts
+  of which the factory merged every request. One that broke something or was reverted since stays in the sample.
+- The pick is written after the merge, as the record `sample.picked`, and no merge waits for it. The first look after
+  an update also picks from the older jobs in the log.
+- The page **Results** lists the samples that wait, the newest first and at most ten at a time, however old they are.
+  An operator or an admin reads the change and presses **Right**, or chooses a kind of mistake and presses **Wrong**.
+  Others see the list without the buttons.
+- Each job gets one answer, which stays. The log keeps it as `sample.judged`, with `answer`, `kind` and who gave it.
+- **Wrong** takes the trust of the class back [like `reverted`](../govern/README.md#autonomy): it does not merge
+  without a person any more, and a project that merges at once goes back to `propose`. It takes no change back, and
+  the ticket keeps its result. **Right** gives no trust.
+
+| Kind in the log | What the page says |
+|---|---|
+| `wrong_result` | it does something wrong |
+| `incomplete` | a part of the ticket is missing |
+| `too_much` | it changes more than the ticket asked for |
+| `broke_other` | it broke something that worked before |
+| `security` | it opens a security hole |
+| `weak_test` | its tests prove nothing |
+| `other` | another mistake |
+
+`proofmill results` and the page show a line such as `1 of 4`: of four judged samples one was wrong. Like the other
+numbers it counts tickets that began in the chosen days. Samples without an answer are not in it, and without any answer the
+line says that nothing is measured yet. In `--json` a picked ticket has `sample`, which is empty until somebody judged it.
 
 ## Try a change of the factory before you keep it
 
@@ -246,6 +280,59 @@ This is an estimate from past tickets. A person decides.
 - Each verdict ends the command without an error. A script has to read the line.
 - `propose` means more tickets, also when it is only one more. The two numbers at the end of the line show how many changed sides: 5 to 0 says more than 6 to 5.
 - Past tickets were written for the old version, so the result is an estimate and no proof.
+
+### Compare the versions of the factory: `results --by version`
+
+A new model, prompt, setting or version of the program makes the factory different, and not always better. Each job
+records a short hash of its setup when it starts, as `setup` in the record `gate.start`. The report groups the tickets by it:
+
+```bash
+proofmill results --by version
+proofmill results --by version --days 90 --project Shop --json
+```
+
+```text
+version 3f9c1a07be52: 40 tickets, the first on 2027-01-04
+  a request at the first try                   30 of 40 (75 %)
+  ...
+  cost for each ticket                         1.10 US dollars
+
+version b81d5e6620fa: 40 tickets, the first on 2027-01-18
+  a request at the first try                   14 of 40 (35 %)
+  ...
+  compared with 3f9c1a07be52                   worse
+     clearly lower: a request at the first try, 14 of 40 (35 %), before 30 of 40 (75 %)
+```
+
+Each block has the first four numbers of [the report](#see-whether-the-factory-works) and the cost. The setup with the
+oldest ticket comes first, and each one is compared with the recorded setup before it:
+
+| Verdict | When |
+|---|---|
+| `worse` | at least one of the four numbers is clearly lower, also when another one is clearly higher |
+| `better` | at least one is clearly higher, and none is clearly lower |
+| `no clear difference` | neither. That is no proof that both are equally good: more tickets may still show a difference |
+| `too few jobs` | one of the two sides has fewer than 20 tickets that got a request or ended. What still runs or waits for its plan is shown and does not count here |
+
+**When a difference is clear.** Two shares are never quite the same, so the report asks whether chance alone could
+explain the distance. It uses the two-proportion z-test with a pooled share, and a difference is clear from 2.58 standard
+errors on. Without a real change, chance gets there about once in 100 comparisons of one number. With 20 tickets on each side, 16 before and 8
+now is clear, and 16 before and 9 now is not. With 400 on each side, 60 % and 50 % is clear. A number counts only when its own
+`m` is at least 20 on both sides, so with few merged tickets only the first number decides.
+
+- The cost is shown and does not decide. A cheaper setup that is `worse` is still `worse`.
+- The hash covers the program file, which holds the built-in prompts, the models, the features, the limits without
+  `transcript_days`, the extra protected classes, the prompts and skills of the packs, and the settings of the project
+  without its name, its tickets, its repos and `close_ticket`. So projects with the same setup share a group. Every new build
+  of the program is a new version, also when only its docs changed.
+- A ticket belongs to the last setup that was allowed to start it before its first request. When a plan waited for
+  a person, that is the setup that made the plan, because going on with it is no new start.
+- Tickets of an older log, and jobs whose program file or pack could not be read, stand under `version not recorded`.
+  This group gets no verdict and is never compared with another one.
+- The setups ran on different tickets at different times. Harder tickets look like a worse factory, so read the
+  tickets before you blame the setup.
+- It only informs. Nothing is changed or taken back, no ticket is written, and `worse` ends the command without an error.
+- The hash does not say what changed. Your settings file and its history do. `--target` does not go with `--by`.
 
 ## See what a ticket was meant to reach: `objective`
 
@@ -358,6 +445,46 @@ there as a job of its own.
 - `proofmill stop` stops this too. To switch it off, take `repair_main` out. A ticket that is written already stays:
   close it, or take its label away.
 - What happened is in the log as `main.rerun`, `main.ticket` and `main.kept`.
+
+## Write a ticket for a cause that comes back
+
+`proofmill detect --write` looks in the audit log for a cause that stopped or repeated **three different jobs** of
+one project in the last 7 days, and writes one ticket about it. It is off by default:
+
+```yaml
+features:
+  detect:
+    on: true
+    own_problems:
+      Shop:                       # the name of the project
+        repo: acme/factory        # on the tracker connection of the project
+        label: false              # true: a job may take the ticket
+```
+
+The ticket names the cause, how many jobs it hit, these jobs and the step that failed in each. It holds only fixed
+words of the factory and the names of the jobs: no log, no text of another ticket and no name of a check. The name of
+a job holds the name of its repo, so **name no public repo here for a project that is private.** Read the
+rest on the pages of the jobs. The command prints the address of the ticket, or says why it wrote none.
+
+- A job counts once for each cause, also when a later run of it succeeded. A run that ended because somebody stopped
+  the factory, closed the ticket or took its label does not count.
+- There is one ticket for a cause while it is open in that repo, and at most one new ticket for each data folder and
+  day (UTC). A call that was cut off uses up its day too, and the next one looks for its ticket first.
+- After you close the ticket, only what happened since it was written counts, so a new one needs three other hits. Those
+  from before your repair count too.
+- Not counted: a cause that the factory does not know, a limit that was used up, the word of a person or the policy, and
+  a repair after a check, the CI or a merge conflict, because that is the normal way of a job.
+- A job for such a ticket never counts, so it cannot lead to another one.
+- When the tracker cannot be read, nothing is written there, and the other projects still get their turn. A project without an entry gets no ticket. It works with
+  tickets on GitHub, GitLab and Gitea, and the token must be allowed to write issues in that repo.
+- Without `label: true` the ticket waits for a person. With it, the ticket gets the labels of the project that reads
+  its tickets from that repo, or else those of the project itself.
+- It needs a role that may start work, and writes nothing after `proofmill stop`.
+- What happened is in the log as `detect.write`, `detect.ticket` and `detect.none`.
+
+To switch it off, set `on: false`, or take the project out of `own_problems`. A ticket that is written already stays.
+Nothing calls the command by itself in this version, so run it by hand or from a timer of your own. It does not take
+`--findings`: the tickets for [findings](../config.md#detect) are still only printed.
 
 ## Watch a release and undo it
 
@@ -567,6 +694,46 @@ clear effect only. Like a job, it gives the writer the text of the packs and hid
 [hidden scenarios](../judge/README.md) from it.
 
 A lesson from a ticket or a repo is hostile text until somebody has read it. Read it like code.
+
+### Lessons that the factory drafts by itself
+
+```yaml
+features:
+  memory: { on: true, repo: team/lessons, learn: true, learn_usd_per_day: 2 }
+```
+
+With `learn: true`, off by default, `proofmill run --watch` learns from its own trouble:
+
+1. It takes a job of one repo that needed three tries or more and was merged, or that stopped, the newest first.
+   Each new try of a step or of the writer counts, in all runs of the job. A job without news for 30 days, one
+   whose next run goes on with it, and one with a request from `lesson propose` are left alone.
+2. It drafts a lesson without a model, from fixed words about each cause, the names of the checks that failed, and
+   the planned files that the repo had already. A name that the ticket contains, or that has three words of the
+   ticket in a row, is left out, and so is the reason from the log.
+3. It does the job again, three times with the draft and three times without it, on top of the merged lessons.
+4. When the draft helped, by the same rule as above, a draft request in the lessons repo adds it. The request says how
+   the replays ended, such as `3 of 3 replays passed with the lesson, 1 of 3 without it`. Nothing uses the lesson
+   before a person merges it.
+
+A draft that did not help leaves only the record `lesson.learned` in the audit log. Each job gets one verdict, and no
+second draft. When a server is away or a check says nothing, the work begins again later; after the third such
+failure, or at once when another try cannot help, the record is `lesson.unjudged` with the reason.
+
+**Money.** The replays of a day (UTC) cost at most `learn_usd_per_day`, 2 US dollars by default, and they count
+towards `usd_per_day` too. When either is used up, the replay that runs ends and none starts before the next day, which
+goes on with the replays that are left. A replay may also cost no more than `usd_per_run`. When a single replay costs more
+than it may, the job is given up, so raise the limit if the log says so. The use is booked under `learn:<job>`, belongs to no
+project, and does not change the cost of the job. A call that was under way at the limit can go a little over it.
+
+**Tickets come first.** A replay runs only in a place of `parallel` that is free, one at a time. When a ticket wants the
+place, the replay ends and is done again later; what it cost is spent. While no job works, the round stays open for
+the replays and looks for tickets at the interval of `--every`. No replay starts after `stop`, during a pause of the breaker,
+or after a change of the settings file, until the next round.
+
+**Turn it off** with `learn: false`, or `learn_usd_per_day: 0`. The commands above work as before, and merged lessons stay in
+use. To take a merged lesson away, remove its file from the lessons repo.
+
+Jobs that change several repos are not learned from yet.
 
 ## Add a provider, a pack or an engine
 

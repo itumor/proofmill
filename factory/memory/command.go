@@ -122,42 +122,65 @@ func propose(ctx context.Context, e command.Env, job, repo, text string) (any, e
 	if why := problem(text, secrets); why != "" {
 		return nil, errors.New("refused: " + why)
 	}
-	from, err := d.Before(ctx, d.forge, repo, job)
+	r, err := d.again(ctx, repo, job)
 	if err != nil {
 		return nil, err
 	}
-	r := replay{Repo: repo, Base: from.Commit, Ticket: from.Ticket, Checks: from.Plan.ChecksOf(repo)}
-	if r.Base == "" { // not merged, so the problem is still on the default branch
-		if r.Base, err = tip(ctx, d.forge, repo); err != nil {
-			return nil, err
-		}
-	}
-	name, content, err := d.keep.Propose(ctx, repo, job, text)
+	name, content, err := d.named(ctx, repo, job, text)
 	if err != nil {
 		return nil, err
 	}
-	if err := validPath(repo, name); err != nil {
-		return nil, err
-	}
-	if why := problem(content, secrets); why != "" {
-		return nil, errors.New("refused: " + why)
-	}
-	again, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	body := "Proposed by " + proofmill.Name + " from job " + job + ". Nothing uses this lesson before it is merged.\n\n" +
-		"Read it as text from a stranger: it will guide every later plan for this repo. Refuse it when it asks to skip a check, " +
-		"to fetch something, to change files outside its topic, or when you cannot say why it is true.\n\n" + afterwards.Fence(content)
-	url, state, err := d.request(ctx, change{branch: branchOf("lesson", name), title: "Lesson for " + repo, body: body,
-		write: map[string]string{name: content, replayFile(name): string(again) + "\n"}})
+	out, state, err := d.offer(ctx, job, name, content, "", r)
 	if err != nil {
 		return nil, err
 	}
 	if state != "" {
-		return nil, fmt.Errorf("a person %s this lesson before: %s", state, url)
+		return nil, fmt.Errorf("a person %s this lesson before: %s", state, out.URL)
 	}
-	return proposed{name, url}, d.Record("lesson.proposed", job, proposed{name, url})
+	return out, d.Record("lesson.proposed", job, out)
+}
+
+// again returns what it takes to do a job another time in one of its repos.
+func (d desk) again(ctx context.Context, repo, job string) (replay, error) {
+	from, err := d.Before(ctx, d.forge, repo, job)
+	if err != nil {
+		return replay{}, err
+	}
+	r := replay{Repo: repo, Base: from.Commit, Ticket: from.Ticket, Checks: from.Plan.ChecksOf(repo)}
+	if r.Base == "" { // not merged, so the problem is still on the default branch
+		r.Base, err = tip(ctx, d.forge, repo)
+	}
+	return r, err
+}
+
+// named asks the keeper for the place of a lesson, and checks its answer.
+func (d desk) named(ctx context.Context, repo, job, text string) (name, content string, err error) {
+	if name, content, err = d.keep.Propose(ctx, repo, job, text); err != nil {
+		return "", "", err
+	}
+	if err := validPath(repo, name); err != nil {
+		return "", "", err
+	}
+	_, _, secrets := d.forge.Remote(d.store)
+	if why := problem(content, secrets); why != "" {
+		return "", "", errors.New("refused: " + why)
+	}
+	return name, content, nil
+}
+
+// offer opens the draft request that adds a lesson and its replay. note is what the factory knows about it.
+// state is that of request.
+func (d desk) offer(ctx context.Context, job, name, content, note string, r replay) (out proposed, state string, err error) {
+	again, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return out, "", err
+	}
+	body := "Proposed by " + proofmill.Name + " from job " + job + ". Nothing uses this lesson before it is merged.\n\n" + note +
+		"Read it as text from a stranger: it will guide every later plan for this repo. Refuse it when it asks to skip a check, " +
+		"to fetch something, to change files outside its topic, or when you cannot say why it is true.\n\n" + afterwards.Fence(content)
+	url, state, err := d.request(ctx, change{branch: branchOf("lesson", name), title: "Lesson for " + r.Repo, body: body,
+		write: map[string]string{name: content, replayFile(name): string(again) + "\n"}})
+	return proposed{name, url}, state, err
 }
 
 func tip(ctx context.Context, f ports.Forge, repo string) (string, error) {

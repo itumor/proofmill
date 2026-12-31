@@ -19,8 +19,10 @@ import (
 )
 
 func init() {
-	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--target 0.05] [--json], and what the project used today | compare OLD.json NEW.json: which version of a workflow passes more [--max-usd N] [--min 20]", Run: run}
+	command.All["results"] = command.Command{Help: "what became of the tickets [--days 30] [--project NAME] [--target 0.05] [--json], and what the project used today | --by version: the numbers for each setup of the factory, and whether it does better than the one before | compare OLD.json NEW.json: which version of a workflow passes more [--max-usd N] [--min 20]", Run: run}
 	command.All["roadmap"] = command.Command{Help: "print a roadmap in Markdown: next, in progress and shipped [--days 30]", Run: roadmap}
+	command.All["proof"] = command.Command{Help: "print one page that says what the audit log proves about a job <job> [--json]", Run: proof}
+	command.All["dark"] = command.Command{Help: "check <project>: say for each condition whether the project is ready to run without people, and what to do; only reads, and fails unless all are met", Run: dark}
 }
 
 func run(_ context.Context, e command.Env, args []string) error {
@@ -32,8 +34,19 @@ func run(_ context.Context, e command.Env, args []string) error {
 	project := fs.String("project", "", "only the tickets of this project, and what it used today (UTC)")
 	asJSON := fs.Bool("json", false, "for a program: the numbers and every ticket")
 	target := targetFlag(fs)
+	byVersion := false
+	fs.Func("by", "group the tickets by `version`: the setup of the factory with which they ran", func(s string) error {
+		if s != "version" {
+			return errors.New("it can only be version")
+		}
+		byVersion = true
+		return nil
+	})
 	if err := parse(fs, args, days); err != nil {
 		return err
+	}
+	if byVersion && *target >= 0 {
+		return errors.New("--target is about all tickets together, so it does not go with --by")
 	}
 	recs, err := records(e.Data)
 	if err != nil {
@@ -54,6 +67,14 @@ func run(_ context.Context, e command.Env, args []string) error {
 		if !slices.ContainsFunc(known, func(n string) bool { return strings.EqualFold(n, *project) }) {
 			return fmt.Errorf("there is no project %q, only: %s", *project, strings.Join(known[1:], "; "))
 		}
+	}
+	if byVersion {
+		v := ByVersion(jobs, now, *days, *project)
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(v)
+		}
+		v.Text(os.Stdout)
+		return nil
 	}
 	if !*asJSON {
 		r.Text(os.Stdout)

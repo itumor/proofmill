@@ -23,6 +23,31 @@ only for a project whose checks you would trust without looking. The program `pr
 7. **Some time with a person.** Let the project run at the [level](../govern/README.md#autonomy) `shadow` or `auto` first. The page Autonomy then shows how
    often the factory would have been right.
 
+Then ask whether the project is ready to run without people:
+
+```bash
+proofmill dark check <project>
+```
+
+It prints one line for each condition, `met`, `not met` or `not known`, and what to do:
+
+| Condition | When it is met |
+|---|---|
+| A CI on the main branch | after the last merge of the project that the log knows about, checks finished in each of its repos |
+| A reviewer with another model than the writer | no writer uses a model of the reviewer, also not one for a label, a profile or a failover |
+| Both limits of money | neither `usd_per_run` nor `usd_per_day` is `none`; the defaults count |
+| `after_merge` | the feature is on |
+| Scenarios | `scenarios: true` in `features.tests`, and the feature is on |
+| A request at the first try | at least 80 % of the tickets |
+| Checked after the merge | at least 95 % of the merged tickets |
+| Still good 7 days after the merge | at least 95 % of the tickets that were merged at least 7 days ago |
+
+The last three are the numbers of `proofmill results` for the tickets that began in the last 30 days. With fewer than 20
+merged tickets they are `not known`, and the last one also with fewer than 20 that are old enough. The targets are fixed.
+
+The command only reads the settings and the audit log, and turns nothing on. It ends with the exit code 0 only when every
+condition is met: `not known` never counts as met. It does not check the points 2, 3 and 7 above, so look at them yourself.
+
 ## Turn it on
 
 Open **Setup** in the [panel](../govern/README.md#web-panel) and press **Automation** beside the project. Only an admin can save.
@@ -181,6 +206,34 @@ sudo -u proofmill /usr/local/bin/proofmill --config /srv/factory/factory.yaml --
 To remove it, run `sudo systemctl disable --now proofmill` and delete the file. The Compose file and the Helm chart
 have a timer of their own and need none of this.
 
+## Get a message when a person is needed
+
+`run --watch` can call you, so that nobody has to open the panel to find out that a job waits. Put the address of a
+webhook into the environment variable `PROOFMILL_ALARM_WEBHOOK`, such as in the file `.env` from above, and start
+the factory again:
+
+```bash
+PROOFMILL_ALARM_WEBHOOK=https://chat.example.com/hooks/your-own-address
+```
+
+The factory sends a POST with one JSON object, `{"text": "..."}`. Slack takes that as an incoming webhook, and so do
+Teams and many others. Without the variable, nothing is sent. Whoever knows the address can write to your channel, so keep it
+like a token. No line of the factory shows it.
+
+- **What it tells:** each job that the first page of the panel lists as waiting for a person, such as a plan with a protected
+  class, a request to merge, a repair that failed or a merge that broke the main branch.
+- **How often:** it looks once a minute. The same job with the same result at the same station is told once, and again after
+  24 hours when it still needs a person. When it fails the same way again within the 24 hours, you get no second message.
+  A restart repeats nothing: what was told is in `alarm.json` in the data folder.
+- **What a message holds:** the job, its project, its result and its station, and otherwise fixed words. The reason is only in the
+  panel, because it can hold text of a ticket or a log.
+- **When the webhook does not answer:** no round and no job waits for it. After ten seconds the factory gives up, says so in
+  its output and tries again at the next look. It follows no redirect.
+
+These messages do not exist yet, so look at the panel for them: a pause of the breaker, a project that fell back from merging
+without a person, a disk or a budget that is nearly used up, and a daily summary of what was merged, what it cost and
+what waits. A plain `run` sends nothing.
+
 ## Stop it
 
 Press **Stop** on the first page of the panel, or run the command below in the folder of the factory. From another folder, name its data folder: `proofmill --data <folder>/data stop`. In a wrong folder it also says `Stopped`.
@@ -221,9 +274,22 @@ features:
 | `failed_jobs` | jobs that failed; a job that fails twice counts once |
 | `broken_mains` | main branches that broke after a merge of the factory; the same job and repo count once |
 
-**This version only reports.** The breaker does not stop the factory yet, also not with `on: true`, and `doctor` says so.
-Until it does, stop the factory yourself when a line says `would trip`: run `proofmill stop`, find the cause, and then run
-`proofmill start`. A stopped factory works again only after that.
+With `on: false`, nothing happens when a line says `would trip`. With `on: true`, the factory helps itself:
+
+1. When a threshold is reached, no new job starts in any project, also after a restart. Running jobs go on to their end, and
+   `run --watch` still looks at open requests and merges them where a project allows it. To solve a merge conflict or to repair
+   the update of a bot is a new job too, so it waits.
+2. After 15 minutes one job starts alone as a trial. The others wait until it has ended.
+3. When the trial gets its request, the factory goes on, and older failures no longer count for the breaker.
+4. When the trial fails, the wait doubles, up to 6 hours, and then the next trial starts. After any other end, such as a plan
+   that waits for a person or a killed process, the same wait begins again. A ticket for which nothing had to run is no trial.
+
+`proofmill run` without `--watch` ends with an error during a pause. `doctor` shows the pause and when a trial may start. The
+log has `breaker.paused`, `breaker.trial`, `breaker.trial.ended` for a trial without a request, and `breaker.ended`. The breaker
+counts from the audit log, so it needs the feature `audit`.
+
+A stop by a person is stronger: it also holds back the trial, and only **Start again** or `proofmill start` ends it. A start does
+not end a pause of the breaker. To work without waiting for the trial, set `on: false`; the next round uses it.
 
 ## Undo a merge
 

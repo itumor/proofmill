@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -238,10 +239,15 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	}
 	text.WriteString(packs.Text(p.packs, "plan"))
 
+	none := ""
 	used, err = ask.Do(ctx, ask.Question{Sandbox: box, Worker: w, Role: role, Ticket: in.Ticket, Dir: dir, Prompt: text.String(), Answer: "plan.json",
 		Limits: p.env.Config.WorkerLimits(),
 		Take: func(b []byte) error {
 			out = contract.Plan{}
+			var err error
+			if none, err = noPlan(b); err != nil || none != "" {
+				return err
+			}
 			if err := ask.JSON(b, &out); err != nil {
 				return err
 			}
@@ -261,9 +267,35 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 	if err != nil {
 		return contract.Plan{}, used, err
 	}
+	if none != "" {
+		return contract.Plan{}, used, ports.Final(&ports.NoPlan{Reason: none})
+	}
 	class, _ := classOf(out)
 	out.RiskClass = risk.Stricter(out.RiskClass, class)
 	return out, used, nil
+}
+
+// noPlan returns the reason of an answer that says that no plan is possible, or "" for any other answer.
+func noPlan(answer []byte) (string, error) {
+	var fields map[string]json.RawMessage
+	if err := ask.JSON(answer, &fields); err != nil {
+		return "", err
+	}
+	raw, ok := fields["no_plan"]
+	if !ok {
+		return "", nil
+	}
+	if len(fields) > 1 {
+		return "", errors.New("no_plan stands alone: write either a plan or no_plan with the reason")
+	}
+	var why string
+	if err := json.Unmarshal(raw, &why); err != nil {
+		return "", errors.New("no_plan has to be a text with the reason")
+	}
+	if strings.TrimSpace(router.Visible(why)) == "" {
+		return "", errors.New("no_plan needs a reason")
+	}
+	return why, nil
 }
 
 // ticks matches a run of backticks.

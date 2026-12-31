@@ -156,13 +156,7 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	if err != nil {
 		return "", err
 	}
-	if err := j.attempt(ctx, "conflict", func() error {
-		_, err := patch.Git(ctx, u.clone, u.env, nil, "fetch", "--quiet", "--depth", "1", "--no-tags", u.url, "refs/heads/"+u.base)
-		return err
-	}); err != nil {
-		return "", err
-	}
-	if c.Base, err = git("rev-parse", "FETCH_HEAD"); err != nil {
+	if c.Base, err = j.tipOfBase(ctx, u); err != nil {
 		return "", err
 	}
 	if c.Base == from { // nothing is new, so the forge has not finished its own comparison
@@ -170,26 +164,9 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 		return "", nil
 	}
 
-	// The base of the last merge is known, so git needs no history and a shallow clone is enough.
-	if err := j.clear(ctx, u, u.pushed); err != nil {
-		return "", err
-	}
-	size, err := unused(ctx, u.clone, u.pushed, c.Base)
+	size, sides, err := j.merge(ctx, u, from, c.Base)
 	if err != nil {
 		return "", err
-	}
-	attributes := filepath.Join(u.clone, ".git", "info", "attributes")
-	if err := errors.Join(os.MkdirAll(filepath.Dir(attributes), 0o700), os.WriteFile(attributes, fmt.Appendf(nil, "* conflict-marker-size=%d\n", size), 0o600)); err != nil {
-		return "", err
-	}
-	_, bad := patch.Git(ctx, u.clone, []string{"GITHEAD_" + u.pushed + "=this change", "GITHEAD_" + c.Base + "=the newest " + u.base}, nil,
-		"merge-recursive", from, "--", u.pushed, c.Base)
-	sides, err := unmerged(ctx, u.clone)
-	if err != nil {
-		return "", err
-	}
-	if bad != nil && len(sides) == 0 {
-		return "", bad
 	}
 	for f := range sides {
 		c.Files = append(c.Files, f)
@@ -205,18 +182,8 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	c.Try = j.tries
 
-	was, err := names(ctx, u.clone, from, u.pushed)
-	if err != nil {
-		return "", err
-	}
-	now, err := names(ctx, u.clone, "--cached", c.Base)
-	if err != nil {
-		return "", err
-	}
-	if other := slices.DeleteFunc(now, func(f string) bool { return slices.Contains(was, f) }); len(other) > 0 {
-		return fmt.Sprintf("the newest %s moved files of this change, which would go to %s now", u.base, strings.Join(other, ", ")), nil
-	} else if len(now) == 0 {
-		return "the newest " + u.base + " holds this change already", nil
+	if why, err := u.lost(ctx, from, c.Base); why != "" || err != nil {
+		return why, err
 	}
 	c.By = "git"
 	if len(sides) > 0 {
@@ -230,27 +197,10 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 		}
 	}
 
-	// The result becomes the files of a round on the newest base, so that every check sees what it
-	// always sees: that base, and on it the whole change of the request.
-	tree, err := git("write-tree")
-	if err != nil {
+	if err := j.onto(ctx, u, c.Base); err != nil {
 		return "", err
 	}
-	u.tree = filepath.Join(j.tmp, fmt.Sprintf("merged-%s-%d", filepath.Base(u.clone), j.tries), "tree")
-	if err := os.MkdirAll(u.tree, 0o700); err != nil {
-		return "", err
-	}
-	env := []string{"GIT_DIR=" + filepath.Join(u.clone, ".git"), "GIT_WORK_TREE=" + u.tree, "GIT_INDEX_FILE=" + filepath.Join(u.tree, "..", "index")}
-	for _, args := range [][]string{{"read-tree", tree}, {"checkout-index", "--all", "--force"}} {
-		if _, err := patch.Git(ctx, u.tree, env, nil, args...); err != nil {
-			return "", err
-		}
-	}
-	if err := j.clear(ctx, u, c.Base); err != nil {
-		return "", err
-	}
-	u.given, u.good = true, "" // what was proven on the old base does not count
-	u.round++
+	u.given = true
 	if state, err := j.write(ctx, u, "", false); state == "refused" {
 		return err.Error(), nil
 	} else if state != "" {
@@ -268,6 +218,8 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	if err := j.landed(ctx, b, i, id); errors.Is(err, errMoved) {
 		return err.Error(), nil
+	} else if errors.Is(err, errAway) {
+		return "", err // nobody can ask it now
 	} else if err != nil {
 		if there, unknown := j.tip(ctx, u.repo, j.branch()); unknown == nil && there != c.Head && there != c.Commit {
 			return errForeign.Error(), nil
@@ -275,6 +227,118 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 		return "", err
 	}
 	return "", nil
+}
+
+// tipOfBase fetches the newest commit of the base branch into the clone of u.
+func (j *job) tipOfBase(ctx context.Context, u *unit) (string, error) {
+	if err := j.attempt(ctx, "conflict", func() error {
+		_, err := patch.Git(ctx, u.clone, u.env, nil, "fetch", "--quiet", "--depth", "1", "--no-tags", u.url, "refs/heads/"+u.base)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	out, err := patch.Git(ctx, u.clone, nil, nil, "rev-parse", "FETCH_HEAD")
+	return strings.TrimSpace(string(out)), err
+}
+
+// merge joins the commit base into the last commit of u, in the index and the files of the clone. from is
+// the base of the last merge, so git needs no history and a shallow clone is enough. sides holds the
+// files that git cannot solve alone, and size is that of its marks in them.
+func (j *job) merge(ctx context.Context, u *unit, from, base string) (size int, sides map[string][2]bool, err error) {
+	if err := j.clear(ctx, u, u.pushed); err != nil {
+		return 0, nil, err
+	}
+	if size, err = unused(ctx, u.clone, u.pushed, base); err != nil {
+		return 0, nil, err
+	}
+	attributes := filepath.Join(u.clone, ".git", "info", "attributes")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(attributes), 0o700), os.WriteFile(attributes, fmt.Appendf(nil, "* conflict-marker-size=%d\n", size), 0o600)); err != nil {
+		return 0, nil, err
+	}
+	_, bad := patch.Git(ctx, u.clone, []string{"GITHEAD_" + u.pushed + "=this change", "GITHEAD_" + base + "=the newest " + u.base}, nil,
+		"merge-recursive", from, "--", u.pushed, base)
+	if sides, err = unmerged(ctx, u.clone); err != nil {
+		return 0, nil, err
+	}
+	if len(sides) == 0 {
+		err = bad
+	}
+	return size, sides, err
+}
+
+// lost says why the result of merge is not the change of u on the newest base any more, or "".
+func (u *unit) lost(ctx context.Context, from, base string) (why string, err error) {
+	was, err := names(ctx, u.clone, from, u.pushed)
+	if err != nil {
+		return "", err
+	}
+	now, err := names(ctx, u.clone, "--cached", base)
+	if err != nil {
+		return "", err
+	}
+	if other := slices.DeleteFunc(now, func(f string) bool { return slices.Contains(was, f) }); len(other) > 0 {
+		return fmt.Sprintf("the newest %s moved files of this change, which would go to %s now", u.base, strings.Join(other, ", ")), nil
+	} else if len(now) == 0 {
+		return "the newest " + u.base + " holds this change already", nil
+	}
+	return "", nil
+}
+
+// onto makes the staged result of merge the files of a new round on the newest base, so that every check
+// sees what it always sees: that base, and on it the whole change of the request.
+func (j *job) onto(ctx context.Context, u *unit, base string) error {
+	tree, err := patch.Git(ctx, u.clone, nil, nil, "write-tree")
+	if err != nil {
+		return err
+	}
+	u.round++
+	u.tree = filepath.Join(j.tmp, fmt.Sprintf("merged-%s-%d", filepath.Base(u.clone), u.round), "tree")
+	if err := os.MkdirAll(u.tree, 0o700); err != nil {
+		return err
+	}
+	env := []string{"GIT_DIR=" + filepath.Join(u.clone, ".git"), "GIT_WORK_TREE=" + u.tree, "GIT_INDEX_FILE=" + filepath.Join(u.tree, "..", "index")}
+	for _, args := range [][]string{{"read-tree", strings.TrimSpace(string(tree))}, {"checkout-index", "--all", "--force"}} {
+		if _, err := patch.Git(ctx, u.tree, env, nil, args...); err != nil {
+			return err
+		}
+	}
+	u.good = "" // what was proven on the old base does not count
+	return j.clear(ctx, u, base)
+}
+
+// join brings the newest base into the files of u after a red CI, because the forge tests a request
+// together with that base. base is its commit, or empty when nothing is new or the repair has to stay on
+// the old base. clash says that there is a conflict that the factory may solve.
+func (j *job) join(ctx context.Context, u *unit) (base string, clash bool, err error) {
+	out, err := patch.Git(ctx, u.clone, nil, nil, "rev-parse", "HEAD")
+	if err != nil {
+		return "", false, err
+	}
+	from := strings.TrimSpace(string(out))
+	if base, err = j.tipOfBase(ctx, u); err != nil || base == from {
+		return "", false, err
+	}
+	_, sides, err := j.merge(ctx, u, from, base)
+	if err != nil {
+		return "", false, err
+	}
+	why := "there is a conflict"
+	if len(sides) == 0 {
+		if why, err = u.lost(ctx, from, base); err != nil {
+			return "", false, err
+		}
+	}
+	if why == "" {
+		return base, false, j.onto(ctx, u, base)
+	}
+	// The clone as it was: the old base, and on it the change. The files of u may be those of the clone.
+	if err := j.clear(ctx, u, from); err != nil {
+		return "", false, err
+	}
+	if _, err := patch.Apply(ctx, u.clone, u.patch, u.scope, u.secrets); err != nil {
+		return "", false, err
+	}
+	return "", len(sides) > 0 && j.solves(), nil
 }
 
 // clear puts the clean files of a commit into the clone. HEAD is that commit then.
@@ -769,7 +833,7 @@ func (r *Router) mend(ctx context.Context, b *box) (state string) {
 	r.busy(1)
 	defer r.busy(-1)
 	j := r.job(b.Ticket.Key)
-	j.ticket, j.print, j.mending = b.Ticket, b.Print, true
+	j.ticket, j.print, j.mending, j.public = b.Ticket, b.Print, true, true
 	j.work(ctx, nil, func(ctx context.Context) (string, error) {
 		if state, err := j.mayStart(); state != "" {
 			return state, err

@@ -6,17 +6,21 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/itumor/proofmill/factory/alarm"
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/policy"
+	"github.com/itumor/proofmill/factory/memory"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/internal/domain"
 )
@@ -31,35 +35,84 @@ type gate struct {
 	// places is how many jobs may work at the same time. The orchestrator keeps to it for the tickets, but
 	// it does not know of the jobs that solve a conflict or repair an update.
 	places func() int
+	// breaker pauses the factory and allows a trial. Nil: it is off.
+	breaker *control.Guard
+	// spare is the place of a replay that tests a lesson. It is one of the places, and a ticket gets it back. Nil: no
+	// lesson is tested.
+	spare *spareRoom
 
 	mu      sync.Mutex
+	active  []string // the tickets of the jobs that started and did not end; empty for a job beside them
+	trial   *trial   // the only job that may start during a pause, while it runs
 	working int
 	resting int   // jobs that wait for a forge or for the files of another job, and so work on nothing
 	waking  int   // those of them that want to go on, before any new job
+	wanting int   // jobs that wait for a place to begin
 	over    error // no job starts any more
+}
+
+// trial is the job that tries whether the factory can go on.
+type trial struct {
+	*control.Trial
+	ticket string   // as the tracker calls it; empty for a job beside the tickets
+	others []string // the tickets of the jobs from before the pause, which may end during the trial
+}
+
+// mine reports whether a job with this key in the log is the trial. The key of a ticket is what the tracker
+// calls it, often with the project in front. Beside the tickets, only one job runs at a time.
+func (t *trial) mine(key string) bool {
+	is := func(ticket string) bool {
+		return ticket != "" && (key == ticket || strings.HasSuffix(key, "-"+ticket) && !strings.HasPrefix(key, "bot_"))
+	}
+	if t.ticket == "" {
+		return !slices.ContainsFunc(t.others, is)
+	}
+	return is(t.ticket) && !slices.Contains(t.others, key)
 }
 
 // Do runs one job. When it may not start, it waits for the end of the turn, which comes when the last
 // running job has ended.
 func (g *gate) Do(ctx context.Context, issue domain.Issue) (domain.TokenUsage, error) {
-	if !g.enter(ctx) {
+	if !g.enterFor(ctx, issue.Identifier) {
 		<-ctx.Done()
 		return domain.TokenUsage{}, ctx.Err()
 	}
-	defer g.leave()
+	defer g.leaveFor(ctx, issue.Identifier)
 	return g.Router.Do(ctx, issue)
 }
 
-func (g *gate) leave() {
+func (g *gate) leave() { g.leaveFor(context.Background(), "") }
+
+// leaveFor ends the job of a ticket. ctx is the one it ran with.
+func (g *gate) leaveFor(ctx context.Context, ticket string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.working--
+	if i := slices.Index(g.active, ticket); i >= 0 {
+		g.active = slices.Delete(g.active, i, i+1)
+	}
+	t := g.trial
+	if t == nil || t.ticket != ticket {
+		return
+	}
+	g.trial = nil
+	key, state, err := t.State(t.mine)
+	if state == "failed" && ctx.Err() != nil || err != nil {
+		state = "cancelled" // somebody ended it, or nobody knows, so it says nothing about the factory
+	}
+	if err := errors.Join(err, t.End(key, state)); err != nil {
+		fmt.Fprintln(os.Stderr, "the end of the trial:", err)
+	}
 }
 
 // enter waits for a free place. It says no when no job may start any more.
-func (g *gate) enter(ctx context.Context) bool {
+func (g *gate) enter(ctx context.Context) bool { return g.enterFor(ctx, "") }
+
+func (g *gate) enterFor(ctx context.Context, ticket string) bool {
+	g.want(1)
+	defer g.want(-1)
 	for {
-		if in, over := g.try(); in || over {
+		if in, over := g.tryFor(ticket); in || over {
 			return in
 		}
 		select {
@@ -70,20 +123,53 @@ func (g *gate) enter(ctx context.Context) bool {
 	}
 }
 
-func (g *gate) try() (in, over bool) {
+func (g *gate) want(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.wanting += n
+}
+
+func (g *gate) try() (in, over bool) { return g.tryFor("") }
+
+func (g *gate) tryFor(ticket string) (in, over bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.over == nil {
-		g.over = g.may()
+		why := g.may()
+		if p := (*control.Pause)(nil); g.trial != nil && errors.As(why, &p) {
+			return false, false // the end of the trial decides
+		}
+		g.over = why
 	}
 	if g.over != nil {
 		return false, true
 	}
-	if g.places != nil && g.working+g.waking >= g.places() {
+	if g.full(g.working + g.waking) {
 		return false, false
 	}
+	if g.breaker != nil {
+		t, err := g.breaker.Enter()
+		if err != nil {
+			g.over = err
+			return false, true
+		}
+		if t != nil {
+			g.trial = &trial{Trial: t, ticket: ticket, others: slices.Clone(g.active)}
+		}
+	}
+	g.active = append(g.active, ticket)
 	g.working++
 	return true, false
+}
+
+// full reports whether so many jobs leave no place for one more. When a replay has the last place, it has to go,
+// and the place is free a moment later. The caller holds the lock.
+func (g *gate) full(jobs int) bool {
+	if g.places == nil {
+		return false
+	}
+	n := g.places()
+	return jobs+1 >= n && g.spare.yield() || jobs >= n
 }
 
 // rest gives the place of a job to another one while it only waits. back waits until it has a place again.
@@ -97,7 +183,7 @@ func (g *gate) rest() (back func(ctx context.Context) error) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.waking++
-		for ctx.Err() == nil && g.places != nil && g.working >= g.places() {
+		for ctx.Err() == nil && g.full(g.working) {
 			g.mu.Unlock()
 			sleep(ctx, glance)
 			g.mu.Lock()
@@ -162,6 +248,42 @@ func pause(every time.Duration, failures int) time.Duration {
 	return every
 }
 
+// alarmEvery is how often the factory looks for something that a person has to hear of.
+var alarmEvery = time.Minute
+
+// call starts the alarm beside the rounds, so that a slow webhook delays none of them. The returned function
+// ends it. Without an address in the environment it does nothing.
+func call(ctx context.Context, now *running, data string) (end func()) {
+	say := func(err error) { fmt.Fprintln(os.Stderr, "the alarm:", err) }
+	a, err := alarm.New(data, os.Getenv(alarm.Variable))
+	if err != nil {
+		say(err)
+	}
+	if a == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		a.Watch(ctx, alarmEvery, func(at time.Time) ([]*results.Job, error) {
+			recs, err := now.log.Records()
+			if err != nil {
+				return nil, err
+			}
+			return results.Need(results.Of(recs, now.last(), at), at, results.Recent), nil
+		}, say)
+	}()
+	return func() { cancel(); <-over }
+}
+
+// last returns the settings in use without a look at the file.
+func (l *running) last() *config.Config {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.c
+}
+
 // keep does one round after the other until ctx ends. Nothing that goes wrong in a round ends it.
 func keep(ctx context.Context, c *config.Config, load func() (*config.Config, error), data, logFile, who, role string, engine Engine, every time.Duration) error {
 	if every <= 0 {
@@ -181,13 +303,18 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 	}
 	defer free()
 	now.every = every
+	defer call(ctx, now, data)()
+	// Not before begin: a factory that cannot start gives no sign. The alarm runs beside the rounds and gets none.
+	ctx = signing(ctx, k.Sign)
 	say := func(change func(w *control.Watch)) {
 		if err := k.Say(change); err != nil {
 			fmt.Fprintln(os.Stderr, "the panel cannot see what this process does:", err)
 		}
 	}
 	fmt.Fprintln(os.Stderr, "the factory keeps running")
+	paused := "" // what was told about the pause of the breaker
 	for failures, told := 0, false; ctx.Err() == nil; {
+		sign(ctx)
 		if o := control.Stopped(data); o != nil {
 			if !told {
 				fmt.Fprintln(os.Stderr, o)
@@ -205,7 +332,12 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		}
 		problem := ""
 		if failures++; err == nil {
-			failures = 0
+			failures, paused = 0, ""
+		} else if p := (*control.Pause)(nil); errors.As(err, &p) { // the trial must not wait longer than the breaker says
+			if failures, problem = 0, err.Error(); problem != paused {
+				fmt.Fprintln(os.Stderr, problem)
+			}
+			paused = problem
 		} else if problem = err.Error(); !errors.Is(err, errSpent) {
 			fmt.Fprintln(os.Stderr, "round:", problem)
 		}
@@ -214,6 +346,7 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 			w.Working, w.Next, w.Failures, w.Problem = false, next.UTC(), failures, strings.ToValidUTF8(router.Visible(problem), "")
 		})
 		for ctx.Err() == nil && control.Stopped(data) == nil && time.Now().Before(next) {
+			sign(ctx)
 			sleep(ctx, min(glance, time.Until(next)))
 		}
 	}
@@ -279,6 +412,172 @@ func joins(now *running, g *gate, in ports.Intake, others bool) func(first bool)
 			}
 		}
 		return true
+	}
+}
+
+// spareRoom is the one place in which a round tests lessons, see memory.Learn. It outlives the gates of the round.
+type spareRoom struct {
+	mu     sync.Mutex
+	gate   *gate              // of the project that has its turn
+	since  time.Time          // when that turn began
+	idle   bool               // all projects had their turn, and nothing works
+	replay context.CancelFunc // ends the replay that has the place; nil: nobody has it
+}
+
+// turn says whose gate counts now. Without one, idle says whether the place is free.
+func (s *spareRoom) turn(g *gate, idle bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gate, s.since, s.idle = g, time.Now(), idle
+}
+
+// yield ends the replay, because somebody wants its place. It reports whether there was one. The caller tries
+// again until the replay has left.
+func (s *spareRoom) yield() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.replay == nil {
+		return false
+	}
+	s.replay()
+	return true
+}
+
+// take waits for a free place. ok is false when may says no.
+func (s *spareRoom) take(ctx context.Context, may func() bool) (held context.Context, free func(), ok bool) {
+	for ctx.Err() == nil && may() {
+		if held, free, ok := s.try(ctx); ok {
+			return held, free, true
+		}
+		sleep(ctx, glance)
+	}
+	return ctx, func() {}, false
+}
+
+func (s *spareRoom) try(ctx context.Context) (held context.Context, free func(), ok bool) {
+	s.mu.Lock()
+	g := s.gate
+	// The tickets that wait already come first, and the orchestrator needs a moment to find them.
+	early := g == nil && !s.idle || g != nil && time.Since(s.since) < 10*glance
+	s.mu.Unlock()
+	if early {
+		return nil, nil, false
+	}
+	if g != nil { // its lock comes first everywhere
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.over != nil || g.trial != nil || g.places != nil && g.working+g.waking+g.wanting >= g.places() {
+			return nil, nil, false
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gate != g || s.replay != nil {
+		return nil, nil, false
+	}
+	held, s.replay = context.WithCancel(ctx)
+	return held, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.replay()
+		s.replay = nil
+	}, true
+}
+
+// lessons is the learning beside the jobs of one round.
+type lessons struct {
+	spare *spareRoom
+	may   func() bool
+	stop  context.CancelFunc
+	done  chan struct{}
+	err   error // of memory.Learn, once done is closed
+	now   *running
+}
+
+// notBefore is where the running factory keeps the time before which no round learns, after an error. No
+// ticket has such a name.
+const notBefore = "\x00lessons"
+
+// learn starts it, when c wants it. A nil *lessons does nothing.
+func learn(ctx context.Context, now *running, c *config.Config, data, role string) *lessons {
+	if at, err := time.Parse(time.RFC3339Nano, now.told[notBefore]); !memory.Learns(c) || err == nil && time.Now().Before(at) {
+		return nil
+	}
+	was, err := now.load()
+	if err != nil {
+		return nil
+	}
+	ctx, stop := context.WithCancel(ctx)
+	l := &lessons{spare: &spareRoom{}, stop: stop, done: make(chan struct{}), now: now, may: func() bool {
+		if control.Stopped(data) != nil || spent(now, now.newest()) != nil {
+			return false
+		}
+		if p, err := control.Paused(data); c.Feature("breaker").On && (p != nil || err != nil) {
+			return false // the trial is for a ticket
+		}
+		is, err := now.load() // a changed file counts from the next round on, and learn may be off in it
+		return err == nil && reflect.DeepEqual(is, was)
+	}}
+	go func() {
+		defer close(l.done)
+		defer func() { // a lesson must not end the factory
+			if p := recover(); p != nil {
+				l.err = fmt.Errorf("the learning broke off: %v", p)
+			}
+		}()
+		l.err = memory.Learn(ctx, command.Env{Config: c, Data: data, Actor: now.who, Role: role, Load: now.load},
+			func(ctx context.Context) (context.Context, func(), bool) { return l.spare.take(ctx, l.may) })
+	}()
+	return l
+}
+
+// place is the spare place for the gates of the round.
+func (l *lessons) place() *spareRoom {
+	if l == nil {
+		return nil
+	}
+	return l.spare
+}
+
+// wait keeps a round open while a lesson is tested and no job works, until it is time to look for tickets
+// again. It reports whether the round has to look. Without it, the end of the round would end each replay.
+func (l *lessons) wait(ctx context.Context) bool {
+	if l == nil {
+		return false
+	}
+	select {
+	case <-l.done:
+		return false
+	default:
+	}
+	l.spare.turn(nil, true)
+	defer l.spare.turn(nil, false)
+	for next := time.Now().Add(l.now.every); time.Now().Before(next); {
+		if ctx.Err() != nil || !l.may() {
+			return false
+		}
+		sign(ctx)
+		sleep(ctx, min(glance, time.Until(next)))
+	}
+	return ctx.Err() == nil
+}
+
+// end stops the learning and waits for it. The next round goes on with it.
+func (l *lessons) end() {
+	if l == nil {
+		return
+	}
+	l.stop()
+	<-l.done
+	if l.err != nil {
+		fmt.Fprintln(os.Stderr, "learning from jobs:", l.err)
+		l.now.told[notBefore] = time.Now().Add(most).Format(time.RFC3339Nano)
 	}
 }
 

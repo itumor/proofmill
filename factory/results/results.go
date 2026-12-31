@@ -105,6 +105,7 @@ type Job struct {
 	Revert   string   `json:"revert,omitempty"`  // the address of an open draft that takes the change back
 	Healing  bool     `json:"healing,omitempty"` // it broke the target branch, and the factory repairs that now
 	Repair   string   `json:"repair,omitempty"`  // the address of the ticket for it
+	Sample   *Sample  `json:"sample,omitempty"`  // only when it was picked for a look after the merge
 
 	Began     time.Time `json:"began,omitzero"`
 	Last      time.Time `json:"last,omitzero"`
@@ -121,6 +122,8 @@ type Job struct {
 	ended         bool
 	repos         []string // of the plan
 	class         string   // the risk class of the plan
+	setup         string   // the hash of the setup that made the first request, or that would make it; empty when the log does not say it
+	opened        bool     // the first request was opened, also when a kill hid the end of that run
 	title         string   // of the ticket, when the log has it: text of others
 	seen          map[string]followed
 	outcomes      map[string]bool   // of older logs, by request: merged or not
@@ -209,10 +212,14 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	var d struct {
 		Allow, Wait bool
 		Reason      string
+		Setup       string
 	}
 	switch r.Action {
 	case "gate.start":
 		read(&d)
+		if d.Allow && !j.opened && !j.ready && len(j.Requests) == 0 {
+			j.setup = d.Setup // a later run repairs the request, and did not make it
+		}
 		if !j.ended && j.ran() || j.ended && (j.state == "refused" || j.state == "failed") {
 			j.restarted = j.restarted || !j.ready
 		}
@@ -334,6 +341,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	case "autonomy.opened":
 		var o struct{ Level string }
 		read(&o)
+		j.opened = true
 		j.atOnce, j.locked, j.held = o.Level == "auto_now", "", ""
 		return false // the request itself is in another record
 	case "autonomy.held":
@@ -367,6 +375,16 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		var o struct{ Practised bool }
 		read(&o)
 		j.reported = j.reported || !o.Practised
+	case "sample.picked":
+		if j.Sample == nil {
+			j.Sample = &Sample{}
+		}
+		return false // a look afterwards is no news about the work, like the next one
+	case "sample.judged":
+		var a struct{ Answer, Kind string }
+		read(&a)
+		j.judge(a.Answer, a.Kind)
+		return false
 	case "revert":
 		var o struct{ Reverts []struct{ URL string } }
 		read(&o)

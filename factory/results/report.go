@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -53,7 +54,8 @@ type Report struct {
 	Project  string    `json:"project,omitempty"`
 	Projects []string  `json:"projects"` // that have a ticket in these days
 
-	Alone Alone `json:"alone"`
+	Alone  Alone `json:"alone"`
+	Sample Part  `json:"sample"` // of the samples that a person judged: those that were wrong
 
 	Tickets   int     `json:"tickets"`
 	Counts    []Count `json:"results"` // they add up to Tickets
@@ -254,6 +256,9 @@ func Sum(jobs []*Job, now time.Time, days int, project string) Report {
 		}
 		r.Tickets++
 		r.Alone.FirstTry.add(j.How == First)
+		if j.Sample != nil && j.Sample.Answer != "" {
+			r.Sample.add(j.Sample.Answer == "wrong")
+		}
 		n[j.Outcome]++
 		r.Cost.add(j)
 		if j.Resumed != "" {
@@ -398,6 +403,7 @@ func (r Report) Text(w io.Writer) {
 	line("merged without a person", r.Alone.WithoutPerson.String())
 	line("checked after the merge", r.Alone.Checked.String())
 	line("still good 7 days after the merge", r.Alone.StillGood.String())
+	line("judged samples that were wrong", r.Sample.String())
 	fmt.Fprintln(w, "\nHow far they came")
 	line("got a request", Share(r.Requested, r.Tickets))
 	line("were merged", Share(r.Merged, r.Tickets))
@@ -442,6 +448,180 @@ func (r Report) Text(w io.Writer) {
 			fmt.Fprintf(w, "\nStopped: %s\n", group)
 		}
 		fmt.Fprintf(w, "  %d at %s: %s. Newest: %s\n     %s\n", s.N, s.Step, s.Text, Plain(s.Newest), s.Next)
+	}
+}
+
+// The verdicts about a setup, compared with the one before.
+const (
+	Better  = "better"
+	Worse   = "worse"
+	Unclear = "no clear difference"
+	TooFew  = "too few jobs"
+)
+
+// Clear is how far apart two shares must be, in standard errors, before a difference is clear. Chance alone
+// gets there about once in 100 comparisons.
+const Clear = 2.58
+
+// Versions is the report for each setup of the factory, the one with the oldest ticket first.
+type Versions struct {
+	Days     int       `json:"days"`
+	Since    time.Time `json:"since"`
+	Project  string    `json:"project,omitempty"`
+	Tickets  int       `json:"tickets"`
+	Versions []Version `json:"versions"` // their tickets add up to Tickets
+	Note     string    `json:"note"`
+}
+
+// Version is what became of the tickets of one setup.
+type Version struct {
+	Setup   string       `json:"setup"` // empty when the log does not say it
+	Began   time.Time    `json:"began"` // its first ticket
+	Tickets int          `json:"tickets"`
+	Ended   int          `json:"ended"` // tickets that got a request or ended; only they count for the verdict
+	Alone   Alone        `json:"alone"`
+	Cost    Money        `json:"cost"`
+	Before  string       `json:"before,omitempty"`  // the setup that it is compared with
+	Verdict string       `json:"verdict,omitempty"` // empty when there is nothing to compare it with
+	Clear   []Difference `json:"clear,omitempty"`   // what the verdict comes from
+
+	ended Alone // of the tickets in Ended
+	prior int   // Ended of Before
+}
+
+// Difference is one of the four numbers that is clearly not what it was.
+type Difference struct {
+	Number string `json:"number"`
+	Before Part   `json:"before"`
+	Now    Part   `json:"now"`
+	Worse  bool   `json:"worse"`
+}
+
+// numbers are the four numbers with their words.
+func (a Alone) numbers() []struct {
+	Name string
+	Part
+} {
+	return []struct {
+		Name string
+		Part
+	}{{"a request at the first try", a.FirstTry}, {"merged without a person", a.WithoutPerson},
+		{"checked after the merge", a.Checked}, {"still good 7 days after the merge", a.StillGood}}
+}
+
+// apart says whether now is clearly higher (1) or lower (-1) than before, with a pooled test of two
+// proportions, or neither (0).
+func apart(before, now Part) int {
+	if before.Of < Few || now.Of < Few {
+		return 0
+	}
+	n, m := float64(before.Of), float64(now.Of)
+	all := float64(before.N+now.N) / (n + m)
+	wide := math.Sqrt(all * (1 - all) * (1/n + 1/m))
+	if wide == 0 { // all of them or none, on both sides
+		return 0
+	}
+	switch z := (float64(now.N)/m - float64(before.N)/n) / wide; {
+	case z >= Clear:
+		return 1
+	case z <= -Clear:
+		return -1
+	}
+	return 0
+}
+
+// compare gives v its verdict against the setup before it.
+func (v *Version) compare(old Version) {
+	v.Before, v.prior, v.Verdict = old.Setup, old.Ended, TooFew
+	if v.Ended < Few || old.Ended < Few {
+		return
+	}
+	v.Verdict = Unclear
+	was := old.ended.numbers()
+	for i, now := range v.ended.numbers() {
+		side := apart(was[i].Part, now.Part)
+		if side == 0 {
+			continue
+		}
+		v.Clear = append(v.Clear, Difference{now.Name, was[i].Part, now.Part, side < 0})
+		if side < 0 {
+			v.Verdict = Worse
+		} else if v.Verdict != Worse {
+			v.Verdict = Better
+		}
+	}
+}
+
+// ByVersion counts like Sum, for each setup alone, and compares each one with the setup before it. The
+// tickets without a recorded setup have a group of their own, which is compared with nothing.
+func ByVersion(jobs []*Job, now time.Time, days int, project string) Versions {
+	out := Versions{Days: days, Since: now.AddDate(0, 0, -days), Project: project, Versions: []Version{}, Note: Is}
+	groups := map[string][]*Job{}
+	for _, j := range jobs {
+		if !j.Began.Before(out.Since) && (project == "" || strings.EqualFold(project, j.Project)) {
+			groups[j.setup] = append(groups[j.setup], j)
+		}
+	}
+	for setup, list := range groups {
+		first := slices.MinFunc(list, func(a, b *Job) int { return a.Began.Compare(b.Began) })
+		all := Sum(list, now, days, project)
+		ended := Sum(slices.DeleteFunc(slices.Clone(list), func(j *Job) bool {
+			return j.How == "" && (j.Outcome == Running || j.Outcome == Waiting)
+		}), now, days, project)
+		out.Tickets += all.Tickets
+		out.Versions = append(out.Versions, Version{Setup: setup, Began: first.Began, Tickets: all.Tickets, Ended: ended.Tickets,
+			Alone: all.Alone, Cost: all.Cost, ended: ended.Alone})
+	}
+	slices.SortFunc(out.Versions, func(a, b Version) int {
+		return cmp.Or(a.Began.Compare(b.Began), cmp.Compare(a.Setup, b.Setup))
+	})
+	before := -1
+	for i := range out.Versions {
+		if out.Versions[i].Setup == "" {
+			continue
+		}
+		if before >= 0 {
+			out.Versions[i].compare(out.Versions[before])
+		}
+		before = i
+	}
+	return out
+}
+
+// Text writes one block for each setup.
+func (r Versions) Text(w io.Writer) {
+	what := "all projects"
+	if r.Project != "" {
+		what = Plain(r.Project)
+	}
+	fmt.Fprintf(w, "Tickets that began in the last %d days, %s, by version: %d\n%s\n", r.Days, what, r.Tickets, Is)
+	line := func(name, value string) { fmt.Fprintf(w, "  %-44s %s\n", name, value) }
+	for _, v := range r.Versions {
+		name := "version not recorded"
+		if v.Setup != "" {
+			name = "version " + Plain(v.Setup)
+		}
+		fmt.Fprintf(w, "\n%s: %s, the first on %s\n", name, plural(v.Tickets, "ticket"), v.Began.UTC().Format(time.DateOnly))
+		for _, n := range v.Alone.numbers() {
+			line(n.Name, n.String())
+		}
+		line("cost of all these tickets", v.Cost.text(v.Cost.USD))
+		line("cost for each ticket", v.Cost.text(v.Cost.Each()))
+		if v.Verdict == "" {
+			continue
+		}
+		verdict := v.Verdict
+		if verdict == TooFew {
+			verdict += fmt.Sprintf(": %d here and %d before got a request or ended, and each side needs %d", v.Ended, v.prior, Few)
+		}
+		line("compared with "+Plain(v.Before), verdict)
+		for _, d := range v.Clear {
+			way := "higher"
+			if d.Worse {
+				way = "lower"
+			}
+			fmt.Fprintf(w, "     clearly %s: %s, %s, before %s\n", way, d.Number, d.Now, d.Before)
+		}
 	}
 }
 
