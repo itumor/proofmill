@@ -107,6 +107,9 @@ type Job struct {
 	Repair   string   `json:"repair,omitempty"`  // the address of the ticket for it
 	Sample   *Sample  `json:"sample,omitempty"`  // only when it was picked for a look after the merge
 
+	// Remaining is what the plan left of the ticket. It is there once every request is merged.
+	Remaining string `json:"remaining,omitempty"`
+
 	Began     time.Time `json:"began,omitzero"`
 	Last      time.Time `json:"last,omitzero"`
 	Requested time.Time `json:"requested,omitzero"`
@@ -121,6 +124,8 @@ type Job struct {
 	at            string
 	ended         bool
 	repos         []string // of the plan
+	left          string   // what the plan leaves of the ticket
+	hands         bool     // a person closed, moved or changed the ticket, so the factory leaves it alone
 	class         string   // the risk class of the plan
 	setup         string   // the hash of the setup that made the first request, or that would make it; empty when the log does not say it
 	opened        bool     // the first request was opened, also when a kill hid the end of that run
@@ -242,7 +247,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		}
 		read(&p)
 		j.title = cmp.Or(p.Ticket.Title, j.title)
-		j.repos, j.class = nil, p.Plan.RiskClass
+		j.repos, j.class, j.left = nil, p.Plan.RiskClass, p.Plan.Remaining
 		for _, c := range p.Plan.Changes {
 			j.repos = append(j.repos, c.Repo)
 		}
@@ -294,6 +299,9 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		}
 	case "replan":
 		j.repaired, j.at = true, atPlan
+	case "ticket.kept":
+		j.hands = true
+		return false
 	case "ticket.gone":
 		read(&d)
 		j.gone = d.Reason
@@ -630,6 +638,9 @@ func (j *Job) landed(c *config.Config, forge string, now time.Time) {
 		j.Outcome = Closed
 		return
 	}
+	if !j.hands {
+		j.Remaining = j.left
+	}
 	good := 0
 	for _, a := range j.After {
 		switch a.State {
@@ -761,6 +772,12 @@ func Need(jobs []*Job, now time.Time, age time.Duration) []*Job {
 		return cmp.Compare(rank(a), rank(b))
 	})
 	return out
+}
+
+// Parts returns the merged jobs that left a part of their ticket, in the order of jobs. One that has been quiet
+// for longer than age is left out.
+func Parts(jobs []*Job, now time.Time, age time.Duration) []*Job {
+	return slices.DeleteFunc(slices.Clone(jobs), func(j *Job) bool { return j.Remaining == "" || now.Sub(j.Last) > age })
 }
 
 // Name is what people call a project.

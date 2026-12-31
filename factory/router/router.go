@@ -2421,8 +2421,12 @@ func body(t contract.Ticket, p contract.Plan, u *unit, seq int, hash string) str
 			checks += fmt.Sprintf("\nCheck:    %s = %s", oneLine(k.Name), oneLine(k.Command))
 		}
 	}
-	b.WriteString(Fence(fmt.Sprintf("Ticket:   %s (%s)\nScope:    %s\nFiles:    %s\nRisk:     %s\nExpected: %s\nRepairs:  %d%s",
-		t.Key, t.URL, oneLine(p.Scope), strings.Join(u.scope, ", "), p.RiskClass, oneLine(p.ExpectedResult), u.round, checks)))
+	left := ""
+	if p.Remaining != "" {
+		left = "\nLeft:     " + oneLine(p.Remaining)
+	}
+	b.WriteString(Fence(fmt.Sprintf("Ticket:   %s (%s)\nScope:    %s\nFiles:    %s\nRisk:     %s\nExpected: %s%s\nRepairs:  %d%s",
+		t.Key, t.URL, oneLine(p.Scope), strings.Join(u.scope, ", "), p.RiskClass, oneLine(p.ExpectedResult), left, u.round, checks)))
 	b.WriteString("\n**Evidence**\n\n")
 	for _, e := range u.evidence {
 		s := fmt.Sprintf("%s: %s (%s)", oneLine(e.Name), e.Result, e.Summary)

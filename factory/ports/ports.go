@@ -47,6 +47,13 @@ type Closer interface {
 	Closable(ctx context.Context) error
 }
 
+// Parter is an intake that can leave the ticket of a job open when only a part of it is merged: it comments and
+// takes the labels away with which the factory finds the ticket. Like the calls of Closer it changes nothing when
+// it did its work before. An external program does not have it, and then nothing happens to the ticket.
+type Parter interface {
+	Part(ctx context.Context, e Ended) (kept string, err error)
+}
+
 // Commenter is an intake that can write a comment on the ticket of a job. An external program does not have it.
 type Commenter interface {
 	// Comment adds text to the ticket and changes nothing else. Each call writes a new comment.

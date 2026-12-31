@@ -68,6 +68,8 @@ proofmill-plan:
 
 A refactoring adds `behaviour: unchanged` to the plan and `regression: true` to at least one check, which then has to pass before and after the change ([Regression checks](../judge/README.md#regression-checks-for-a-refactoring)).
 
+A plan that does only a part of the ticket says what is left, for example `remaining: The page for the settings`. The ticket then stays open after the merge ([Partly done](../learn/README.md#when-only-a-part-of-the-ticket-is-done)). A blank text is refused; without the field the merge closes the ticket.
+
 The first line stands alone at the left, every other line is indented with spaces. A ticket with two plans, a line of the plan that is indented with a tab, or one that stands at the left is refused, because half a plan would hide a check.
 
 **Author.** The author of a ticket is the account that created it, not the Jira reporter, because a reporter can be changed.

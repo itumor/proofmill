@@ -74,16 +74,24 @@ func (s *server) results(v *visit) {
 // needed is how many jobs the first page names as waiting for a person.
 const needed = 5
 
-// need puts the jobs that need a person into the data of the first page.
+// need puts the jobs that need a person, and those that did only a part of their ticket, into the data of the first page.
 func (s *server) need(v *visit, data map[string]any) {
 	now := time.Now()
-	all := results.Need(results.Of(v.recs, s.config(), now), now, results.Recent)
+	jobs := results.Of(v.recs, s.config(), now)
+	all := results.Need(jobs, now, results.Recent)
 	data["Need"], data["NeedMore"] = all[:min(len(all), needed)], max(len(all)-needed, 0)
 	why := make(map[string]results.Outcome, len(all))
 	for _, j := range all {
 		why[j.Key] = j.Outcome
 	}
 	data["Why"] = why
+	parts := results.Parts(jobs, now, results.Recent)
+	data["Parts"], data["PartsMore"] = parts[:min(len(parts), needed)], max(len(parts)-needed, 0)
+	partly := map[string]bool{} // also the old ones, for their rows
+	for _, j := range jobs {
+		partly[j.Key] = j.Remaining != ""
+	}
+	data["Partly"] = partly
 }
 
 // fate puts what became of one job into the data of its page.

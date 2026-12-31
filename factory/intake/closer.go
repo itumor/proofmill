@@ -152,6 +152,23 @@ func (t *tracker) Close(ctx context.Context, e ports.Ended) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	switch kept, err := t.theirs(ctx, now, e, t.status["done"]); {
+	case kept != "" || err != nil:
+		return kept, err
+	case now.done && !t.labelled():
+		return "", nil // an earlier call did it all
+	}
+	if !now.said {
+		if _, err := a.CommentIssue(ctx, now.ID, e.Comment); err != nil {
+			return "", err
+		}
+	}
+	return "", a.TransitionIssue(ctx, now.ID, t.status["done"])
+}
+
+// theirs says what a person did to the ticket since the job read it, or "". half is the status in which a call
+// that was cut off after our comment leaves an open ticket.
+func (t *tracker) theirs(ctx context.Context, now ending, e ports.Ended, half string) (string, error) {
 	same := func(a, b string) bool {
 		return strings.TrimSpace(strings.ReplaceAll(a, "\r", "")) == strings.TrimSpace(strings.ReplaceAll(b, "\r", ""))
 	}
@@ -160,28 +177,50 @@ func (t *tracker) Close(ctx context.Context, e ports.Ended) (string, error) {
 		return "somebody closed the ticket already", nil
 	case !same(now.Title, e.Ticket.Title) || !same(now.Description, e.Ticket.Body):
 		return "somebody changed the text of the ticket after the job had read it", nil
-	case now.done && !t.labelled():
-		return "", nil // an earlier call did it all
+	case now.done:
+		return "", nil
 	}
-	if !now.done {
-		// The label "done" on an open ticket with our comment is a call that was cut off.
-		if !strings.EqualFold(now.State, t.status["review"]) && !(now.said && strings.EqualFold(now.State, t.status["done"])) && !t.unmoved(now.State, e) {
-			return fmt.Sprintf("somebody moved the ticket: its status is %q and not %q", now.State, t.status["review"]), nil
-		}
-		again, err := t.reopened(ctx, now.Identifier, e)
-		if err != nil {
-			return "", err
-		}
-		if again {
-			return "somebody opened the ticket again after the merge", nil
-		}
+	if !strings.EqualFold(now.State, t.status["review"]) && !(now.said && strings.EqualFold(now.State, half)) && !t.unmoved(now.State, e) {
+		return fmt.Sprintf("somebody moved the ticket: its status is %q and not %q", now.State, t.status["review"]), nil
+	}
+	again, err := t.reopened(ctx, now.Identifier, e)
+	if err != nil || !again {
+		return "", err
+	}
+	return "somebody opened the ticket again after the merge", nil
+}
+
+// Part comments first, like Close, and takes the labels of the factory away then. "todo" goes first, so a call
+// that was cut off leaves no ticket that starts again. On Jira and Linear a status is no label, and it stays.
+func (t *tracker) Part(ctx context.Context, e ports.Ended) (string, error) {
+	a, err := t.adapter(t.status["todo"], t.status["review"])
+	if err != nil {
+		return "", err
+	}
+	now, err := t.ending(ctx, a, e)
+	if err != nil {
+		return "", err
+	}
+	if now.done { // the factory leaves this ticket open, so a person closed it
+		return "somebody closed the ticket already", nil
+	}
+	if kept, err := t.theirs(ctx, now, e, ""); kept != "" || err != nil {
+		return kept, err
 	}
 	if !now.said {
 		if _, err := a.CommentIssue(ctx, now.ID, e.Comment); err != nil {
 			return "", err
 		}
 	}
-	return "", a.TransitionIssue(ctx, now.ID, t.status["done"])
+	if !t.labelled() {
+		return "", nil
+	}
+	for _, name := range []string{"todo", "review"} {
+		if err := a.RemoveLabel(ctx, now.ID, t.status[name]); err != nil {
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 // Comment writes text below the ticket and leaves its status alone.

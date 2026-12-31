@@ -66,6 +66,11 @@ About one in ten changes that merged without a person is picked for a look after
 {{end}}</ul>{{if .NeedMore}}<p>And {{.NeedMore}} more. <a href="/results">See the results</a></p>{{end}}</div>{{end}}
 </section>{{end}}
 
+{{define "parts"}}{{if .Parts}}<section class="partly" aria-labelledby="h-partly"><h2 id="h-partly">Partly done</h2>
+<p>These requests are merged, and a part of the ticket is left. The factory does not go on by itself: write a ticket for what is left, then close the old one.</p>
+<ul>{{range .Parts}}<li><a href="/job?key={{.Key}}">{{t .Key}}</a> <span>Left: {{t .Remaining}}</span></li>
+{{end}}</ul>{{if .PartsMore}}<p>And {{.PartsMore}} more.</p>{{end}}</section>{{end}}{{end}}
+
 {{define "after"}}{{with after .Fate}}<dt>After the merge</dt><dd><ul class="asked">{{range .}}<li>{{template "sign" (sign .Sign)}}<div>{{with .Repo}}{{t .}} {{end}}<b>{{.Text}}.</b>{{with .Reason}}<span class="why">{{t .}}</span>{{end}}
 {{if eq .State "broken" "unclear"}}{{with .Before}}<span class="why">The checks of the commit before the merge: {{t .}}.</span>{{end}}{{end}}
 {{if web .Link}}<a class="long" href="{{.Link}}" rel="noreferrer">See the checks</a>{{end}}

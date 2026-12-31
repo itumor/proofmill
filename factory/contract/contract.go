@@ -70,6 +70,7 @@ type Plan struct {
 	ExpectedResult   string   `json:"expected_result"`
 	Profile          string   `json:"profile,omitempty"`   // a name in model_choice.profiles; empty: the writer
 	Behaviour        string   `json:"behaviour,omitempty"` // "unchanged" for a refactoring, which needs a regression check
+	Remaining        string   `json:"remaining,omitempty"` // what is left of the ticket; empty: the plan does all of it
 }
 
 type Evidence struct {

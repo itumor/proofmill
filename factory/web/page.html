@@ -119,6 +119,7 @@
 {{define "queue"}}{{template "top" .}}
 <div class="queue">
 {{template "state" .State}}
+{{if .Front}}{{template "parts" .}}{{end}}
 {{with .Near}}<p class="missing">{{range $i, $l := .}}{{if $i}} {{end}}<b>{{t $l.Provider}}: {{$l.Percent}} % of the limit for {{t $l.Window}} is used</b>{{if not $l.Reset.IsZero}}, starts again <time datetime="{{stamp $l.Reset}}">{{when (stamp $l.Reset)}}</time>{{end}}.{{end}} <a href="/cost">All limits</a></p>{{end}}
 {{range .BrokenBefore}}<p class="missing"><b>{{t .Project}}: the check {{t .Check}} fails without a change</b> since <time datetime="{{stamp .Since}}">{{when (stamp .Since)}}</time>. Nothing merges alone until it passes.</p>
 {{end}}<div class="bar filters">
@@ -137,14 +138,14 @@
 {{with .Rework}}<span class="rework">{{template "rework" .}}</span>{{end}}
 {{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}
 </div></th>
-<td class="state"><b>{{t .State}}</b> <time datetime="{{.Last}}" title="{{when .Last}}">{{with when .Last}}{{slice . 0 10}}{{end}}</time></td>
+<td class="state"><b>{{if index $.Partly .Job}}partly done{{else}}{{t .State}}{{end}}</b> <time datetime="{{.Last}}" title="{{when .Last}}">{{with when .Last}}{{slice . 0 10}}{{end}}</time></td>
 </tr>
 {{else}}
 <tr class="{{.Group}}{{if $attention}} needs-{{$attention}}{{end}}"><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a><span class="scope">{{t .Title}}</span></th>
 {{range $i, $m := .Marks}}
 {{if and (eq $i 6) (eq $attention "broke")}}<td class="stop at-failed" title="Broken after merge">{{template "sign" (sign "failed")}}<span class="hidden">Broken after merge</span></td>
 {{else}}<td class="stop at-{{$m.State}}" title="{{t $m.Note}}">{{template "sign" $m}}<span class="hidden">{{$m.Text}}</span>{{if and (eq $i 3) $j.Rework}}<span class="again">{{template "rework" $j.Rework}}</span>{{end}}</td>
-{{end}}{{end}}<td class="state"><b>{{t .State}}</b>{{with .Where}} at {{.}}{{end}}{{if eq $attention "broke"}} · {{template "sign" (sign "failed")}} <strong>Broken after merge</strong>{{else if and (eq $attention "waiting") (ne .Group "waiting")}} · <strong>Waiting for a person</strong>{{end}}
+{{end}}{{end}}<td class="state"><b>{{if index $.Partly .Job}}partly done{{else}}{{t .State}}{{end}}</b>{{with .Where}} at {{.}}{{end}}{{if eq $attention "broke"}} · {{template "sign" (sign "failed")}} <strong>Broken after merge</strong>{{else if and (eq $attention "waiting") (ne .Group "waiting")}} · <strong>Waiting for a person</strong>{{end}}
 <time datetime="{{.Last}}" title="{{when .Last}}">{{with when .Last}}{{slice . 5}}{{end}}</time>{{if .Reason}}<span class="why">{{t .Reason}}</span>{{end}}{{range .Requests}}<a class="long" href="{{.}}" rel="noreferrer">{{t (short .)}}</a>{{end}}</td></tr>
 {{end}}
 {{end}}</tbody>
@@ -211,7 +212,8 @@
 {{with .Job.Plan}}<dl>
 <dt>What it does</dt><dd>{{t .Scope}}</dd>
 <dt>Expected result</dt><dd>{{t .ExpectedResult}}</dd>
-<dt>Class</dt><dd>{{t .RiskClass}}</dd>
+{{with .Remaining}}<dt>Left of the ticket</dt><dd>{{t .}}</dd>
+{{end}}<dt>Class</dt><dd>{{t .RiskClass}}</dd>
 <dt>Files it may change</dt><dd><ul>{{range .Changes}}{{$r := .Repo}}{{range .Files}}<li>{{t $r}}: <code>{{t .}}</code></li>{{end}}{{end}}</ul></dd>
 <dt>Checks</dt><dd><ul>{{range .AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{end}}</ul></dd>
 {{if $.Job.Lessons}}<dt>Lessons it was given</dt><dd><ul>{{range $.Job.Lessons}}<li><code>{{t .}}</code></li>{{end}}</ul></dd>{{end}}
@@ -269,7 +271,8 @@
 <dt>Files it may change</dt><dd>{{range .Plan.Changes}}<b>{{t .Repo}}</b><ul>{{range .Files}}<li><code>{{t .}}</code></li>{{end}}</ul>{{else}}No files listed.{{end}}</dd>
 <dt>Checks</dt><dd><ul>{{range .Plan.AcceptanceChecks}}<li>{{if .Repo}}{{t .Repo}}: {{end}}{{t .Name}}: <code>{{t .Command}}</code></li>{{else}}<li>No checks listed.</li>{{end}}</ul></dd>
 <dt>Expected result</dt><dd>{{t .Plan.ExpectedResult}}</dd>
-</dl></div>
+{{with .Plan.Remaining}}<dt>Left of the ticket</dt><dd>{{t .}}</dd>
+{{end}}</dl></div>
 <div><h3>Quoted from the ticket</h3>
 <blockquote><p class="lead">{{t .Title}}</p>
 <pre tabindex="0">{{t .Text}}</pre></blockquote>

@@ -137,12 +137,13 @@ func (j *row) conflict(r audit.Record, c router.Conflict) {
 	j.Conflicts = append(j.Conflicts, f)
 }
 
-// ticket is what the factory did with the ticket after the merge: closed, opened, kept or failed.
+// ticket is what the factory did with the ticket after the merge: closed, parted, opened, kept or failed.
 type ticket struct{ State, Reason, At string }
 
 func (t ticket) Text() string {
 	return map[string]string{
 		"closed": "closed, because every request is merged",
+		"parted": "open, because only a part of it is done",
 		"opened": "open again, because the change was taken back",
 		"kept":   "left as it is",
 		"failed": "not changed, because the tracker refused. The factory tries again",
@@ -565,7 +566,7 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 			j.seen = append(j.seen, f)
 		}
 		return f.State != "open" // checks that come and go are no news about the job
-	case "ticket.closed", "ticket.opened", "ticket.kept", "ticket.failed":
+	case "ticket.closed", "ticket.parted", "ticket.opened", "ticket.kept", "ticket.failed":
 		j.Ticket = ticket{State: strings.TrimPrefix(r.Action, "ticket."), At: r.At}
 		read(&j.Ticket)
 		return false

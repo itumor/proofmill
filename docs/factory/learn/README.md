@@ -28,6 +28,28 @@ log holds no status, so there it counts as moved.
 | its address is not the one that the job was made for | the same |
 | the tracker refuses | the job is not touched; the page of the job shows the reason, and the next look tries again (`ticket.failed`) |
 
+### When only a part of the ticket is done
+
+A plan that does only a part of its ticket says so in the field `remaining`, with what is left. The planner of
+the factory writes it, and a person can write it [in a ticket](../connect/README.md#trackers). The request, the
+page of the job and **Approvals** show it. When every request of such a plan is merged:
+
+- the ticket stays open, with one comment that says what is done and what is left;
+- on GitHub, GitLab and Gitea the labels for "to do" and "review" go away, so no job starts again by itself.
+  On Jira and Linear a status is no label, so the ticket keeps its status;
+- the log gets one record, `ticket.parted`, also when the factory stopped after the comment or the labels;
+- the first page of the panel lists the job under "Partly done", with what is left, for 30 days.
+
+Write a ticket of its own for what is left, and close the old one yourself. The label on the old ticket does not
+help: its branch has a request already, and never gets a second one.
+
+The table above holds here too, and with `close_ticket: false` the ticket gets no comment and keeps its labels. A
+ticket that is left alone for good (`ticket.kept`) is not listed as partly done. When a revert of
+the job is merged, nothing more happens to the ticket, because it is open. A plan without `remaining` does the whole
+ticket, and the merge closes it.
+
+### When the change is taken back
+
 When a revert of the job is merged, the ticket opens again with a comment and the status "review", so
 that a person looks at it. The factory does not start it again by itself. If only one of several
 reverts is merged, it opens too.
