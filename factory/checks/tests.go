@@ -188,6 +188,15 @@ func (r tests) Check(ctx context.Context, in ports.CheckIn) (out []contract.Evid
 			}
 		}
 	}
+	if in.Baseline {
+		e, err := r.sure(ctx, in, c, dir, list, patterns, out)
+		if err != nil {
+			return out, contract.Usage{}, err
+		}
+		if out = append(out, e); e.Result == "failed" {
+			return out, contract.Usage{}, nil
+		}
+	}
 	played, err := r.play(ctx, in, withNew, plays)
 	out = append(out, played...)
 	if err != nil || !r.mutants || slices.ContainsFunc(played, func(e contract.Evidence) bool { return e.Result == "failed" }) {

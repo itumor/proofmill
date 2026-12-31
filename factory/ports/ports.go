@@ -316,6 +316,22 @@ type Together interface {
 	Together(ctx context.Context, repos []CheckIn) ([][]contract.Evidence, contract.Usage, error)
 }
 
+// Counter is an optional part of a provider of tests: it says how many tests the packs find in a repo as it is
+// now. Without it nobody knows whether a new project has a test. An external program does not have it.
+type Counter interface {
+	// Count runs each test command of a pack that counts its passed tests, on the last commit of in.Clone. It
+	// needs Clone, Packs, Image and Sandbox. A pack that does not fit the repo has no entry.
+	Count(ctx context.Context, in CheckIn) ([]Counted, error)
+}
+
+// Counted is the end of one test command.
+type Counted struct {
+	Pack, Test   string
+	Exit, Passed int
+	// Files are the patterns of the test files of the pack. Empty: a new test file does not change the count.
+	Files []string
+}
+
 // OfRepo names an acceptance check that ran with all repos of a plan together. The reason of a job
 // repeats the name, so the results can say which repo failed.
 func OfRepo(repo, check string) string { return "plan of " + repo + ": " + check }
@@ -334,6 +350,9 @@ type CheckIn struct {
 	Models      Models
 	// Apart says that the acceptance checks of the plan run later, with all repos together.
 	Apart bool
+	// Baseline says that the change is the first test of a new project, so a test that cannot fail is refused.
+	// External programs do not get it.
+	Baseline bool
 	// Before is the evidence of the checks that ran before this one. External programs do not get it.
 	Before []contract.Evidence
 }

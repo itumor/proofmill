@@ -339,6 +339,9 @@ func run(ctx context.Context, args []string, engine Engine) error {
 		web.Doctor = func(ctx context.Context, e command.Env, n int) []string {
 			return problems(ctx, e.Config, e.Data, false, n)
 		}
+		web.Notes = func(ctx context.Context, e command.Env, n int) []string {
+			return untested(ctx, e.Config, e.Data, false, n)
+		}
 		e := command.Env{Config: c, Data: *data, Actor: actor(), Role: *role, File: *file, Load: again}
 		if cmd != "autonomy" {
 			return extra.Run(ctx, e, fs.Args()[1:])
@@ -831,6 +834,20 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 			follow(turn, now, c, flow, g.extra)
 		}()
 		beside := func() { g.leaveFor(turn, "") }
+		// Before every other job, because those of a new project without a test wait for this one.
+		ready := make(chan struct{})
+		var failed any
+		go func() {
+			defer close(ready)
+			defer func() { failed = recover() }()
+			if err := r.Baseline(turn, func() (func(), bool) { return beside, g.enter(turn) }); err != nil && turn.Err() == nil {
+				fmt.Fprintln(os.Stderr, "the baseline test:", err)
+			}
+		}()
+		await(ctx, ready, true, longestQuiet(c), moves(log, who))
+		if failed != nil {
+			panic(failed)
+		}
 		mend := func() { // open requests first, because they are nearly done
 			if err := r.Mend(turn, func() (func(), bool) { return beside, g.enter(turn) }); err != nil && turn.Err() == nil {
 				fmt.Fprintln(os.Stderr, "merge conflicts:", err)
@@ -1111,6 +1128,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 			}
 		}
 	}
+	for _, line := range untested(ctx, c, data, offline) {
+		fmt.Println("note:", line)
+	}
 	for i, r := range c.Routes {
 		if len(r.To.Repos) > 1 {
 			fmt.Printf("note: route %d has %d repos. The planner reads all of them, and its text stands in the request of each, so everybody who can read one of them must be allowed to read all.\n", i+1, len(r.To.Repos))
@@ -1144,6 +1164,20 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	}
 	fmt.Println("no problems found")
 	return nil
+}
+
+// untested names each pack that finds no test in a new project. That stops no job, so it is no problem.
+func untested(ctx context.Context, c *config.Config, data string, offline bool, only ...int) (out []string) {
+	recs, _ := audit.Read(audit.File(data)) // without a log every project is new, and stored names one that is broken
+	for i, r := range c.Routes {
+		if !wanted(only, i) {
+			continue
+		}
+		for _, line := range router.Untested(ctx, ports.Env{Config: c, Route: r}, recs, offline) {
+			out = append(out, fmt.Sprintf("Route %d: %s", i+1, line))
+		}
+	}
+	return out
 }
 
 // light names each project that asks to run without people and does not, with everything that is open.

@@ -418,6 +418,8 @@
 {{else if .Problems}}<p>Each of these can stop a job. "Route {{.Route}}" is this project.</p>
 <div class="wrong"><ul>{{range .Problems}}<li>{{t .}}</li>{{end}}</ul></div>
 {{else}}<p>No problems found. No model was asked: the first job shows whether address, key and model name are right.</p>{{end}}
+{{if .Notes}}<p>Good to know:</p>
+<ul>{{range .Notes}}<li>{{t .}}</li>{{end}}</ul>{{end}}
 <form method="post" action="/setup/check" class="bar"><button name="n" value="{{.N}}">Check again</button> <a href="/setup">Back to the setup</a></form></div>
 {{template "bottom"}}{{end}}
 

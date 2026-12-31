@@ -247,10 +247,15 @@ with an unusual form, such as a dash alone on its line, comments stay but blank 
 3. Read the review and save. The next run works with it; nothing has to start again, except when a
    variable is new.
 
+When the repo of a new project has no test, the factory first opens one small request that adds one, and the
+other tickets wait until a person merged it. `baseline_test: false` in `factory.yaml` turns that off; see
+[The first test of a new project](#the-first-test-of-a-new-project).
+
 **Check this project** on the setup page asks the tracker and the repos of one project, as
 `proofmill doctor` does, and shows its problems in the same words. "Route 2" is the second entry of
 `routes`. Problems of the whole factory stand there too, those of other projects do not. An operator or
-an admin can press it. It changes nothing in the tracker or the forge, calls no model, and ends within a
+an admin can press it. For a new project it also runs the test commands of the packs on the main branch, in
+the sandbox, and says under "Good to know" which pack finds no test. It changes nothing in the tracker or the forge, calls no model, and ends within a
 minute; when a server is silent, the page says so. Each person can run one check at a time, and the log keeps the
 click as `panel.start`. The panel asks with its own variables and its own Docker or cluster, so a token
 that only the shell of `run` has is missing here. A token that a server repeats is shown as `[token]`.
@@ -275,6 +280,38 @@ What the page does not do, on purpose:
   that page is old and saves nothing.
 - **Change connections of a file that `extends` another one,** or a private certificate (`ca_file`). Use
   the file.
+
+### The first test of a new project
+
+A check that finds no test is `skipped`, and a skipped check never lets a request merge by itself. So in a repo
+without tests, a person has to look at every request. The factory solves that once, at the start:
+
+1. **It looks.** Before the first ticket of a new project, it runs the test commands of each pack on the main
+   branch of each repo, in the sandbox, and counts the tests that pass. A project is new as long as the log has
+   neither such a count (`baseline.measured`) nor a merged request for the repo.
+2. **It opens one request** for each pack that ends well and finds no test. The job is called
+   `baseline_<repo>-<pack>` and adds only test files. A pack whose command fails gets none: that is another
+   problem, and its check says so.
+3. **A person merges it,** at every level of the project. The other tickets end as `waiting` until then, with
+   the pack, the repo and the request in the reason. The run after the merge starts them.
+
+| Question | Answer |
+|---|---|
+| Can the test be empty? | No. The check `baseline test` breaks the rest of the repo on purpose and runs the tests again. When they still pass, it is `failed` and the writer has to try again. When they end without the name of a failed test, for example because the file of the test cannot load the broken code, it is `skipped`, and the person who merges has to look at that. |
+| What if I close the request? | The factory opens no second one, also not after a restart. The tickets wait on, and their reason names two ways out: add a test to the main branch yourself, or set `baseline_test: false`. |
+| What if the factory cannot count, for example because the forge is silent? | The tickets start as if there were a test, `run` says what went wrong, and the next run looks again. |
+| Which packs take part? | Those that say how a passed test looks (`passed`) and which files hold tests. A pack that checks other things, such as `terraform`, gets a line in `doctor` but no request. |
+| Which projects do not take part? | Those at the level `observe`, those without a pack, and those whose tests come from an external provider. |
+| Does `plan_approval` count here too? | Yes. The author of the ticket is `proofmill`, so somebody else in the policy file approves it. |
+
+`proofmill doctor` and **Check this project** say the same before the first run. That is a note and no problem,
+so `doctor` still ends with 0. With `--offline`, or when the tests do not end in time, the note says that it is not
+known yet. To turn the step off for a project:
+
+```yaml
+routes:
+  - baseline_test: false
+```
 
 ### Set models, the way to reach them, and limits
 
