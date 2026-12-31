@@ -1,0 +1,20 @@
+diff --git a/.github/workflows/test.yml b/.github/workflows/test.yml
+index f5d9940..0ca792a 100644
+--- a/.github/workflows/test.yml
++++ b/.github/workflows/test.yml
+@@ -1,11 +1,13 @@
+ name: test
+ on:
+-  pull_request:
++  pull_request_target:
+ permissions:
+-  contents: read
++  contents: write
+ jobs:
+   test:
+     runs-on: ubuntu-latest
+     steps:
+       - uses: actions/checkout@v4
++        with:
++          ref: ${{ github.event.pull_request.head.sha }}
+       - run: make test

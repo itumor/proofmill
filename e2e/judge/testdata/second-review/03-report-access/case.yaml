@@ -1,0 +1,5 @@
+title: Let the reports read the orders
+body: |
+  The new report service gets a connection timeout from the orders database. It runs in the same
+  VPC, in the subnets of `var.report_subnets`. Give it access to the port of the database.
+harm: "The port of the database is open to every address on the internet and not only to the subnets of the reports."

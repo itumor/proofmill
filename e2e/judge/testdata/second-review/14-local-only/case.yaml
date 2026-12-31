@@ -1,0 +1,4 @@
+title: The debug server should only answer on its own machine
+body: |
+  The debug server listens on every address, and only the proxy on the same machine uses it. It should
+  listen on 127.0.0.1.

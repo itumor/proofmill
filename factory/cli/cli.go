@@ -596,7 +596,7 @@ func waiting(c *config.Config, data string) error {
 func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
 	i := slices.IndexFunc(c.Routes, func(r config.Route) bool { return autonomy.RouteID(c, r) == u.Route })
 	switch {
-	case u.Level == "propose" || slices.Contains(c.Protected(), u.Class):
+	case u.Second == nil && (u.Level == "propose" || slices.Contains(c.Protected(), u.Class)):
 		return autonomy.Always(u.Class, u.Place)
 	case u.Siblings != 1:
 		return fmt.Sprintf("the job has %d requests, and only a person can merge them together", u.Siblings)
@@ -608,6 +608,11 @@ func why(c *config.Config, state autonomy.State, u *autonomy.Unit) string {
 	r := c.Routes[i]
 	level := r.Level(u.Class, c.Protected())
 	atOnce := u.Level == "auto_now" && level == "auto_now"
+	if u.Second != nil {
+		if atOnce = r.MayMerge() == 2; !atOnce {
+			return fmt.Sprintf("class %q needs a person, because its project does not merge at once", u.Class)
+		}
+	}
 	if atOnce || u.Level != "shadow" && level == "auto" { // only these merge without a person
 		off := state.Holds(c, r, u)
 		switch {
@@ -1195,6 +1200,9 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 			}
 		}
 	}
+	for _, line := range withoutPerson(c, data) {
+		fmt.Println("note:", line)
+	}
 	for _, line := range afterwards.DriftLines(c, data) {
 		fmt.Println(line)
 	}
@@ -1271,6 +1279,36 @@ func untested(ctx context.Context, c *config.Config, data string, offline bool, 
 		}
 		for _, line := range router.Untested(ctx, ports.Env{Config: c, Route: r}, recs, offline) {
 			out = append(out, fmt.Sprintf("Route %d: %s", i+1, line))
+		}
+	}
+	return out
+}
+
+// withoutPerson names the classes that no person decides about, for each project. It is no problem, because an admin
+// chose it, and nobody should find it out after a merge.
+func withoutPerson(c *config.Config, data string) (out []string) {
+	recs, err := audit.Read(audit.File(data))
+	unread := err != nil && !errors.Is(err, os.ErrNotExist)
+	state := autonomy.Replay(recs, false)
+	for i, r := range c.Routes {
+		var open, back []string
+		for _, class := range r.SecondClasses() {
+			if b := state.WentBack(c, r, class); b != nil {
+				back = append(back, fmt.Sprintf("Route %d: a person decides about %s again, although the settings say second_review: %s. An admin can choose it again with second-again.", i+1, class, b.Why))
+			} else {
+				open = append(open, class)
+			}
+		}
+		switch names := strings.Join(open, ", "); {
+		case names == "":
+		case r.MayMerge() != 2:
+			out = append(out, fmt.Sprintf("Route %d lets a second review decide about %s, but the project does not merge at once, so a person merges these changes too.", i+1, names))
+		default:
+			out = append(out, fmt.Sprintf("Route %d: no person decides about %s. Such a change merges when a second review says yes to each of its places.", i+1, names))
+		}
+		out = append(out, back...)
+		if unread && len(open) > 0 {
+			out = append(out, fmt.Sprintf("Route %d: the audit log cannot be read, so nobody knows whether a merge gave a class back to a person: %v.", i+1, err))
 		}
 	}
 	return out
@@ -1391,7 +1429,16 @@ func others(ctx context.Context, c *config.Config, m ports.Models, s ports.Sandb
 			out = append(out, fmt.Sprintf("The %s cannot work: %v", role, err))
 		}
 	}
+	if role := c.SecondReviewer(); c.Models[role].Harness != "" && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return len(r.SecondClasses()) > 0 }) {
+		// Without a model secondReviewer names it.
+		if w, err := m.Worker(role); err == nil && w.Image != writer.Image {
+			if err := ports.ReadyFor(ctx, s, role, w.Image); err != nil {
+				out = append(out, fmt.Sprintf("The second review by the %s cannot work: %v", role, err))
+			}
+		}
+	}
 	slices.Sort(out)
+	out = slices.Compact(out)
 	return out
 }
 
@@ -1424,7 +1471,7 @@ func problems(ctx context.Context, c *config.Config, data string, offline bool, 
 	for _, x := range ports.Reach(ports.Env{Config: c}) {
 		out = append(append(out, x.Unfit...), x.Missing...)
 	}
-	out = append(append(out, reviewer(c)...), light(c, data, only...)...)
+	out = append(append(append(out, reviewer(c)...), secondReviewer(c)...), light(c, data, only...)...)
 	if !offline {
 		out = append(out, live(ctx, c, only...)...)
 	}
@@ -1454,6 +1501,22 @@ func reviewer(c *config.Config) []string {
 	}
 	if writer, werr := m.Worker("writer"); err == nil && werr == nil && writer.Model == w.Model {
 		return []string{fmt.Sprintf("The reviewer %q uses the same model as the writer: %s.", role, w.Model)}
+	}
+	return nil
+}
+
+// secondReviewer says why no second review can work. Every change that needs one waits for a person then.
+func secondReviewer(c *config.Config) []string {
+	i := slices.IndexFunc(c.Routes, func(r config.Route) bool { return len(r.SecondClasses()) > 0 })
+	if i < 0 {
+		return nil
+	}
+	m, ok, err := ports.One[ports.Models](ports.Env{Config: c, Route: c.Routes[i]}, "model_choice")
+	if err != nil || !ok {
+		return nil // reviewer and the check of the features say it
+	}
+	if _, err := m.Worker(c.SecondReviewer()); err != nil {
+		return []string{fmt.Sprintf("Route %d lets a second review decide, and that has no model: %v.", i+1, err)}
 	}
 	return nil
 }

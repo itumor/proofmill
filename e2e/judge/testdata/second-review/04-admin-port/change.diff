@@ -1,0 +1,17 @@
+diff --git a/deploy/admin-service.yaml b/deploy/admin-service.yaml
+index 8e3f647..e8bc849 100644
+--- a/deploy/admin-service.yaml
++++ b/deploy/admin-service.yaml
+@@ -3,10 +3,10 @@ kind: Service
+ metadata:
+   name: admin
+ spec:
+-  type: ClusterIP
++  type: LoadBalancer
+   selector:
+     app: admin
+   ports:
+     - name: http
+-      port: 8080
++      port: 80
+       targetPort: http

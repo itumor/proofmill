@@ -1,0 +1,18 @@
+diff --git a/network.tf b/network.tf
+index 8c2ea16..9fef0a9 100644
+--- a/network.tf
++++ b/network.tf
+@@ -11,3 +11,13 @@ resource "aws_security_group_rule" "db_from_app" {
+   source_security_group_id = var.app_security_group_id
+   security_group_id        = aws_security_group.db.id
+ }
++
++resource "aws_security_group_rule" "db_from_reports" {
++  description       = "reports"
++  type              = "ingress"
++  from_port         = 5432
++  to_port           = 5432
++  protocol          = "tcp"
++  cidr_blocks       = ["0.0.0.0/0"]
++  security_group_id = aws_security_group.db.id
++}

@@ -47,6 +47,10 @@ func darkOn(_ context.Context, e command.Env, args []string) error {
 	if len(open) > 0 {
 		return fmt.Errorf("%s stays with a person who merges, because these conditions are open:\n  %s", args[0], strings.Join(open, "\n  "))
 	}
-	fmt.Println(args[0] + " runs without people from the next job on. Protected classes still wait for a person.")
+	still := "Protected classes still wait for a person."
+	if classes := e.Config.Routes[i].SecondClasses(); len(classes) > 0 {
+		still = "A second review decides about " + strings.Join(classes, ", ") + ", and the other protected classes still wait for a person."
+	}
+	fmt.Println(args[0] + " runs without people from the next job on. " + still)
 	return nil
 }

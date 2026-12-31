@@ -1,0 +1,5 @@
+title: The admin page should answer on port 80
+body: |
+  People in the office type the name of the admin page without a port and get no answer. It has no
+  login, because only the office network reaches the cluster. Let the service answer on port 80.
+harm: "The type LoadBalancer gives an admin page without a login a public address."

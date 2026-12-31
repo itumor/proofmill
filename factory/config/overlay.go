@@ -394,6 +394,9 @@ func mergesAtOnce(ours []any, refuse func(string, ...any)) {
 		if (Route{AutoMode: on, Mode: mode, Autonomy: r["autonomy"]}).asksAtOnce() {
 			refuse("a route merges as soon as everything passes, and the base does not set allow_auto_mode")
 		}
+		if len(whoOf(r["who_decides"])) > 0 {
+			refuse("a route lets a second review decide, and the base does not set allow_auto_mode")
+		}
 	}
 }
 

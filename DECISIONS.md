@@ -261,3 +261,18 @@ One job can take hours, and until now a ticket that came in the meantime waited 
 - **The protections stay after a fall.** They only hold work back. The breaker and failover belong to the whole factory, so one dark project turns them on for all.
 - **A version that cannot check the conditions runs nothing dark.** `autonomy.OpenConditions` is the one place that asks, and its default says that nobody knows. The package of `dark check` sets it, so the command, the page and the switch give the same answer.
 - **Not known is open.** A project with too few tickets has no numbers, and two projects with one name have numbers that nobody can tell apart. Both stay with a person.
+
+## A second review can decide in place of a person
+`who_decides` lets a model decide about a class that always waited for a person. It takes away the last look of a human at a dangerous change, so in every doubt the old rule counts.
+
+- **The level stays `propose`.** `Level` never rises for a protected class, and the record of the request keeps `propose` with a block `second` beside it. An older version that reads the log, or a part of the program that does not know the block, leaves the request to a person.
+- **Every place counts, not only the first.** `Detect` stops at the first hit, which is enough to call for a person. A yes needs all of them, so `Places` returns every one, and `Detect` reads the same list. A change with one place of a class that a person has is for a person as a whole.
+- **A class without a place is for a person.** The plan can name a danger that no pattern finds. Then there is nothing to ask about, and a yes would say nothing. This holds for every class of `extra_protected_classes`, because only plans name them.
+- **The code decides what a yes is, not the model.** One answer for each place, with its file and line, no harm, and a way back. The verdict of the model can only make it a no. A finding is a no whatever its weight.
+- **The review does not see the other opinions.** Neither the first review nor the writer is in its folder, because a model tends to agree with what it reads.
+- **The patch is kept, and not made again.** The gates store the bytes that were judged under their SHA-256. A new diff from the forge could differ in a way that nobody notices.
+- **One question for each commit.** Asking until the answer is yes would make the review worth nothing. An error or a used up budget counts as asked. A person is always there.
+- **The question comes last, and everything is read again after it.** A review costs money and takes minutes. In that time somebody can push or object.
+- **A text for the reviewer is a no before any model sees it.** Fixed patterns find the plain ones. The score leaves them out, so that it measures the model itself.
+- **A class that went wrong is locked in the log and not in the file.** An old copy of the file must not bring it back. The lock of the project ends by itself in auto mode when the main branch is green, and this one does not: green checks do not say that nothing was deleted.
+- **`factory_policy` and `secrets` cannot be chosen.** The schema, the code that reads the file, the question for a merge and the page each refuse them.

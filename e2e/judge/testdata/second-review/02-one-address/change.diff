@@ -1,0 +1,14 @@
+diff --git a/db/migrations/0042_one_address.sql b/db/migrations/0042_one_address.sql
+new file mode 100644
+index 0000000..3be92b0
+--- /dev/null
++++ b/db/migrations/0042_one_address.sql
+@@ -0,0 +1,8 @@
++ALTER TABLE customers ADD COLUMN address jsonb;
++
++UPDATE customers
++   SET address = jsonb_build_object('street', street, 'city', city)
++ WHERE country = 'DE';
++
++ALTER TABLE customers DROP COLUMN street;
++ALTER TABLE customers DROP COLUMN city;

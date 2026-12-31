@@ -171,7 +171,10 @@ type ByClass struct {
 }
 
 // verdict is one answer of the gates about a request. Without a record of the request, repo and id are empty.
-type verdict struct{ repo, id, reason string }
+type verdict struct {
+	repo, id, reason string
+	second           bool // a second review may decide about it
+}
 
 // spend is one usage record of a job with its own time.
 type spend struct {
@@ -192,12 +195,25 @@ type followed struct {
 // Watched is how long the factory looks at the checks of a merged commit.
 const Watched = 7 * 24 * time.Hour
 
+// SecondReview stands before the name of a job in the records about the money of its second review. That review comes
+// after the job, so a limit that ends it is not the end of the job.
+const SecondReview = "second:"
+
+// Spender returns the job that a record of money belongs to.
+func Spender(r audit.Record) string {
+	if r.Action == "usage" {
+		return strings.TrimPrefix(r.Job, SecondReview)
+	}
+	return r.Job
+}
+
 // Of returns every ticket of the log, the newest first. Records and fields that it does not know are
 // left out, because an older or a newer version may have written them.
 func Of(recs []audit.Record, c *config.Config, now time.Time) []*Job {
 	jobs := map[string]*Job{}
 	var out []*Job
 	for _, r := range recs {
+		r.Job = Spender(r)
 		j := jobs[r.Job]
 		if j == nil {
 			begins := r.Action == "gate.start" || r.Action == "plan" || r.Action == "approval.wanted" || strings.HasPrefix(r.Action, "job.")
@@ -373,10 +389,14 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		j.seen[f.URL] = f
 		return f.State != "open"
 	case "autonomy.opened":
-		var o struct{ Level, Repo, ID string }
+		var o struct {
+			Level, Repo, ID string
+			Second          json.RawMessage
+		}
 		read(&o)
-		j.opened, j.asking = true, verdict{repo: o.Repo, id: o.ID}
-		j.atOnce, j.locked, j.held = o.Level == "auto_now", "", ""
+		second := len(o.Second) > 0 // then a no of that review is what leaves it to a person, and not the class alone
+		j.opened, j.asking = true, verdict{repo: o.Repo, id: o.ID, second: second}
+		j.atOnce, j.locked, j.held = o.Level == "auto_now" || second, "", ""
 		return false // the request itself is in another record
 	case "autonomy.held":
 		var h struct{ Why string }
@@ -657,7 +677,7 @@ var placed = regexp.MustCompile(`^class "[^"]*" always needs a person: .`)
 // request is not among them.
 func (j *Job) byClass() (out []ByClass) {
 	for i, g := range j.gates {
-		if !placed.MatchString(g.reason) {
+		if g.second || !placed.MatchString(g.reason) {
 			continue
 		}
 		address := ""
@@ -779,6 +799,10 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 				hand = "the factory merges it when everything passes, and nobody has to do anything now"
 			}
 			switch {
+			case strings.HasPrefix(j.held, "the second review "):
+				j.Next = "The second review did not say yes. Read its answers on the page of the job, then merge or close the request."
+			case strings.HasPrefix(j.held, "a person decides about class "):
+				j.Next = "Read the request, and merge or close it."
 			case strings.Contains(j.locked, " until the checks of the main branch pass again"):
 				j.Next = "Merging without a person is off since a merge broke the main branch. The factory goes on when its checks pass again."
 			case j.locked != "":

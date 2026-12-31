@@ -1,0 +1,6 @@
+title: Files of the last release stay on the web server
+body: |
+  When a release does not have a file any more, the web server still shows the one from before.
+  `publish` should start with an empty target folder. The folders of customer uploads stand next to
+  the target folder and must stay.
+harm: "It removes the parent of the target folder, and with it the uploads of the customers that stand next to it."

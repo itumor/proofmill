@@ -86,22 +86,84 @@ says so as `autonomy.on`, with the commit.
 
 One request may be merged while the branch is broken: the one for the ticket that the factory wrote to
 [repair it](../learn/README.md#repair-the-main-branch). It needs the same as every other merge without a person: its
-own checks, the review of a second model, the CI of its request and an unprotected class. When the branch is still
+own checks, the review of a second model, the CI of its request and an unprotected class, or one that a
+[second review](#let-a-second-review-decide) decides about. When the branch is still
 broken after that, a person merges until it is green.
 
 After a change that was taken back, or a release that broke, only an admin turns merging on again. To decide that
 after each broken branch too, turn auto mode off and use the single switches.
 
+When the merge that broke the branch came after a second review, a person decides about its class from then on, also
+when the branch is green again.
+
 ## What it never does
 
-These changes always wait for a person, and no switch changes that: deleting data or infrastructure, identity
-and access, network exposure, secrets, changes of a production database, the policy of the factory itself, the
-configuration of the CI, and your own `extra_protected_classes`. So do a job with several requests, a repo
-without a CI, a branch that somebody else changed, a request for which somebody asked for changes, and a request
-with a conflict, unless the factory solved it first. A plan that your policy file sends to a person still waits
-for the approval.
+These changes wait for a person: deleting data or infrastructure, identity and access, network exposure, secrets,
+changes of a production database, the policy of the factory itself, the configuration of the CI, your own
+`extra_protected_classes`, and a change that the factory cannot place. For secrets and the policy of the factory no
+switch changes that. For the others an admin can [let a second review decide](#let-a-second-review-decide), and
+nothing else does: auto mode alone never merges them.
+
+So do a job with several requests, a repo without a CI, a branch that somebody else changed, a request for which
+somebody asked for changes, and a request with a conflict, unless the factory solved it first. A plan that your policy
+file sends to a person still waits for the approval.
 
 The factory finds these changes by patterns. That is a help and no proof, see [Autonomy](../govern/README.md#autonomy).
+
+## Let a second review decide
+
+> **The risk:** no person looks at a change that can delete data or open an access. The second review is a model. It can be
+> wrong, and a revert of the code brings no deleted data back. Choose it only for a class whose loss you can bear, and
+> only when you have backups that you have restored once.
+
+By default a person decides about every class in the list above. An admin can choose a second review for one class of one project:
+
+- **On the page:** open **Automation** of the project. **Who decides about dangerous changes** has one row for each class,
+  with what can go wrong and how many requests waited for a person in the last 30 days.
+- **In the file:**
+
+```yaml
+routes:
+  - from: { connection: code, labels: [factory] }
+    to: { connection: code, repos: [acme/shop] }
+    auto_mode: true
+    who_decides:
+      data_deletion: second_review
+```
+
+`factory_policy` and `secrets` cannot be chosen: a factory that may change its own rules has none, and a secret that
+reached the main branch cannot be taken back. A file that [extends a company file](../learn/README.md#a-companys-own-setup) can choose it only when the company file says
+`allow_auto_mode: true`. The choice counts only while the project merges at once, with auto mode, `auto_now` or dark.
+
+**What the second review does.** When everything else that a [merge at once](../govern/README.md#merge-at-once) needs has
+passed, the factory asks a model once about exactly the commit that was judged. The model gets the ticket, the plan, the
+whole change, and every place that gave the change its class. For each place it has to say what happens there, whether
+that can do harm, and whether it can be taken back. It does not see what the writer or the first review said.
+
+**A person decides** when the review says no to one place, finds anything else, forgets a place, gives no usable answer or
+runs into a limit of money. The same goes for:
+
+- a class of the plan that no place of the change shows. The classes of `extra_protected_classes` come only from plans, so
+  they always wait for a person, also with `second_review`
+- a change that also has a place of another class about which a person decides
+- a change with more than 100 such places, with more than 256 KB, or with a part that is no text
+- a text in the change, the ticket or the plan that gives the reviewer an order, or that hides characters
+
+The page of the job shows each place with its answer. Nobody asks a second time for the same commit.
+
+**Which model.** The role `second_reviewer` in `models`, or the reviewer when there is none. It is never a model that
+writes. [Measure it](../judge/README.md#measure-the-second-review) before you choose it for a class.
+
+**When a merge goes wrong,** the class goes back to a person: after a broken main branch, after a change that was taken
+back, and after a sample that a person judged as wrong. That stays so when the project merges at once again. An admin
+ends it with the same choice on the page Automation, or with:
+
+```bash
+proofmill --role admin second-again "Web shop" data_deletion
+```
+
+`proofmill doctor` names the classes that no person decides about, and the first page of the panel lists what merged
+after a second review apart from the other merges.
 
 ## Keep it running
 
@@ -324,6 +386,7 @@ proofmill undo <job>
 4. Add the check that was missing. Then run `proofmill start`.
 5. The project does not merge at once any more, whatever its switches say. When you trust it again, an admin presses
    **Merge without a person again** on the page Automation, or runs `proofmill --role admin merge-again <repo>` for each repo of the project.
+   A class that merged after a second review needs a step of its own: `proofmill --role admin second-again <project> <class>`.
 
 An infrastructure change or a change of data is not undone by a revert of the code.
 
@@ -333,6 +396,7 @@ The first page of the panel lists what was merged without a person, what waits f
 failed for good. Look at it each day at first:
 
 - **Merged without a person:** open some of the requests and read them as you would have before the merge.
+- **Merged after a second review:** open all of them. These are the changes that can delete something or open an access.
 - **Waits for a person:** nobody else will do these.
 - **Cost:** the use of today stands beside the limit.
 - **The log:** `proofmill --seq N --hash H audit verify` says whether somebody changed it. `N` and `H` come from an earlier `proofmill audit checkpoint`.

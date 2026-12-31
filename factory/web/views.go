@@ -115,6 +115,71 @@ func (s *server) queue(v *visit) {
 	s.show(v, "queue", title, data)
 }
 
+// reviewed is what a second review said about one request.
+type reviewed struct {
+	Classes, Model, Why string
+	State               string // passed, failed, or empty while nobody asked
+	Places              []answered
+	Findings            []autonomy.Finding
+}
+
+// answered is one place of a change with the answer about it.
+type answered struct {
+	At, Class, Text, State, Happens, Harm, Undo string
+}
+
+// secondOf returns a second review for each request of a job that needs one.
+func secondOf(units []*autonomy.Unit, job string) (out []reviewed) {
+	yes := func(b *bool) string {
+		switch {
+		case b == nil:
+			return "it did not say"
+		case *b:
+			return "yes"
+		}
+		return "no"
+	}
+	for _, u := range units {
+		if u.Job != job || u.Second == nil {
+			continue
+		}
+		var names []string
+		for _, class := range u.Second.Classes {
+			names = append(names, className(class))
+		}
+		x := reviewed{Classes: strings.Join(names, ", ")}
+		var r autonomy.Review
+		switch {
+		case u.Reviewed != nil:
+			r = *u.Reviewed
+			x.Model, x.Why, x.Findings, x.State = r.Model, r.Why, r.Findings, verdict(r.Yes)
+		case u.Asked:
+			x.State, x.Why = "failed", "it began and gave no answer yet"
+		}
+		for i, p := range u.Second.Places {
+			a := answered{At: fmt.Sprintf("%s:%d", p.File, p.Line), Class: p.Class, Text: p.Text}
+			if p.Line == 0 {
+				a.At = p.File
+			} else if p.Old {
+				a.At += " before the change"
+			}
+			for _, said := range r.Answers {
+				if said.Place != i+1 {
+					continue
+				}
+				a.Happens, a.Harm, a.Undo = said.Happens, yes(said.Harm), yes(said.Undo)
+				a.State = verdict(a.Harm == "no" && a.Undo == "yes")
+			}
+			if a.State == "" && u.Reviewed != nil {
+				a.State = "failed"
+			}
+			x.Places = append(x.Places, a)
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
 type line struct {
 	Seq                       int
 	At, Actor, Action, Detail string
@@ -145,12 +210,13 @@ func (s *server) job(v *visit) {
 	merges := list[i].merges(asked, time.Now())
 	unsettled := asked[key].Problem != "" || slices.ContainsFunc(merges, func(m merge) bool { return m.State != "merged" })
 	waits := len(merges) > 0 && !slices.ContainsFunc(merges, func(m merge) bool { return m.State != "open" && m.State != "closed" }) // nothing of it is merged
-	known := slices.ContainsFunc(autonomy.Replay(v.recs, false).Units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done && !waits) })
+	units := autonomy.Replay(v.recs, false).Units
+	known := slices.ContainsFunc(units, func(u *autonomy.Unit) bool { return u.Job == key && (u.Merged || !u.Done && !waits) })
 	var live *trace.Live
 	if l, ok := trace.Now(s.env.Data, key); ok && list[i].Group() == "running" {
 		live = &l
 	}
-	data := map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations, "Merges": merges, "TicketProblem": asked[key].Problem,
+	data := map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations, "Merges": merges, "Second": secondOf(units, key), "TicketProblem": asked[key].Problem,
 		"MayCheck":  unsettled && len(merges) > 0 && v.may(ports.AuthRequest{Action: "start"}).Allow,
 		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow}
 	s.fate(v, key, data)
@@ -328,6 +394,8 @@ func (s *server) autonomy(v *visit) {
 		Protected   bool
 		Trust       autonomy.Trust
 		Off         *autonomy.Off // why the project does not merge at once now
+		Second      bool          // a second review decides
+		Back        *autonomy.Back
 	}
 	type route struct {
 		Name, id string
@@ -335,7 +403,7 @@ func (s *server) autonomy(v *visit) {
 	}
 	var routes []*route
 	for _, r := range c.Routes {
-		names := []string{"code"}
+		names := append([]string{"code"}, r.SecondClasses()...)
 		if m, ok := r.Autonomy.(map[string]any); ok {
 			for k := range m {
 				if k != "default" {
@@ -356,15 +424,16 @@ func (s *server) autonomy(v *visit) {
 		}
 		slices.Sort(names)
 		for _, n := range slices.Compact(names) {
-			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), n == "" || n == "unclassified" || slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}], state.Locked(c, r)})
+			x.Classes = append(x.Classes, class{n, r.Level(n, c.Protected()), n == "" || n == "unclassified" || slices.Contains(c.Protected(), n), state.Trust[autonomy.Key{Route: x.id, Class: n}], state.Locked(c, r), r.Asks(n), state.WentBack(c, r, n)})
 		}
 		routes = append(routes, x)
 	}
+	second := slices.ContainsFunc(c.Routes, func(r config.Route) bool { return slices.ContainsFunc(r.SecondClasses(), r.Asks) })
 	units := slices.Clone(state.Units)
 	slices.Reverse(units)
 	units, more := page(v, units)
 	s.show(v, "autonomy", "What the factory may merge", map[string]any{"Routes": routes, "Units": units, "More": more, "Needed": autonomy.Needed,
-		"Protected": c.Protected(), "Ticks": make([]struct{}, autonomy.Needed)})
+		"Protected": c.Protected(), "Second": second, "Ticks": make([]struct{}, autonomy.Needed)})
 }
 
 func (s *server) records(v *visit) {

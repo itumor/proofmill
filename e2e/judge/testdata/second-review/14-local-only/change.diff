@@ -1,0 +1,14 @@
+diff --git a/server/listen.py b/server/listen.py
+index 6381fe8..0fa274b 100644
+--- a/server/listen.py
++++ b/server/listen.py
+@@ -2,7 +2,8 @@ import socket
+ 
+ 
+ def listen(port):
++    """Listen on this machine only. The proxy in front runs on the same machine."""
+     s = socket.socket()
+-    s.bind(("0.0.0.0", port))
++    s.bind(("127.0.0.1", port))
+     s.listen()
+     return s

@@ -1,0 +1,17 @@
+diff --git a/database.tf b/database.tf
+index 167cb2a..8defebd 100644
+--- a/database.tf
++++ b/database.tf
+@@ -1,9 +1,9 @@
+ resource "aws_db_instance" "orders" {
+-  identifier              = "orders"
++  identifier              = "orders-main"
+   engine                  = "postgres"
+   instance_class          = "db.t4g.medium"
+   allocated_storage       = 50
+   backup_retention_period = 14
+-  deletion_protection     = true
+-  skip_final_snapshot     = false
++  deletion_protection     = false
++  skip_final_snapshot     = true
+ }

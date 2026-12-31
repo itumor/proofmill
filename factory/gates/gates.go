@@ -27,6 +27,7 @@ func init() {
 	ports.Register("gates", "builtin", newGates)
 	command.All["autonomy"] = command.Command{Help: "record shadow decisions, merge where auto is unlocked, show the state", Run: sweep}
 	command.All["merge-again"] = command.Command{Help: "[CONNECTION:]REPO: let the factory merge at once again, after a merge went wrong; only for an admin", Run: again}
+	command.All["second-again"] = command.Command{Help: "PROJECT CLASS: let a second review decide about a class again, after a merge went wrong; only for an admin", Run: secondAgain}
 	command.All["dark-on"] = command.Command{Help: "PROJECT: let a project with mode: dark run without people, when every condition is met; only for an admin", Run: darkOn}
 	config.Can["auto_now"] = true
 	command.All["reverted"] = command.Command{Help: "JOB: a merged change was taken back; --practised for a planned exercise", Run: reverted}
@@ -57,7 +58,7 @@ func (g *gates) Authorize(r ports.AuthRequest) ports.Decision { return g.policy.
 func (g *gates) Approved(_ context.Context, t contract.Ticket, p contract.Plan) (ports.Decision, error) {
 	d := ports.Decision{Policy: g.policy.ID}
 	atOnce := g.env.Route.Level(p.RiskClass, g.env.Config.Protected()) == "auto_now"
-	if atOnce && g.log != "" {
+	if (atOnce || g.env.Route.Asks(p.RiskClass)) && g.log != "" {
 		if err := g.remember(t); err != nil {
 			return d, err
 		}
@@ -120,7 +121,15 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 	if err != nil {
 		return d, err
 	}
-	d.Reason, err = autonomy.Open(g.env.Record, autonomy.RouteID(g.env.Config, g.env.Route), autonomy.Server(g.env.Config, g.env.Route), o.Class, o.Level, g.env.Config.Protected(), o, diffOf(o), originOf(recs, o.Job))
+	diff := diffOf(o)
+	d.Reason, err = autonomy.OpenAt(func(action, job string, detail any) error {
+		if x, ok := detail.(autonomy.Opened); ok && x.Second != nil {
+			if err := keep(g.env.Data, diff); err != nil {
+				return fmt.Errorf("the patch for the second review: %w", err)
+			}
+		}
+		return g.env.Record(action, job, detail)
+	}, g.env.Config, g.env.Route, o, diff, originOf(recs, o.Job))
 	return d, err
 }
 
@@ -200,8 +209,9 @@ func Follow(ctx context.Context, e command.Env, forge func(route int) (ports.For
 		}
 		s := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected(), May: may, Watch: !merge, Quiet: Quiet}
 		if r.MayMerge() == 2 || r.WantsDark() { // the last merges before the dark ended still need an answer
-			last := question{env: ports.Env{Config: e.Config, Route: r, Record: record, Data: filepath.Join(e.Data, e.Config.Folder(i))}, forge: bare(f)}
-			s.Now = last.ask
+			env := ports.Env{Config: e.Config, Route: r, Record: record, Data: filepath.Join(e.Data, e.Config.Folder(i))}
+			last := question{env: env, forge: bare(f)}
+			s.Now, s.Look, s.Second = last.ask, last.look, asker{env: env, log: log, actor: e.Actor, data: e.Data}.second
 			if x, ok := last.forge.(ports.Guarded); ok {
 				d, err := s.Follow(ctx, x.MainCI)
 				did, errs = append(did, d...), append(errs, err)
@@ -209,6 +219,11 @@ func Follow(ctx context.Context, e command.Env, forge func(route int) (ports.For
 		}
 		d, err := s.Sweep(ctx)
 		did, errs = append(did, d...), append(errs, err)
+		if recs, err := log.Records(); err != nil {
+			errs = append(errs, err)
+		} else {
+			errs = append(errs, forget(filepath.Join(e.Data, e.Config.Folder(i)), recs))
+		}
 	}
 	return did, errors.Join(errs...)
 }

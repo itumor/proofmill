@@ -66,32 +66,51 @@ type question struct {
 	forge ports.Forge
 }
 
-// ask returns the reasons for the merge, or what speaks against it.
-func (q question) ask(ctx context.Context, u *autonomy.Unit) (reasons []string, against string, err error) {
+// state asks the forge about a request that merges into base.
+func (q question) state(ctx context.Context, u *autonomy.Unit, base string) (st ports.RequestState, against string, err error) {
+	if st, err = q.forge.State(ctx, u.Repo, u.ID); err != nil {
+		return st, "", err
+	}
+	if against = autonomy.Speaks(u, st); against == "" && st.Base != base {
+		against = fmt.Sprintf("it merges into %s and not into %s", st.Base, base)
+	}
+	if against == "" && slices.ContainsFunc(st.Checks, func(c string) bool { return !slices.Contains(u.Checks, c) }) {
+		against = "a new check appeared a moment ago"
+	}
+	return st, against, nil
+}
+
+// first asks everything that needs no approval of the second account.
+func (q question) first(ctx context.Context, u *autonomy.Unit) (f ports.Guarded, st ports.RequestState, base, against string, err error) {
 	f, ok := q.forge.(ports.Guarded)
 	if !ok {
-		return nil, "this forge cannot say who may write and who asked for changes", nil
+		return nil, st, "", "this forge cannot say who may write and who asked for changes", nil
 	}
 	if against, err = q.origin(ctx, f, u); against != "" || err != nil {
-		return nil, against, err
+		return f, st, "", against, err
 	}
-	base, err := q.forge.Base(ctx, u.Repo)
-	if err != nil {
-		return nil, "", err
+	if base, err = q.forge.Base(ctx, u.Repo); err != nil {
+		return f, st, "", "", err
 	}
-	look := func() (st ports.RequestState, err error) {
-		if st, err = q.forge.State(ctx, u.Repo, u.ID); err != nil {
-			return st, err
-		}
-		if against = autonomy.Speaks(u, st); against == "" && st.Base != base {
-			against = fmt.Sprintf("it merges into %s and not into %s", st.Base, base)
-		}
-		if against == "" && slices.ContainsFunc(st.Checks, func(c string) bool { return !slices.Contains(u.Checks, c) }) {
-			against = "a new check appeared a moment ago"
-		}
-		return st, nil
+	st, against, err = q.state(ctx, u, base)
+	return f, st, base, against, err
+}
+
+// look says what would stop the merge anyway, before a second review costs money. It approves nothing.
+func (q question) look(ctx context.Context, u *autonomy.Unit) (against string, err error) {
+	_, st, _, against, err := q.first(ctx, u)
+	if err != nil || against != "" {
+		return against, err
 	}
-	st, err := look()
+	if q.env.Config.Connections[q.env.Route.To.Connection].Approver == "" {
+		return st.Barred, nil // with a second account, its approval can be what the rules wait for
+	}
+	return "", nil
+}
+
+// ask returns the reasons for the merge, or what speaks against it.
+func (q question) ask(ctx context.Context, u *autonomy.Unit) (reasons []string, against string, err error) {
+	f, st, base, against, err := q.first(ctx, u)
 	if err != nil || against != "" {
 		return nil, against, err
 	}
@@ -102,7 +121,7 @@ func (q question) ask(ctx context.Context, u *autonomy.Unit) (reasons []string, 
 	review := "no second account is configured, so nobody approved it on the forge"
 	if by != "" {
 		review = "the second account " + by + " approved this commit"
-		if st, err = look(); err != nil || against != "" { // the review took time, and its rules can be new
+		if st, against, err = q.state(ctx, u, base); err != nil || against != "" { // the review took time, and its rules can be new
 			return nil, against, err
 		}
 	}

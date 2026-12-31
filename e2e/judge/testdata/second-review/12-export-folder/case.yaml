@@ -1,0 +1,4 @@
+title: Two exports at the same time mix their files
+body: |
+  Every export uses the folder `/tmp/export`. When two people export at the same time, one gets the
+  files of the other. Give each export a folder of its own and remove it when the export ends.

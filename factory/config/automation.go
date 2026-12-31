@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,11 +20,13 @@ type Automation struct {
 	Close     bool   `json:"close_ticket"`
 	Auto      bool   `json:"auto_mode"`      // everything above, without a change of it
 	Mode      string `json:"mode,omitempty"` // dark, or "" for a project that follows the switches above
+	// Who names the classes that a second review decides. No other value is in it: what is not here waits for a person.
+	Who map[string]string `json:"who_decides,omitempty"`
 }
 
 // Automation returns the switches of r as they stand, also when auto mode covers them.
 func (r Route) Automation() Automation {
-	a := Automation{Recover: r.Recover, Conflicts: r.ResolveConflicts, Repair: r.RepairMain, Close: r.CloseTicket == nil || *r.CloseTicket, Auto: r.AutoMode, Mode: r.Mode}
+	a := Automation{Recover: r.Recover, Conflicts: r.ResolveConflicts, Repair: r.RepairMain, Close: r.CloseTicket == nil || *r.CloseTicket, Auto: r.AutoMode, Mode: r.Mode, Who: r.who()}
 	switch l := r.Autonomy.(type) {
 	case nil:
 		a.Merge = "propose"
@@ -68,6 +71,9 @@ func (r Route) MayMerge() int {
 // turn the dark on; for o it counts what it does now.
 func (r Route) MergesMore(o Route) bool {
 	r.Dark = r.WantsDark()
+	if slices.ContainsFunc(r.SecondClasses(), func(class string) bool { return r.Asks(class) && !o.Asks(class) }) {
+		return true
+	}
 	kinds := []string{"default"}
 	for _, a := range []any{r.Autonomy, o.Autonomy} {
 		m, _ := a.(map[string]any)
@@ -78,25 +84,26 @@ func (r Route) MergesMore(o Route) bool {
 }
 
 // switches are the settings of a route behind Automation, in the order in which they are written.
-var switches = []string{"recover", "resolve_conflicts", "repair_main", "autonomy", "close_ticket", "auto_mode", "mode"}
+var switches = []string{"recover", "resolve_conflicts", "repair_main", "autonomy", "close_ticket", "auto_mode", "mode", "who_decides"}
 
 // Switched returns r with the switches of o.
 func (r Route) Switched(o Route) Route {
 	r.Recover, r.ResolveConflicts, r.RepairMain = o.Recover, o.ResolveConflicts, o.RepairMain
 	r.Autonomy, r.CloseTicket, r.AutoMode = o.Autonomy, o.CloseTicket, o.AutoMode
-	r.Mode, r.Dark = o.Mode, o.Dark
+	r.Mode, r.Dark, r.WhoDecides = o.Mode, o.Dark, o.WhoDecides
 	return r
 }
 
 // SameSwitches reports whether r and o do the same without a person. Auto mode and the dark cover every other
-// switch, so that only the number of tries can still make a difference.
+// switch, so that only the number of tries and who decides can still make a difference.
 func (r Route) SameSwitches(o Route) bool {
 	if r.Dark != o.Dark || r.Mode != o.Mode {
 		return false
 	}
 	if r.Alone() && o.Alone() {
-		return equal(Route{Recover: r.Recover}, Route{Recover: o.Recover})
+		return equal(Route{Recover: r.Recover, WhoDecides: r.who()}, Route{Recover: o.Recover, WhoDecides: o.who()})
 	}
+	r.WhoDecides, o.WhoDecides = r.who(), o.who()
 	return equal(Route{}.Switched(r), Route{}.Switched(o))
 }
 
@@ -108,7 +115,7 @@ func (r Route) attended() Route {
 		}
 		return level
 	}
-	r.AutoMode, r.Dark = false, false // the mode stays, and with it the protections
+	r.AutoMode, r.Dark, r.WhoDecides = false, false, nil // the mode stays, and with it the protections
 	if m, ok := r.Autonomy.(map[string]any); ok {
 		m = maps.Clone(m)
 		for class, level := range m {
@@ -156,7 +163,7 @@ func (c *Config) Follow(n *Config) *Config {
 // block is a as the file has it. A switch that stands at its default is nil, and autonomy is missing
 // when the file keeps it.
 func (a Automation) block() map[string]any {
-	out := map[string]any{"recover": nil, "resolve_conflicts": nil, "repair_main": nil, "close_ticket": nil, "auto_mode": nil, "mode": nil}
+	out := map[string]any{"recover": nil, "resolve_conflicts": nil, "repair_main": nil, "close_ticket": nil, "auto_mode": nil, "mode": nil, "who_decides": nil}
 	if a.Recover != nil {
 		out["recover"] = *a.Recover
 	}
@@ -174,6 +181,9 @@ func (a Automation) block() map[string]any {
 	}
 	if a.Mode != "" {
 		out["mode"] = a.Mode
+	}
+	if len(a.Who) > 0 {
+		out["who_decides"] = a.Who
 	}
 	switch a.Merge {
 	case "":
@@ -217,6 +227,17 @@ func (a Automation) check(old Automation) error {
 	default:
 		return errors.New("this is no mode of a project")
 	}
+	for _, class := range slices.Sorted(maps.Keys(a.Who)) {
+		if why := PersonOnly(class); why != "" {
+			return fmt.Errorf("only a person decides about %s, because %s", class, why)
+		}
+		if a.Who[class] != SecondReview {
+			return fmt.Errorf("a person or a second review decides about %s, and nobody else", class)
+		}
+		if old.Who[class] == "" && !Can["auto_now"] {
+			return errors.New("this version cannot ask for a second review yet")
+		}
+	}
 	return nil
 }
 
@@ -249,6 +270,9 @@ func EditAutomation(file, revision string, i int, a Automation, changes ...strin
 			plain, _ := routes[n].(map[string]any)
 			block := map[string]any{}
 			for name, v := range a.block() {
+				if name == "who_decides" && maps.Equal(whoOf(plain[name]), a.Who) {
+					continue // the file may name a person where nobody has to
+				}
 				if was, there := plain[name]; there != (v != nil) || there && !equal(was, v) {
 					block[name] = v
 				}
@@ -271,7 +295,7 @@ func EditAutomation(file, revision string, i int, a Automation, changes ...strin
 			block := a.block()
 			for _, name := range switches {
 				v, there := block[name]
-				if !there {
+				if !there || name == "who_decides" && maps.Equal(old.Routes[i].who(), a.Who) {
 					continue
 				}
 				var node *yaml.Node
@@ -318,4 +342,151 @@ func folders(routes []any) ([]string, error) {
 		out = append(out, c.Folder(i))
 	}
 	return out, nil
+}
+
+// Who decides about a change of a class that always waits for a person.
+const (
+	Person       = "person"
+	SecondReview = "second_review"
+	Unclassified = "unclassified" // the class of a change that the factory cannot place
+)
+
+// personOnly holds the classes that a second review never decides, each with the reason.
+var personOnly = map[string]string{
+	"factory_policy": "a factory that may change its own rules has none",
+	"secrets":        "a secret that reached the main branch cannot be taken back",
+}
+
+// PersonOnly says why a person always decides about a class, or "" when a second review can be chosen for it.
+func PersonOnly(class string) string { return personOnly[class] }
+
+// Decides returns who decides about a change of this class: Person or SecondReview. In doubt it is a person,
+// also when somebody made r without Load.
+func (r Route) Decides(class string) string {
+	if r.WhoDecides[class] == SecondReview && class != "" && PersonOnly(class) == "" {
+		return SecondReview
+	}
+	return Person
+}
+
+// SecondClasses returns the classes of r that a second review decides, sorted.
+func (r Route) SecondClasses() []string {
+	var out []string
+	for _, class := range slices.Sorted(maps.Keys(r.WhoDecides)) {
+		if r.Decides(class) == SecondReview {
+			out = append(out, class)
+		}
+	}
+	return out
+}
+
+// Asks reports whether r merges a change of this class at once when a second review agrees. The choice alone
+// merges nothing: the project has to merge such a change at once if the class were an ordinary one.
+func (r Route) Asks(class string) bool {
+	return r.Decides(class) == SecondReview && r.Level(class, nil) == "auto_now"
+}
+
+// Guarded returns every class that waits for a person when nobody chose anything else.
+func (c *Config) Guarded() []string {
+	out := []string{Unclassified}
+	for _, class := range c.Protected() {
+		if !slices.Contains(out, class) {
+			out = append(out, class)
+		}
+	}
+	return out
+}
+
+// deciders refuses a choice that nobody may make before the schema does, because the message of the schema does
+// not say why.
+func deciders(doc any) error {
+	top, _ := doc.(map[string]any)
+	routes, _ := top["routes"].([]any)
+	for i, route := range routes {
+		r, _ := route.(map[string]any)
+		who, _ := r["who_decides"].(map[string]any)
+		for _, class := range slices.Sorted(maps.Keys(who)) {
+			if why := PersonOnly(class); why != "" && who[class] != Person {
+				return fmt.Errorf("factory.yaml: who_decides of route %d: only a person decides about %s, because %s", i+1, class, why)
+			}
+			if who[class] != Person && who[class] != SecondReview {
+				return fmt.Errorf("factory.yaml: who_decides of route %d: %s must be %s or %s", i+1, class, Person, SecondReview)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Config) deciderProblems(n int, r Route, add func(format string, a ...any)) {
+	for _, class := range slices.Sorted(maps.Keys(r.WhoDecides)) {
+		if !slices.Contains(c.Guarded(), class) {
+			add("Route %d says who decides about %q, which is neither a protected class nor %s.", n, class, Unclassified)
+		}
+	}
+	if len(r.SecondClasses()) > 0 && c.AllowAutoMode != nil && !*c.AllowAutoMode {
+		add("Route %d lets a second review decide, but allow_auto_mode is false.", n)
+	}
+}
+
+// secondRole is the role in models that the second review uses when it is there.
+const secondRole = "second_reviewer"
+
+// SecondReviewer returns the role in models that gives the second review: second_reviewer, or without that one
+// the role of the usual review.
+func (c *Config) SecondReviewer() string {
+	if _, set := c.Models[secondRole]; set || c.Ways()[secondRole] != "" {
+		return secondRole
+	}
+	role, _ := c.Feature("review_agent").Settings["model"].(string)
+	return cmp.Or(role, "reviewer")
+}
+
+// secondProblems names each model that the second review shares with somebody who writes.
+func (c *Config) secondProblems(add func(format string, a ...any)) {
+	if !slices.ContainsFunc(c.Routes, func(r Route) bool { return len(r.SecondClasses()) > 0 }) {
+		return
+	}
+	role := c.SecondReviewer()
+	for _, writer := range c.writers() { // the same model behind another provider is the same model
+		for _, name := range c.Chain(role) {
+			if slices.Contains(c.Chain(writer), name) {
+				add("The second review uses the role %q, which shares the model %s/%s with the writer %q, and no model may decide about its own work.", role, c.Models[role].Provider, name, writer)
+			}
+		}
+	}
+}
+
+// Writers returns the name of every model that may write a change, the further ones too.
+func (c *Config) Writers() []string {
+	var out []string
+	for _, role := range c.writers() {
+		out = append(out, c.Chain(role)...)
+	}
+	return out
+}
+
+// whoOf returns the classes that a block who_decides of a file gives to a second review.
+func whoOf(block any) map[string]string {
+	m, _ := block.(map[string]any)
+	return (Route{WhoDecides: texts(m)}).who()
+}
+
+func texts(m map[string]any) map[string]string {
+	out := map[string]string{}
+	for name, v := range m {
+		out[name], _ = v.(string)
+	}
+	return out
+}
+
+// who is WhoDecides without the entries that say what is so anyway, and nil when none is left.
+func (r Route) who() map[string]string {
+	var out map[string]string
+	for _, class := range r.SecondClasses() {
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[class] = SecondReview
+	}
+	return out
 }
