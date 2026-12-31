@@ -12,6 +12,7 @@ import (
 	_ "github.com/itumor/proofmill/factory/memory"
 	_ "github.com/itumor/proofmill/factory/model"
 	_ "github.com/itumor/proofmill/factory/objective"
+	_ "github.com/itumor/proofmill/factory/order"
 	_ "github.com/itumor/proofmill/factory/plan"
 	_ "github.com/itumor/proofmill/factory/provider"
 	_ "github.com/itumor/proofmill/factory/sandbox"
