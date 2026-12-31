@@ -13,7 +13,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
@@ -31,7 +33,16 @@ const (
 	probeGrace = 60
 	// probeKilled is the exit code of a command that ran out of time or memory.
 	probeKilled = 137
+	// probeLate stands for a test that was not started, because the ones that hung took all the time.
+	probeLate = -1
 )
+
+// probeNow is the clock that measures how long a test hung.
+var probeNow = time.Now
+
+// ranNot reports whether an exit code says that the test itself never ran: a command was missing or
+// could not start, or probeWrap saw that there was no test to run.
+func ranNot(exit int) bool { return exit == 126 || exit == 127 }
 
 // testerGuide is all that the writer hears about the tests of the tester.
 const testerGuide = `
@@ -50,12 +61,16 @@ type probe struct {
 	File     string `json:"file"`
 	Content  string `json:"content"`
 	Command  string `json:"command"`
+	// Unrun marks one that did not run before the change, or not to its end because others had used up the
+	// time, so whatever it says later proves nothing. The tester cannot set it.
+	Unrun bool `json:"unrun,omitempty"`
 }
 
 // testsFor is what the tester wrote for some repos, so that another plan for them does not ask again.
 type testsFor struct {
-	Repos  []string `json:"repos"`
-	Probes []probe  `json:"probes"`
+	Repos    []string `json:"repos"`
+	Probes   []probe  `json:"probes"`
+	Unusable int      `json:"unusable,omitempty"` // how many more it wrote that nobody can use
 }
 
 // tester lets the model of the role tester write tests from the ticket, before the writer starts, and
@@ -89,37 +104,46 @@ func (j *job) tester(ctx context.Context) (string, error) {
 			return "failed", err
 		}
 		var list []probe
+		var unusable int
 		if err := j.attempt(ctx, "build", func() (err error) {
 			var used contract.Usage
-			list, used, err = j.askTester(ctx, w, repos)
+			list, unusable, used, err = j.askTester(ctx, w, repos)
 			return j.spent(ctx, used, err)
 		}); err != nil {
 			return "failed", err
 		}
-		j.wrote = &testsFor{repos, list}
+		j.wrote = &testsFor{repos, list, unusable}
 	}
+	// After a drain the loop below runs again and finds anew what does not run or hangs, with the time of one check.
 	for _, p := range j.wrote.Probes {
 		i := slices.IndexFunc(j.units, func(u *unit) bool { return u.repo == p.Repo })
+		whole := j.hung == 0
 		fits, exit, err := j.probe(ctx, j.units[i], writer.Image, "HEAD", p)
 		if err != nil {
 			return "failed", err
 		}
-		// One that ran out of time or memory does not show that the sentence is still open.
-		if fits && exit != 0 && exit != probeKilled {
+		// One that ran out of memory or of the whole time does not show that the sentence is still open. When
+		// others had used up some or all of the time, that is not its fault: it stays, so that a person hears of it.
+		late := exit == probeLate || exit == probeKilled && !whole
+		if fits && exit != 0 && (exit != probeKilled || late) {
+			p.Unrun = late || ranNot(exit)
 			j.probes = append(j.probes, p)
 		}
 	}
-	if err := j.record("tester", j.ticket.Key, map[string]any{"model": w.Model, "written": len(j.wrote.Probes), "left_out": len(j.wrote.Probes) - len(j.probes)}); err != nil {
+	written := len(j.wrote.Probes) + j.wrote.Unusable
+	if err := j.record("tester", j.ticket.Key, map[string]any{"model": w.Model, "written": written, "left_out": written - len(j.probes)}); err != nil {
 		return "failed", err
 	}
 	return "", nil
 }
 
-// askTester gives the ticket and the repos as they are now to the tester, and nothing else.
-func (j *job) askTester(ctx context.Context, w ports.Worker, repos []string) (out []probe, used contract.Usage, err error) {
+// askTester gives the ticket and the repos as they are now to the tester, and nothing else. It returns the
+// tests that can be used and the number of the others. When none can be used, the tester may answer once
+// more, and after that the job goes on without tests: another try would only cost the same again.
+func (j *job) askTester(ctx context.Context, w ports.Worker, repos []string) (out []probe, unusable int, used contract.Usage, err error) {
 	dir, err := os.MkdirTemp(j.tmp, "tester-")
 	if err != nil {
-		return nil, used, err
+		return nil, 0, used, err
 	}
 	defer os.RemoveAll(dir)
 	var text strings.Builder
@@ -127,15 +151,17 @@ func (j *job) askTester(ctx context.Context, w ports.Worker, repos []string) (ou
 	for _, repo := range repos {
 		i := slices.IndexFunc(j.units, func(u *unit) bool { return u.repo == repo })
 		if err := snapshot(ctx, j.units[i].clone, "HEAD", filepath.Join(dir, "repos", filepath.FromSlash(repo))); err != nil {
-			return nil, used, err
+			return nil, 0, used, err
 		}
 		fmt.Fprintf(&text, "- %q in `repos/%s`\n", repo, repo)
 	}
 	ticket := j.ticket
 	ticket.Body = withoutPlan(ticket.Body)
+	answers := 0
 	used, err = ask.Do(ctx, ask.Question{Sandbox: j.sandbox, Worker: w, Role: config.TesterRole, Ticket: ticket, Dir: dir,
 		Prompt: text.String(), Answer: "tests.json", Limits: j.cfg.WorkerLimits(),
 		Take: func(b []byte) error {
+			answers++
 			var in struct {
 				Tests []probe `json:"tests"`
 			}
@@ -145,21 +171,29 @@ func (j *job) askTester(ctx context.Context, w ports.Worker, repos []string) (ou
 			if in.Tests == nil {
 				return errors.New("the list of tests is missing")
 			}
-			out = in.Tests
-			return usable(out, repos, ticket)
+			if len(in.Tests) > maxProbes {
+				return fmt.Errorf("there are %d tests, the limit is %d", len(in.Tests), maxProbes)
+			}
+			if slices.ContainsFunc(in.Tests, func(p probe) bool { return p.Unrun }) {
+				return errors.New(`json: unknown field "unrun"`)
+			}
+			var bad error
+			out, bad = usable(in.Tests, repos, ticket)
+			unusable = len(in.Tests) - len(out)
+			if len(out) == 0 && answers == 1 {
+				return bad
+			}
+			return nil
 		}})
 	if err != nil {
-		return nil, used, err
+		return nil, 0, used, err
 	}
-	return out, used, nil
+	return out, unusable, used, nil
 }
 
-// usable says what is wrong with an answer of the tester. It names a test by its number, because the
-// text can reach the audit log.
-func usable(list []probe, repos []string, t contract.Ticket) error {
-	if len(list) > maxProbes {
-		return fmt.Errorf("there are %d tests, the limit is %d", len(list), maxProbes)
-	}
+// usable returns the tests of an answer that can be used, and what is wrong with the others. It names a
+// test by its number, because the text can reach the audit log.
+func usable(list []probe, repos []string, t contract.Ticket) (good []probe, wrong error) {
 	said := oneLine(t.Title) + "\n" + oneLine(t.Body)
 	for i, p := range list {
 		sentence := oneLine(p.Sentence)
@@ -180,10 +214,12 @@ func usable(list []probe, repos []string, t contract.Ticket) error {
 			bad = "has no command"
 		}
 		if bad != "" {
-			return fmt.Errorf("test %d %s", i+1, bad)
+			wrong = errors.Join(wrong, fmt.Errorf("test %d %s", i+1, bad))
+			continue
 		}
+		good = append(good, p)
 	}
-	return nil
+	return good, wrong
 }
 
 // planBlock starts a plan that a person wrote into the ticket, see package intake.
@@ -224,20 +260,37 @@ func snapshot(ctx context.Context, clone, tree, to string) error {
 }
 
 // probeWrap runs $1 for at most $3 seconds and shows nothing that it prints, because that can repeat the
-// test. The word $2, which the test does not know, says whether the command came to its end.
+// test. The word $2, which the test does not know, says whether the command came to its end. Of the output
+// it only keeps whether Go said that there was no test to run, and whether some test did run. A success
+// without any test ends with 126, as a command that cannot run. sed stops at the line with $2, so a process
+// that the test left behind holds nothing up; it may read one line ahead, so an empty one follows. When sed itself was killed, nobody knows the exit code.
 const probeWrap = `t=
 command -v timeout >/dev/null 2>&1 && t="timeout -s KILL $3"
 echo "$2 begin"
-$t sh -c "$1" >/dev/null 2>&1 </dev/null
-rc=$?
+command -v sed >/dev/null 2>&1 || { echo "$2 end"; exit 127; }
+said=$({ $t sh -c "$1" 2>&1 </dev/null; printf '\n%s %s\n\n' "$2" "$?"; } | LC_ALL=C sed -n \
+	-e "/^$2 [0-9][0-9]*\$/{s/.* //p;q;}" \
+	-e '/no tests to run/{s/.*/none/p;d;}' \
+	-e '/^ok[[:space:]]/{s/.*/ran/p;d;}' \
+	-e '/"ok  *\\t/{s/.*/ran/p;d;}' \
+	-e '/--- PASS: /{s/.*/ran/p;d;}')
+rc=${said##*[!0-9]}
+[ -n "$rc" ] || rc=137
+case "$rc $said" in
+"0 "*ran*) ;;
+"0 "*none*) rc=126 ;;
+esac
 echo "$2 end"
 [ $rc = 125 ] && rc=1
 exit $rc`
 
 // probe runs one test in a fresh copy of a tree. fits is false when its file has no place there. One that
-// was killed runs once more, because the machine may only have been busy.
+// was killed runs once more, because the machine may only have been busy, as long as time is left.
 func (j *job) probe(ctx context.Context, u *unit, image, tree string, p probe) (fits bool, exit int, err error) {
-	for range 2 {
+	for try := range 2 {
+		if try > 0 && j.probeTime() == 0 {
+			break
+		}
 		if err = j.attempt(ctx, "checks", func() (err error) {
 			fits, exit, err = j.probeOnce(ctx, u, image, tree, p)
 			return err
@@ -246,6 +299,20 @@ func (j *job) probe(ctx context.Context, u *unit, image, tree string, p probe) (
 		}
 	}
 	return fits, exit, err
+}
+
+// probeTime is how many seconds the next test may take. All tests that hang share the time of one check,
+// or a few of them could hold the job for hours. One that ends by itself takes nothing from it.
+func (j *job) probeTime() int {
+	return max(0, 60*int(j.cfg.Limit("check_minutes"))-int((j.hung+time.Second-1)/time.Second))
+}
+
+// hangs books the time of a test that was killed. The finished work keeps it for a later run.
+func (j *job) hangs(d time.Duration) {
+	j.hung += d
+	if j.box != nil {
+		j.box.Hung = j.hung
+	}
 }
 
 func (j *job) probeOnce(ctx context.Context, u *unit, image, tree string, p probe) (fits bool, exit int, err error) {
@@ -261,16 +328,29 @@ func (j *job) probeOnce(ctx context.Context, u *unit, image, tree string, p prob
 	if fits, err := put(source, p); err != nil || !fits {
 		return false, 0, err
 	}
-	seconds := 60 * int(j.cfg.Limit("check_minutes"))
+	seconds := j.probeTime()
+	if seconds == 0 {
+		return true, probeLate, nil
+	}
 	word := rand.Text()
 	// The test gets no plan either: this one only has the form that a sandbox may ask for.
 	task := contract.Plan{Scope: "Run one test", Changes: []contract.Change{{Repo: u.repo, Files: []string{p.File}}}, RiskClass: "docs",
 		AcceptanceChecks: []contract.Check{{Name: "test", Command: p.Command}}, ExpectedResult: "exit code 0"}
+	start := probeNow()
 	o, err := j.sandbox.Run(ctx, ports.Run{Image: image, Source: source, Plan: task, Ticket: contract.Ticket{Key: j.ticket.Key, Title: j.ticket.Title},
 		Limits:  contract.Limits{CPU: j.cfg.Limit("check_cpus"), MemoryMB: int(j.cfg.Limit("check_memory_mb")), TimeoutS: seconds + probeGrace},
 		Command: []string{"sh", "-c", probeWrap, "sh", p.Command, word, strconv.Itoa(seconds)}})
+	took := probeNow().Sub(start)
+	// Without the command timeout in the image the sandbox ends a test that hangs, and that is an error. A
+	// new try would only hang again.
+	if err != nil && took >= time.Duration(seconds+probeGrace)*time.Second && ctx.Err() == nil && !errors.Is(err, audit.ErrLimit) {
+		o, err = ports.Outcome{ExitCode: probeKilled}, nil
+	}
 	if err != nil {
 		return true, 0, err
+	}
+	if o.ExitCode == probeKilled {
+		j.hangs(took)
 	}
 	// A provider may keep no log. Otherwise a sandbox that ended early says nothing about the ticket.
 	if o.ExitCode != 0 && o.ExitCode != probeKilled && o.Log != "" && !strings.Contains(o.Log, word+" end") {
@@ -316,9 +396,11 @@ func (j *job) examine(ctx context.Context, u *unit) (string, error) {
 		if p.Repo != u.repo {
 			continue
 		}
-		fits, exit, err := j.probe(ctx, u, w.Image, strings.TrimSpace(string(tree)), p)
-		if err != nil {
-			return "failed", err
+		fits, exit := true, 127
+		if !p.Unrun {
+			if fits, exit, err = j.probe(ctx, u, w.Image, strings.TrimSpace(string(tree)), p); err != nil {
+				return "failed", err
+			}
 		}
 		e := contract.Evidence{Name: fmt.Sprintf("ticket test %d", i+1), Result: "failed"}
 		said := fmt.Sprintf("%q", oneLine(Visible(p.Sentence)))
@@ -328,9 +410,13 @@ func (j *job) examine(ctx context.Context, u *unit) (string, error) {
 		case exit == 0:
 			e.Result, e.Summary = "passed", "the test for this sentence of the ticket passes: "+said
 		case exit == probeKilled:
-			e.Result, e.Summary = "skipped", "memory or time ran out twice, so nobody knows whether this sentence of the ticket is fulfilled: "+said
-		case exit == 126 || exit == 127:
-			e.Result, e.Summary = "skipped", "the test found a command missing, so nobody knows whether this sentence of the ticket is fulfilled: "+said
+			e.Result, e.Summary = "skipped", "memory or time ran out, so nobody knows whether this sentence of the ticket is fulfilled: "+said
+		case exit == probeLate:
+			e.Result, e.Summary = "skipped", "tests that hung used up the time for all of them, so nobody knows whether this sentence of the ticket is fulfilled: "+said
+		case p.Unrun:
+			e.Result, e.Summary = "skipped", "the test did not run to its end before the change, because a command was missing, it held no test or tests that hung used up the time, so nobody knows whether this sentence of the ticket is fulfilled: "+said
+		case ranNot(exit):
+			e.Result, e.Summary = "skipped", "the test did not run, because a command was missing or it held no test, so nobody knows whether this sentence of the ticket is fulfilled: "+said
 		default:
 			e.Summary = "this sentence of the ticket is not fulfilled, or its test is wrong, so a person has to decide: " + said
 		}

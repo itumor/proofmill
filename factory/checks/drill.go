@@ -62,7 +62,7 @@ type Drill struct {
 	Request  string      `json:"request"`
 	Commit   string      `json:"commit"` // the state of the repo in which the mistake was planted
 	Mistake  Mistake     `json:"mistake"`
-	Result   string      `json:"result"`              // caught, missed
+	Result   string      `json:"result"`              // caught, missed, review skipped
 	CaughtBy string      `json:"caught_by,omitempty"` // the name of the test or check, or "review"
 	Note     string      `json:"note,omitempty"`
 	Steps    []drillStep `json:"steps"` // what judged the mistake, in this order
@@ -71,6 +71,9 @@ type Drill struct {
 	usage contract.Usage
 }
 
+// unasked is the result when no check caught the mistake and a review did not take place.
+const unasked = "review skipped"
+
 type drillStep struct {
 	Name   string `json:"name"`
 	Result string `json:"result"`
@@ -78,8 +81,11 @@ type drillStep struct {
 
 func (d Drill) report() string {
 	result := "nobody caught it"
-	if d.Result == "caught" {
+	switch d.Result {
+	case "caught":
 		result = "caught by " + d.CaughtBy
+	case unasked:
+		result = "the review was skipped, and nothing before it caught the mistake"
 	}
 	lines := []string{"change: " + d.job + " " + d.Request, "commit: " + d.Repo + " " + d.Commit, "mistake: " + d.Mistake.String(), "result: " + result}
 	if d.Note != "" {
@@ -167,10 +173,13 @@ func drillCommand(ctx context.Context, e command.Env, args []string) error {
 		return errors.New(patch.Hide(err.Error(), d.secrets())) // a git server can repeat what it was sent
 	}
 	fmt.Println(res.report())
-	if res.Result != "caught" {
-		return errors.New("the checks of this project missed the mistake")
+	switch res.Result {
+	case "caught":
+		return nil
+	case unasked:
+		return errors.New("the review was skipped, so nobody knows whether it would catch the mistake")
 	}
-	return nil
+	return errors.New("the checks of this project missed the mistake")
 }
 
 func (d drill) secrets() (out []string) {
@@ -187,10 +196,11 @@ type landed struct {
 	at             time.Time
 	ticket         contract.Ticket
 	plan           contract.Plan
+	reviews        []contract.Evidence // of the last round before the merge that refused nothing
 }
 
 // merges returns the merged changes of the project that a drill can use, the newest first. A change
-// that was taken back is not among them.
+// that was taken back is not among them, whether the forge shows that or a person reported it.
 func (d drill) merges(recs []audit.Record) []landed {
 	mine := map[string]bool{}
 	for _, j := range results.Of(recs, d.env.Config, time.Now()) {
@@ -200,7 +210,12 @@ func (d drill) merges(recs []audit.Record) []landed {
 		Ticket contract.Ticket `json:"ticket"`
 		Plan   contract.Plan   `json:"plan"`
 	}
+	type round struct {
+		at      time.Time
+		reviews []contract.Evidence
+	}
 	plans, found, back := map[string]planned{}, map[string]landed{}, map[string]bool{}
+	rounds, reported := map[string][]round{}, map[string]bool{}
 	for _, r := range recs {
 		if !mine[r.Job] {
 			continue
@@ -211,6 +226,20 @@ func (d drill) merges(recs []audit.Record) []landed {
 			if json.Unmarshal(r.Detail, &p) == nil {
 				plans[r.Job] = p
 			}
+		case "autonomy.revert": // it names no repo; an exercise takes the change back as well
+			reported[r.Job] = true
+		case "round":
+			var n struct {
+				Repo     string              `json:"repo"`
+				Refused  string              `json:"refused"`
+				Evidence []contract.Evidence `json:"evidence"`
+			}
+			if json.Unmarshal(r.Detail, &n) != nil || n.Refused != "" {
+				continue
+			}
+			at, _ := time.Parse(time.RFC3339Nano, r.At)
+			key := r.Job + "\x00" + n.Repo
+			rounds[key] = append(rounds[key], round{at, slices.DeleteFunc(n.Evidence, func(e contract.Evidence) bool { return e.Name != "review" })})
 		case "request.state":
 			var s struct {
 				Repo     string    `json:"repo"`
@@ -236,11 +265,17 @@ func (d drill) merges(recs []audit.Record) []landed {
 				continue
 			}
 			p := plans[r.Job]
-			found[s.URL] = landed{r.Job, s.Repo, s.URL, s.MergedAt, p.Ticket, p.Plan}
+			m := landed{job: r.Job, repo: s.Repo, url: s.URL, at: s.MergedAt, ticket: p.Ticket, plan: p.Plan}
+			for _, n := range rounds[r.Job+"\x00"+s.Repo] { // the merge can be older than its record
+				if !n.at.After(s.MergedAt) {
+					m.reviews = n.reviews
+				}
+			}
+			found[s.URL] = m
 		}
 	}
 	list := slices.Collect(maps.Values(found))
-	list = slices.DeleteFunc(list, func(m landed) bool { return back[m.job+"\x00"+m.repo] })
+	list = slices.DeleteFunc(list, func(m landed) bool { return reported[m.job] || back[m.job+"\x00"+m.repo] })
 	slices.SortFunc(list, func(a, b landed) int { return cmp.Or(b.at.Compare(a.at), strings.Compare(a.url, b.url)) })
 	return list
 }
@@ -426,13 +461,15 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 	}
 	plan := m.plan
 	plan.AcceptanceChecks = plan.ChecksOf(m.repo)
+	var before []contract.Evidence // of the checks that saw the same code, as the reviewer of a job gets it
 	ask := func(check ports.Check) ([]contract.Evidence, error) {
 		diff, err := git(ctx, c.clone, nil, nil, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD")
 		if err != nil {
 			return nil, err
 		}
 		ev, used, err := check.Check(ctx, ports.CheckIn{Job: name, Ticket: m.ticket, Plan: plan, Repo: m.repo, Clone: c.clone, Patch: diff,
-			Packs: d.env.Route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: d.box, Models: d.models})
+			Packs: d.env.Route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: d.box, Models: d.models, Before: before})
+		before = append(before, ev...)
 		out.usage = out.usage.Add(used)
 		stopped := audit.Limit(ctx) // it says more than "context canceled"
 		if over := audit.Settle(ctx, used); stopped != nil || err == nil {
@@ -450,12 +487,14 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 		}
 	}
 
+	before = nil
 	s := d.choose(sites)
 	out.Mistake = s.Mistake
 	if err := c.plant(ctx, s); err != nil {
 		return out, err
 	}
-	step := func(check ports.Check, caught func(contract.Evidence) bool) (bool, error) {
+	skipped := false
+	step := func(check ports.Check, caught func(contract.Evidence) (ok bool, note string)) (bool, error) {
 		ev, err := ask(check)
 		if err != nil {
 			return false, fmt.Errorf("no verdict on the %s: %w", s.Mistake, err)
@@ -464,34 +503,61 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 			e.Name = patch.Hide(clean(e.Name), d.secrets())
 			out.Steps = append(out.Steps, drillStep{e.Name, e.Result})
 			if !bars(e) {
+				// A reviewer that was asked leaves findings, also when a person has to decide about them.
+				skipped = skipped || e.Name == "review" && e.Result == "skipped" && e.Findings == ""
 				continue
 			}
 			if brokenBuild.MatchString(e.Log) { // the compiler caught it, and that says nothing about the checks
 				return false, fmt.Errorf("no verdict: the code does not build with the %s", s.Mistake)
 			}
-			if caught(e) {
+			var ok bool
+			if ok, out.Note = caught(e); ok {
 				out.Result, out.CaughtBy = "caught", e.Name
 				return true, nil
 			}
-			out.Note = "the review refused the change, but no serious finding points to the mistake"
 		}
 		return false, nil
 	}
 	found := false
 	for _, check := range d.proof {
-		if found, err = step(check, func(contract.Evidence) bool { return true }); err != nil {
+		if found, err = step(check, func(contract.Evidence) (bool, string) { return true, "" }); err != nil {
 			return out, err
 		} else if found {
+			if err := c.restore(ctx, s.File); err != nil {
+				return out, err
+			}
+			ev, err := ask(check)
+			if err != nil {
+				return out, fmt.Errorf("no verdict: %w", err)
+			}
+			if i := slices.IndexFunc(ev, bars); i >= 0 {
+				return out, fmt.Errorf("no verdict: %s is flaky: without a mistake it passed once and failed once: %s", clean(ev[i].Name), clean(ev[i].Summary))
+			}
 			break
 		}
+	}
+	earlier, known := s.objected(m.reviews)
+	pointed := func(e contract.Evidence) (bool, string) {
+		switch {
+		case !s.pointed(e):
+			return false, "the review refused the change, but no serious finding points to the mistake"
+		case earlier:
+			return false, "the review found fault with the same lines without the mistake too, so its finding does not count"
+		case !known:
+			return true, "the audit log does not show what the reviewer said without the mistake, so nobody knows whether it found fault with these lines before"
+		}
+		return true, ""
 	}
 	for _, check := range d.review {
 		if found {
 			break
 		}
-		if found, err = step(check, s.pointed); err != nil {
+		if found, err = step(check, pointed); err != nil {
 			return out, err
 		}
+	}
+	if !found && skipped {
+		out.Result = unasked
 	}
 	_, err = d.log.Append(d.actor, "drill", name, out)
 	return out, err
@@ -500,6 +566,7 @@ func (d drill) judge(ctx context.Context, m landed, c *change, commit string, si
 // bars reports whether a piece of evidence holds a change back.
 func bars(e contract.Evidence) bool { return e.Result != "passed" && e.Result != "skipped" }
 
+// brokenBuild is narrower than unbuilt: a linter also prints a file with line and column, and that is a catch.
 var brokenBuild = regexp.MustCompile(`(?m)^FAIL\s+\S+ \[(build|setup) failed\]$`)
 
 // pointed reports whether a serious finding of the review names the place of the mistake. An external
@@ -510,9 +577,42 @@ func (m Mistake) pointed(e contract.Evidence) bool {
 		return false
 	}
 	return slices.ContainsFunc(list, func(f Finding) bool {
-		full, short := names(f.File)
-		return f.Severity != "minor" && (full == m.File || short == m.File) && f.Line >= m.Line-near && f.Line <= m.To+near
+		return f.Severity != "minor" && m.near(f.File, f.Line)
 	})
+}
+
+// near reports whether a finding at this line of file is about the place of the mistake.
+func (m Mistake) near(file string, line int) bool {
+	full, short := names(file)
+	return (full == m.File || short == m.File) && line >= m.Line-near && line <= m.To+near
+}
+
+// How the built-in review writes its findings into the log, one in each line, and counts them in the summary.
+var (
+	findingLine  = regexp.MustCompile(`^(?:unverified )?\S+ (.*?):(\d+):(?: |$)`)
+	findingCount = regexp.MustCompile(`, (\d+) findings\b`)
+)
+
+// objected reports whether an earlier review had a finding of any severity at the place of the mistake.
+// known is false when nothing was near, and the log does not hold all that a reviewer found.
+func (m Mistake) objected(reviews []contract.Evidence) (before, known bool) {
+	known = len(reviews) > 0
+	for _, e := range reviews {
+		n := 0
+		for l := range strings.SplitSeq(e.Log, "\n") {
+			f := findingLine.FindStringSubmatch(l)
+			if f == nil {
+				continue
+			}
+			n++
+			if line, err := strconv.Atoi(f[2]); err == nil && m.near(f[1], line) {
+				return true, true
+			}
+		}
+		count := findingCount.FindStringSubmatch(e.Summary)
+		known = known && count != nil && count[1] == strconv.Itoa(n)
+	}
+	return false, known
 }
 
 // writer is the model that a job with this plan has, because the reviewer has to be another one.
@@ -553,10 +653,26 @@ func (c *change) plant(ctx context.Context, s site) error {
 	if err != nil {
 		return err
 	}
-	mode, _, _ := strings.Cut(c.now[s.File], " ")
+	return c.stage(ctx, s.File, strings.TrimSpace(string(id)))
+}
+
+// restore takes the mistake out of a file again.
+func (c *change) restore(ctx context.Context, file string) error {
+	return c.stage(ctx, file, blobOf(c.now[file]))
+}
+
+// blobOf returns the id of the content in a line of the index.
+func blobOf(line string) string {
+	id, _, _ := strings.Cut(line, "\t")
+	return id[strings.LastIndex(id, " ")+1:]
+}
+
+// stage puts a stored content in the place of a file.
+func (c *change) stage(ctx context.Context, file, id string) error {
+	mode, _, _ := strings.Cut(c.now[file], " ")
 	for _, args := range [][]string{
-		{"update-index", "--cacheinfo", mode + "," + strings.TrimSpace(string(id)) + "," + s.File},
-		{"checkout-index", "--force", "--", s.File},
+		{"update-index", "--cacheinfo", mode + "," + id + "," + file},
+		{"checkout-index", "--force", "--", file},
 	} {
 		if _, err := git(ctx, c.clone, nil, nil, args...); err != nil {
 			return err
@@ -616,8 +732,7 @@ func (c *change) pkg(ctx context.Context, dir string) (map[string][]byte, error)
 		if path.Dir(f) != dir || !strings.HasPrefix(line, "100") || !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go") {
 			continue
 		}
-		id, _, _ := strings.Cut(line, "\t")
-		b, err := git(ctx, c.clone, nil, nil, "cat-file", "blob", id[strings.LastIndex(id, " ")+1:])
+		b, err := git(ctx, c.clone, nil, nil, "cat-file", "blob", blobOf(line))
 		if err != nil {
 			return nil, err
 		}

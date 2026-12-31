@@ -232,6 +232,7 @@ func TestADrainKeepsTheTestsOfTheTester(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newRelay(t, &plant{writes: []string{"two\n"}})
+			r.answers = []string{tests(t, wish, "grep -q two x", "The ticket does not say this.", "true")}
 			if c.says {
 				r.says = func(review int) contract.Evidence {
 					return contract.Evidence{Name: "review", Result: map[bool]string{true: "failed", false: "passed"}[review == 1], Summary: "too slow"}
@@ -266,6 +267,18 @@ func TestADrainKeepsTheTestsOfTheTester(t *testing.T) {
 			}
 			if len(r.asked) != 1 {
 				t.Errorf("%d runs of the tester", len(r.asked))
+			}
+			if n := r.count(t, "round"); c.at == "" && !c.move && n != 1 {
+				t.Errorf("the log has the round that passed before the drain %d times", n)
+			}
+			recs, err := r.log.Records()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, rec := range recs {
+				if rec.Action == "tester" && !strings.Contains(string(rec.Detail), `"left_out":1`) {
+					t.Errorf("the test that nobody can use is forgotten: %s", rec.Detail)
+				}
 			}
 			for i, all := range r.wrote {
 				if strings.Contains(all, probeMark) || strings.Contains(all, "grep -q two") || !strings.Contains(r.guides[i], testerGuide) {
@@ -396,8 +409,14 @@ func TestADrainInEachStepChangesNothing(t *testing.T) {
 		p := &plant{writes: []string{"one\n", "two\n", "two!\n", mark + both, both}, ci: []string{"failed", "passed"}, solves: true,
 			cfg: &config.Config{Limits: config.Limits{"repair_rounds": 6}}}
 		r = newRelay(t, p)
-		p.clash = func() bool { return len(p.heads) > 1 && p.merges() } // after the repair of the CI
-		p.then = func() { p.push(t, "main", "x", "theirs\n") }
+		theirs := false
+		p.clash = func() bool { // after the repair of the CI
+			if len(p.heads) > 1 && !theirs {
+				theirs = true
+				p.push(t, "main", "x", "theirs\n")
+			}
+			return theirs && p.merges()
+		}
 		r.says = func(review int) contract.Evidence {
 			return contract.Evidence{Name: "review", Result: map[bool]string{true: "failed", false: "passed"}[review == 1], Summary: "too slow"}
 		}

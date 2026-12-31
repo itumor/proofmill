@@ -206,6 +206,34 @@ sudo -u proofmill /usr/local/bin/proofmill --config /srv/factory/factory.yaml --
 To remove it, run `sudo systemctl disable --now proofmill` and delete the file. The Compose file and the Helm chart
 have a timer of their own and need none of this.
 
+## Get a message when a person is needed
+
+`run --watch` can call you, so that nobody has to open the panel to find out that a job waits. Put the address of a
+webhook into the environment variable `PROOFMILL_ALARM_WEBHOOK`, such as in the file `.env` from above, and start
+the factory again:
+
+```bash
+PROOFMILL_ALARM_WEBHOOK=https://chat.example.com/hooks/your-own-address
+```
+
+The factory sends a POST with one JSON object, `{"text": "..."}`. Slack takes that as an incoming webhook, and so do
+Teams and many others. Without the variable, nothing is sent. Whoever knows the address can write to your channel, so keep it
+like a token. No line of the factory shows it.
+
+- **What it tells:** each job that the first page of the panel lists as waiting for a person, such as a plan with a protected
+  class, a request to merge, a repair that failed or a merge that broke the main branch.
+- **How often:** it looks once a minute. The same job with the same result at the same station is told once, and again after
+  24 hours when it still needs a person. When it fails the same way again within the 24 hours, you get no second message.
+  A restart repeats nothing: what was told is in `alarm.json` in the data folder.
+- **What a message holds:** the job, its project, its result and its station, and otherwise fixed words. The reason is only in the
+  panel, because it can hold text of a ticket or a log.
+- **When the webhook does not answer:** no round and no job waits for it. After ten seconds the factory gives up, says so in
+  its output and tries again at the next look. It follows no redirect.
+
+These messages do not exist yet, so look at the panel for them: a pause of the breaker, a project that fell back from merging
+without a person, a disk or a budget that is nearly used up, and a daily summary of what was merged, what it cost and
+what waits. A plain `run` sends nothing.
+
 ## Stop it
 
 Press **Stop** on the first page of the panel, or run the command below in the folder of the factory. From another folder, name its data folder: `proofmill --data <folder>/data stop`. In a wrong folder it also says `Stopped`.

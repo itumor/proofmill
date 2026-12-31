@@ -53,6 +53,7 @@ const usage = `usage: proofmill [flags] <command>
   start              let a stopped factory work again
   drain              the running run --watch ends soon: each job ends after the step that it is in, and the
                      next run goes on there, without start; --within is the time limit
+  alive              fail when the factory gave no sign of life in the last 10 minutes; one that a person stopped is alive
   detect             print the ticket that each entry of --findings would make; writes nothing
   detect --write     write one ticket for a cause that stopped or repeated three jobs in 7 days, when features.detect.on is true
   audit checkpoint   print the position to store outside this machine
@@ -105,7 +106,7 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
 	cmd, what, path := fs.Arg(0), "", ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "drain", "detect", "tasks", "cleanup", "restore"}, cmd) {
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "drain", "detect", "tasks", "cleanup", "restore", "alive"}, cmd) {
 		rest := fs.Args()[1:]
 		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
@@ -208,6 +209,8 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return drain(c, *data, logFile, actor(), *role, *limit)
 		}
 		return order(c, *data, logFile, cmd, actor(), *role, *end)
+	case "alive": // without the settings, because a mistake in them is no reason to start the program again
+		return alive(*data)
 	case "detect":
 		c, err := load()
 		if err != nil {
@@ -615,7 +618,12 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return err
 	}
 	defer free()
+	// A run that fails at its start must not renew the sign, so only the orchestrator and the waiting in round give it.
+	ctx = signing(ctx, func() error { return control.Sign(data) })
 	_, err = round(ctx, now, data, role, engine, false)
+	if p := (*control.Pause)(nil); errors.As(err, &p) {
+		sign(ctx) // it waits on purpose
+	}
 	return err
 }
 
@@ -697,6 +705,11 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}
 		return nil
 	}
+	var tested *lessons
+	if watch {
+		tested = learn(ctx, now, c, data, role)
+	}
+	defer tested.end() // before the folders of the round go away
 	one := func(i int) error {
 		dir := filepath.Join(data, c.Folder(i))
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -728,12 +741,19 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 				return breaker.May()
 			}
 			return nil
-		}, places: func() int { return places(now.newest()) }, breaker: breaker}
+		}, places: func() int { return places(now.newest()) }, breaker: breaker, spare: tested.place()}
+		tested.place().turn(g, false)
+		defer tested.place().turn(nil, false)
 		r.Rest, r.Drain = g.rest, draining
 		factoryjob.Active = g
 		orchestrator.First, orchestrator.Again = afterwards.Urgent, nil
 		if watch {
 			orchestrator.Again = joins(now, g, r.Intake, len(c.Routes) > 1)
+		}
+		ticked := false // the orchestrator started
+		orchestrator.Sign = func() {
+			ticked = true
+			sign(ctx)
 		}
 		turn, end := context.WithCancel(ctx)
 		defer end()
@@ -798,8 +818,18 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		}()
 		code := engine(turn, []string{"--once", "--port", "0", "--log-level", "warn", flow}, os.Stderr, os.Stderr)
 		close(worked)
-		<-mended
-		mend() // another request may have been merged in the meantime
+		moved := moves(log, who)
+		await(ctx, mended, ticked, longestQuiet(c), moved)
+		last, broke := make(chan struct{}), any(nil)
+		go func() {
+			defer close(last)
+			defer func() { broke = recover() }()
+			mend() // another request may have been merged in the meantime
+		}()
+		await(ctx, last, ticked, longestQuiet(c), moved)
+		if broke != nil {
+			panic(broke) // turn catches it, but only from here
+		}
 		end()
 		<-over
 		<-followed
@@ -830,23 +860,28 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		return nil
 	}
 	var problems []error
-	for i := range c.Routes { // a tracker that is down must not stop the other routes
-		err := one(i)
-		for errors.Is(err, errSwitched) && ctx.Err() == nil {
-			err = one(i) // the jobs that did not start yet, with the new switches
+	for look := true; look; {
+		for i := range c.Routes { // a tracker that is down must not stop the other routes
+			err := one(i)
+			for errors.Is(err, errSwitched) && ctx.Err() == nil {
+				err = one(i) // the jobs that did not start yet, with the new switches
+			}
+			if o, d := (*control.Order)(nil), (*control.Drain)(nil); errors.As(err, &o) || errors.As(err, &d) {
+				return total, err
+			}
+			if p := (*control.Pause)(nil); errors.As(err, &p) { // it holds for the other routes too
+				return total, errors.Join(append(problems, err)...)
+			}
+			if err != nil {
+				problems = append(problems, fmt.Errorf("route %d: %w", i+1, err))
+			}
+			if ctx.Err() != nil {
+				break
+			}
 		}
-		if o, d := (*control.Order)(nil), (*control.Drain)(nil); errors.As(err, &o) || errors.As(err, &d) {
-			return total, err
-		}
-		if p := (*control.Pause)(nil); errors.As(err, &p) { // it holds for the other routes too
-			return total, errors.Join(append(problems, err)...)
-		}
-		if err != nil {
-			problems = append(problems, fmt.Errorf("route %d: %w", i+1, err))
-		}
-		if ctx.Err() != nil {
-			break
-		}
+		// While a lesson is tested, the round looks for tickets again instead of ending.
+		look = len(problems) == 0 && !(bad > 0 && failedSince(log, first)) && tested.wait(ctx)
+		seen = &sync.Map{}
 	}
 	if len(problems) > 0 {
 		return total, errors.Join(problems...)

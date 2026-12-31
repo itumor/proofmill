@@ -581,3 +581,32 @@ func TestASecretInATestIsNotStored(t *testing.T) {
 		}
 	}
 }
+
+// A drain can also begin during the look at the newest base, and the run can be over before that look is.
+func TestTheLookAtTheNewestBaseIsNeverStored(t *testing.T) {
+	p := &plant{}
+	p.start(t)
+	j := p.router(t).job("T-1")
+	j.ticket.Key, j.print, j.tmp = "T-1", "print", t.TempDir()
+	j.did = map[string]*effort{"a/app": {Repo: "a/app", Base: "base", clean: true, unit: &unit{repo: "a/app", joined: true}}}
+	stored := func() int {
+		t.Helper()
+		if err := j.keepWork(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s, err := j.savedStep("T-1")
+		if err != nil {
+			t.Fatal(err)
+		} else if s == nil {
+			return 0
+		}
+		return len(s.Units)
+	}
+	if n := stored(); n != 0 {
+		t.Error("it stored files that no writer made")
+	}
+	j.did["a/app"].unit.joined = false
+	if n := stored(); n != 1 {
+		t.Error("control: the work of a writer is not stored")
+	}
+}

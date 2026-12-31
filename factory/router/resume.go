@@ -1,6 +1,7 @@
 package router
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/itumor/proofmill/factory/audit"
@@ -252,20 +252,6 @@ func (r *Router) checkNames() (out []string) {
 // external program, nobody knows it.
 func (r *Router) asksModel(i int) bool { return !strings.HasPrefix(r.checkName(i), "tests ") }
 
-// program tells one build of this program from another. The file is looked at when the program begins, because an
-// update replaces it while the old program still runs.
-var program = sync.OnceValue(func() string {
-	file, err := os.Executable()
-	if err != nil {
-		return time.Now().String() // nobody knows, so it is another one
-	}
-	info, err := os.Stat(file)
-	if err != nil {
-		return time.Now().String()
-	}
-	return fmt.Sprint(info.Size(), " ", info.ModTime().UnixNano())
-})
-
 // rules is a sum of what the checks depend on besides the patch and the base. The print of a job has most of it,
 // but not the program, and a job that mends an old request keeps the print of that time.
 func (j *job) rules() string {
@@ -330,6 +316,9 @@ func (j *job) keepWork(ctx context.Context) error {
 	var bad error
 	for _, repo := range slices.Sorted(maps.Keys(j.did)) {
 		w := j.did[repo]
+		if w.unit != nil && w.unit.joined {
+			continue // see preview
+		}
 		if err := j.pack(ctx, w); err != nil {
 			bad = errors.Join(bad, fmt.Errorf("the work of the writer in %s is not saved: %w", repo, err))
 		} else if !w.Lost || w.Why != "" { // else nothing is left to go on from
@@ -482,7 +471,7 @@ func (j *job) takeUp(ctx context.Context, u *unit) error {
 	if err != nil {
 		return err
 	}
-	tree := u.clone
+	tree := cmp.Or(u.tree, u.clone) // the newest base may be joined into the work already
 	if !w.Lost {
 		dir, err := os.MkdirTemp(j.tmp, "kept-")
 		if err != nil {
@@ -507,7 +496,7 @@ func (j *job) takeUp(ctx context.Context, u *unit) error {
 					j.left.drop(w)
 					return nil
 				}
-				w.Patch, w.Lost, tree = nil, true, u.clone
+				w.Patch, w.Lost, tree = nil, true, cmp.Or(u.tree, u.clone)
 			}
 		}
 	}
@@ -517,7 +506,7 @@ func (j *job) takeUp(ctx context.Context, u *unit) error {
 	}
 	j.seen[u.repo] = w.Seen
 	u.tree, u.patch, u.evidence, u.by, u.times, u.back = tree, w.Patch, slices.Clone(w.Evidence), w.By, w.Times, w
-	if u.pushed == "" { // else the number names a branch, see keep
+	if u.pushed == "" { // else the rounds of the request go on
 		u.round = w.Round
 	}
 	if len(w.Checks) > 0 && w.Why == "" {

@@ -122,6 +122,8 @@ type Job struct {
 	ended         bool
 	repos         []string // of the plan
 	class         string   // the risk class of the plan
+	setup         string   // the hash of the setup that made the first request, or that would make it; empty when the log does not say it
+	opened        bool     // the first request was opened, also when a kill hid the end of that run
 	title         string   // of the ticket, when the log has it: text of others
 	seen          map[string]followed
 	outcomes      map[string]bool   // of older logs, by request: merged or not
@@ -210,10 +212,14 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	var d struct {
 		Allow, Wait bool
 		Reason      string
+		Setup       string
 	}
 	switch r.Action {
 	case "gate.start":
 		read(&d)
+		if d.Allow && !j.opened && !j.ready && len(j.Requests) == 0 {
+			j.setup = d.Setup // a later run repairs the request, and did not make it
+		}
 		if !j.ended && j.ran() || j.ended && (j.state == "refused" || j.state == "failed") {
 			j.restarted = j.restarted || !j.ready
 		}
@@ -335,6 +341,7 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 	case "autonomy.opened":
 		var o struct{ Level string }
 		read(&o)
+		j.opened = true
 		j.atOnce, j.locked, j.held = o.Level == "auto_now", "", ""
 		return false // the request itself is in another record
 	case "autonomy.held":
@@ -496,6 +503,8 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		if !j.goesOn() {
 			j.Next = j.Cause.Next
 		}
+	case j.state == "waiting" && drained.MatchString(j.reason): // nobody has to do anything for it
+		j.Outcome, j.Step, j.Reason, j.Cause = Stopped, j.at, j.reason, causes["ended"]
 	default:
 		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
 		j.waits(c, now)
@@ -513,6 +522,9 @@ func Withdrawn(reason string) bool { return taken.MatchString(reason) }
 
 // soon fits the reasons for which a request does not merge yet that end without a person.
 var soon = regexp.MustCompile(`^(a check may still appear|nobody knows yet whether|the CI is not finished|the CI of the main branch has not finished)| until the checks of the main branch pass again`)
+
+// drained fits the reason of a job that ended because somebody drained the run, see control.Drain.
+var drained = regexp.MustCompile(`the run ends soon, because .* asked for it at .*, and the next run goes on with this job`)
 
 // silence is how long a job may say nothing while it works. The longest step is one worker or one check.
 func silence(c *config.Config) time.Duration {

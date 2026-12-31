@@ -47,6 +47,12 @@ type Closer interface {
 	Closable(ctx context.Context) error
 }
 
+// Commenter is an intake that can write a comment on the ticket of a job. An external program does not have it.
+type Commenter interface {
+	// Comment adds text to the ticket and changes nothing else. Each call writes a new comment.
+	Comment(ctx context.Context, t contract.Ticket, text string) error
+}
+
 // Watcher is an intake that can say whether a ticket is closed. An external program does not have it.
 type Watcher interface {
 	Closed(ctx context.Context, t contract.Ticket) (bool, error)
@@ -96,6 +102,12 @@ var ErrOtherTicket = errors.New("the ticket is not the one that the job was made
 type Planner interface {
 	Plan(ctx context.Context, in PlanIn) (contract.Plan, contract.Usage, error)
 }
+
+// NoPlan is the error of a planner that found out that no change in the repos can solve the ticket. The job
+// ends as refused. Reason comes from a model, so nobody may show it before it was searched for secrets.
+type NoPlan struct{ Reason string }
+
+func (e *NoPlan) Error() string { return "refused: no plan is possible: " + e.Reason }
 
 type PlanIn struct {
 	Ticket  contract.Ticket

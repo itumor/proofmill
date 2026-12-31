@@ -82,3 +82,46 @@ func TestADrainIsNoStop(t *testing.T) {
 		t.Error("an order for the run before counts for this one")
 	}
 }
+
+// Whoever drains a run wants its end, so the factory is not dead at once. It is when no run follows.
+func TestADrainedFactoryIsAliveForAWhile(t *testing.T) {
+	data := t.TempDir()
+	keep := func() *Keeper {
+		t.Helper()
+		k, err := Keep(data, "otto")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	if err := keep().Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Alive(data); err == nil {
+		t.Error("control: a run that ended by itself left a sign")
+	}
+	k := keep()
+	if _, err := DrainKeeper(audit.Discard(), data, "otto", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if why, err := Alive(data); err != nil {
+		t.Error("after the drain:", err, why)
+	}
+	if Watching(data) != nil || Draining(data) != nil {
+		t.Error("somebody still seems to keep the factory running")
+	}
+	if err := replace(watchFile(data), Watch{Sign: time.Now().Add(-2 * signLasts)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Alive(data); err == nil {
+		t.Error("no run followed, and nobody notices")
+	}
+	k = keep()
+	defer k.Close()
+	if Draining(data) != nil {
+		t.Error("the next run is drained too")
+	}
+}

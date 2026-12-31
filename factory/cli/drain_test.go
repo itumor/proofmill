@@ -251,3 +251,30 @@ func TestADrainedTrialIsCancelled(t *testing.T) {
 		t.Error(detail)
 	}
 }
+
+// A lesson costs money, so none is tested any more once somebody drains the run, and the round does not wait for it.
+func TestADrainEndsTheLessons(t *testing.T) {
+	quick(t)
+	now, _, _ := under(t, learns)
+	now.told, now.every = map[string]string{}, time.Hour
+	data := t.TempDir()
+	k, err := control.Keep(data, "otto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	l := learn(t.Context(), now, now.newest(), data, "operator")
+	if l == nil {
+		t.Fatal("nothing learns although the settings want it")
+	}
+	defer l.end()
+	if !l.may() {
+		t.Fatal("control: before the drain it may work")
+	}
+	if _, err := control.DrainKeeper(now.log, data, "otto", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if l.may() {
+		t.Error("it goes on after the drain")
+	}
+}
