@@ -389,6 +389,9 @@ func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error 
 			}
 			// 405 also means "still calculating" on Gitea. The head is compared again each time.
 			if err == nil || !errors.As(err, &h) || h.code != http.StatusMethodNotAllowed || i >= 10 {
+				if h != nil && h.code == http.StatusMethodNotAllowed && strings.Contains(strings.ToLower(h.text), "try again later") {
+					h.busy = true // Gitea has not finished its own merge check, which says nothing about the request
+				}
 				return said(err)
 			}
 		} else if i >= 60 {

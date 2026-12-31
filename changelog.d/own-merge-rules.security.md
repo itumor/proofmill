@@ -1,0 +1,1 @@
+- A change of the code that decides what may merge without a person (`factory/gates/`, `factory/patch/` and `factory/plan/risk/`) has the class `factory_policy`, so the factory never merges it by itself.
