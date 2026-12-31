@@ -70,19 +70,16 @@ var errNoLife = errors.New("it gave no sign of life")
 // running returns the processes of the factory: the one that holds the lock, and each with the same
 // command line, because one that hangs at its start holds no lock yet.
 func (u *updater) running() (pids []int, err error) {
-	out, err := exec.Command("ps", "-axwwo", "pid=,args=").Output()
+	all, err := processes()
 	if err != nil {
-		return nil, fmt.Errorf("ps: %w", err)
+		return nil, err
 	}
 	command := strings.Join(append([]string{u.Program}, u.Args...), " ")
 	w := watching(u.Data)
-	for line := range strings.Lines(string(out)) {
-		number, args, _ := strings.Cut(strings.TrimSpace(line), " ")
-		pid, err := strconv.Atoi(number)
-		if err != nil || pid < 2 {
+	for pid, args := range all {
+		if pid < 2 {
 			continue
 		}
-		args = strings.TrimSpace(args)
 		// Its file may be old, and the number may belong to another program by now.
 		keeps := w != nil && w.PID == pid && strings.Contains(args, filepath.Base(u.Program))
 		if args == command || keeps {
@@ -90,6 +87,40 @@ func (u *updater) running() (pids []int, err error) {
 		}
 	}
 	return pids, nil
+}
+
+// reserve is the free disk that has to be left for the build and the new data. The tests need less.
+var reserve = uint64(2 << 30)
+
+// processes returns the command line of each process that this user may see. Linux tells it in /proc, because
+// the ps of a small system such as Alpine does not know the options.
+func processes() (map[int]string, error) {
+	all := map[int]string{}
+	if runtime.GOOS == "linux" {
+		files, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+		for _, file := range files {
+			pid, err := strconv.Atoi(filepath.Base(filepath.Dir(file)))
+			b, gone := os.ReadFile(file)
+			if err == nil && gone == nil && len(b) > 0 { // a process without one is of the kernel, or it has ended
+				all[pid] = strings.ReplaceAll(strings.TrimSuffix(string(b), "\x00"), "\x00", " ")
+			}
+		}
+		if all[os.Getpid()] == "" {
+			return nil, errors.New("/proc does not show the running processes")
+		}
+		return all, nil
+	}
+	out, err := exec.Command("ps", "-axwwo", "pid=,args=").Output()
+	if err != nil {
+		return nil, fmt.Errorf("ps: %w", err)
+	}
+	for line := range strings.Lines(string(out)) {
+		number, args, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if pid, err := strconv.Atoi(number); err == nil {
+			all[pid] = strings.TrimSpace(args)
+		}
+	}
+	return all, nil
 }
 
 // end ends every process of the factory. Whoever calls it knows that no work is lost, or that the work
@@ -245,7 +276,7 @@ func room(dir, data string) error {
 	if err != nil {
 		return err
 	}
-	need := uint64(2 << 30)
+	need := reserve
 	for _, n := range list {
 		err := filepath.WalkDir(filepath.Join(data, n), func(_ string, d fs.DirEntry, err error) error {
 			if err != nil {

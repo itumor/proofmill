@@ -146,7 +146,8 @@ func (u *updater) build(ctx context.Context, sha, to string) error {
 
 func command(ctx context.Context, dir, name string, args ...string) (string, error) {
 	c := exec.CommandContext(ctx, name, args...)
-	c.Dir, c.Env = dir, append(os.Environ(), "CGO_ENABLED=0", "GIT_TERMINAL_PROMPT=0")
+	// Without a name, Git asks the network for the one of this computer, and that takes 5 seconds without an answer.
+	c.Dir, c.Env = dir, append(os.Environ(), "CGO_ENABLED=0", "GIT_TERMINAL_PROMPT=0", "GIT_COMMITTER_NAME=proofmill", "GIT_COMMITTER_EMAIL=proofmill@localhost")
 	var problem strings.Builder
 	c.Stderr = &problem
 	out, err := c.Output()
