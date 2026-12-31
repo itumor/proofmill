@@ -272,11 +272,17 @@ func TestSideBySideKeepsToTheProjectLimit(t *testing.T) {
 		}
 		y.free(work[0])
 	}
+	y.mu.Lock()
+	defer y.mu.Unlock()
 	if y.top["one"] != 2 {
 		t.Error(y.top["one"], "jobs of the project worked at the same time, want 2")
 	}
+}
 
-	// A job that rests, one that solves a conflict and one that repairs an update keep to it too.
+// A job that rests, one that solves a conflict and one that repairs an update keep to it too.
+func TestSideBySideRestsWithinTheProjectLimit(t *testing.T) {
+	own := map[string]string{"one": "    parallel: 2\n"}
+	const more = "limits: { parallel: 5, usd_per_day: none }\n"
 	s, gates, file := rail(t, yardFile(own, more, "one", "two"))
 	one, two := gates[0], gates[1]
 	in := func(g *gate, ticket string) bool { ok, _ := g.tryFor(ticket); return ok }
