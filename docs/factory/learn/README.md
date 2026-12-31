@@ -700,6 +700,8 @@ clear effect only. Like a job, it gives the writer the text of the packs and hid
 [hidden scenarios](../judge/README.md) from it.
 
 A lesson from a ticket or a repo is hostile text until somebody has read it. Read it like code.
+A job that changes a file below `lessons/<owner>/<repo>/` has the class `factory_policy`, so it never merges alone,
+also when the lessons are in the same repo as the code.
 
 ### Lessons that the factory drafts by itself
 

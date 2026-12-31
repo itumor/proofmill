@@ -146,6 +146,7 @@ Proofmill, the software factory on top of Sortie. All of it is new, and Sortie's
 
 ### Fixed
 
+- A job that changes a lesson, a file below `lessons/<owner>/<repo>/`, now has the class `factory_policy` and waits for a person. Before, a project that merges by itself and keeps its lessons in its own repo could give later jobs a lesson that nobody had read.
 - A model proxy that starts and ends in the same moment is no longer reported as one that did not start. The run ends with its real reason now, such as a limit of the model.
 - The self-update works on small Linux systems such as Alpine. It read the running programs from `ps`, whose small version there does not know the options, so no update could begin. On Linux it reads `/proc` now.
 - `proofmill review-score` no longer calls a reviewer not good enough when only the price of its model is missing. After the first case that ends for this reason no further case starts, and the error names the model and the setting `features.model_choice.prices`. Before, it asked about all 20 cases and printed a score.
