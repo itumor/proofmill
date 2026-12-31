@@ -46,6 +46,7 @@ func TestMain(m *testing.M) {
 		return
 	}
 	look, minute = 20*time.Millisecond, time.Millisecond
+	reserve = 64 << 20                              // the container of a job has less than 2 GB
 	if dir := os.Getenv("UPDATER_DIR"); dir != "" { // an updater that is killed at one point
 		at = func(point string) {
 			if point == os.Getenv("UPDATER_DIES") {
@@ -182,7 +183,7 @@ func started(t *testing.T, next string) *scene {
 		}
 		x.git("init", "-q", "-b", "main")
 		x.commit("old")
-		if _, err := command(t.Context(), x.repo, "go", "build", "-o", filepath.Join(shared, "proofmill"), "./cmd/sortie"); err != nil {
+		if _, err := command(t.Context(), x.repo, "go", "build", "-buildvcs=true", "-o", filepath.Join(shared, "proofmill"), "./cmd/sortie"); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -852,5 +853,25 @@ func TestAnOldFileIsNoSignOfLife(t *testing.T) {
 	}
 	if alive(data) || !quiet(data) {
 		t.Error("a killed factory looks alive")
+	}
+}
+
+// Every step of an update asks which factories run, also on a system with a small ps.
+func TestProcessesShowsTheWholeCommandLine(t *testing.T) {
+	t.Parallel()
+	c := exec.Command("sh", "-c", "read x; exit 0", "a name", "--data", "a b")
+	in, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Wait()
+	defer in.Close()
+	want := "sh -c read x; exit 0 a name --data a b"
+	all, err := processes()
+	if got := all[c.Process.Pid]; err != nil || !strings.HasSuffix(got, want) {
+		t.Errorf("%q, want %q, %v", got, want, err)
 	}
 }
