@@ -56,6 +56,34 @@ plan_approval: [dependency]     # classes whose plan waits for a person, or [all
 - Each decision in the audit log names the version and hash of the policy.
 - Once a policy file was in use, the factory refuses to run without one.
 
+## Stop or drain the factory
+
+Both keep new work from starting. A stop is for when something is wrong, a drain for when the program has to end for a moment,
+such as for an update.
+
+| | `proofmill stop` | `proofmill stop --now` | `proofmill drain` |
+|---|---|---|---|
+| Holds for | the factory, also after a restart | the same | the `run --watch` that works now |
+| Running jobs | go on to their end, which can take hours | end at once, and the work of a running writer is lost | end after the step that they are in, and keep its work |
+| The process of `run --watch` | goes on and waits | goes on and waits | exits with code 0 |
+| To work again | `proofmill start` | `proofmill start` | only a new `run`, no `start` |
+| In the log | `factory.stopped` | `factory.stopped` | `factory.draining` |
+
+A drain needs the role that a stop needs: operator or admin. As for every command, `--role` prevents mistakes and is no boundary.
+
+- **A step** is one planner, tester, writer or reviewer. No other one starts after the order, also not for another try, a repair of
+  the CI or a merge conflict. The tests that follow a writer still run.
+- **A job that only waits,** for a CI, for a forge that is away, for a model whose usage limit is reached or for the
+  files of another job, ends too.
+- **The job ends as `waiting`.** That is no failure and uses no try. The next run goes on after the finished step, see
+  [After a drain](../run/README.md#after-a-drain).
+- **The time limit** is 30 minutes. `proofmill drain --within 2h` sets another one. When it is over, the run ends in any case, still
+  with code 0. The step that was cut off runs again in the next run. What the writers before it finished is stored already. A second order
+  can only make the time shorter.
+- **Without a running `run --watch`** the command says so, ends with an error and stores nothing.
+
+A stop that holds already stays: after a drain of a stopped factory, the next run waits for `proofmill start`.
+
 ## Web panel
 
 **For you alone on one machine:** `proofmill panel --local`. It needs no login server and prints a link
@@ -75,6 +103,12 @@ A login lasts eight hours. It ends earlier when the person logs out, when the pa
 when the password changes, and
 when the policy file names another provider or claim. A person who is taken out of the policy file is
 refused on the next click.
+
+**What it can do, and what is on:** the page Setup lists every feature in three groups, with the number of all entries
+in the title. A setting of a project names the projects that have it on, also when auto mode or dark turned it on. An
+entry that is off says what it does and links to the page Automation or to its guide. A part of a feature that is off is
+off too. The [self-update](../guides/self-update.md) is set up outside the panel, so the list does not say whether it is
+on. The list only shows and changes no setting.
 
 **On Kubernetes** the chart starts the panel when you [ask for it](../run/README.md#self-host).
 

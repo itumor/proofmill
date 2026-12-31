@@ -154,14 +154,14 @@ func TestTheSavedStepHoldsNoSecret(t *testing.T) {
 	r := p.router(t)
 	j := r.job("T-1")
 	j.ticket.Key, j.print, j.tries = "T-1", "hush-hush", 1
-	if err := j.saveStep(); err == nil || strings.Contains(err.Error(), "hush") {
+	if err := j.saveStep(t.Context()); err == nil || strings.Contains(err.Error(), "hush") {
 		t.Error("a secret was saved, or the error shows it:", err)
 	}
 	if s := p.steps(t); len(s) != 0 {
 		t.Error("on disk:", s)
 	}
 	j.print = "abc" // the control
-	if err := j.saveStep(); err != nil {
+	if err := j.saveStep(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(p.steps(t)[0])

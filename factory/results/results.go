@@ -503,6 +503,8 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		if !j.goesOn() {
 			j.Next = j.Cause.Next
 		}
+	case j.state == "waiting" && Drained(j.reason): // nobody has to do anything for it
+		j.Outcome, j.Step, j.Reason, j.Cause = Stopped, j.at, j.reason, causes["ended"]
 	default:
 		j.Outcome, j.Step, j.Reason = Waiting, j.at, j.reason
 		j.waits(c, now)
@@ -520,6 +522,11 @@ func Withdrawn(reason string) bool { return taken.MatchString(reason) }
 
 // soon fits the reasons for which a request does not merge yet that end without a person.
 var soon = regexp.MustCompile(`^(a check may still appear|nobody knows yet whether|the CI is not finished|the CI of the main branch has not finished)| until the checks of the main branch pass again`)
+
+// Drained reports whether a job ended with this reason because somebody drained the run, see control.Drain.
+func Drained(reason string) bool { return drained.MatchString(reason) }
+
+var drained = regexp.MustCompile(`the run ends soon, because .* asked for it at .*, and the next run goes on with this job`)
 
 // silence is how long a job may say nothing while it works. The longest step is one worker or one check.
 func silence(c *config.Config) time.Duration {

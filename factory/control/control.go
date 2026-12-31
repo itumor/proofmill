@@ -1,5 +1,5 @@
-// Package control holds two facts about a data folder that outlive a process: whether somebody stopped
-// the factory, and which process keeps it running.
+// Package control holds what is true of a data folder beyond one process: whether somebody stopped the
+// factory, which process keeps it running, and whether that one should end soon.
 package control
 
 import (
@@ -142,6 +142,10 @@ func Keep(data, by string) (*Keeper, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := os.Remove(drainFile(data)); err != nil && !errors.Is(err, fs.ErrNotExist) { // it was for an earlier keeper
+		f.Close()
+		return nil, err
+	}
 	k := &Keeper{data: data, lock: f, w: Watch{PID: os.Getpid(), By: by, Since: time.Now().UTC()}}
 	if err := k.Say(func(*Watch) {}); err != nil {
 		f.Close()
@@ -158,8 +162,14 @@ func (k *Keeper) Say(change func(w *Watch)) error {
 	return replace(watchFile(k.data), k.w)
 }
 
-// Close ends the keeping.
-func (k *Keeper) Close() error { return errors.Join(os.Remove(watchFile(k.data)), k.lock.Close()) }
+// Close ends the keeping. After a drain a last sign of life stays, as after a single run: a person wanted this
+// end, and the next run has some time to begin. When none does, the factory counts as dead.
+func (k *Keeper) Close() error {
+	if Draining(k.data) != nil {
+		return errors.Join(Sign(k.data), k.lock.Close())
+	}
+	return errors.Join(os.Remove(watchFile(k.data)), k.lock.Close())
+}
 
 // Watching returns what the keeper says, or nil when no process keeps the factory running. The sign of life is
 // not in it: the panel loads a page again when this changes.
@@ -225,4 +235,78 @@ func Release(log *audit.Log, data, who string) error {
 		return err
 	}
 	return Start(data)
+}
+
+// Drain is the order of a person that the run of now ends soon: no job starts another step of a model, and
+// the run ends when the last one has ended its step. It is no stop: it counts for one keeper only, and the
+// next one works without a start.
+type Drain struct {
+	By    string    `json:"by"`
+	At    time.Time `json:"at"`
+	Until time.Time `json:"until"` // then the run ends in any case
+	PID   int       `json:"pid"`   // of the keeper that it is for
+	Since time.Time `json:"since"`
+}
+
+func (d *Drain) Error() string {
+	return fmt.Sprintf("the run ends soon, because %s asked for it at %s, and the next run goes on with this job",
+		cmp.Or(d.By, "somebody"), d.At.UTC().Format("2006-01-02 15:04 UTC"))
+}
+
+// ErrNoKeeper says that there is no run to drain.
+var ErrNoKeeper = errors.New("no run --watch works with this data folder, so there is nothing to drain")
+
+func drainFile(data string) string { return filepath.Join(data, "drain.json") }
+
+func readDrain(data string) *Drain {
+	d := &Drain{}
+	if b, err := os.ReadFile(drainFile(data)); err != nil || json.Unmarshal(b, d) != nil {
+		return nil
+	}
+	return d
+}
+
+// Draining returns the order to drain the keeper of now, or nil. One for an earlier keeper is none.
+func Draining(data string) *Drain {
+	d := readDrain(data)
+	if d == nil {
+		return nil
+	}
+	w := &Watch{}
+	if b, err := os.ReadFile(watchFile(data)); err != nil || json.Unmarshal(b, w) != nil || w.PID != d.PID || !w.Since.Equal(d.Since) {
+		return nil
+	}
+	return d
+}
+
+// Drained reports whether somebody drained the last keeper, and none came after it.
+func Drained(data string) bool {
+	return Watching(data) == nil && readDrain(data) != nil // the next keeper removes the order
+}
+
+// DrainKeeper drains the keeper of now for who, and ends it after limit at the latest. A second order can only make
+// the time shorter. One that is not in the log does not count.
+func DrainKeeper(log *audit.Log, data, who string, limit time.Duration) (*Drain, error) {
+	if limit <= 0 {
+		return nil, errors.New("the time limit of a drain must be positive")
+	}
+	w := Watching(data)
+	if w == nil {
+		return nil, ErrNoKeeper
+	}
+	now := time.Now().UTC()
+	d := &Drain{By: who, At: now, Until: now.Add(limit), PID: w.PID, Since: w.Since}
+	if was := Draining(data); was != nil {
+		if was.Until.Before(d.Until) {
+			d.Until = was.Until
+		}
+		d.By, d.At = was.By, was.At
+	}
+	if _, err := log.Append(who, "factory.draining", "", map[string]any{"until": d.Until, "pid": d.PID}); err != nil {
+		return nil, err
+	}
+	if err := replace(drainFile(data), d); err != nil {
+		return nil, fmt.Errorf("the run goes on, because the order cannot be stored: %w", err)
+	}
+	return d, nil
 }

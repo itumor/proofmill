@@ -77,6 +77,7 @@ leases work on one machine, so do not share the data folder between machines.
 
 `proofmill run` handles what waits and ends. `proofmill run --watch` does that again and again until somebody
 stops it, see [Auto mode](../guides/auto-mode.md#keep-it-running). `proofmill stop` and `proofmill start` hold for both.
+`proofmill drain` lets a `run --watch` end soon without losing work, see [Stop or drain the factory](../govern/README.md#stop-or-drain-the-factory).
 While the factory is stopped, a run from a timer or a CronJob ends with an error that names who stopped it.
 
 `features.scheduler.on: false` lets jobs run without leases.
@@ -97,7 +98,8 @@ when it did not or when no run ever gave one. It reads only the data folder: `pr
 - A tracker, forge or model that is down does not make the factory dead, because a new start would not help.
 - A run without `--watch` leaves its last sign behind for the time until the next run. A run that fails at its start, because
   it cannot use the data folder or start the orchestrator, does not renew it. After 10 minutes of such runs the factory is not alive.
-- `run --watch` takes its sign away when it ends.
+- `run --watch` takes its sign away when it ends. After a [drain](#after-a-drain) it leaves a last one, so the factory stays alive for the
+  10 minutes in which the next run should begin. A long drain needs nothing special: the signs go on until the run ends.
 
 Compose and the chart use the command as their [health check](#self-host).
 
@@ -200,6 +202,7 @@ every 15 minutes.
   at once. After one without a time the run ends, and the step runs again with the next model. A job waits only when every model of its chain has a limit.
 - This works with the provider `builtin`. A limit that arrives only as text, such as from an external program, uses tries as before.
 - The pause is in memory. After a restart the first call finds the limit again.
+- A [drain](#after-a-drain) ends the wait, and the next run starts the same step without a new try.
 - The panel does not show yet which model a job waits for. `proofmill results` shows a job that is silent for more than six hours as cut off,
   also when it only waits.
 
@@ -213,13 +216,44 @@ stored plan and starts the writer. The restart itself uses no try, so after try 
 - What the checks said about a change that was not finished is lost too, so a kill during them also goes back to `build`.
 - When the ticket or the settings changed, the job has new tries.
 - A run that ends by itself removes the file, so a job that `failed` has new tries in its next run. A run that only finds that the
-  ticket still has to wait, such as for `limits.open_requests`, leaves the file as it is.
+  ticket still has to wait, such as for `limits.open_requests`, leaves the file as it is. Work that a drain left there has its own rule, see [After a drain](#after-a-drain).
 - When `step.json` cannot be read, the job ends as `failed` before any writer starts, in every run. The reason names the file. Look at it, and
   remove it to start over with new tries.
 - Once the work is finished, its `job.json` holds the tries, and a restart goes on with the request.
 
 The record `resume` in the audit log has the step and the tries. `proofmill results` lists the job below **Went on after a restart**,
 and `--json` has the step as `resumed` of the job.
+
+### After a drain
+
+[`proofmill drain`](../govern/README.md#stop-or-drain-the-factory) ends each job after the step that it is in. What a finished planner made is
+stored anyway. For a finished writer, `step.json` has the step `checks`: the patch of each repo and the commit it belongs to, the checks that
+passed since, and, when one refused the patch, what the next writer has to hear. The work of a finished writer is stored within a second or
+two of the order, while the step that is running goes on, and again at the end of the job.
+
+- The next run puts the patch on the newest base and goes on with the first check that is missing, or with the next writer.
+- When the base has moved, every check runs again, also a review. When the patch does not fit there any more, the writer starts again.
+  It still hears why its last patch was refused.
+- A patch in which the factory finds a possible secret is not stored. The next writer only hears where it was.
+  Tests of the tester that hold one are not stored either, and the tester writes them again.
+- What the [tester](../judge/README.md#what-the-tester-sees) wrote is in `step.json` too, so nobody pays for it again. Its tests run on the
+  finished change in the next run, also when every other check passed before the drain. The writer does not see them.
+- [Hidden scenarios](../judge/README.md#scenarios) stay hidden from the next writer, and the saved patch does not delete them.
+- A changed ticket, plan or setting makes another job, as above, and the saved work does not count for it.
+- Checks that passed count only for the same build of `proofmill` and the same settings. After an update of the program they run again,
+  also a review, but the writer does not. They run again too when the project begins or stops to ask for [the dark](../guides/dark.md),
+  which turns checks on, and how the change merges follows the mode of the next run. When another model writes now, for example because
+  the ticket has another label, the writer starts again, because no model may review its own work.
+- When the next run fails or waits before it comes to the saved work, for example because the forge is away, the work stays for the run after
+  it. Work that the run did take up is removed when the job ends.
+- A plan that did not work stays thrown away, and the next planner hears why.
+- `usd_per_run` begins at zero in the next run. `usd_per_day` and `usd_per_project_day` go on.
+- A repair of the CI and a solved merge conflict are kept in the same way, next to the `job.json` of the finished work.
+  When the base has moved, a kept repair goes on [together with the newest base](#a-red-ci-on-an-older-base). When that base is in conflict
+  with the request, the repair is pushed on the old one, and the conflict comes after it. A repair that was made on a newer base and does
+  not fit on the old one is thrown away then, and its try stays used.
+- The look at the newest base before such a repair is no finished work: a drain during it gives the try back, and the next run looks again.
+- `proofmill results` shows the job as one that the next run goes on with, and [the alarm](../guides/auto-mode.md#get-a-message-when-a-person-is-needed) calls nobody for it.
 
 ### A new plan
 

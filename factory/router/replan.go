@@ -9,6 +9,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/patch"
+	"github.com/itumor/proofmill/factory/scheduler/ledger"
 )
 
 // replan is the state of a change that needs another plan. It never leaves run.
@@ -49,7 +50,7 @@ func (j *job) discard(why string) error {
 
 // restart gives the planner told about the plan that did not work, and clears the way for the next one.
 func (j *job) restart(told, why string) error {
-	j.refused += told
+	j.refused, j.gone = j.refused+told, ledger.Print(j.plan)
 	if err := j.record("replan", j.ticket.Key, map[string]any{"plan": j.plans, "limit": maxPlans, "cause": j.withheld(strings.SplitN(why, "\n", 2)[0])}); err != nil {
 		return err
 	}

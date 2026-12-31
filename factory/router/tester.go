@@ -68,15 +68,15 @@ type probe struct {
 
 // testsFor is what the tester wrote for some repos, so that another plan for them does not ask again.
 type testsFor struct {
-	repos    []string
-	probes   []probe
-	unusable int // how many more it wrote that nobody can use
+	Repos    []string `json:"repos"`
+	Probes   []probe  `json:"probes"`
+	Unusable int      `json:"unusable,omitempty"` // how many more it wrote that nobody can use
 }
 
 // tester lets the model of the role tester write tests from the ticket, before the writer starts, and
 // keeps those that do not pass yet. An empty state means that the job goes on.
 func (j *job) tester(ctx context.Context) (string, error) {
-	j.probes = nil
+	j.probes, j.tested = nil, true
 	// The ticket of an update is made by the factory and holds the diff of the bot, which the tester must not see.
 	if !j.cfg.Tester() || j.update != nil {
 		return "", nil
@@ -99,7 +99,10 @@ func (j *job) tester(ctx context.Context) (string, error) {
 		repos = append(repos, u.repo)
 	}
 	slices.Sort(repos) // their order comes from the plan
-	if j.wrote == nil || !slices.Equal(j.wrote.repos, repos) {
+	if j.wrote == nil || !slices.Equal(j.wrote.Repos, repos) {
+		if err := j.ask(); err != nil {
+			return "failed", err
+		}
 		var list []probe
 		var unusable int
 		if err := j.attempt(ctx, "build", func() (err error) {
@@ -111,7 +114,8 @@ func (j *job) tester(ctx context.Context) (string, error) {
 		}
 		j.wrote = &testsFor{repos, list, unusable}
 	}
-	for _, p := range j.wrote.probes {
+	// After a drain the loop below runs again and finds anew what does not run or hangs, with the time of one check.
+	for _, p := range j.wrote.Probes {
 		i := slices.IndexFunc(j.units, func(u *unit) bool { return u.repo == p.Repo })
 		whole := j.hung == 0
 		fits, exit, err := j.probe(ctx, j.units[i], writer.Image, "HEAD", p)
@@ -126,7 +130,7 @@ func (j *job) tester(ctx context.Context) (string, error) {
 			j.probes = append(j.probes, p)
 		}
 	}
-	written := len(j.wrote.probes) + j.wrote.unusable
+	written := len(j.wrote.Probes) + j.wrote.Unusable
 	if err := j.record("tester", j.ticket.Key, map[string]any{"model": w.Model, "written": written, "left_out": written - len(j.probes)}); err != nil {
 		return "failed", err
 	}

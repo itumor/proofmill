@@ -11,6 +11,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/control"
 )
 
 var (
@@ -69,6 +70,7 @@ func TestEveryResult(t *testing.T) {
 	alone.Routes = []config.Route{route("Shop", "a/app")}
 	alone.Routes[0].Autonomy = "auto_now"
 	done := []string{start, plan, allowed, written, passed, opened}
+	drain := `job.waiting {"result":{"reason":"` + (&control.Drain{By: "otto", At: begin}).Error() + `"}}`
 	with := func(more ...string) []string { return append(slices.Clone(done), more...) }
 	for name, c := range map[string]struct {
 		lines []string
@@ -116,6 +118,9 @@ func TestEveryResult(t *testing.T) {
 		"and started again":     {[]string{start, `job.failed {}`, `ticket.gone {"reason":"somebody closed the ticket"}`, start, plan, `job.failed {"result":{"reason":"EOF"}}`}, cfg, late, Stopped, "EOF"},
 		"ticket closed at work": {[]string{start, plan, `job.failed {"result":{"reason":"stopped: issue reached terminal state"}}`}, cfg, late, Closed, "closed the ticket"},
 		"label taken at work":   {[]string{start, plan, `job.failed {"result":{"reason":"stopped: issue left the active states"}}`}, cfg, late, Closed, "took its label"},
+		"drained":               {[]string{start, plan, drain}, cfg, late, Stopped, "the next run goes on"},
+		"drained, as told":      {[]string{start, plan, strings.Replace(drain, `reason":"`, `reason":"x\nthe model is away; `, 1)}, cfg, late, Stopped, "the next run goes on"},
+		"drained at a request":  {append(slices.Clone(done), start, strings.Replace(drain, `{"reason`, `{"requests":["`+url+`"],"reason`, 1)), cfg, late, Stopped, "the next run goes on"},
 		"cut off":               {done[:4], cfg, late, Stopped, "the log ends"},
 		"ended by a restart":    {[]string{start, plan, `job.failed {"result":{"reason":"stopped: terminated signal received"}}`}, cfg, late, Stopped, "the next run goes on"},
 		"started again":         {[]string{start, `job.failed {"result":{"reason":"EOF"}}`, start, plan}, cfg, soon, Running, ""},

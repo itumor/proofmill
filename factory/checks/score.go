@@ -115,7 +115,8 @@ func (m metered) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
 		return ports.Outcome{}, limit
 	}
 	o, err := m.Sandbox.Run(ctx, r)
-	if limit := audit.Settle(ctx, o.Usage); err == nil {
+	// A missing price cancels the context, and then the sandbox may only say that it was cancelled.
+	if limit := audit.Settle(ctx, o.Usage); err == nil || errors.Is(limit, audit.ErrNoPrice) {
 		err = limit
 	}
 	return o, err
@@ -150,7 +151,8 @@ func readCases(dir string) ([]reviewCase, error) {
 }
 
 // score asks the reviewer about every case, in the same way as in a job. A defect counts as found
-// only if a serious finding points to it. No usable answer is wrong for both kinds.
+// only if a serious finding points to it. No usable answer is wrong for both kinds. A model without a
+// price is an error and no score: no further case starts, because each would end in the same way.
 func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models, dir string) (Score, error) {
 	cases, err := readCases(dir)
 	if err != nil {
@@ -172,6 +174,7 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 		s.Prompt = fmt.Sprintf("%x", sha256.Sum256([]byte(r.prompt)))
 	}
 	answered := 0
+	var noPrice error // of the first case that ended because of it
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 4)
@@ -179,11 +182,20 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
+			mu.Lock()
+			stop := noPrice != nil
+			mu.Unlock()
+			if stop {
+				return
+			}
 			// The name of the case could give the answer away, so the ticket has a number only.
 			v, used, err := r.ask(ctx, ports.CheckIn{Ticket: contract.Ticket{Key: fmt.Sprintf("CASE-%d", i+1), Title: c.Title, Body: c.Body, Author: "cases", URL: "file:case"},
 				Patch: c.diff, Sandbox: box}, w)
 			mu.Lock()
-			defer mu.Unlock()
+			defer mu.Unlock() // before the slot is free, so that the next case sees noPrice
+			if noPrice == nil && errors.Is(err, audit.ErrNoPrice) {
+				noPrice = err
+			}
 			s.Usage = s.Usage.Add(used)
 			answered++
 			fmt.Fprintf(os.Stderr, "%d of %d cases done\n", answered, len(cases))
@@ -217,6 +229,9 @@ func score(ctx context.Context, r review, box ports.Sandbox, models ports.Models
 		})
 	}
 	wg.Wait()
+	if noPrice != nil {
+		return Score{}, fmt.Errorf("the price of the model %s is missing, set it in features.model_choice.prices: %w", s.Model, noPrice)
+	}
 	return s, ctx.Err()
 }
 

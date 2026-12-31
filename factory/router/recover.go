@@ -41,7 +41,7 @@ func mayPass(ctx context.Context, err error) bool {
 			return false
 		}
 	}
-	return ctx.Err() == nil && !ports.IsFinal(err) && (!hopeless.MatchString(err.Error()) || slower.MatchString(err.Error()))
+	return ctx.Err() == nil && !errors.As(err, new(drain)) && !ports.IsFinal(err) && (!hopeless.MatchString(err.Error()) || slower.MatchString(err.Error()))
 }
 
 // attempt runs a step of the job, and again while its error may pass and a try is left. do must be
@@ -53,10 +53,14 @@ func (j *job) attempt(ctx context.Context, step string, do func() error) error {
 // retry is attempt for a step that can also say what the last thing was that it did before it failed.
 func (j *job) retry(ctx context.Context, step string, do func() (last string, err error)) error {
 	for out := (outage{}); ; {
-		last, err := do()
+		last, err := j.during(ctx, step, do)
 		if p := paused(ctx, err); p != nil {
+			j.owed = j.asksAgain()
 			if !j.await(ctx, p) {
 				return err
+			}
+			if bad := j.ask(); bad != nil {
+				return errors.Join(err, bad)
 			}
 			continue // the same step, and no try is used
 		}
@@ -73,11 +77,20 @@ func (j *job) retry(ctx context.Context, step string, do func() (last string, er
 		} else if !ok {
 			return ports.Final(fmt.Errorf("%w%s", err, j.used())) // an attempt around this one must not start over
 		}
+		j.owed = j.asksAgain()
 		if !j.pause(ctx) {
 			return err
 		}
+		if bad := j.ask(); bad != nil {
+			return errors.Join(err, bad)
+		}
 	}
 }
+
+// asksAgain reports whether the run after a drain takes a new try for the step that is waiting now. It does so for
+// a repair or a conflict that no writer finished yet, and then the drain gives this try back. Any other step just
+// goes on in that run, so its try stays used.
+func (j *job) asksAgain() bool { return j.box != nil && len(j.did) == 0 }
 
 // paused returns the usage limit of a model that ended a step, or nil. Another reason to stop wins.
 func paused(ctx context.Context, err error) *ports.Pause {
@@ -90,17 +103,13 @@ func paused(ctx context.Context, err error) *ports.Pause {
 
 // await waits until the model may be asked again, and at least as long as before a first try, so that a
 // server that names a very short time does not get one run after the other. It says no when the job was stopped.
+// A drain ends the wait, as in nap.
 func (j *job) await(ctx context.Context, p *ports.Pause) bool {
 	wait := ports.PauseInterval
 	if !p.Until.IsZero() {
 		wait = time.Until(p.Until)
 	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(max(wait, recoverWait)):
-		return true
-	}
+	return j.nap(ctx, max(wait, recoverWait))
 }
 
 // again takes one more try of the job and records it. It says no when none is left. All steps share
@@ -118,13 +127,17 @@ func (j *job) next(ctx context.Context, step, repo, cause, last string) (bool, e
 	if j.tries >= limit {
 		return false, nil
 	}
+	if err := j.ask(); err != nil {
+		return false, err
+	}
 	j.tries++
+	j.owed = true
 	if j.box != nil { // before the step, or a job that breaks or is killed each time would never end
 		if err := j.store(j.box); err != nil {
 			return false, err
 		}
 	} else if j.saving {
-		if err := j.saveStep(); err != nil {
+		if err := j.saveStep(ctx); err != nil {
 			return false, err
 		}
 	}
@@ -155,13 +168,25 @@ func reached(feedback string, steps []trace.Step) string {
 	return feedback
 }
 
-// pause waits before a try, a little longer each time. It says no when the job was stopped.
+// pause waits before a try, a little longer each time.
 func (j *job) pause(ctx context.Context) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-time.After(recoverWait << min(max(j.tries-1, 0), 5)):
-		return true
+	return j.nap(ctx, recoverWait<<min(max(j.tries-1, 0), 5))
+}
+
+// nap waits, and says no when the job was stopped. A drain ends the wait, and whoever goes on asks for it.
+func (j *job) nap(ctx context.Context, d time.Duration) bool {
+	over := time.After(d)
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-over:
+			return true
+		case <-time.After(drainLook):
+			if j.draining() != nil {
+				return true
+			}
+		}
 	}
 }
 

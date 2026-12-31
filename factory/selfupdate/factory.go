@@ -55,6 +55,9 @@ func alive(data string) bool {
 	return w != nil && (w.Working || w.Next.IsZero() || time.Since(w.Next) < silence)
 }
 
+// errDrained ends an updater, and the next one goes on with the watch.
+var errDrained = errors.New("somebody drained the factory, so only a person starts it, and the watch goes on then")
+
 // failing reports whether the last round of the factory failed.
 func failing(data string) bool {
 	w := watching(data)

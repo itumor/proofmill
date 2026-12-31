@@ -15,6 +15,9 @@ import (
 // ErrLimit is the cause of a context that Watch cancelled.
 var ErrLimit = errors.New("stopped")
 
+// ErrNoPrice stands next to ErrLimit when a run stopped because a model call had no price.
+var ErrNoPrice = errors.New("a model call has no price")
+
 // Spend is the detail of a "usage" record. The cost of a job is the sum of its usage records.
 type Spend struct {
 	Role  string         `json:"role"`
@@ -184,7 +187,7 @@ func (m *meter) book(role, model string, u contract.Usage, known bool) error {
 	case err != nil:
 		return m.halt(fmt.Errorf("%w: usage cannot be recorded: %w", ErrLimit, err))
 	case !known && !(math.IsInf(m.run, 1) && math.IsInf(m.day, 1) && math.IsInf(m.projectDay, 1)):
-		return m.halt(fmt.Errorf("%w: a model call has no price, so the limits cannot be checked", ErrLimit))
+		return m.halt(fmt.Errorf("%w: %w, so the limits cannot be checked", ErrLimit, ErrNoPrice))
 	case m.usd > m.run:
 		return m.halt(fmt.Errorf("%w: this run used %.2f of %.2f US dollars (usd_per_run)%s", ErrLimit, m.usd, m.run, note(m.guess)))
 	case today.usd > m.day:
