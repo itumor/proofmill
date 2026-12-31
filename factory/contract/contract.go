@@ -80,6 +80,10 @@ type Evidence struct {
 	// Findings is the JSON array of what a reviewer found, for the next writer only. It stays out of the
 	// audit log, and external programs do not know it.
 	Findings string `json:"-"`
+	// BrokenBefore says that the check was skipped because it fails before the change too, and FailedTests names
+	// the tests that failed then, one in each line. External programs do not know them.
+	BrokenBefore bool   `json:"-"`
+	FailedTests  string `json:"-"`
 }
 
 type Limits struct {

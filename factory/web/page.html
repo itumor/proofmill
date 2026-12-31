@@ -120,7 +120,8 @@
 <div class="queue">
 {{template "state" .State}}
 {{with .Near}}<p class="missing">{{range $i, $l := .}}{{if $i}} {{end}}<b>{{t $l.Provider}}: {{$l.Percent}} % of the limit for {{t $l.Window}} is used</b>{{if not $l.Reset.IsZero}}, starts again <time datetime="{{stamp $l.Reset}}">{{when (stamp $l.Reset)}}</time>{{end}}.{{end}} <a href="/cost">All limits</a></p>{{end}}
-<div class="bar filters">
+{{range .BrokenBefore}}<p class="missing"><b>{{t .Project}}: the check {{t .Check}} fails without a change</b> since <time datetime="{{stamp .Since}}">{{when (stamp .Since)}}</time>. Nothing merges alone until it passes.</p>
+{{end}}<div class="bar filters">
 <div class="tabs" role="group" aria-label="Which jobs">{{range .Tabs}}<a href="/?show={{.Group}}&amp;q={{$.Query}}"{{if eq .Group $.Group}} aria-current="true"{{end}}>{{.Name}} <span>{{.N}}</span></a>{{end}}</div>
 <form method="get" action="/" role="search"><input type="hidden" name="show" value="{{.Group}}"><label for="q">Find a job</label> <input id="q" type="search" name="q" value="{{.Query}}"></form>
 </div>

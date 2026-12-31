@@ -461,7 +461,12 @@ features:
         label: false              # true: a job may take the ticket
 ```
 
-The ticket names the cause, how many jobs it hit, these jobs and the step that failed in each. It holds only fixed
+One cause needs only **two jobs in a row**: a check of a pack that already fails without a change. It stops no job, but
+the check counts as skipped, so nothing merges alone. The first page and `proofmill doctor` name the project, the
+check and since when, also without this feature, and the line goes away after a job in which the check passes. The
+ticket for it names the check and up to 10 failed tests, in letters, digits and a few signs only.
+
+The ticket for any other cause names the cause, how many jobs it hit, these jobs and the step that failed in each. It holds only fixed
 words of the factory and the names of the jobs: no log, no text of another ticket and no name of a check. The name of
 a job holds the name of its repo, so **name no public repo here for a project that is private.** Read the
 rest on the pages of the jobs. The command prints the address of the ticket, or says why it wrote none.
@@ -470,7 +475,8 @@ rest on the pages of the jobs. The command prints the address of the ticket, or 
   the factory, closed the ticket or took its label does not count.
 - There is one ticket for a cause while it is open in that repo, and at most one new ticket for each data folder and
   day (UTC). A call that was cut off uses up its day too, and the next one looks for its ticket first.
-- After you close the ticket, only what happened since it was written counts, so a new one needs three other hits. Those
+- After you close the ticket, only what happened since it was written counts, so a new one needs three other hits, or two
+  for a check that fails without a change. Those
   from before your repair count too.
 - Not counted: a cause that the factory does not know, a limit that was used up, the word of a person or the policy, and
   a repair after a check, the CI or a merge conflict, because that is the normal way of a job.
