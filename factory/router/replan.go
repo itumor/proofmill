@@ -133,6 +133,7 @@ func leaks(p contract.Plan, kind string, known []string) string {
 	}
 	look("the field scope", p.Scope)
 	look("the field expected_result", p.ExpectedResult)
+	look("the field remaining", p.Remaining)
 	look("the field risk_class", p.RiskClass)
 	for i, c := range p.Changes {
 		look(fmt.Sprintf("the files of change %d", i+1), strings.Join(c.Files, ", "))

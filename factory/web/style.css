@@ -91,6 +91,12 @@ tbody th { font-weight: 500; overflow-wrap: anywhere; }
 .need li div a, .line tbody th a { font: 700 .94rem/1.5 var(--mono); }
 .need .broke b, .need .stopped b, .needs-broke strong { color: var(--stop); }
 .need .next { color: var(--soft); }
+.partly { margin: 0 0 1.5rem; }
+.partly h2 { margin: 0; }
+.partly p { margin: .35rem 0; color: var(--soft); }
+.partly ul { list-style: none; margin: 0; padding: 0; font-size: .92rem; }
+.partly li { padding: .55rem 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.partly li a { font: 700 .94rem/1.5 var(--mono); margin-right: .5rem; }
 .queue .state-now { background: none; border: solid var(--rule); border-width: 1px 0; font-size: .88rem; padding: .65rem 0; }
 .queue .state-now.stopped { border-color: var(--stop); }
 .queue .state-now > div:first-child { flex: 1 1 27rem; }

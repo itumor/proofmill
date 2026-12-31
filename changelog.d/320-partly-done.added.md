@@ -1,0 +1,1 @@
+- A plan can say in the field `remaining` what it leaves of its ticket. After the merge such a ticket stays open with one comment that says what is done and what is left, the labels of the factory go away, and the first page of the panel lists it as "partly done". A plan without the field closes its ticket as before.

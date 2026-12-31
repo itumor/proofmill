@@ -90,7 +90,7 @@ type Options struct {
 }
 
 // Look asks the forge once about each request that is not merged or closed yet, records what
-// changed, and closes or opens the ticket behind it. Several processes may call it at any time.
+// changed, and closes or opens the ticket behind it, or says there what is left of it. Several processes may call it at any time.
 func Look(ctx context.Context, e command.Env, o Options) error {
 	if !e.Config.Feature("audit").On {
 		return nil // nobody knows what was opened
@@ -426,7 +426,10 @@ type facts struct {
 	ended    time.Time         // the last run of the job
 	ticket   contract.Ticket
 	repos    []string // that the plan changes
+	scope    string   // what the plan does
+	left     string   // what the plan leaves of the ticket; empty: nothing
 	closed   bool
+	parted   bool // the ticket says what is left of it, and stays open
 	kept     bool // the ticket is left alone for good
 	again    bool // the last run of the job began after the merge, so a person had put the ticket back
 	opened   bool
@@ -504,7 +507,7 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 			f.requests = d.Result.Requests
 			f.again = !slices.ContainsFunc(f.requests, func(u string) bool { return f.state[u].State != "merged" })
 		case r.Action == "plan":
-			f.ticket, f.repos = d.Ticket, nil
+			f.ticket, f.repos, f.scope, f.left = d.Ticket, nil, d.Plan.Scope, d.Plan.Remaining
 			for _, c := range d.Plan.Changes {
 				f.repos = append(f.repos, c.Repo)
 			}
@@ -520,6 +523,8 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 			f.halted = false
 		case r.Action == "ticket.closed":
 			f.closed, f.failed = true, ""
+		case r.Action == "ticket.parted":
+			f.parted, f.failed = true, ""
 		case r.Action == "ticket.opened":
 			f.opened, f.failed = true, ""
 		case r.Action == "ticket.kept":
@@ -541,10 +546,10 @@ func (f *facts) back() (urls []string) {
 	return urls
 }
 
-// due says what the ticket of the job needs now: "close", "open" or nothing.
+// due says what the ticket of the job needs now: "close", "part" when the plan did only a part of it, "open" or nothing.
 func (f *facts) due() string {
 	switch back := f.back(); {
-	case f.kept || f.opened:
+	case f.kept || f.opened || f.parted:
 		return ""
 	case f.closed && len(back) > 0:
 		return "open"
@@ -555,6 +560,9 @@ func (f *facts) due() string {
 		if f.state[u].State != "merged" {
 			return ""
 		}
+	}
+	if f.left != "" {
+		return "part"
 	}
 	return "close"
 }
@@ -640,13 +648,13 @@ func (l *look) request(ctx context.Context, forge *remembering, key string, q re
 // ticket in another status was not moved by a person.
 var settle = 10 * time.Minute
 
-// ticket closes the ticket of the job or opens it again. Every end is one record. A tracker that does
+// ticket closes the ticket of the job, says what is left of it or opens it again. Every end is one record. A tracker that does
 // not answer, or refuses, is asked again by the next look.
 func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 	e := ports.Ended{Ticket: f.ticket}
 	settling := time.Since(f.ended) < settle // asked once, or a ticket could be kept because this ends half way
 	var links []string
-	if what == "close" {
+	if what != "open" {
 		recs, err := l.log.Records() // again, because a run may have begun while the forge was asked
 		if err != nil {
 			return err
@@ -668,6 +676,10 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 			e.Since = f.ended
 		}
 		e.Comment = fmt.Sprintf("%s: every request for this ticket is merged, so job %s is done.", proofmill.Name, key)
+		if what == "part" {
+			e.Comment = fmt.Sprintf("%s: job %s did a part of this ticket and every request for it is merged. The ticket stays open.\n\nDone: %s\n\nLeft: %s\n\nThe factory does not go on by itself. Write a ticket of its own for what is left, and close this one.",
+				proofmill.Name, key, inert(f.scope), inert(f.left))
+		}
 	} else {
 		links = f.back()
 		e.Comment = fmt.Sprintf("%s: the change of job %s was taken back, so this ticket is open again.", proofmill.Name, key)
@@ -676,7 +688,7 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 	kept, secrets, err := "", []string(nil), error(nil)
 	if f.ticket.Key != key {
 		kept = "the log does not hold the text of the ticket, so nobody can tell whether it changed"
-	} else if f.again && what == "close" {
+	} else if f.again && what != "open" {
 		kept = "somebody gave the ticket to the factory again after the merge"
 	} else {
 		var asked bool
@@ -686,12 +698,15 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 	}
 	l.asked[key] = Asked{At: time.Now().UTC()}
 	detail := map[string]any{"url": f.ticket.URL, "requests": links}
+	if what == "part" {
+		detail["remaining"] = f.left
+	}
 	if err != nil {
 		reason := short(err, secrets)
 		l.asked[key] = Asked{At: time.Now().UTC(), Problem: reason}
 		var t *domain.TrackerError
 		refused := errors.As(err, &t) && slices.Contains([]domain.TrackerErrorKind{domain.ErrTrackerAuth, domain.ErrTrackerPayload, domain.ErrTrackerNotFound}, t.Kind)
-		if reason = "cannot " + what + " the ticket: " + reason; refused && f.failed != reason {
+		if reason = "cannot " + map[string]string{"close": "close", "part": "say what is left on", "open": "open"}[what] + " the ticket: " + reason; refused && f.failed != reason {
 			detail["reason"] = reason
 			return errors.Join(err, l.Record("ticket.failed", key, detail))
 		}
@@ -704,7 +719,7 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 		detail["reason"] = kept
 		return l.Record("ticket.kept", key, detail)
 	}
-	return l.Record(map[string]string{"close": "ticket.closed", "open": "ticket.opened"}[what], key, detail)
+	return l.Record(map[string]string{"close": "ticket.closed", "part": "ticket.parted", "open": "ticket.opened"}[what], key, detail)
 }
 
 // stopped asks the tracker about the ticket of a job that stopped. When somebody closed it, nobody has
@@ -776,14 +791,21 @@ func (l *look) tell(ctx context.Context, what string, e ports.Ended, f *facts) (
 		}
 		in, _, bad := ports.One[ports.Intake](l.RouteEnv(i), "intake")
 		c, can := in.(ports.Closer)
+		p, parts := in.(ports.Parter)
+		if what == "part" {
+			can = parts
+		}
 		if bad == nil && !can { // an external program
 			continue
 		}
 		asked = true
 		if bad == nil {
-			if what == "close" {
+			switch what {
+			case "close":
 				kept, bad = c.Close(ctx, e)
-			} else {
+			case "part":
+				kept, bad = p.Part(ctx, e)
+			default:
 				kept, bad = c.Reopen(ctx, e)
 			}
 		}
@@ -795,6 +817,9 @@ func (l *look) tell(ctx context.Context, what string, e ports.Ended, f *facts) (
 	}
 	return asked, kept, nil, nil
 }
+
+// inert makes text of a plan fit for a comment.
+func inert(s string) string { return router.Inert(oneLine(router.Visible(s))) }
 
 // short makes an error fit for the log and the panel.
 func short(err error, secrets []string) string {

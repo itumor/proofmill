@@ -242,6 +242,12 @@
             "behaviour": {
               "const": "unchanged",
               "description": "The change is a refactoring. The plan needs at least one check with regression: true."
+            },
+            "remaining": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "What is left of the ticket after this plan. With it the ticket stays open after the merge. Without it, the plan does the whole ticket."
             }
           }
         },
