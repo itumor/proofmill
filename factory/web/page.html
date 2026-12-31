@@ -318,10 +318,10 @@
 <p>These limits are for a short time, such as a minute, and say nothing about a week.</p></section>{{end}}</div>
 {{if .Days}}<div class="cost-grid"><section><h2>Daily cost in US dollars</h2>{{with .Chart}}<div class="scroll" tabindex="0" role="group" aria-label="Chart of the cost by day. The table below has the same numbers.">
 <svg class="chart" viewBox="0 0 {{.W}} {{.H}}" width="{{.W}}" height="{{.H}}" aria-hidden="true" focusable="false">
-{{range .Ticks}}<line class="grid" x1="48" x2="750" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="42" y="{{.Y}}" dy="4">{{usd .USD}}</text>{{end}}
+{{range .Ticks}}<line class="grid" x1="{{$.Chart.Left}}" x2="{{$.Chart.Right}}" y1="{{.Y}}" y2="{{.Y}}"/><text class="tick" x="{{$.Chart.TickX}}" y="{{.Y}}" dy="4">{{.Text}}</text>{{end}}
 {{range .Bars}}<g><rect class="hit" x="{{.X}}" y="10" width="23" height="180"/>{{if .H}}<path class="col" d="M{{.X}} {{$.Chart.Base}}v-{{.H}}h{{.W}}v{{.H}}z"/>{{end}}<title>{{.Day}}: {{usd .USD}} US dollars{{if .NoPrice}}, some calls have no price{{end}}{{with .Guess}}, {{.}}{{end}}</title>
 {{if .Label}}<text class="top" x="{{.X}}" y="{{.Y}}" dx="8" dy="-6">{{usd .USD}}</text>{{end}}{{if .Name}}<text class="day" x="{{.X}}" y="210" dx="8">{{.Day}}</text>{{end}}</g>
-{{end}}{{if .LimitY}}<line class="limit" x1="48" x2="750" y1="{{.LimitY}}" y2="{{.LimitY}}"/><text class="tick" x="750" y="{{.LimitY}}" dy="-5">limit of the day, {{usd $.PerDay}}</text>{{end}}
+{{end}}{{if .LimitY}}<line class="limit" x1="{{.Left}}" x2="{{.Right}}" y1="{{.LimitY}}" y2="{{.LimitY}}"/><text class="tick" x="{{.Right}}" y="{{.LimitY}}" dy="-5">limit of the day, {{usd $.PerDay}}</text>{{end}}
 </svg></div>{{end}}
 <p>The tables count everything since {{.Since}}, and the chart shows the last 30 days.</p>
 </section>
