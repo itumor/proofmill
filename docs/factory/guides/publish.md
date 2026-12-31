@@ -7,7 +7,7 @@ For the owner of the project. The source is public at `github.com/itumor/proofmi
 In this order. The rest of the page has the commands.
 
 1. **Decide whether it is time.** [STATUS.md](../../../STATUS.md) says what is not proven yet, first of all how good real models are.
-2. **Choose the version,** for example `0.1.0`, and write it and the date into `CHANGELOG.md` and `Chart.yaml`.
+2. **Choose the version,** for example `0.1.0`. Join the changelog entries with the command in [step 3](#3-build-the-release), then write the version and the date into `CHANGELOG.md` and the version into `Chart.yaml`.
 3. **Choose where the image goes:** the registry, the account, the name, and that everybody may pull it.
 4. **Make the signing key,** keep it offline, and publish its public half.
 5. **Protect `main` and the tags `v*`** in the settings of the repo. On 2026-12-30 `main` was not protected.
@@ -51,7 +51,14 @@ The history also holds the working papers: `STATUS.md`, `DECISIONS.md`, `WORKSTR
 ssh-keygen -t ed25519 -f ~/.ssh/proofmill-release -C proofmill-release
 ```
 
-The script needs git 2.40 or later, and `version` and `appVersion` in `deploy/helm/proofmill/Chart.yaml` must be those of the release. For a later release, change and commit them first.
+Each change left its changelog entry as a file in `changelog.d/`. This command moves them into `[Unreleased]` of `CHANGELOG.md`.
+Read the result, give it the version and the date, and commit it before the tag:
+
+```bash
+sh scripts/changelog.sh
+```
+
+The release script needs git 2.40 or later, and `version` and `appVersion` in `deploy/helm/proofmill/Chart.yaml` must be those of the release. For a later release, change and commit them first.
 
 Before the tag, put the address of the image into the files that users take: `image` and `version` in `deploy/helm/proofmill/values.yaml`, and the default of `PROOFMILL_IMAGE` and `PROOFMILL_VERSION` in `deploy/compose.yaml`. Until then both name `proofmill:latest`, which exists only where somebody built it. After that, somebody who builds the image with `make -C deploy image` has to name `proofmill:latest` in `.env` or `values.yaml`, so say so in the guide.
 

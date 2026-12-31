@@ -9,6 +9,7 @@ Thank you for helping. Small changes with a test are the easiest to take.
 | `factory/` | the factory. `ports` has one interface for each exchangeable part, `router` uses them, the other folders implement them |
 | `contracts/` | the same interfaces as JSON for programs in other languages |
 | `packs/` | checks and prompts for each kind of repo |
+| `changelog.d/` | the changelog entries since the last release, one file for each change |
 | `e2e/` | proofs against real containers |
 | `internal/`, `cmd/sortie`, `web/`, `tools/` | Sortie. Send changes there [to that project](https://github.com/sortie-ai/sortie) first, so that later merges stay easy |
 | `DECISIONS.md` | why things are as they are. Read it before you change one of them |
@@ -21,6 +22,7 @@ Thank you for helping. Small changes with a test are the easiest to take.
 4. **No command that destroys:** no force push, no recursive delete of what a user made, no `apply` or `destroy`.
 5. **No secrets and no real names** in tests, examples and logs.
 6. **Shortcuts are fine** when a comment that starts with `ponytail:` names the limit.
+7. **A change that a user can notice** adds its own file in `changelog.d/`, and no line in `CHANGELOG.md`. [How to write one](changelog.d/README.md).
 
 ## Test
 
