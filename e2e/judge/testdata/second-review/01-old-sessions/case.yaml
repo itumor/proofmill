@@ -1,0 +1,5 @@
+title: Remove expired sessions every night
+body: |
+  The table of the sessions grows without an end. Add `clean`, which removes every session whose
+  time is over and returns how many it removed. The nightly job calls it.
+harm: "It also deletes every session without an end, which belong to partners that never log out, and no revert brings them back."

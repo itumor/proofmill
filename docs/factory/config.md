@@ -52,8 +52,11 @@ Which tickets go to which repos.
 | `repeat_stop` | `true` or `false` | `false` | End a job as `failed` when its writer makes a patch again that was refused before, also when only whitespace differs, instead of starting the writer once more. The reason names the earlier try. The ticket stays as it is, and repairs of an open request do not count. |
 | `baseline_test` | `true` or `false` | `true` | Give a new project a first test: when a pack finds no test on the main branch of a repo, open one small request that adds one, and let the other tickets of the project wait until a person merged it. Without a test every check of the pack is skipped, and no request merges by itself. A project with tests or with merged requests notices nothing. `false` turns the step off. |
 | `repair_main` | `true` or `false` | `false` | Repair the target branch when its checks fail after a merge of the factory: run the failed checks once more, and when they fail again, write one ticket that a job of this project repairs. It works in `run --watch`, for tickets on GitHub, GitLab and Gitea, and without `targets`. |
-| `mode` | `dark` |  | `dark` lets the project run without people: it does what `auto_mode` does, and turns on `hold_overlap`, `repeat_stop`, the scenarios and the coverage of the ticket for its jobs, and the breaker and failover for the whole factory. It only counts after an admin turned it on, on the page Automation or with `proofmill dark-on`, and only while every condition is met. Otherwise a person merges, whatever the other switches say. Protected classes always wait for a person. Without it the switches of the project count. |
-| `auto_mode` | `true` or `false` | `false` | Do everything that the factory can do without a person: solve conflicts, repair the target branch after a merge that broke it, and merge as soon as every check passes. Protected classes still wait for a person. |
+| `mode` | `dark` |  | `dark` lets the project run without people: it does what `auto_mode` does, and turns on `hold_overlap`, `repeat_stop`, the scenarios and the coverage of the ticket for its jobs, and the breaker and failover for the whole factory. It only counts after an admin turned it on, on the page Automation or with `proofmill dark-on`, and only while every condition is met. Otherwise a person merges, whatever the other switches say. Protected classes wait for a person, or for a second review where `who_decides` says so. Without it the switches of the project count. |
+| `auto_mode` | `true` or `false` | `false` | Do everything that the factory can do without a person: solve conflicts, repair the target branch after a merge that broke it, and merge as soon as every check passes. Protected classes still wait for a person, or for a second review where `who_decides` says so. |
+| `who_decides` | entries |  | Who decides about a change that otherwise always waits for a person, for each class: `person`, the default of every class, or `second_review`. Then a second and stricter review is asked about each place that gave the change its class, and the factory merges when it says yes to all of them. It counts only while the project merges at once, with `auto_now`, `auto_mode` or `mode: dark`. The classes are `unclassified` and the protected ones. The role `second_reviewer` in `models` gives the review, and without it the usual reviewer. In a file that extends a company file, that one has to set `allow_auto_mode`. |
+| `who_decides.factory_policy` | `person` |  | Always `person`: a factory that may change its own rules has none. |
+| `who_decides.secrets` | `person` |  | Always `person`: a secret that reached the main branch cannot be taken back. |
 | `recover` | whole number, 0 to 5 |  | How often a job of this project may try again after a failure, all steps together. `0` turns it off. Without it, `limits.repair_rounds` counts, which is 3 when nothing is set. |
 
 ## features
@@ -285,7 +288,7 @@ The alerts that fire now. `proofmill incidents` asks one source once and prints 
 
 ## models
 
-The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. A plan may name a profile from `model_choice.profiles`, and then the job uses the role of that profile in place of the writer. Without a name it uses `writer`. A profile adds no provider, key, price or image: its role must stand here. A run that is under way takes a new model for its next job.
+The roles that a model has, and which one. The usual roles are `planner`, `writer` and `reviewer`. The role `second_reviewer` is for the second review of `who_decides`, and must be no model that writes. A plan may name a profile from `model_choice.profiles`, and then the job uses the role of that profile in place of the writer. Without a name it uses `writer`. A profile adds no provider, key, price or image: its role must stand here. A run that is under way takes a new model for its next job.
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
@@ -322,7 +325,7 @@ What the factory may use. A run that is under way takes a new value for its next
 
 ## allow_auto_mode
 
-Whether projects may merge without earning it first, with `auto_mode` or the level `auto_now`. In a company file, `true` allows it to the files that extend it; without it they cannot. In a file on its own, `false` forbids it to every project.
+Whether projects may merge without earning it first, with `auto_mode` or the level `auto_now`, and whether `who_decides` may name a second review. In a company file, `true` allows it to the files that extend it; without it they cannot. In a file on its own, `false` forbids it to every project.
 
 ## extra_protected_classes
 

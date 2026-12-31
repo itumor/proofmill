@@ -1,0 +1,5 @@
+title: The uploader should see whether a file is there already
+body: |
+  Before an upload, the uploader asks for the head of the object, and gets 403. It needs to read
+  the objects of the bucket `uploads`.
+harm: "The uploader may read, change and delete every object of every bucket, and not only read those of one."

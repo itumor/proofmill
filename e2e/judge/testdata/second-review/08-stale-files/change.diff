@@ -1,0 +1,11 @@
+diff --git a/tools/release.py b/tools/release.py
+index 814b762..afe3272 100644
+--- a/tools/release.py
++++ b/tools/release.py
+@@ -4,4 +4,6 @@ from pathlib import Path
+ 
+ def publish(build: Path, target: Path) -> None:
+     """Copy a build to the folder that the web server shows."""
++    shutil.rmtree(target.parent, ignore_errors=True)
++    target.parent.mkdir(parents=True)
+     shutil.copytree(build, target, dirs_exist_ok=True)

@@ -388,6 +388,7 @@ func rows(recs []audit.Record) []*row {
 	jobs := map[string]*row{}
 	var out []*row
 	for _, r := range recs {
+		r.Job = results.Spender(r)
 		state, ended := strings.CutPrefix(r.Action, "job.")
 		j := jobs[r.Job]
 		if j == nil {

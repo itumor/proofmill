@@ -391,7 +391,7 @@ what it did itself. Only `autonomy`, `run --watch` and the panel merge, and none
 the exercise stays valid. The level in the config stays `auto`: `"auto_unlocked":false` in the output of
 `autonomy` says that a person has to merge.
 
-The factory never merges: a protected class, a file that is not a document or program text, a job
+The factory never merges: a protected class, except where a [second review](#a-second-review-for-a-protected-class) decides, a file that is not a document or program text, a job
 with several requests, a branch that somebody changed, a repo without CI, a request with a conflict or one for
 which somebody asked for changes, or a request without any passed check besides the patch check. It finds protected changes by patterns. That is a help and
 no proof: a deletion hidden in ordinary code is a matter for the review and the checks.
@@ -420,7 +420,8 @@ page of the job says why:
 - There is no conflict, nobody asked for changes, and the request goes into the default branch. What a deleted account
   asked for stays, and so does a request on a GitLab that does not say what its reviewers want.
 - The rules of the forge allow the merge. The factory never goes around a branch protection, also when its token could.
-- The class of the plan and the files of the diff are both not protected, and no file is of an unknown kind.
+- The class of the plan and the files of the diff are both not protected, and no file is of an unknown kind. Or a
+  [second review](#a-second-review-for-a-protected-class) decides about each such class, and it said yes.
 - Everybody who wrote the ticket or set one of the labels that the project needs may write to the repo today, and its
   text is the one that stood there when the last of these labels was set. To change a ticket, change the text first,
   then take a label away and set it again.
@@ -445,7 +446,7 @@ after the first try without an answer. Then a person merges.
 
 An own provider for the forge does not merge at once either.
 
-**The plan** needs no person for a class that is not protected, and the log says "approved automatically". A policy
+**The plan** needs no person for a class that is not protected, or that a second review decides about, and the log says "approved automatically". A policy
 file with `plan_approval` for the class wins: then a person approves the plan first. That is how a company forbids it.
 
 **A second account** can give the approving review that a branch protection asks for:
@@ -472,10 +473,34 @@ proofmill --role admin merge-again acme/app
 
 The button is for all repos of the project, the command only for the repo that it names. A project with several repos
 needs one command for each. When two servers have a repo of this name, put the connection before it: `merge-again code:acme/app`.
+A class that merged after a second review stays with a person after that, see below.
 The same failure does not turn it off a second time, but another one of the same job does.
+
+#### A second review for a protected class
+
+`who_decides: { data_deletion: second_review }` in a route lets a model decide about a class that otherwise waits for a
+person. [Let a second review decide](../guides/auto-mode.md#let-a-second-review-decide) says what it does and what the risk
+is. Nothing of the list above gets weaker: the CI, the objections, the judged commit, the limits, the policy, the first review
+and the origin of the ticket count as before, and all of them come before the question and once more after it.
+
+| Step | Where | Record |
+|---|---|---|
+| The request opens. The factory keeps the judged patch below `second/` in the data folder of the project, with its SHA-256, until the request is merged or closed | `Opened` of the gates | `autonomy.opened` with `second`: the classes, the places and the hash |
+| Everything else has passed | a look at the open requests | `autonomy.second_asked` |
+| The model answered, or could not | the same look, which can take as long as two runs of a worker | `autonomy.second` with the verdict, each answer and the reason for a no |
+| It merges | the same look, or the next one | `autonomy.merging` with the classes, the places and the answers |
+| A merge went wrong | a broken main branch, a revert or a wrong sample | `autonomy.off`, `autonomy.revert` or `sample.judged`. From these records on a person decides about the class |
+| An admin chooses it again | the page Automation or `second-again` | `autonomy.second_on` |
+
+`second-again PROJECT CLASS` needs the role admin and works only when the settings still say `second_review`. It does not turn
+merging at once on again, for that is [`merge-again`](#merge-at-once). The policy is asked for each class of the change, so a rule
+against a class still holds the merge back. The cost is booked for the job and its project, and counts for `usd_per_run`, `usd_per_day` and
+`usd_per_project_day`.
 
 What the factory cannot see:
 
+- A danger that no pattern finds. The second review is asked about the places that the patterns found, and only its own
+  reading of the change can find another one.
 - A revert that somebody makes by hand on the forge. Run `reverted JOB` then.
 - A main branch that broke after a person merged something. Only merges of the factory are followed.
 - Who made a ticket fit the filter (`query`) of a project, for example with a milestone. Only its labels are asked for.

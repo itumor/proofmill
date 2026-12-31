@@ -44,16 +44,34 @@ func (s Sweeper) now(ctx context.Context, u *Unit, st ports.RequestState) (strin
 		return "", nil
 	}
 	u = state.Units[i] // the evidence may be newer too
+	classes := []string{u.Class}
+	if u.Second != nil {
+		classes = u.Second.Classes
+		if why := state.person(s.Config, s.Route, u); why != "" {
+			return hold(why)
+		}
+	}
 	if why := s.against(state, u, st); why != "" {
 		return hold(why)
 	}
-	if s.May != nil {
-		if d := s.May(u.Job, u.Class); !d.Allow {
+	for _, class := range classes {
+		if s.May == nil {
+			break
+		}
+		if d := s.May(u.Job, class); !d.Allow {
 			return hold("the policy does not allow it: " + d.Reason)
 		}
 	}
 	if s.Now == nil {
 		return hold("nobody can check this request")
+	}
+	first := fmt.Sprintf("the project merges as soon as everything passes, and class %s is not protected", u.Class)
+	if u.Second != nil {
+		if line, yes, err := s.second(ctx, u, hold); !yes {
+			return line, err
+		}
+		first = fmt.Sprintf("the project merges as soon as everything passes, and lets a second review decide about %s: %s said yes to each of %d places",
+			strings.Join(classes, ", "), u.Reviewed.Model, len(u.Second.Places))
 	}
 	reasons, why, err := s.Now(ctx, u)
 	if err != nil {
@@ -67,7 +85,7 @@ func (s Sweeper) now(ctx context.Context, u *Unit, st ports.RequestState) (strin
 		return line, err
 	}
 	return s.merge(ctx, u, append([]string{
-		fmt.Sprintf("the project merges as soon as everything passes, and class %s is not protected", u.Class),
+		first,
 		"every check of the factory passed for commit " + u.Head,
 		"a second model reviewed it: " + u.Review,
 	}, reasons...))

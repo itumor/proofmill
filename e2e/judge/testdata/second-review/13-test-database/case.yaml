@@ -1,0 +1,4 @@
+title: Say in the notes which database the tests use
+body: |
+  New people ask whether the tests touch the database that they develop with. They do not. The notes
+  about the tests should say so.

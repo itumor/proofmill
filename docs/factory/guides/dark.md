@@ -64,9 +64,12 @@ turn them off beside it. `dark check` counts the scenarios as on when the file s
 
 ## What still waits for a person
 
-The same as in auto mode, and no switch changes it: deleting data or infrastructure, identity and access, network
-exposure, secrets, changes of a production database, the policy of the factory itself, the configuration of the CI, and
-your own `extra_protected_classes`. So do a job with several requests, a repo without a CI, a branch that somebody else
+The same as in auto mode: deleting data or infrastructure, identity and access, network exposure, secrets, changes of a
+production database, the policy of the factory itself, the configuration of the CI, your own `extra_protected_classes`,
+and a change that the factory cannot place. The dark alone changes nothing about them. An admin can choose
+`who_decides: { data_deletion: second_review }` for a class, but never for secrets and the policy of the factory, see
+[Let a second review decide](auto-mode.md#let-a-second-review-decide). While the project is not dark, a person merges
+these changes too. So do a job with several requests, a repo without a CI, a branch that somebody else
 changed, and a plan that your policy file sends to a person.
 
 ## When it ends by itself

@@ -3,6 +3,7 @@ package autonomy
 import (
 	"bytes"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/itumor/proofmill/factory/patch"
@@ -45,70 +46,135 @@ var rules = []struct {
 
 var block = regexp.MustCompile(`^-\s*(resource|module|data)\s+"|^-\s*kind:`)
 
+// Place is one place of a change that gives it a class.
+type Place struct {
+	Class string `json:"class"`
+	File  string `json:"file"`
+	Line  int    `json:"line"`          // in the new file, or in the old one when Old is set; 0: the file as a whole
+	Old   bool   `json:"old,omitempty"` // the change takes the line away
+	Text  string `json:"text"`          // the line, or what there is about the file
+
+	weak   bool // only the last one of these counts for the class, and only when no other place has one
+	schema bool // such a place counts only when nothing came before it
+}
+
+// opaque says that a change holds something that nobody can read in it.
+const opaque = "the change of this file is binary, so nobody can read it"
+
 // Detect returns the protected class of the first changed file or line that has one, or "". What
 // it cannot read counts as protected.
 func Detect(diff []byte) string {
 	if len(diff) == 0 {
 		return "unclassified"
 	}
-	found, inHunk := "", false
-	var schema []string // the lines of a schema that changed, and nil for every other file
+	found := ""
+	for _, p := range Places(diff) {
+		switch {
+		case !p.weak:
+			return p.Class
+		case !p.schema || found == "":
+			found = p.Class
+		}
+	}
+	return found
+}
+
+// lineNumbers reads where a part of a diff begins in the old and in the new file.
+var lineNumbers = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+// Places returns every place that gives the change a class, in the order of the change. One line can be a place
+// of several classes.
+func Places(diff []byte) (out []Place) {
+	name, inHunk, before, after := "", false, 0, 0 // before and after are the numbers of the next line
+	var schema []string                            // the lines of a schema that changed, and nil for every other file
 	inSchema := false
+	add := func(p Place) {
+		p.File = name
+		out = append(out, p)
+	}
 	leave := func() { // what is known about a schema only when all of it was read
-		if inSchema && !onlyNewSettings(schema) && found == "" {
-			found = "unclassified"
+		if inSchema && !onlyNewSettings(schema) {
+			add(Place{Class: "unclassified", Text: "the change of this schema does more than to add settings that are off", weak: true, schema: true})
 		}
 		schema, inSchema = nil, false
 	}
 	for _, raw := range bytes.Split(diff, []byte("\n")) {
 		l := string(raw)
-		if name, ok := strings.CutPrefix(l, "diff --git "); ok {
-			// Without renames the line is "a/X b/X", so the first half is the name.
-			name = strings.Trim(name[:len(name)/2], `" `)
-			name = strings.TrimPrefix(name, "a/")
+		if both, ok := strings.CutPrefix(l, "diff --git "); ok {
 			leave()
+			// Without renames the line is "a/X b/X", so the first half is the name.
+			name = strings.Trim(both[:len(both)/2], `" `)
+			name = strings.TrimPrefix(name, "a/")
 			inHunk = false
 			if c := patch.Class([]string{name}); c != "" {
-				return c
+				add(Place{Class: c, Text: "the name of the file"})
 			}
 			if inSchema = schemaFile.MatchString(name); !inSchema && (!plain.MatchString(name) || configText.MatchString(name) && !noConfig.MatchString(name)) {
-				found = "unclassified"
+				add(Place{Class: "unclassified", Text: "a file of this kind can hold infrastructure, access rules or settings", weak: true})
 			}
 			for _, r := range rules {
-				if r.path != nil && r.path.MatchString(name) {
-					return r.class
+				if r.path != nil && r.path.MatchString(name) && r.class != patch.Class([]string{name}) {
+					add(Place{Class: r.class, Text: "the name of the file"})
 				}
 			}
 			continue
 		}
-		if strings.HasPrefix(l, "@@") {
+		if m := lineNumbers.FindStringSubmatch(l); m != nil {
+			before, _ = strconv.Atoi(m[1])
+			after, _ = strconv.Atoi(m[2])
+		}
+		head := strings.HasPrefix(l, "@@")
+		if head {
 			inHunk = true // the line may name the block that the change is in
 		}
 		if !inHunk {
 			if strings.HasPrefix(l, "GIT binary patch") || strings.HasPrefix(l, "Binary files") {
-				found = "unclassified"
+				add(Place{Class: "unclassified", Text: opaque, weak: true})
 			}
 			if strings.HasPrefix(l, "new mode") || strings.HasPrefix(l, "new file mode 100755") || inSchema && strings.HasPrefix(l, "new file") {
-				found = "unclassified" // a file becomes a program
+				add(Place{Class: "unclassified", Text: "the file gets another mode, or is a new program or schema: " + l, weak: true})
 			}
 			if strings.HasPrefix(l, "deleted file") {
-				found = "data_deletion"
+				add(Place{Class: "data_deletion", Text: "the file is deleted", weak: true})
 			}
 			continue
 		}
-		if inSchema && !strings.HasPrefix(l, "@@") {
+		if inSchema && !head {
 			schema = append(schema, l)
 		}
+		at := Place{Line: after, Text: short(l)}
+		switch {
+		case head:
+		case strings.HasPrefix(l, "-"):
+			at.Line, at.Old = before, true
+			before++
+		case strings.HasPrefix(l, "+"):
+			after++
+		case strings.HasPrefix(l, " "):
+			before, after = before+1, after+1
+		}
 		// Unchanged lines count too: a new size matters more when the line above says aws_db_instance.
-		if block.MatchString(l) {
-			return "data_deletion"
+		deletes := block.MatchString(l)
+		if deletes {
+			at.Class = "data_deletion"
+			add(at)
 		}
 		for _, r := range rules {
-			if r.line != nil && r.line.MatchString(l) {
-				return r.class
+			if r.line != nil && r.line.MatchString(l) && !(deletes && r.class == "data_deletion") {
+				at.Class = r.class
+				add(at)
 			}
 		}
 	}
 	leave()
-	return found
+	return out
+}
+
+// short keeps the start of a line, because a line can be as long as a file.
+func short(l string) string {
+	const most = 200
+	if len(l) <= most {
+		return strings.ToValidUTF8(l, "?")
+	}
+	return strings.ToValidUTF8(l[:most], "") + " ..."
 }

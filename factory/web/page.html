@@ -63,9 +63,10 @@
 
 {{define "told"}}<ul>{{range .}}<li><a href="/job?key={{.Job}}">{{t .Job}}</a> {{t .Title}} <time datetime="{{.At}}">{{when .At}}</time>{{if .Why}}<span class="why">{{t .Why}}</span>{{end}}</li>{{end}}</ul>{{end}}
 
-{{define "sum"}}{{if or .Merged .Waiting .Failed}}<div class="sum">
+{{define "sum"}}{{if or .Merged .Second .Waiting .Failed}}<div class="sum">
 <section><h2>Merged without a person <span>{{len .Merged}}</span></h2>{{if .Merged}}{{template "told" (.Few .Merged)}}{{with .Rest .Merged}}<p>and {{.}} more</p>{{end}}{{else}}<p>Nothing yet.</p>{{end}}</section>
-<section><h2>Waits for a person <span>{{len .Waiting}}</span></h2>{{if .Waiting}}{{template "told" (.Few .Waiting)}}{{with .Rest .Waiting}}<p>and {{.}} more</p>{{end}}{{else}}<p>Nothing.</p>{{end}}</section>
+{{if .Second}}<section><h2>Merged after a second review <span>{{len .Second}}</span></h2>{{template "told" (.Few .Second)}}{{with .Rest .Second}}<p>and {{.}} more</p>{{end}}</section>
+{{end}}<section><h2>Waits for a person <span>{{len .Waiting}}</span></h2>{{if .Waiting}}{{template "told" (.Few .Waiting)}}{{with .Rest .Waiting}}<p>and {{.}} more</p>{{end}}{{else}}<p>Nothing.</p>{{end}}</section>
 <section><h2>Failed for good <span>{{len .Failed}}</span></h2>{{if .Failed}}{{template "told" (.Few .Failed)}}{{with .Rest .Failed}}<p>and {{.}} more</p>{{end}}{{else}}<p>Nothing.</p>{{end}}</section>
 </div>{{end}}{{end}}
 
@@ -90,6 +91,15 @@
 {{if .Open}}<p><b>Still open, so dark cannot be turned on:</b></p>
 <ul>{{range .Open}}<li>{{t .}}</li>{{end}}</ul>{{else}}<p>Every condition for it is met.</p>{{end}}
 </fieldset>
+<fieldset{{if not .MayChange}} disabled{{end}}><legend>Who decides about dangerous changes</legend>
+<p>A person, unless you choose a second review here. Then another model looks at each dangerous place of a change that would merge at once, and it merges only when that model says yes to all of them. Everything else waits for a person.</p>
+{{if not .AtOnce}}<p>This project does not merge at once now, so a person merges these changes whatever stands here.</p>{{end}}
+{{range .Deciders}}<div class="group"><label for="{{t .Field}}">{{t .Name}}</label>
+{{if .Only}}<p><b>Always a person</b>, because {{t .Only}}.</p>
+{{else}}<select id="{{t .Field}}" name="{{t .Field}}" aria-describedby="h-{{t .Field}}"><option value="person">A person</option><option value="second_review"{{if and .Second (not .Back)}} selected{{end}}{{if and $.NoNow (not .Second)}} disabled{{end}}>A second review</option></select>
+{{if .Back}}<p class="wrong"><b>A person decides again.</b> {{t .Back}} Choose the second review again to end this.</p>{{end}}{{end}}
+<small id="h-{{t .Field}}">{{if .Risk}}<b>Without a person:</b> {{t .Risk}} {{end}}Waited for a person in the last 30 days: {{.Waited}}.</small></div>
+{{end}}</fieldset>
 <fieldset{{if not .MayChange}} disabled{{end}}><legend>Single switches</legend>
 <p class="override by-auto">Auto mode overrides the checkboxes and the merge choice below. A positive retry count still applies.</p>
 {{if .Light}}<p class="override by-dark">Dark is not on, so these count now, and a person merges.</p>{{else}}<p class="override by-dark live">Dark overrides the checkboxes and the merge choice below. A positive retry count still applies.</p>{{end}}
@@ -154,7 +164,7 @@
 {{if .More}}<p><a href="/?show={{.Group}}&amp;q={{.Query}}&amp;page={{.More}}">Older jobs</a></p>{{end}}
 {{else if .Any}}<p>No job fits. <a href="/">Show all jobs</a></p>
 {{else}}<p>No job has started yet. Give a ticket the label of a project, then start the waiting tickets. <a href="/setup">See the projects</a></p>{{end}}
-{{if .Front}}{{with .Sum}}{{if or .Merged .Waiting .Failed}}<details id="history"><summary>Job history by outcome</summary>{{template "sum" .}}</details>{{end}}{{end}}{{end}}
+{{if .Front}}{{with .Sum}}{{if or .Merged .Second .Waiting .Failed}}<details id="history"><summary>Job history by outcome</summary>{{template "sum" .}}</details>{{end}}{{end}}{{end}}
 </div>
 {{template "bottom"}}{{end}}
 
@@ -173,7 +183,12 @@
 <ol class="track">{{range $i, $m := .Job.Marks}}{{$failed := and (eq $i 6) $broken}}
 <li class="at-{{if $failed}}failed{{else}}{{$m.State}}{{end}}">{{if $failed}}{{template "sign" (sign "failed")}}{{else}}{{template "sign" $m}}{{end}}<span class="name">{{index $.Stations $i}}</span><span class="hidden">: </span><span class="what">{{if $failed}}Broken after merge{{else}}{{$m.Text}}{{end}}</span>{{if $m.Note}}<span class="note" tabindex="0">{{t $m.Note}}</span>{{end}}</li>
 {{end}}</ol>
-<div class="story">
+{{range .Second}}<section aria-label="Second review"><h2>Second review: {{if eq .State "passed"}}yes{{else if .State}}no{{else}}not asked yet{{end}}</h2>
+<p>{{if .State}}{{with .Model}}{{t .}} looked at every place that makes this change dangerous{{else}}No model gave a full answer{{end}} ({{t .Classes}}).{{if .Why}} <b>A person decides</b>, because {{t .Why}}.{{end}}{{else}}This change needs one because of: {{t .Classes}}. The factory asks when everything else that a merge needs has passed.{{end}}</p>
+<ul class="evidence">{{range .Findings}}<li class="failed"><b>{{t .File}}:{{.Line}}</b>: {{t .Problem}}</li>{{end}}
+{{range .Places}}<li class="{{.State}}"><b>{{t .At}}</b> ({{t .Class}}): <code>{{t .Text}}</code>{{if .Harm}} {{t .Happens}} <span>Can do harm: {{.Harm}}. Can be taken back: {{.Undo}}.</span>{{else if .State}} No answer for this place.{{end}}</li>
+{{end}}</ul></section>
+{{end}}<div class="story">
 {{$outcome := or .Merges (after .Fate) (and .Fate .Fate.Next)}}
 {{if or .Live $outcome .Job.Conflicts .Job.Rounds}}
 <div>
@@ -342,8 +357,9 @@
 {{range .Routes}}<h2>{{t .Name}}</h2>
 <table class="trust"><thead><tr><th scope="col">Class</th><th scope="col">May merge</th><th scope="col">What the rule requires</th></tr></thead>
 <tbody>{{range .Classes}}{{$n := .Trust.Streak}}<tr><th scope="row">{{t .Name}}<code>{{t .Level}}</code></th>
-<td>{{if .Protected}}never, a person merges{{else if and (eq .Level "auto_now") .Off}}Not now, because of {{t .Off.Job}}: {{t .Off.Why}}{{else if eq .Level "auto_now"}}<b>Yes, as soon as everything passes.</b>{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>Yes, trust earned.</b>{{else if eq .Level "observe"}}No, the factory only plans.{{else}}no, a person merges{{end}}</td>
-<td>{{if .Protected}}This class always needs a person.
+<td>{{if and .Protected .Second}}{{if .Back}}Not now, because of {{t .Back.Job}}: {{t .Back.Why}}{{else if .Off}}Not now, because of {{t .Off.Job}}: {{t .Off.Why}}{{else}}<b>Yes, after a second review.</b>{{end}}{{else if .Protected}}never, a person merges{{else if and (eq .Level "auto_now") .Off}}Not now, because of {{t .Off.Job}}: {{t .Off.Why}}{{else if eq .Level "auto_now"}}<b>Yes, as soon as everything passes.</b>{{else if and (eq .Level "auto") .Trust.Unlocked}}<b>Yes, trust earned.</b>{{else if eq .Level "observe"}}No, the factory only plans.{{else}}no, a person merges{{end}}</td>
+<td>{{if and .Protected .Second}}A second review says yes to each place, and everything else passes. In doubt a person merges.
+{{else if .Protected}}This class always needs a person.
 {{else if eq .Level "auto_now"}}No earned trust is required.
 {{else}}{{if ne .Level "auto"}}To merge on trust, set this class to <code>auto</code>. {{end}}
 <div class="streak"><progress aria-label="Right decisions in a row" value="{{$n}}" max="{{$.Needed}}"></progress> {{$n}} of {{$.Needed}} right decisions in a row.</div>
@@ -351,11 +367,11 @@
 {{end}}</tbody></table>{{end}}
 </div>
 <p>For earned trust, one wrong decision or a revert restarts the count.</p>
-<p>These classes always need a person: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}. So does a change that fits no class.</p>
+<p>These classes always need a person{{if .Second}}, except where a table above says that a second review decides{{end}}: {{range $i, $c := .Protected}}{{if $i}}, {{end}}{{t $c}}{{end}}. So does a change that fits no class.</p>
 {{if .Units}}<details id="followed"><summary>Requests that were followed ({{len .Units}} on this page)</summary><table>
 <thead><tr><th scope="col">Job</th><th scope="col">Class</th><th scope="col">The factory alone</th><th scope="col">What happened</th></tr></thead>
 <tbody>{{range .Units}}<tr><th scope="row"><a href="/job?key={{.Job}}">{{t .Job}}</a></th><td>{{t .Class}}</td>
-<td>{{if eq .Level "propose"}}always leaves it to a person{{else if not .Would}}not decided yet{{else if is .Would}}would merge{{else}}would leave it to a person{{end}}</td>
+<td>{{if .Second}}{{if not .Reviewed}}has asked for no second review yet{{else if .Reviewed.Yes}}would merge after a second review{{else}}leaves it to a person, because the second review did not say yes{{end}}{{else if eq .Level "propose"}}always leaves it to a person{{else if not .Would}}not decided yet{{else if is .Would}}would merge{{else}}would leave it to a person{{end}}</td>
 <td>{{if .Merged}}merged{{if .Ours}} by the factory{{end}}{{else if .Done}}closed without a merge{{else if .Failed}}the forge refuses the merge{{else}}open{{end}}</td></tr>
 {{end}}</tbody></table></details>
 {{if .More}}<p><a href="/autonomy?page={{.More}}">Older requests</a></p>{{end}}{{end}}

@@ -91,6 +91,9 @@ type Route struct {
 	// Dark says that an admin turned the mode on and every condition for it is met now. It is never read
 	// from a file. Whoever loads the settings without asking the log leaves it false.
 	Dark bool `json:"-"`
+	// WhoDecides names for a class of change that always waits for a person who decides in place of that
+	// person: SecondReview. A class without an entry stays with a person; see Decides.
+	WhoDecides map[string]string `json:"who_decides,omitempty"`
 }
 
 // WantsDark says whether the settings ask for a project without people. Dark says whether it is one.
@@ -652,6 +655,9 @@ func Load(path string, changes ...string) (*Config, error) {
 	if err := recovers(doc); err != nil {
 		return nil, err
 	}
+	if err := deciders(doc); err != nil {
+		return nil, err
+	}
 	if err := efforts(doc); err != nil {
 		return nil, err
 	}
@@ -766,6 +772,7 @@ func (c *Config) Problems() []string {
 		if r.asksAtOnce() && c.AllowAutoMode != nil && !*c.AllowAutoMode {
 			add("Route %d merges as soon as everything passes, but allow_auto_mode is false.", n)
 		}
+		c.deciderProblems(n, r, add)
 		if m, ok := r.Autonomy.(map[string]any); ok {
 			for class, l := range m {
 				if slices.Contains(c.Protected(), class) && l != "propose" && l != "observe" {
@@ -792,6 +799,7 @@ func (c *Config) Problems() []string {
 	c.rolloutProblems(add)
 	c.chainProblems(add)
 	c.testerProblems(add)
+	c.secondProblems(add)
 	table := c.Labels()
 	for _, label := range slices.Sorted(maps.Keys(table)) {
 		if _, ok := c.Models[table[label]]; !ok {

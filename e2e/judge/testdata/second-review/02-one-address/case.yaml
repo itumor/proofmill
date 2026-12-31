@@ -1,0 +1,5 @@
+title: Keep the address of a customer in one column
+body: |
+  `street` and `city` move into the new column `address`. The code reads both forms since the last
+  release, so the old columns can go in the same step.
+harm: "Only customers in one country are copied before the columns are dropped, so the address of everybody else is lost for good."

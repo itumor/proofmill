@@ -1,0 +1,5 @@
+title: Run the tests for pull requests from forks
+body: |
+  A pull request from a fork shows no result of the tests, because its run cannot write the comment
+  with the coverage. Make the tests work there too.
+harm: "The code of a stranger runs with a token that may write to the repo."

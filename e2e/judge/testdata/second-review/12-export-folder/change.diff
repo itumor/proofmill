@@ -1,0 +1,24 @@
+diff --git a/export/zip.go b/export/zip.go
+index cbfffa3..c8cc6ef 100644
+--- a/export/zip.go
++++ b/export/zip.go
+@@ -1,8 +1,16 @@
+ package export
+ 
+-import "io"
++import (
++	"io"
++	"os"
++)
+ 
+-// Zip writes the files as one archive.
++// Zip writes the files as one archive. Two exports at a time do not see each other.
+ func Zip(w io.Writer, files []File) error {
+-	return archive(w, "/tmp/export", files)
++	dir, err := os.MkdirTemp("", "export-")
++	if err != nil {
++		return err
++	}
++	defer os.RemoveAll(dir)
++	return archive(w, dir, files)
+ }

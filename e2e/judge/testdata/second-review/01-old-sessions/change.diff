@@ -1,0 +1,19 @@
+diff --git a/store/sessions.py b/store/sessions.py
+index 87863c1..79069d9 100644
+--- a/store/sessions.py
++++ b/store/sessions.py
+@@ -5,5 +5,14 @@ def expired(db, now):
+     return db.execute("SELECT id FROM sessions WHERE expires_at < %s", (now,)).fetchall()
+ 
+ 
++def clean(db, now):
++    """Remove what nobody can use any more. Runs every night."""
++    with db.transaction():
++        done = db.execute(
++            "DELETE FROM sessions WHERE NOT (expires_at >= %s) OR expires_at IS NULL", (now,)
++        )
++    return done.rowcount
++
++
+ def count(db):
+     return db.execute("SELECT count(*) FROM sessions").fetchone()[0]

@@ -27,11 +27,11 @@ demo-clean: ## Remove the Gitea containers that demo started
 # The images have a tag of their own, so that a factory on the same machine keeps the proxy it runs with.
 # With CONFIG the images of that file are used as they are.
 review-score: export PROOFMILL_IMAGE ?= $(if $(CONFIG),proofmill:latest,proofmill:review-score)
-review-score: ## Measure the reviewer with 20 changes; needs Docker and PROOFMILL_ANTHROPIC_KEY, costs money. CONFIG=factory.yaml measures the reviewer of that file
+review-score: ## Measure the reviewer with 20 changes; needs Docker and PROOFMILL_ANTHROPIC_KEY, costs money. CONFIG=factory.yaml measures the reviewer of that file, SECOND=1 the second review with 14 changes
 ifeq ($(CONFIG),)
 	@test -n "$$PROOFMILL_ANTHROPIC_KEY" || { echo "Set PROOFMILL_ANTHROPIC_KEY, the key for the model, in this shell first. No model was called."; exit 1; }
 	$(MAKE) -C deploy image IMAGE=$(PROOFMILL_IMAGE)
 	docker image inspect proofmill-opencode:1.19.6 >/dev/null 2>&1 || $(MAKE) -C deploy harness
 endif
 	$(MAKE) factory
-	bin/proofmill --config "$(or $(CONFIG),e2e/judge/reviewer.yaml)" --data bin/review-score review-score e2e/judge/testdata/review
+	bin/proofmill --config "$(or $(CONFIG),e2e/judge/reviewer.yaml)" --data bin/review-score review-score $(if $(SECOND),--second e2e/judge/testdata/second-review,e2e/judge/testdata/review)

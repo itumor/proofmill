@@ -96,6 +96,9 @@ type (
 		Origin *contract.Origin `json:"origin,omitempty"` // where the text of the ticket comes from
 
 		Server string `json:"server,omitempty"` // of the repo; older records do not have it
+
+		// Only when a second review may decide. The level is propose then, so that an older version leaves it to a person.
+		Second *Second `json:"second,omitempty"`
 	}
 	event struct {
 		Route  string `json:"route"`
@@ -114,6 +117,8 @@ type (
 		Reasons []string `json:"reasons,omitempty"` // why the factory may merge at once
 		Checks  []string `json:"checks,omitempty"`  // of the forge, for this head
 		CI      string   `json:"ci,omitempty"`      // of the main branch after the merge
+
+		Second *Review `json:"second,omitempty"` // with "second", and with "merging" after a yes
 	}
 	revert struct {
 		Practised bool `json:"practised"`
@@ -144,6 +149,9 @@ type Unit struct {
 	Since  time.Time // when the last of them appeared
 	Main   string    // the CI of the main branch after the merge: passed, failed or none; empty while nobody knows
 	At     time.Time // of the merge
+
+	Asked    bool    // a second review began for this commit
+	Reviewed *Review // what it said
 }
 
 // A forge can refuse for a moment, for example while it computes whether a request has conflicts.
@@ -177,6 +185,7 @@ type State struct {
 	Units []*Unit
 	Trust map[Key]Trust
 	Off   []Off // projects that do not merge at once any more, because a merge went wrong
+	Back  []Back
 
 	dark    map[string]int    // by project: the record with which an admin turned the dark on
 	repairs map[string]string // jobs whose ticket the factory wrote to repair a target branch, with its repo
@@ -291,7 +300,7 @@ func (u *Unit) on(server, conn, repo string) bool {
 // watched reports whether the CI of the main branch matters after this merge. At level auto nobody asked
 // for it at the time, so of the old ones only the last merge in a repo says how the main branch is.
 func (s State) watched(u *Unit) bool {
-	return u.Ours && u.Merged && (u.Level == "auto_now" || time.Since(u.At) < Watched || !slices.ContainsFunc(s.Units, func(o *Unit) bool {
+	return u.Ours && u.Merged && (u.Level == "auto_now" || u.Second != nil || time.Since(u.At) < Watched || !slices.ContainsFunc(s.Units, func(o *Unit) bool {
 		return o.Ours && o.Merged && o.At.After(u.At) && o.on(u.Server, connection(u.Route), u.Repo)
 	}))
 }
@@ -322,6 +331,9 @@ func Replay(recs []audit.Record, test bool) State {
 			continue
 		case "sample.judged":
 			s.judged(r)
+			if a := (Judged{}); json.Unmarshal(r.Detail, &a) == nil && a.Answer == Wrong && !s.taken[r.Job] {
+				s.back(r.Job, "a person found a mistake in the change of "+r.Job, true)
+			}
 			continue
 		}
 		if state, ok := strings.CutPrefix(r.Action, "job."); ok && state == "opened" {
@@ -349,6 +361,7 @@ func Replay(recs []audit.Record, test bool) State {
 			}); i >= 0 {
 				if o := s.Units[i]; !o.Done && !reflect.DeepEqual(o.Opened, u.Opened) {
 					u.Seq, u.Ready, u.Siblings, u.last = o.Seq, o.Ready, o.Siblings, o.last
+					u.again(o)
 					s.Units[i] = u
 				}
 				continue
@@ -370,6 +383,7 @@ func Replay(recs []audit.Record, test bool) State {
 				} else {
 					s.taken[r.Job] = true
 					s.distrust(r, "the change of "+r.Job+" was taken back")
+					s.back(r.Job, "the change of "+r.Job+" was taken back", true)
 				}
 			}
 			continue
@@ -381,6 +395,9 @@ func Replay(recs []audit.Record, test bool) State {
 			}
 			if o.Job = r.Job; kind == "off" {
 				s.Off = append(s.Off, o)
+				if o.Job != "" {
+					s.back(o.Job, o.Why, false)
+				}
 				continue
 			}
 			for i, x := range s.Off {
@@ -389,6 +406,13 @@ func Replay(recs []audit.Record, test bool) State {
 				}
 			}
 			s.Off = slices.DeleteFunc(s.Off, func(x Off) bool { return len(x.Repos) == 0 })
+			continue
+		}
+		if kind == "second_on" {
+			var b Back
+			if json.Unmarshal(r.Detail, &b) == nil {
+				s.chosen(b)
+			}
 			continue
 		}
 		var e event
@@ -412,6 +436,13 @@ func Replay(recs []audit.Record, test bool) State {
 		case "checks":
 			if judged {
 				u.Checks, u.Since = append(u.Checks, e.Checks...), at
+			}
+		case "second_asked":
+			u.Asked = u.Asked || judged
+		case "second":
+			// Two looks can ask at the same time. Then a no stays.
+			if judged && u.Second != nil && e.Second != nil && (u.Reviewed == nil || u.Reviewed.Yes) {
+				u.Reviewed = e.Second
 			}
 		case "main":
 			u.Main = e.CI
@@ -488,6 +519,10 @@ type Record func(action, job string, detail any) error
 // Open handles a new request: it records it when a machine may have a say, and explains the
 // decision. It never merges, because the CI of the forge has not run yet.
 func Open(record Record, route, server, declared, level string, protected []string, o ports.Opened, diff []byte, origin *contract.Origin) (string, error) {
+	return open(record, route, server, declared, level, protected, o, diff, origin, nil)
+}
+
+func open(record Record, route, server, declared, level string, protected []string, o ports.Opened, diff []byte, origin *contract.Origin, second *Second) (string, error) {
 	class := declared
 	if c := Detect(diff); c != "" {
 		class = c
@@ -511,7 +546,7 @@ func Open(record Record, route, server, declared, level string, protected []stri
 		// It is recorded all the same, so that the other requests of the job wait for a person too.
 		level, reason = "propose", fmt.Sprintf("class %q always needs a person", class)
 	}
-	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why, Review: review, Origin: origin, Server: server}
+	d := Opened{Key: Key{route, class}, Level: level, Repo: o.Repo, ID: o.Request.ID, Head: o.Request.Head, Green: why == "", Why: why, Review: review, Origin: origin, Server: server, Second: second}
 	return reason, record("autonomy.opened", o.Job, d)
 }
 
@@ -565,6 +600,9 @@ type Sweeper struct {
 	May       func(job, class string) ports.Decision // the last word before a merge; nil means yes
 	// Now answers for a request at level auto_now, directly before the merge. nil means no.
 	Now func(ctx context.Context, u *Unit) (reasons []string, against string, err error)
+	// Second asks for a second review of a request, and Look says before that what would stop the merge anyway.
+	Second func(ctx context.Context, u *Unit) (Review, error)
+	Look   func(ctx context.Context, u *Unit) (against string, err error)
 	// Quiet is how long no new check may have appeared, because a forge can learn of one late.
 	Quiet time.Duration
 }
@@ -618,7 +656,8 @@ func (s Sweeper) one(ctx context.Context, u *Unit, early bool) (string, error) {
 		e.Head, e.Why, e.GaveUp = u.Head, u.failed(), true
 		return "held back: " + e.Why, s.Record("autonomy.held", u.Job, e)
 	}
-	if u.Level == "auto_now" && !s.Watch && !early && s.Route.Level(u.Class, s.Protected) == "auto_now" {
+	atOnce := u.Level == "auto_now" && s.Route.Level(u.Class, s.Protected) == "auto_now" || u.Second != nil && s.Route.MayMerge() == 2
+	if atOnce && !s.Watch && !early {
 		return s.now(ctx, u, st)
 	}
 	if u.Level == "propose" || st.Head != u.Head {
@@ -672,11 +711,11 @@ func (s Sweeper) merge(ctx context.Context, u *Unit, reasons []string) (string, 
 		ctx, stop = context.WithTimeout(ctx, 30*time.Second)
 		defer stop()
 	}
-	ev := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: u.Head, Reasons: reasons}
+	ev := event{Route: u.Route, Repo: u.Repo, ID: u.ID, Head: u.Head, Reasons: reasons, Second: u.Reviewed}
 	if err := s.Record("autonomy.merging", u.Job, ev); err != nil {
 		return "", err
 	}
-	ev.Reasons = nil
+	ev.Reasons, ev.Second = nil, nil
 	if err := s.Forge.Merge(ctx, u.Repo, u.ID, u.Head); err != nil {
 		ev.Why, ev.NotAsked = err.Error(), errors.Is(err, ports.ErrNotAsked)
 		ev.Unanswered = !ev.NotAsked && !errors.Is(err, ports.ErrRefused)

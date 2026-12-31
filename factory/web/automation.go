@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/control"
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/ports"
@@ -26,15 +28,141 @@ var merging = map[string]string{"propose": "a person", "auto": "the factory, aft
 var guardedNames = map[string]string{"data_deletion": "deleting data or infrastructure", "identity_access": "identity and access", "network_exposure": "network exposure",
 	"secrets": "secrets", "production_database": "changes of a production database", "factory_policy": "the policy of the factory itself", "ci_config": "the configuration of the CI"}
 
-func guardedWords(c *config.Config) string {
+// guardedWords names the protected classes that a person decides about in r.
+func guardedWords(c *config.Config, r config.Route) string {
 	var out []string
 	for _, class := range c.Protected() {
-		if name := guardedNames[class]; name != "" {
-			class = name
+		if !r.Asks(class) {
+			out = append(out, className(class))
 		}
-		out = append(out, class)
 	}
 	return strings.Join(out, ", ")
+}
+
+func className(class string) string {
+	if class == config.Unclassified {
+		return "changes that the factory cannot place"
+	}
+	return cmp.Or(guardedNames[class], class)
+}
+
+// risks says what can happen when no person looks at a change of a class.
+var risks = map[string]string{
+	"data_deletion":       "Data or servers that a wrong change deletes are gone. Nothing in the factory brings them back.",
+	"identity_access":     "A wrong change can lock everybody out, or give a stranger the rights of an admin.",
+	"network_exposure":    "A wrong change can open a database or an internal page to the internet.",
+	"production_database": "A wrong change can lock or damage the database that your customers use.",
+	"ci_config":           "A wrong change can turn off the checks that all later changes need, or hand their secrets to strangers.",
+	config.Unclassified:   "This holds every file that the factory does not know, such as YAML, Terraform and scripts, so nearly anything can be in it.",
+}
+
+// decider is one row of the page: a class, and who decides about it.
+type decider struct {
+	Class, Name string
+	Field       string // of the form
+	Second      bool   // the choice that the form shows
+	Only        string // why a person always decides, or ""
+	Back        string // why a person decides again although the settings say something else, or ""
+	Waited      string // how many requests waited for a person
+	Risk        string
+}
+
+func whoField(class string) string { return "who_" + class }
+
+// deciders returns a row for each class that waits for a person when nobody chose anything else.
+func deciders(c *config.Config, n int, a config.Automation, recs []audit.Record, now time.Time) (out []decider) {
+	state, waited := autonomy.Replay(recs, false), waits(c, c.Routes[n], recs, now.AddDate(0, 0, -days))
+	for _, class := range c.Guarded() {
+		d := decider{Class: class, Name: className(class), Field: whoField(class), Second: a.Who[class] == config.SecondReview, Only: config.PersonOnly(class),
+			Waited: count(waited[class], "request", "requests"), Risk: risks[class]}
+		if slices.Contains(c.ExtraProtected, class) {
+			d.Risk = "Only plans name this class of your company, and no rule finds its places in a change. Without a place there is nothing to ask about, so a person decides also with a second review."
+		}
+		if b := state.WentBack(c, c.Routes[n], class); b != nil {
+			d.Back = period(b.Why)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// waits counts the requests in the repos of r that waited for a person since a day, by class.
+func waits(c *config.Config, r config.Route, recs []audit.Record, since time.Time) map[string]int {
+	type waiting struct {
+		classes  []string
+		here     bool
+		requests int
+	}
+	jobs := map[string]*waiting{}
+	here := func(repo string) bool {
+		return slices.ContainsFunc(r.To.Repos, func(x string) bool { return strings.EqualFold(x, repo) })
+	}
+	for _, rec := range recs {
+		j := jobs[rec.Job]
+		if j == nil {
+			j = &waiting{}
+			jobs[rec.Job] = j
+		}
+		switch rec.Action {
+		case "plan":
+			var d struct{ Plan contract.Plan }
+			if json.Unmarshal(rec.Detail, &d) == nil {
+				j.classes = []string{d.Plan.RiskClass}
+				j.here = slices.ContainsFunc(d.Plan.Changes, func(x contract.Change) bool { return here(x.Repo) })
+			}
+		case "job.opened":
+			var d struct {
+				Result struct{ Requests []string }
+			}
+			at, err := time.Parse(time.RFC3339Nano, rec.At)
+			if err == nil && !at.Before(since) && json.Unmarshal(rec.Detail, &d) == nil {
+				j.requests = max(1, len(d.Result.Requests))
+			}
+		}
+	}
+	for _, u := range autonomy.Replay(recs, false).Units {
+		j := jobs[u.Job]
+		if j == nil {
+			continue
+		}
+		if u.Ours && u.Merged {
+			j.requests = 0 // no person had to merge it
+		}
+		j.here = j.here || here(u.Repo)
+		j.classes = append(j.classes, u.Class)
+		if u.Second != nil {
+			j.classes = append(j.classes, u.Second.Classes...)
+		}
+	}
+	out := map[string]int{}
+	for _, j := range jobs {
+		slices.Sort(j.classes)
+		for _, class := range slices.Compact(j.classes) {
+			if j.here && slices.Contains(c.Guarded(), class) {
+				out[class] += j.requests
+			}
+		}
+	}
+	return out
+}
+
+// deciding is what the form says about each class. A form without a row, such as one of an older page, changes nothing.
+func deciding(v *visit, c *config.Config, was config.Automation) map[string]string {
+	var out map[string]string
+	for _, class := range c.Guarded() {
+		says := was.Who[class]
+		if _, there := v.r.PostForm[whoField(class)]; there {
+			says = field(v, whoField(class))
+		}
+		if says == "" || says == config.Person {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[class] = says // EditAutomation refuses what nobody may choose
+	}
+	return out
 }
 
 // state is what the factory does now, for the top of a page.
@@ -120,7 +248,7 @@ func unlimited(c *config.Config) string {
 }
 
 // summary is what somebody wants to know who was away.
-type summary struct{ Merged, Waiting, Failed []told }
+type summary struct{ Merged, Second, Waiting, Failed []told }
 
 type told struct {
 	Job, Title, Why, At string
@@ -131,7 +259,8 @@ const newest = 5 // of each kind on the start page
 
 func summed(recs []audit.Record, all []*row) (out summary) {
 	alone := map[string]bool{}
-	refused := map[string]bool{} // the forge refused the last try, so a person merged it
+	second := map[string][]string{} // the classes of a job that no person decided about
+	refused := map[string]bool{}    // the forge refused the last try, so a person merged it
 	for _, r := range recs {
 		if r.Action == "autonomy.merging" || r.Action == "autonomy.merge_failed" {
 			refused[r.Job] = r.Action == "autonomy.merge_failed"
@@ -140,6 +269,9 @@ func summed(recs []audit.Record, all []*row) (out summary) {
 	for _, u := range autonomy.Replay(recs, false).Units {
 		if u.Ours && u.Merged && !refused[u.Job] {
 			alone[u.Job] = true
+			if u.Second != nil {
+				second[u.Job] = append(second[u.Job], u.Second.Classes...)
+			}
 		}
 	}
 	for _, j := range all { // the newest first
@@ -152,6 +284,13 @@ func summed(recs []audit.Record, all []*row) (out summary) {
 			out.Waiting = append(out.Waiting, one)
 		case j.State == "refused" || j.State == "failed":
 			out.Failed = append(out.Failed, one)
+		case j.State == "merged" && second[j.Job] != nil:
+			var names []string
+			for _, class := range second[j.Job] {
+				names = append(names, className(class))
+			}
+			one.Why = capital(strings.Join(names, ", ")) + ": a second review said yes, and no person looked at it"
+			out.Second = append(out.Second, one)
 		case j.State == "merged" && alone[j.Job]:
 			one.Why = ""
 			out.Merged = append(out.Merged, one)
@@ -217,7 +356,7 @@ func (s *server) automation(v *visit, status int, c *config.Config, rev string, 
 	}
 	open := asked(c, n, v.recs)
 	s.form(v, status, "automation", "Automation of "+routeName(c.Routes[n]), map[string]any{"N": n, "Revision": rev, "A": a, "Tries": tries, "Default": number(c.Limit("repair_rounds")),
-		"MaxTries": config.MaxRecover, "Projects": list, "Wrong": wrong, "MayChange": s.mayChange(v) && !c.FromBase(n), "Base": c.FromBase(n), "State": doing, "Guarded": guardedWords(c),
+		"MaxTries": config.MaxRecover, "Projects": list, "Wrong": wrong, "MayChange": s.mayChange(v) && !c.FromBase(n), "Base": c.FromBase(n), "State": doing, "Guarded": guardedWords(c, c.Routes[n]), "Deciders": deciders(c, n, a, v.recs, time.Now()), "AtOnce": c.Routes[n].MayMerge() == 2,
 		"Locked": s.locked(v, c, n), "MayUnlock": s.mayChange(v), "NoConflicts": !conflicts, "NoNow": !now, "NoAuto": !conflicts || !now, "FileMerge": was.Merge == "", "FileLevel": single.Level("code", c.Protected()),
 		"Light": why, "Open": open, "Protections": protections, "OffDark": (!conflicts || !now || len(open) > 0) && was.Mode == "",
 		"OffConflicts": !conflicts && !was.Conflicts, "OffNow": !now && was.Merge != "auto_now", "OffAuto": (!conflicts || !now) && !was.Auto})
@@ -279,6 +418,7 @@ func (s *server) automationChange(v *visit) {
 	rev, step, tries := v.r.PostFormValue("revision"), v.r.PostFormValue("step"), field(v, "recover")
 	on := func(name string) bool { return v.r.PostFormValue(name) == "on" }
 	a := config.Automation{Conflicts: on("resolve_conflicts"), Repair: on("repair_main"), Merge: field(v, "merge"), Close: on("close_ticket"), Auto: on("auto_mode"), Mode: field(v, "mode")}
+	a.Who = deciding(v, c, c.Routes[n].Automation())
 	var err error
 	if tries != "" {
 		x, bad := strconv.Atoi(tries)
@@ -322,11 +462,33 @@ func (s *server) automationChange(v *visit) {
 	rows := differences(diff{"Dark", onOff(was.Mode != ""), onOff(a.Mode != "")}, diff{"Auto mode", onOff(was.Auto), onOff(a.Auto)}, diff{"Tries after a failure", again(was), again(a)},
 		diff{"Solve merge conflicts", onOff(was.Conflicts), onOff(a.Conflicts)}, diff{"Repair the main branch", onOff(was.Repair), onOff(a.Repair)}, diff{"Who merges", merging[was.Merge], merging[a.Merge]},
 		diff{"Close the ticket after the merge", onOff(was.Close), onOff(a.Close)})
-	more := now.MergesMore(old) || a.Auto && !was.Auto || dark
+	// A class that a merge gave back to a person stays there until an admin chooses it again, and to choose what the
+	// settings say already is such a choice. So the row of the page shows a person until then.
+	var chosenAgain []string
+	state := autonomy.Replay(v.recs, false)
+	for _, class := range c.Guarded() {
+		name := func(a config.Automation) string {
+			if a.Who[class] == config.SecondReview {
+				return "a second review"
+			}
+			return "a person"
+		}
+		before := name(was)
+		if state.WentBack(d.New, now, class) != nil && a.Who[class] == config.SecondReview {
+			before, chosenAgain = "a person, since a merge went wrong", append(chosenAgain, class)
+		}
+		rows = append(rows, differences(diff{"Who decides about " + className(class), before, name(a)})...)
+	}
+	more := now.MergesMore(old) || a.Auto && !was.Auto || dark || len(chosenAgain) > 0
 	wrong := ""
 	if step == "save" && len(rows) > 0 {
 		if !more || on("sure") {
 			s.save(v, d, map[string]any{"settings": "automation", "project": routeName(now), "was": was, "is": a}, func() error {
+				for _, class := range chosenAgain {
+					if err := autonomy.ChooseAgain(s.recorder(v), d.New, now, class); err != nil {
+						return err
+					}
+				}
 				if dark {
 					return s.goDark(v, d.New, n)
 				}
@@ -411,8 +573,21 @@ func (s *server) alone(v *visit, c *config.Config, r config.Route) (notes []stri
 	if r.Closes() {
 		do = append(do, "the ticket is closed")
 	}
-	notes = append(notes, "Without a person: "+strings.Join(do, "; ")+".",
-		"Always waits for a person: "+guardedWords(c)+". So does a change that the factory cannot place, a job with several requests, and a repo without a CI.")
+	notes = append(notes, "Without a person: "+strings.Join(do, "; ")+".")
+	place := "a change that the factory cannot place, a job"
+	if r.Asks(config.Unclassified) {
+		place = "a job"
+	}
+	notes = append(notes, "Always waits for a person: "+guardedWords(c, r)+". So does "+place+" with several requests, and a repo without a CI.")
+	var second []string
+	for _, class := range r.SecondClasses() {
+		if r.Asks(class) {
+			second = append(second, className(class))
+		}
+	}
+	if len(second) > 0 {
+		notes = append(notes, "No person decides about: "+strings.Join(second, ", ")+". Such a change merges when a second review says yes to each of its places. A review is a model, and it can be wrong.")
+	}
 	if len(v.policy.PlanApproval) > 0 {
 		notes = append(notes, "Plans that the policy file names wait for an approval as before.")
 	}
@@ -466,6 +641,9 @@ func automationWords(a config.Automation) string {
 	}
 	if !a.Close {
 		words = append(words, "tickets stay open")
+	}
+	if len(a.Who) > 0 {
+		words = append(words, "a second review decides about "+strings.Join(slices.Sorted(maps.Keys(a.Who)), " and "))
 	}
 	return strings.Join(words, ", ")
 }
