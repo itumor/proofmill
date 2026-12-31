@@ -2168,6 +2168,9 @@ func (j *job) ci(ctx context.Context, u *unit, id string, b *box, i int) (state 
 			u.red, b.Units[i].Red = true, true
 			return "", true, nil
 		}
+		if begun && u.back == nil { // the repair does not fit any more, and a new writer has its try
+			j.owed = true
+		}
 		if !begun {
 			if ok, err := j.again(ctx, "checks", u.repo, "the CI of the request fails"); err != nil {
 				return "failed", false, err
@@ -2232,6 +2235,9 @@ func (j *job) ci(ctx context.Context, u *unit, id string, b *box, i int) (state 
 // writer has to know about that. It takes no try. An empty state means that the writer may go on. No writer made
 // these files, so a drain keeps nothing of them, and the try that was taken for the writer still waits for it.
 func (j *job) preview(ctx context.Context, u *unit) (feedback, state string, err error) {
+	if why := j.draining(); why != nil { // not ask, because the try is still for the writer
+		return "", "failed", drain{why}
+	}
 	owed := j.owed
 	u.joined = true
 	defer func() {

@@ -204,6 +204,12 @@ func (g *gate) extra() int {
 	return min(g.resting, g.places())
 }
 
+// drain is shut for a run that ends soon. A replay would not come to its end, so it ends before its next model.
+func (g *gate) drain(why error) {
+	g.shut(why)
+	g.spare.yield()
+}
+
 func (g *gate) shut(why error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

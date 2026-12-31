@@ -426,3 +426,25 @@ func TestScenariosOffHideNothing(t *testing.T) {
 		})
 	}
 }
+
+// A dark project runs its scenarios although the settings do not name them, so its writer must not see them either.
+func TestTheWriterOfADarkProjectSeesNoScenario(t *testing.T) {
+	for mode, hidden := range map[string]bool{"dark": true, "": false} {
+		t.Run(mode, func(t *testing.T) {
+			c := &copier{builder: builder{plant: &plant{writes: []string{"one\n"}}}}
+			lists(t, false, c, nil)
+			r := c.router(t)
+			r.route.Mode = mode
+			r.writer, r.planner, r.checks = c, c, []ports.Check{c}
+			r.Do(t.Context(), domain.Issue{Identifier: "1"})
+			if got := r.Results()[0]; got.State != "opened" || len(c.seen) != 1 {
+				t.Fatalf("%s: %s, %d runs of the writer", got.State, got.Reason, len(c.seen))
+			}
+			for _, f := range secretFiles {
+				if _, there := c.seen[0][f]; there == hidden {
+					t.Errorf("the writer sees %s: %v", f, there)
+				}
+			}
+		})
+	}
+}

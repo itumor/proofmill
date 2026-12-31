@@ -279,6 +279,11 @@ func Draining(data string) *Drain {
 	return d
 }
 
+// Drained reports whether somebody drained the last keeper, and none came after it.
+func Drained(data string) bool {
+	return Watching(data) == nil && readDrain(data) != nil // the next keeper removes the order
+}
+
 // DrainKeeper drains the keeper of now for who, and ends it after limit at the latest. A second order can only make
 // the time shorter. One that is not in the log does not count.
 func DrainKeeper(log *audit.Log, data, who string, limit time.Duration) (*Drain, error) {

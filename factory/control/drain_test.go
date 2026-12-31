@@ -119,7 +119,13 @@ func TestADrainedFactoryIsAliveForAWhile(t *testing.T) {
 	if _, err := Alive(data); err == nil {
 		t.Error("no run followed, and nobody notices")
 	}
+	if !Drained(data) {
+		t.Error("nobody knows any more that the last run was drained")
+	}
 	k = keep()
+	if Drained(data) {
+		t.Error("a new run counts as drained")
+	}
 	defer k.Close()
 	if Draining(data) != nil {
 		t.Error("the next run is drained too")

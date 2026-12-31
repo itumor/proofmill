@@ -349,11 +349,12 @@ func TestKeptWorkCountsForWhatMadeIt(t *testing.T) {
 		change func(*Router)
 		steps  string
 	}{
-		"nothing new":       {func(*Router) {}, "review 1"},
-		"another program":   {func(r *Router) { r.program = "newer" }, "test 1, review 1"},
-		"another writer":    {func(r *Router) { r.models = modelOf("m/two") }, "write 1, test 1, review 1"},
-		"both of them":      {func(r *Router) { r.program, r.models = "newer", modelOf("m/two") }, "write 1, test 1, review 1"},
-		"nobody knows more": {func(r *Router) { r.guide = "another text for the writer" }, "review 1"},
+		"nothing new":              {func(*Router) {}, "review 1"},
+		"another program":          {func(r *Router) { r.program = "newer" }, "test 1, review 1"},
+		"another writer":           {func(r *Router) { r.models = modelOf("m/two") }, "write 1, test 1, review 1"},
+		"both of them":             {func(r *Router) { r.program, r.models = "newer", modelOf("m/two") }, "write 1, test 1, review 1"},
+		"a project that goes dark": {func(r *Router) { r.route.Mode = "dark" }, "test 1, review 1"},
+		"nobody knows more":        {func(r *Router) { r.guide = "another text for the writer" }, "review 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -608,5 +609,39 @@ func TestTheLookAtTheNewestBaseIsNeverStored(t *testing.T) {
 	j.did["a/app"].unit.joined = false
 	if n := stored(); n != 1 {
 		t.Error("control: the work of a writer is not stored")
+	}
+}
+
+// levels remembers with which level each request was opened.
+type levels struct {
+	yes
+	seen *[]string
+}
+
+func (l levels) Opened(_ context.Context, o ports.Opened) (ports.Decision, error) {
+	*l.seen = append(*l.seen, o.Level)
+	return ports.Decision{}, nil
+}
+
+// A dark project can fall back to a person at any time, and a job that goes on after a drain follows what holds now.
+func TestAKeptJobFollowsTheModeOfNow(t *testing.T) {
+	for now, want := range map[bool]string{true: "auto_now", false: "propose"} {
+		t.Run(want, func(t *testing.T) {
+			var seen []string
+			d := newDrains(t, &plant{writes: []string{"one\n"}, gates: levels{seen: &seen}})
+			run := func(at string, dark bool) (Result, string) {
+				d.at, d.steps = at, nil
+				d.order.Store(false)
+				r := d.router(t)
+				r.route.Autonomy, r.route.Mode, r.route.Dark = "auto", "dark", dark
+				r.Do(t.Context(), domain.Issue{Identifier: "1"})
+				return r.Results()[0], strings.Join(d.steps, ", ")
+			}
+			r, _ := run("write 1", true)
+			d.waits(t, r, 0)
+			if r, steps := run("", now); r.State != "opened" || steps != "review 1" || !slices.Equal(seen, []string{want}) {
+				t.Errorf("%s: %s, it did %s, and the levels are %q", r.State, r.Reason, steps, seen)
+			}
+		})
 	}
 }

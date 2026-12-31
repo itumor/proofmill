@@ -812,7 +812,7 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 					}
 				}
 				if d := draining(); d != nil {
-					if g.shut(d); g.idle() { // the jobs that rest have nothing to finish
+					if g.drain(d); g.idle() { // the jobs that rest have nothing to finish
 						end()
 					}
 				}

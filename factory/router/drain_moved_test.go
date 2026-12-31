@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -130,4 +131,66 @@ func TestARepairThatIsNotStoredBeginsFromTheJoinedFiles(t *testing.T) {
 		t.Fatalf("%s: %s, the writers found %q and %q", r.State, r.Reason, d.got, d.sources)
 	}
 	d.follows(t, old)
+}
+
+// The pause before a repair ends with a drain, and then nothing looks at the newest base any more. The next run
+// would do that again.
+func TestADrainInThePauseBeforeARepair(t *testing.T) {
+	d := &drainedMove{moved: redCI(t, another(t))}
+	r := d.router(t)
+	r.writer, r.checks, r.named = d, []ports.Check{d}, []string{"tests docker"} // which no drain stops
+	r.Drain = func() error {
+		if len(d.tries(t)) > 0 {
+			return errDrained
+		}
+		return nil
+	}
+	r.Do(t.Context(), domain.Issue{Identifier: "1"})
+	if want := []string{"writer", "passed"}; !slices.Equal(d.order, want) {
+		t.Errorf("the order is %q, want %q", d.order, want)
+	}
+	if r := d.once(t, 0); r.State != "opened" {
+		t.Errorf("%s: %s", r.State, r.Reason)
+	}
+	for _, try := range d.tries(t) {
+		if try.Try != 1 {
+			t.Errorf("a try has the number %d, although the drain gave the first one back", try.Try)
+		}
+	}
+}
+
+// numbered is a file of twelve lines, some of them with another text.
+func numbered(other map[int]string) string {
+	out := strings.Fields("1 2 3 4 5 6 7 8 9 10 11 12")
+	for i, text := range other {
+		out[i-1] = text
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
+// A kept repair that does not fit the newest base any more leaves its try to a new writer, also when another drain
+// comes before that one.
+func TestAMisfitLeavesItsTry(t *testing.T) {
+	for name, second := range map[string]int{"one drain": 0, "another drain before the writer": 5} {
+		t.Run(name, func(t *testing.T) {
+			d := &drainedMove{moved: redCI(t, another(t))}
+			d.push(t, "main", "x", numbered(nil))
+			d.writes = []string{numbered(map[int]string{1: "one"}), numbered(map[int]string{1: "one", 12: "twelve"}), numbered(map[int]string{1: "one", 11: "eleven"})}
+			d.cfg.Limits = config.Limits{"repair_rounds": 1}
+			if s := d.kept(t, d.once(t, 4)); s == nil || len(s.Units) != 1 {
+				t.Fatalf("kept %+v", s)
+			}
+			d.push(t, "main", "x", numbered(map[int]string{12: "TWELVE"}))
+			r := d.once(t, second)
+			if second != 0 {
+				if r.State != "waiting" {
+					t.Fatalf("after the second drain %s: %s", r.State, r.Reason)
+				}
+				r = d.once(t, 0)
+			}
+			if r.State != "opened" {
+				t.Errorf("%s: %s", r.State, r.Reason)
+			}
+		})
+	}
 }

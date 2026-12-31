@@ -36,6 +36,8 @@ A version that was taken back is never tried again. The next commit is a new ver
 fault, such as a full disk, the old version comes back too, but the new one may be tried again.
 
 While a person has stopped the factory, the time of the watch does not run, because a factory that does nothing proves nothing.
+A person can also [drain](../run/README.md#after-a-drain) the new version during the watch. That is no fault of the version: nothing goes back, the saved
+work stays, and the watch begins again when a person starts the factory.
 
 What happened stands in the audit log as `update.began`, `update.stays`, `update.failed`, `update.went_back`,
 `update.put_off` and `update.down`, each with one sentence in `text`. The updater prints the same sentence.

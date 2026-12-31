@@ -253,9 +253,10 @@ func (r *Router) checkNames() (out []string) {
 func (r *Router) asksModel(i int) bool { return !strings.HasPrefix(r.checkName(i), "tests ") }
 
 // rules is a sum of what the checks depend on besides the patch and the base. The print of a job has most of it,
-// but not the program, and a job that mends an old request keeps the print of that time.
+// but neither the program nor whether the project is dark, which turns checks on. A job that mends an old request
+// keeps the print of that time.
 func (j *job) rules() string {
-	return ledger.Print(j.program, withoutImpact(j.cfg.Features), j.cfg.Models, j.cfg.ExtraProtected, j.route.Pack)
+	return ledger.Print(j.program, j.route.WantsDark(), withoutImpact(j.cfg.Features), j.cfg.Models, j.cfg.ExtraProtected, j.route.Pack)
 }
 
 // finish takes the patch out of the tree of u and remembers it as the work of the last writer. That writer is

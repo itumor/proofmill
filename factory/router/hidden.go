@@ -35,7 +35,7 @@ const (
 
 // scenarios reads the list of a commit, as the checks do. It is empty while the setting is off.
 func (j *job) scenarios(ctx context.Context, clone, commit string) ([]scenario, error) {
-	f := j.cfg.Feature("tests")
+	f := j.cfg.FeatureOf("tests", j.route) // as the checks see it: a dark project always runs its scenarios
 	if on, _ := f.Settings["scenarios"].(bool); !on || !f.On {
 		return nil, nil
 	}

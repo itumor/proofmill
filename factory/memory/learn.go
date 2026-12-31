@@ -187,7 +187,12 @@ func (t *tried) take(r audit.Record) {
 		}
 		t.last, t.back = d.Try, 0
 	case r.Action == "job.waiting" && t.last > 0:
-		t.back, t.last = t.last, 0
+		var d struct{ Result struct{ Reason string } }
+		json.Unmarshal(r.Detail, &d) // what does not fit stays empty
+		if t.back = 0; results.Drained(d.Result.Reason) {
+			t.back = t.last
+		}
+		t.last = 0
 	case r.Action == "job.waiting": // it did not begin, so the try is still to come
 	case strings.HasPrefix(r.Action, "job."):
 		t.last, t.back = 0, 0

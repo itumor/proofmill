@@ -120,7 +120,10 @@ func update(ctx context.Context, dir string) error {
 		if step == nil {
 			return fmt.Errorf("state.json has the unknown step %q", u.s.Step)
 		}
-		if err := step(ctx); err != nil {
+		if err := step(ctx); errors.Is(err, errDrained) {
+			fmt.Println(err)
+			return nil
+		} else if err != nil {
 			return err
 		}
 	}
@@ -364,6 +367,8 @@ func (u *updater) watch(ctx context.Context) error {
 		if err := u.save("watch", "", ""); err != nil {
 			return err
 		}
+	} else if control.Drained(u.Data) {
+		return u.rest()
 	}
 	err := u.release(ctx)
 	if why := u.tripped(); why != "" { // first, because a log that the new version damaged is its fault
@@ -388,6 +393,9 @@ func (u *updater) watch(ctx context.Context) error {
 	span := time.Duration(u.WatchMinutes) * minute
 	for until := u.s.Started.Add(span); ; {
 		if !alive(u.Data) {
+			if control.Drained(u.Data) {
+				return u.rest()
+			}
 			return bad(errNoLife.Error())
 		}
 		stopped := control.Stopped(u.Data) != nil
@@ -418,6 +426,13 @@ func (u *updater) watch(ctx context.Context) error {
 		case <-time.After(look):
 		}
 	}
+}
+
+// rest leaves the watch open after a person drained the new version. That is no fault of it, and what the drain
+// saved must not move aside. The time of the watch begins again when the factory runs again.
+func (u *updater) rest() error {
+	u.s.Started = time.Now().UTC()
+	return cmp.Or(u.save("watch", "", ""), errDrained)
 }
 
 // tripped says why the breaker ends the new version, or "". It counts everything since the update. A log

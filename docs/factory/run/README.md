@@ -241,15 +241,17 @@ two of the order, while the step that is running goes on, and again at the end o
 - [Hidden scenarios](../judge/README.md#scenarios) stay hidden from the next writer, and the saved patch does not delete them.
 - A changed ticket, plan or setting makes another job, as above, and the saved work does not count for it.
 - Checks that passed count only for the same build of `proofmill` and the same settings. After an update of the program they run again,
-  also a review, but the writer does not. When another model writes now, for example because the ticket has another label, the writer
-  starts again, because no model may review its own work.
+  also a review, but the writer does not. They run again too when the project begins or stops to ask for [the dark](../guides/dark.md),
+  which turns checks on, and how the change merges follows the mode of the next run. When another model writes now, for example because
+  the ticket has another label, the writer starts again, because no model may review its own work.
 - When the next run fails or waits before it comes to the saved work, for example because the forge is away, the work stays for the run after
   it. Work that the run did take up is removed when the job ends.
 - A plan that did not work stays thrown away, and the next planner hears why.
 - `usd_per_run` begins at zero in the next run. `usd_per_day` and `usd_per_project_day` go on.
 - A repair of the CI and a solved merge conflict are kept in the same way, next to the `job.json` of the finished work.
   When the base has moved, a kept repair goes on [together with the newest base](#a-red-ci-on-an-older-base). When that base is in conflict
-  with the request, the repair is pushed on the old one, and the conflict comes after it.
+  with the request, the repair is pushed on the old one, and the conflict comes after it. A repair that was made on a newer base and does
+  not fit on the old one is thrown away then, and its try stays used.
 - The look at the newest base before such a repair is no finished work: a drain during it gives the try back, and the next run looks again.
 - `proofmill results` shows the job as one that the next run goes on with, and [the alarm](../guides/auto-mode.md#get-a-message-when-a-person-is-needed) calls nobody for it.
 

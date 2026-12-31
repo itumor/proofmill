@@ -278,3 +278,30 @@ func TestADrainEndsTheLessons(t *testing.T) {
 		t.Error("it goes on after the drain")
 	}
 }
+
+// A replay that already works ends with the drain, and not only with the last ticket, or its next model is paid
+// for a result that nobody gets.
+func TestADrainEndsAReplayAtWork(t *testing.T) {
+	quick(t)
+	s := &spareRoom{}
+	g := &gate{may: func() error { return nil }, places: func() int { return 2 }, spare: s}
+	s.turn(g, false)
+	if !g.enter(t.Context()) {
+		t.Fatal("no place for the ticket")
+	}
+	held, free, ok := s.take(t.Context(), func() bool { return true })
+	if !ok {
+		t.Fatal("no place for the replay")
+	}
+	defer free()
+	if held.Err() != nil {
+		t.Fatal("control: before the drain it works")
+	}
+	g.drain(&control.Drain{By: "otto"})
+	if held.Err() == nil {
+		t.Error("the replay goes on after the drain")
+	}
+	if g.enter(t.Context()) {
+		t.Error("a new job starts after the drain")
+	}
+}
