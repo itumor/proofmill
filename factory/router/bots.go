@@ -289,7 +289,7 @@ func (r *Router) repair(ctx context.Context, u *update) error {
 // only is the router with one repo. The plan of an update must not reach into the others of its route.
 func (r *Router) only(repo string) *Router {
 	n := &Router{Intake: r.Intake, cfg: r.cfg, route: r.route, log: r.log, actor: r.actor, role: r.role, planner: r.planner, scheduler: r.scheduler,
-		sandbox: r.sandbox, writer: r.writer, forge: r.forge, checks: r.checks, memory: r.memory, gates: r.gates, models: r.models, guide: r.guide,
+		sandbox: r.sandbox, writer: r.writer, scan: r.scan, forge: r.forge, checks: r.checks, memory: r.memory, gates: r.gates, models: r.models, guide: r.guide,
 		named: r.named, program: r.program, ledger: r.ledger, Seen: r.Seen, Trace: r.Trace, Rest: r.Rest, data: r.data}
 	n.route.To.Repos, n.route.To.Order = []string{repo}, nil
 	return n

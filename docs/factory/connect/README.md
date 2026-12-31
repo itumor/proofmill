@@ -184,6 +184,21 @@ The repos come from the routes of `factory.yaml`; `--config` names another file 
 - **Hidden plans.** A plan inside an HTML comment, the attribute of a tag or a link definition is refused, because nobody sees it. A plan in a folded section (`<details>`) is used: readers see the fold and can open it. So open the folds of a ticket before you give it the label.
 - **Repos of one route** share what the planner reads. Put repos with other readers into another route.
 
+## Secrets: gitleaks
+
+Before the factory sends anything to a forge or a tracker, gitleaks looks at it in the sandbox: the commits of every push with their messages, the title and text of a request, comments, and tickets that the factory writes. This needs no setting, and `deeper_checks` does not change it. [What happens with a finding](../../../SECURITY.md#secrets-in-what-is-sent).
+
+**Get the image first.** `proofmill packs images` lists it while `deeper_checks` is on ([how to pull the list](../guides/github.md)). With `deeper_checks` off it is not in the list, so pull the image that `proofmill doctor` names as missing. Without it nothing is pushed and no request opens. To take it from a registry of your own, set `deeper_checks: { images: { gitleaks: ... } }`. That block may stay switched off.
+
+**The history of a repo.** The first run of a project looks once at the whole history of each repo: all branches and tags, with the messages of commits and tags. `proofmill doctor` and the page "Setup" of the panel show what it finds, with rule, file and commit and never the value. These findings stop no new change. Revoke each secret, because everybody with a clone has it. When the scan does not work, the next run tries again. It needs the feature `audit`, which keeps the result.
+
+**A false alarm.** Allow it on the target branch, in one of two files at the top of the repo:
+
+- `.gitleaksignore` names one place on each line: `path/to/file:rule:line`, or `commit:path/to/file:rule:line` for a commit that will not change. The words of the job hold all parts. An entry without a commit is for one line, so it stops working when the line moves.
+- `.gitleaks.toml` changes the rules, as in the manual of gitleaks. Start it with `[extend]` and `useDefault = true`, or only your own rules count.
+
+Only the version on the target branch counts. A change that brings its own exception is still refused, and a person has to merge every change of these files. A comment `gitleaks:allow` in the code has no effect. Neither file helps with the title and text of a request, a comment or a ticket, because they are looked at before a branch is known, with the rules of gitleaks itself: change the words there.
+
 ## Test with a real service
 
 `go test -v -run TestLive ./e2e/connect` reads from each service whose variables are set, and skips the others. It asks once for the tickets and once for the default branch, and it changes nothing. A token that is wrong on purpose must fail.

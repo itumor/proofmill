@@ -19,6 +19,7 @@ import (
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/mcp"
+	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/provider"
@@ -278,18 +279,23 @@ func (d desk) request(ctx context.Context, c change) (url, state string, err err
 	if kind := patch.FindSecret([]byte(c.title+"\n"+c.body), secrets); kind != "" {
 		return "", "", fmt.Errorf("refused: the text contains a %s", kind)
 	}
+	sum := patch.Sum(diff)
+	body := c.body + "\nPatch SHA-256: `" + sum + "`\n"
+	gate := outgoing.New(d.env, nil)
+	if err := gate.Texts(ctx, outgoing.Target{Dir: dir, Commit: "HEAD"}, outgoing.Text{What: "the title of the request", Text: c.title}, outgoing.Text{What: "the text of the request", Text: body}); err != nil {
+		return "", "", err
+	}
 	if _, err := patch.Git(ctx, dir, afterwards.Identity(), []byte(c.title+"\n"), "commit", "--quiet", "--no-verify", "-F", "-"); err != nil {
 		return "", "", err
 	}
 	if again, err := afterwards.Pushed(ctx, dir, env, url, branch); err != nil {
 		return "", "", err
 	} else if !again {
-		if _, err := patch.Git(ctx, dir, env, nil, "push", "--quiet", url, "HEAD:refs/heads/"+branch); err != nil {
+		if err := gate.Push(ctx, outgoing.Push{Dir: dir, Env: env, URL: url, Commit: "HEAD", Branch: branch, Base: "HEAD~1"}); err != nil {
 			return "", "", err
 		}
 	}
-	sum := patch.Sum(diff)
 	req, err := d.forge.Open(ctx, ports.OpenIn{Repo: d.store, Base: base, Branch: branch, Title: c.title,
-		Body: c.body + "\nPatch SHA-256: `" + sum + "`\n", Draft: true, PatchSHA256: sum})
+		Body: body, Draft: true, PatchSHA256: sum})
 	return req.URL, "", err
 }
