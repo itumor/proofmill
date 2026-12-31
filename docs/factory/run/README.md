@@ -122,8 +122,9 @@ yet, is always last. With `--watch`, only a round that worked on a ticket prints
 ### The order of the tickets
 
 `proofmill order` shows which open tickets wait for each other and why, and which would start next. It only reads the
-audit log and the settings: it writes nothing, asks no forge, tracker or model, and **changes no start**. The factory still
-starts jobs as described above.
+audit log and the settings: it writes nothing, asks no forge, tracker or model, and **changes no start**. The factory
+starts jobs as described above, unless a project has [`orchestrate: true`](#start-the-tickets-in-this-order). Then the last
+line names the projects whose jobs start in this order.
 
 ```bash
 proofmill --data data order
@@ -164,10 +165,45 @@ Two tickets with the same place never start together, and `limits.parallel` is t
 conflict counts as avoided only when merged tickets explain it and the order would have kept each of them apart from the
 ticket with the conflict. Each line says why, or that the log does not show the cause.
 
-**What the order would cost.** When it is used to start jobs, fewer of them work side by side. Tickets that change the same
-shared code file, such as the one with all commands, would run one after the other, and each waits until the request of the one
-before is merged or closed. Today they run at the same time, and the later one may get a merge conflict. The more tickets
-need the same file, the more places of `limits.parallel` stay empty. To lose less, split a code file that nearly every ticket
+### Start the tickets in this order
+
+`orchestrate: true` in a route lets a job start only when the order says that it may. It is off by default, and neither
+`auto_mode` nor `mode: dark` turns it on.
+
+```yaml
+routes:
+  - from: { connection: gh, labels: [factory] }
+    to:   { connection: gh, repos: [acme/website] }
+    orchestrate: true
+```
+
+To switch it off, write `orchestrate: false` or take the line away. Either way the change counts from the next run, or the next
+round of `run --watch`, and a job that works goes on. Tickets that wait start then as without the switch, with the plan that they have.
+
+A job makes its plan first, and gets it approved when the policy asks for that. Then, before it takes its lease and before any
+writer runs, it asks the order. When another ticket goes first, it ends as `waiting` with a reason such as
+`waits for acme-website-7: both change page.html (orchestrate)`. The first page of the panel shows it in the row of the job.
+The job writes nothing and keeps its plan, and every later round asks again.
+
+- **Tickets with the same place** run one after the other. The second one starts when the first one failed, or when its
+  request is merged or closed. A failed job whose request is open still holds its files.
+- **A ticket with `after:KEY`** waits for the merge of KEY, also when `features.after_labels` is off. When KEY failed, was closed
+  or is not in the log, only a person can end the wait, so the job stands among those that need a person. Take the label away to start it.
+- **A new plan after a merge.** When a merge changed files of the plan since it was made, the job makes a new plan before it
+  starts, which costs one more run of the planner. The new plan needs an approval like the first one. Markdown files count here too. A merge of other
+  files keeps the plan, and so does a plan that stands in the ticket. Work that a [drain](#after-a-drain) left goes on with its plan.
+- **No ticket holds others for ever.** One that could start and does not, for example because somebody took it out of the
+  queue, goes first for 10 minutes. After that the others pass it.
+- Finished work that has no request yet is delivered without this question.
+- The order learns about a merge when the factory looks at its requests, so a ticket can start a few minutes after it.
+- Jobs of a route without the switch start as before. The order sees them and lets others wait for them, but they wait for nobody.
+  Switch it on for every route that writes to the same repo.
+- It reads the audit log, so it does not work with `features.audit` off. The scheduler and its leases work as before.
+
+**What it costs.** Fewer jobs work side by side. Tickets that change the same shared code file, such as the one with all
+commands, run one after the other, and each waits until the request of the one before is merged or closed. So a request that
+nobody reads holds all tickets behind it. Without the switch they run at the same time, and the later one may get a merge conflict.
+The more tickets need the same file, the more places of `limits.parallel` stay empty. To lose less, split a code file that nearly every ticket
 changes. Taking it off `features.scheduler.shared` does not help: the order counts it in any case, and the scheduler would then wait too.
 
 ## Recovery

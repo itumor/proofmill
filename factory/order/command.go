@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	command.All["order"] = command.Command{Help: "print which tickets wait for each other, why, and which would start next; only reads, and changes no start | --past: how many merge conflicts of the log this order would have avoided",
+	command.All["order"] = command.Command{Help: "print which tickets wait for each other, why, and which would start next; only reads. A project with orchestrate starts its jobs in this order | --past: how many merge conflicts of the log this order would have avoided",
 		Run: func(_ context.Context, e command.Env, args []string) error {
 			return run(os.Stdout, e, args, time.Now())
 		}}
@@ -110,7 +110,11 @@ func (o *Order) String() string {
 		p.waits(t)
 		p.line("  %s: no plan yet", t.Key)
 	}
-	p.line("This only informs. It changes no start.")
+	if len(o.Starts) == 0 {
+		p.line("This only informs. It changes no start.")
+	} else {
+		p.line("Jobs start in this order in: %s.", strings.Join(o.Starts, ", "))
+	}
 	return p.Builder.String()
 }
 

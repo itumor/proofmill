@@ -483,7 +483,9 @@ type job struct {
 	profile string         // the entry in models that writes, chosen by the labels of the ticket
 	apart   bool           // the acceptance checks wait until every repo is written
 	update  *update        // of a bot, which the change has to contain
-	held    bool           // an open request held it in the run before, and nothing is new so far
+	held    bool           // an open request or the order held it in the run before, and nothing is new so far
+	queued  bool           // the order decides next, so the log must not say yet that the plan was let through
+	claim   func() error   // says that, once the order lets the job start
 	unsaid  []func() error // the records of what was allowed since then
 
 	wrote  *testsFor     // by the tester
@@ -542,6 +544,10 @@ func (j *job) allowed(d ports.Decision, action string) (bool, error) {
 		detail := startRecord{d, j.setup()} // of now, also when it is written later
 		say = func() error { return j.record("gate.start", j.ticket.Key, detail) }
 	}
+	if j.queued && action == "plan" && d.Allow {
+		j.claim = say
+		return true, nil
+	}
 	if j.held {
 		if d.Allow { // recorded when the job starts, or each look at a job that still waits would be an event
 			j.unsaid = append(j.unsaid, say)
@@ -568,7 +574,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 	}
 	route := j.route
-	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.Orchestrate, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
 	j.print = ledger.Print(text, given, route, withoutImpact(j.cfg.Features), j.cfg.Models, limits, j.cfg.ExtraProtected)
 	text.Editors, text.URL = nil, ""
 	j.made = ledger.Print(text, given, j.route.To.Repos)
@@ -619,7 +625,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		return "failed", err
 	} else if ok && (j.gone == "" || ledger.Print(p) != j.gone) {
 		j.kept, j.asked = &p, asked
-		j.held = strings.HasSuffix(asked, overlaps)
+		j.held = strings.HasSuffix(asked, overlaps) || strings.HasSuffix(asked, inOrder)
 	}
 	if ready == nil { // finished work is delivered, whatever its labels say now
 		if state, err := j.after(ctx); state != "" {
@@ -683,6 +689,8 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		}
 		if leak := (planSecret{}); errors.As(err, &leak) {
 			err = j.withhold(leak)
+		} else if old := (outdated{}); errors.As(err, &old) {
+			err = j.renew(old)
 		} else {
 			err = j.discard(err.Error())
 		}
@@ -716,7 +724,11 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if err != nil {
 		return "refused", err // before anybody is asked and a writer costs money
 	}
+	j.queued = j.route.Orchestrate
 	if state, err := j.approved(ctx, j.ticket); state != "" {
+		return state, err
+	}
+	if state, err := j.turn(ctx, given == nil); state != "" {
 		return state, err
 	}
 
@@ -732,6 +744,7 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	}
 
 	if state, err := j.prepare(ctx); state != "" {
+		j.settled = j.settled && !j.route.Orchestrate // the log says that it started, so it must say that it ended
 		return state, err
 	}
 	if state, err := j.tester(ctx); state != "" {
@@ -912,12 +925,8 @@ func (j *job) lease(ctx context.Context) (release func(), err error) {
 	if j.scheduler == nil {
 		return func() {}, nil
 	}
-	var all []string
-	for _, c := range j.plan.Changes {
-		all = append(all, areas(c.Repo, c.Files)...)
-	}
 	j.rest()
-	if release, err = j.scheduler.Acquire(ctx, j.ticket.Key, all); err != nil {
+	if release, err = j.scheduler.Acquire(ctx, j.ticket.Key, planAreas(j.plan)); err != nil {
 		return nil, err
 	}
 	if err := j.wake(ctx); err != nil {
@@ -967,7 +976,15 @@ func (j *job) hold(ctx context.Context) (string, error) {
 		}
 		return "", nil
 	}
-	why := fmt.Sprintf("the open request %s of %s changes files of this plan, so the job waits until it is merged or closed %s", q.URL, q.Ticket, overlaps)
+	return j.wait(heldBy(q))
+}
+
+func heldBy(q *ledger.Request) string {
+	return fmt.Sprintf("the open request %s of %s changes files of this plan, so the job waits until it is merged or closed %s", q.URL, q.Ticket, overlaps)
+}
+
+// wait ends a job that was held. The same reason as in the run before is no event.
+func (j *job) wait(why string) (string, error) {
 	if j.settled = j.held && why == j.asked; !j.settled {
 		if err := j.free(); err != nil {
 			return "failed", err
