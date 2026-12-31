@@ -18,7 +18,8 @@ jobs it takes longer, 25 seconds for ten jobs and at most a minute, so that a fo
 
 With `features.after_labels: { on: true }`, a ticket can wait for another one. It is off by default, and then such labels are ignored.
 A ticket with the label `after:KEY` does not start, and costs no plan, until the ticket KEY is closed or one of its requests is merged.
-Until then its state is `waiting` with the reason `waits for KEY`, which `proofmill results` shows. Every run asks again.
+Until then its state is `waiting` with the reason `waits for KEY`, which `proofmill results` shows. Every run asks again,
+and `run --watch` does so [within a round](#when-a-waiting-ticket-is-asked-again) too.
 
 - KEY is the name of the job, such as `KAN-12` on Jira or `acme-app-7` for issue 7 of `acme/app`, in upper or lower case. It must be a
   ticket of the same project, or a file in the same folder. The route does not have to take it.
@@ -81,6 +82,20 @@ stops it, see [Auto mode](../guides/auto-mode.md#keep-it-running). `proofmill st
 While the factory is stopped, a run from a timer or a CronJob ends with an error that names who stopped it.
 
 `features.scheduler.on: false` lets jobs run without leases.
+
+### When a waiting ticket is asked again
+
+With `proofmill run --watch`, a ticket that waits for another one is asked again in the same round, about once a minute, as long as another job
+of its project works. So it starts a few minutes after the other ticket is merged, closed or stopped. This holds for the label
+`after:KEY`, for [`hold_overlap`](#wait-instead-of-a-conflict) and for [`orchestrate`](#start-the-tickets-in-this-order).
+
+- With more than five such tickets each one is asked less often, and at least about every five minutes, so that the tracker and the forge are not asked too often.
+- A question calls no model, takes no try and writes nothing into the log while the reason stays the same.
+- Between two questions the ticket has no place. It is only asked when a place is free, after the tickets that have not run yet.
+- Tickets that only wait do not keep a round open. When no other job works, the round ends, and the next one asks all of them. A drain or a stop
+  does not wait for them either.
+- A ticket that waits for a person, was refused or failed is tried once in a round. So is one that waits for `limits.open_requests`.
+- When projects take turns, a ticket is asked again only during the turn of its project. `proofmill run` without `--watch` asks each ticket once.
 
 ### Several projects side by side
 
@@ -263,7 +278,7 @@ round of `run --watch`, and a job that works goes on. Tickets that wait start th
 A job makes its plan first, and gets it approved when the policy asks for that. Then, before it takes its lease and before any
 writer runs, it asks the order. When another ticket goes first, it ends as `waiting` with a reason such as
 `waits for acme-website-7: both change page.html (orchestrate)`. The first page of the panel shows it in the row of the job.
-The job writes nothing and keeps its plan, and every later round asks again.
+The job writes nothing and keeps its plan. It is [asked again](#when-a-waiting-ticket-is-asked-again) while other jobs work, and in every later round.
 
 - **Tickets with the same place** run one after the other. The second one starts when the first one failed, or when its
   request is merged or closed. A failed job whose request is open still holds its files.
@@ -634,7 +649,8 @@ A lease ends with its job, but the request of that job stays open. With the swit
 requests of the factory once it has its plan and its lease, and before it writes. When the plan touches a file or
 folder that a request of another ticket changes, the job ends as `waiting` with the address of that request, and
 writes nothing. `proofmill results` shows the reason and says to merge or close the request. The job keeps its
-plan, and the next run, or the next round of `run --watch`, starts it once the request is merged or closed.
+plan, and the next run starts it once the request is merged or closed. `run --watch` does that
+[in the same round](#when-a-waiting-ticket-is-asked-again) while another job works, and else in the next one.
 
 - Files and folders overlap as in the [scheduler](#scheduler): a single Markdown file and the files in
   `features.scheduler.shared` hold nobody. This also counts when the scheduler is off.

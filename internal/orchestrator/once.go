@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"time"
 
 	"github.com/itumor/proofmill/internal/domain"
 )
@@ -73,6 +74,9 @@ type onceState struct {
 	first   map[string]struct{} // the candidates of the single poll, without those that joined later
 	joining bool                // whether this tick takes issues that the run has not seen
 
+	waiting map[string]time.Time // the issues that wait for another one, with the time of their last question
+	asking  map[string]struct{}  // those of them that this tick may ask again
+
 	hooks *Hooks // of the context of this run; nil: the variables of the package count
 }
 
@@ -89,11 +93,27 @@ var Sign func()
 // run when it appears after the poll, as long as other candidates still wait. It is set before Run.
 var First func(domain.Issue) bool
 
-// Hooks are First, Again and Sign for one orchestrator, so that several can work in one process. Each may be nil.
+// Waits, when set, tells of an issue whether its last session only found that it has to wait for another issue, and no
+// later one got past that. Once mode offers such an issue again while a session works of which this is not true. In
+// between, the issue has no session and does not keep the run alive. It is set before Run.
+var Waits func(identifier string) bool
+
+// Ask, when set, says whether issues may be offered again now. It is asked only when one is due, and set before Run.
+var Ask func() bool
+
+// AskEvery is the shortest time between the end of a session that found a wait and the next offer of its issue. With
+// more than five such issues it grows with their number, up to five times as long, because each question costs calls
+// to a tracker and a forge. It is set before Run.
+var AskEvery = time.Minute
+
+// Hooks are First, Again, Sign, Waits and Ask for one orchestrator, so that several can work in one process. Each may
+// be nil.
 type Hooks struct {
 	First func(domain.Issue) bool
 	Again func(first bool) bool
 	Sign  func()
+	Waits func(identifier string) bool
+	Ask   func() bool
 
 	// Polled is called on the event loop at the end of each tick that fetched the candidates. running is how
 	// many sessions this orchestrator has then, with those that an earlier tick began. waiting are the
@@ -123,7 +143,7 @@ func (s *onceState) hook() Hooks {
 	if s != nil && s.hooks != nil {
 		return *s.hooks
 	}
-	return Hooks{First: First, Again: Again, Sign: Sign}
+	return Hooks{First: First, Again: Again, Sign: Sign, Waits: Waits, Ask: Ask}
 }
 
 // firstOnes moves the issues that First names to the front.
@@ -159,7 +179,7 @@ func (s *onceState) ticked(running int, input []domain.Issue, held map[string]*H
 	}
 	var waiting []string
 	for _, issue := range input {
-		if h := held[issue.ID]; h != nil && h.Reason == SkipAgentSlotsFull {
+		if h := held[issue.ID]; h != nil && h.Reason == SkipAgentSlotsFull && !s.asks(issue.ID) {
 			waiting = append(waiting, cmp.Or(issue.Identifier, issue.ID))
 		}
 	}
@@ -172,6 +192,73 @@ func newOnceState() *onceState {
 		deferred:   make(map[string]deferKind),
 		outcomes:   make(map[string]OnceOutcome),
 		first:      make(map[string]struct{}),
+		waiting:    make(map[string]time.Time),
+		asking:     make(map[string]struct{}),
+	}
+}
+
+// ended notes at the end of a session whether its issue has to be asked again.
+func (s *onceState) ended(issueID, identifier string) {
+	if s == nil {
+		return
+	}
+	if s.onlyWaits(identifier) {
+		s.waiting[issueID] = time.Now()
+	} else {
+		delete(s.waiting, issueID)
+	}
+}
+
+func (s *onceState) onlyWaits(identifier string) bool {
+	waits := s.hook().Waits
+	return waits != nil && waits(identifier)
+}
+
+// asks reports whether this tick offers the issue again because it waited for another one.
+func (s *onceState) asks(issueID string) bool {
+	if s == nil {
+		return false
+	}
+	_, ok := s.asking[issueID]
+	return ok
+}
+
+// findDue chooses the issues that this tick may ask again. Only a session that works on something allows that, so
+// issues that wait keep neither the run nor each other alive.
+func (s *onceState) findDue(state *State, now time.Time) {
+	clear(s.asking)
+	if !s.polled || len(s.waiting) == 0 || GlobalAvailableSlots(state.MaxConcurrentAgents, len(state.Running)) == 0 {
+		return
+	}
+	works := false
+	for _, entry := range state.Running {
+		works = works || !s.onlyWaits(entry.Identifier)
+	}
+	if !works {
+		return
+	}
+	every := min(max(AskEvery, AskEvery*time.Duration(len(s.waiting))/5), 5*AskEvery)
+	for issueID, last := range s.waiting {
+		_, claimed := state.Claimed[issueID]
+		if !claimed && state.Running[issueID] == nil && state.RetryAttempts[issueID] == nil && now.Sub(last) >= every {
+			s.asking[issueID] = struct{}{}
+		}
+	}
+	if ask := s.hook().Ask; len(s.asking) > 0 && ask != nil && !ask() {
+		clear(s.asking)
+	}
+}
+
+// release lifts the session budget from the issues that this tick asks again: a session that only found a wait was
+// no try. Every other budget still holds them.
+func (s *onceState) release(state *State) {
+	if s == nil {
+		return
+	}
+	for issueID := range s.asking {
+		if entry := state.BudgetExhausted[issueID]; entry != nil && entry.Reason == budgetReasonSession {
+			delete(state.BudgetExhausted, issueID)
+		}
 	}
 }
 
@@ -188,13 +275,15 @@ func (s *onceState) hasOutcome(issueID string) bool {
 }
 
 // pollNeeded reports whether a tick has candidates to fetch: the single poll
-// has not run, or a candidate of it still waits.
+// has not run, a candidate of it still waits, or an issue is due to be asked
+// again.
 func (s *onceState) pollNeeded() bool {
-	return s == nil || !s.polled || len(s.deferred) > 0
+	return s == nil || !s.polled || len(s.deferred) > 0 || len(s.asking) > 0
 }
 
 // lookAgain decides whether this tick polls for issues that the run has not
-// seen. Without [Again] it never does.
+// seen. Without [Again] it never does. It also finds the issues that this tick
+// asks again.
 func (s *onceState) lookAgain(state *State) bool {
 	if s == nil {
 		return false
@@ -203,6 +292,7 @@ func (s *onceState) lookAgain(state *State) bool {
 	if hook.Sign != nil {
 		hook.Sign()
 	}
+	s.findDue(state, time.Now())
 	s.joining = hook.Again != nil && s.polled && !s.settled(state) &&
 		(hook.Full || GlobalAvailableSlots(state.MaxConcurrentAgents, len(state.Running)) > 0) &&
 		hook.Again(s.firstLeft(state))
@@ -210,9 +300,13 @@ func (s *onceState) lookAgain(state *State) bool {
 }
 
 // firstLeft reports whether a candidate of the single poll is still deferred,
-// running, claimed, or waiting for a retry.
+// running, claimed, or waiting for a retry. One that is only asked again does
+// not count, or it could keep the run open for new issues for ever.
 func (s *onceState) firstLeft(state *State) bool {
 	for issueID := range s.first {
+		if entry := state.Running[issueID]; entry != nil && s.onlyWaits(entry.Identifier) {
+			continue
+		}
 		_, deferred := s.deferred[issueID]
 		_, claimed := state.Claimed[issueID]
 		if deferred || claimed || state.Running[issueID] != nil || state.RetryAttempts[issueID] != nil {
@@ -244,8 +338,10 @@ func (s *onceState) setCandidates(issues []domain.Issue) {
 	}
 }
 
+// deferFor lets a candidate wait for a later tick. An issue that is only asked
+// again stays due instead, because a deferred one keeps the run alive.
 func (s *onceState) deferFor(issueID string, kind deferKind) {
-	if s == nil {
+	if s == nil || s.asks(issueID) {
 		return
 	}
 	s.deferred[issueID] = kind
@@ -264,6 +360,9 @@ func (s *onceState) drop(issueID string) {
 		return
 	}
 	delete(s.deferred, issueID)
+	if s.asks(issueID) {
+		s.waiting[issueID] = time.Now()
+	}
 }
 
 // declined updates the bookkeeping for a candidate the evaluation did not
@@ -303,7 +402,8 @@ func (s *onceState) dropSlotWaiters() {
 }
 
 // dispatchInput returns the candidates a tick may dispatch: all of them on the
-// single poll, and afterwards only the deferred ones and those that join. A
+// single poll, and afterwards only the deferred ones, those that join, and
+// behind them those that are asked again. A
 // deferred ID that the fetch does not return keeps waiting while no slot is
 // free, because one fetch can miss an issue. With a free slot it gets one more
 // fetch, and is dropped when that one does not return it either.
@@ -312,7 +412,8 @@ func (s *onceState) dispatchInput(sorted []domain.Issue, free bool) []domain.Iss
 		return sorted
 	}
 	first := s.hook().First
-	input := make([]domain.Issue, 0, len(s.deferred))
+	input := make([]domain.Issue, 0, len(s.deferred)+len(s.asking))
+	var again []domain.Issue
 	returned := make(map[string]struct{}, len(sorted))
 	for _, issue := range sorted {
 		returned[issue.ID] = struct{}{}
@@ -323,6 +424,13 @@ func (s *onceState) dispatchInput(sorted []domain.Issue, free bool) []domain.Iss
 		}
 		if waits {
 			input = append(input, issue)
+		} else if s.asks(issue.ID) {
+			again = append(again, issue)
+		}
+	}
+	for issueID := range s.asking {
+		if _, ok := returned[issueID]; !ok { // closed, or taken out of the queue, so the next look can wait too
+			s.waiting[issueID] = time.Now()
 		}
 	}
 	for issueID, kind := range s.deferred {
@@ -335,7 +443,7 @@ func (s *onceState) dispatchInput(sorted []domain.Issue, free bool) []domain.Iss
 			s.deferred[issueID] = deferGone
 		}
 	}
-	return input
+	return append(input, again...)
 }
 
 // settled reports whether the single poll ran and no issue is left running,

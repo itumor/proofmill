@@ -118,7 +118,9 @@ used up, no job starts before midnight UTC.
 A new ticket starts while other jobs still run, as soon as a place of `limits.parallel` is free: while a job works, the
 factory looks for new tickets as often as `--every` says, but not more often than every ten seconds, or up to a minute
 with more than four jobs. A ticket that already ran waits for the next round, and so does every ticket after a change
-of the switches of its project. With several projects, each has its turn: a project takes new tickets only while one of
+of the switches of its project. Only a ticket that waits for another one, because of `after:`, `hold_overlap` or `orchestrate`, is
+asked again in the same round, about once a minute while another job works, see
+[When a waiting ticket is asked again](../run/README.md#when-a-waiting-ticket-is-asked-again). With several projects, each has its turn: a project takes new tickets only while one of
 those that waited at the start of its turn still waits or works, and then the next project begins. With
 `side_by_side: true` in `features.scheduler`, all projects work at the same time and
 [share the places](../run/README.md#several-projects-side-by-side). An intake of your own
