@@ -291,6 +291,7 @@ The roles that a model has, and which one. The usual roles are `planner`, `write
 | `<name>.models` | list of text |  | Further models in the order in which failover tries them after `model`, such as `[model-b]`. They belong to the same provider, `url` and `key`. Each needs a known price, and none may be a model of both the reviewer and a writer. `proofmill doctor` prints the chain of each role and names such mistakes. Only `model_choice.failover` puts the list to use. |
 | `<name>.url` | text |  | Address of the model server. Needed for `openai-compatible` with its `/v1`, for `bedrock` and for `vertex`; there it also holds the region. |
 | `<name>.key` | text |  | The key or login for the model server. The proxy adds it, and the worker never sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate. |
+| `<name>.effort` | text |  | How hard the model thinks. Claude Code has `low`, `medium`, `high`, `xhigh` and `max`, and Codex also `ultra`. A way in `model_choice` can have levels of its own. OpenCode takes none, and `proofmill doctor` refuses the setting there. Without it the model uses its default. |
 
 ## limits
 

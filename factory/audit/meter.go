@@ -32,6 +32,13 @@ type ProjectSpend struct {
 	Project string `json:"project,omitempty"`
 }
 
+// EffortSpend is a "usage" record with how hard the model was told to think. Without a level the record is the
+// same as a ProjectSpend.
+type EffortSpend struct {
+	ProjectSpend
+	Effort string `json:"effort,omitempty"`
+}
+
 // spent is the money of each day (UTC), kept up to date with the log. It holds all days, because the clock of
 // a machine can jump back over midnight, and then an earlier day goes on.
 type spent map[string]daily
@@ -81,6 +88,7 @@ func (l *Log) projectToday(name string) amount { return l.today().projects[name]
 type (
 	meterKey    struct{}
 	estimateKey struct{}
+	effortKey   struct{}
 )
 
 // Estimate marks every use that is booked with this context as an estimate that nobody bills.
@@ -89,6 +97,17 @@ func Estimate(ctx context.Context) context.Context {
 }
 
 func estimated(ctx context.Context) bool { return ctx.Value(estimateKey{}) != nil }
+
+// WithEffort names how hard the model thinks in every use that Report books with this context. Empty: the
+// default of the model.
+func WithEffort(ctx context.Context, level string) context.Context {
+	return context.WithValue(ctx, effortKey{}, level)
+}
+
+func effort(ctx context.Context) string {
+	level, _ := ctx.Value(effortKey{}).(string)
+	return level
+}
 
 type meter struct {
 	log        *Log
@@ -145,7 +164,7 @@ func Report(ctx context.Context, role, model string, u contract.Usage) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stage = contract.Usage{InputTokens: m.stage.InputTokens + u.InputTokens, OutputTokens: m.stage.OutputTokens + u.OutputTokens, USD: m.stage.USD + u.USD}
-	return m.book(role, model, u, u.Measured || u.USD > 0) // the proxy reports the highest possible price when the real one is unknown
+	return m.book(role, model, effort(ctx), u, u.Measured || u.USD > 0) // the proxy reports the highest possible price when the real one is unknown
 }
 
 // Settle books what a finished stage of the run used, minus what Report booked since the last
@@ -168,10 +187,10 @@ func Settle(ctx context.Context, stage contract.Usage) error {
 	if rest.InputTokens == 0 && rest.OutputTokens == 0 && rest.USD >= 0 && rest.USD < 1e-9 {
 		return m.stop
 	}
-	return m.book("rest", "", rest, rest.Measured)
+	return m.book("rest", "", "", rest, rest.Measured)
 }
 
-func (m *meter) book(role, model string, u contract.Usage, known bool) error {
+func (m *meter) book(role, model, level string, u contract.Usage, known bool) error {
 	// NaN compares false with everything, so it would pass each limit below.
 	if !(u.USD >= 0) || math.IsInf(u.USD, 0) || u.InputTokens < 0 || u.OutputTokens < 0 {
 		return m.halt(fmt.Errorf("%w: a model call reported an impossible usage", ErrLimit))
@@ -179,7 +198,7 @@ func (m *meter) book(role, model string, u contract.Usage, known bool) error {
 	m.usd += u.USD
 	m.guess = m.guess || u.Estimated
 	m.log.mu.Lock()
-	_, err := m.log.append(m.actor, "usage", m.job, ProjectSpend{Spend{role, model, u}, m.project})
+	_, err := m.log.append(m.actor, "usage", m.job, EffortSpend{ProjectSpend{Spend{role, model, u}, m.project}, level})
 	today := m.log.today()
 	mine := today.projects[m.project]
 	m.log.mu.Unlock()

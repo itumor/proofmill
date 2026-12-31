@@ -570,10 +570,14 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		read(&j.Ticket)
 		return false
 	case "usage":
-		var s audit.Spend
+		var s audit.EffortSpend
 		read(&s)
 		j.Spend.add(s.Usage)
-		named(&j.Models, who(s)).add(s.Usage)
+		name := who(s.Spend)
+		if s.Effort != "" {
+			name += ", thinking " + s.Effort
+		}
+		named(&j.Models, name).add(s.Usage)
 	default:
 		if !ended {
 			return strings.HasPrefix(r.Action, "autonomy.") || r.Action == "limit"

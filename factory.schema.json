@@ -1330,6 +1330,11 @@
             "minLength": 1,
             "pattern": "^(env|file|exec):.+$",
             "description": "The key or login for the model server. The proxy adds it, and the worker never sees it. A reference: `env:NAME`, `file:/path` or `exec:command`. A literal secret does not validate."
+          },
+          "effort": {
+            "type": "string",
+            "pattern": "^[a-z]+$",
+            "description": "How hard the model thinks. Claude Code has `low`, `medium`, `high`, `xhigh` and `max`, and Codex also `ultra`. A way in `model_choice` can have levels of its own. OpenCode takes none, and `proofmill doctor` refuses the setting there. Without it the model uses its default."
           }
         }
       },

@@ -369,6 +369,13 @@ type Models interface {
 	Worker(role string) (Worker, error)
 }
 
+// Thinker is an optional part of a provider of model_choice: it puts how hard the model thinks into the command.
+// Without it a provider reads the level of a role from Env.Config.Efforts itself.
+type Thinker interface {
+	// WorkerAt is Worker with a level of the role's harness.
+	WorkerAt(role, effort string) (Worker, error)
+}
+
 // Way describes a provider of model_choice to people: one way in which roles reach their models.
 type Way struct {
 	Title string // such as "Through the API, with a key"
@@ -384,6 +391,9 @@ type Way struct {
 	// Needs says what is missing before a job can work, one sentence each. Nil: nothing. It must not
 	// call a model.
 	Needs func(Env) []string
+	// Efforts are the levels that `effort` of a role on this way can have, each a plain word in lower case,
+	// weakest first. Empty: those of the harness.
+	Efforts []string
 }
 
 type Worker struct {

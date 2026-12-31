@@ -418,10 +418,10 @@ func (s *server) setup(v *visit) {
 		f := c.Feature(n)
 		features = append(features, feature{featureNames[n], strings.Join(f.Names(), ", "), f.On})
 	}
-	type model struct{ Role, Harness, Provider, Model string }
+	type model struct{ Role, Harness, Provider, Model, Effort string }
 	var models []model
 	for role, m := range c.Models {
-		models = append(models, model{role, m.Harness, m.Provider, m.Model})
+		models = append(models, model{role, m.Harness, m.Provider, m.Model, c.Efforts[role]})
 	}
 	slices.SortFunc(models, func(a, b model) int { return strings.Compare(a.Role, b.Role) })
 	type limit struct {

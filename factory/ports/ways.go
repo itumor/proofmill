@@ -55,6 +55,28 @@ func (w Way) Fits(role string) error {
 	return Final(fmt.Errorf("the %s cannot reach its model with %q, which works only for: %s", role, w.Title, strings.Join(w.Roles, ", ")))
 }
 
+// Levels lists how hard a model can think that a role reaches this way with a harness.
+func (w Way) Levels(harness string) []string {
+	if len(w.Efforts) > 0 {
+		return slices.Clone(w.Efforts)
+	}
+	return config.Levels(harness)
+}
+
+// CheckEffort says in one sentence why the model of role cannot think as hard as the settings want, or nil.
+func CheckEffort(env Env, role string) error {
+	c := env.Config
+	level := c.Efforts[role]
+	if level == "" {
+		return nil
+	}
+	harness := c.Models[role].Harness
+	if err := config.CheckEffort(harness, level, WayOf(env, c.Way(role)).Levels(harness)); err != nil {
+		return Final(fmt.Errorf("the model of the %s cannot work: %w", role, err))
+	}
+	return nil
+}
+
 // byRole lets one choice of a way count everywhere: for the worker of a role, for the sandbox that it
 // needs, and for what its dollars mean.
 func byRole[T any](env Env, p T) T {
@@ -90,7 +112,7 @@ func (c *chosen) Worker(role string) (Worker, error) {
 		}
 	}
 	if name == c.env.Config.Way(config.EveryRole) {
-		return c.main.Worker(role)
+		return thinking(c.env, c.main, role)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -101,6 +123,19 @@ func (c *chosen) Worker(role string) (Worker, error) {
 			return Worker{}, err
 		}
 		c.made[name] = m
+	}
+	return thinking(c.env, m, role)
+}
+
+// thinking makes the worker of role with the effort of the settings, and none with a level that the way does
+// not have.
+func thinking(env Env, m Models, role string) (Worker, error) {
+	level := env.Config.Efforts[role]
+	if err := CheckEffort(env, role); err != nil {
+		return Worker{}, err
+	}
+	if t, ok := m.(Thinker); ok && level != "" {
+		return t.WorkerAt(role, level)
 	}
 	return m.Worker(role)
 }
@@ -142,6 +177,7 @@ func (b *boxes) Run(ctx context.Context, r Run) (Outcome, error) {
 	if w.Estimated {
 		ctx = audit.Estimate(ctx)
 	}
+	ctx = audit.WithEffort(ctx, b.env.Config.Efforts[cmp.Or(r.ModelRole, r.Role)])
 	o, err := s.Run(ctx, r)
 	o.Usage.Estimated = o.Usage.Estimated || w.Estimated && o.Usage.USD > 0
 	return o, err
@@ -211,6 +247,14 @@ func Reach(env Env) (out []Reached) {
 		}
 		for _, r := range roles {
 			if err := x.Way.Fits(r); err != nil {
+				x.Unfit = append(x.Unfit, sentence(err.Error()))
+			}
+		}
+		for _, r := range slices.Sorted(maps.Keys(c.Efforts)) {
+			if _, own := all[r]; r != role && (own || role != config.EveryRole) {
+				continue // it is on another way
+			}
+			if err := CheckEffort(env, r); err != nil {
 				x.Unfit = append(x.Unfit, sentence(err.Error()))
 			}
 		}
