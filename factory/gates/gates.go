@@ -27,6 +27,7 @@ func init() {
 	ports.Register("gates", "builtin", newGates)
 	command.All["autonomy"] = command.Command{Help: "record shadow decisions, merge where auto is unlocked, show the state", Run: sweep}
 	command.All["merge-again"] = command.Command{Help: "[CONNECTION:]REPO: let the factory merge at once again, after a merge went wrong; only for an admin", Run: again}
+	command.All["dark-on"] = command.Command{Help: "PROJECT: let a project with mode: dark run without people, when every condition is met; only for an admin", Run: darkOn}
 	config.Can["auto_now"] = true
 	command.All["reverted"] = command.Command{Help: "JOB: a merged change was taken back; --practised for a planned exercise", Run: reverted}
 }
@@ -198,7 +199,7 @@ func Follow(ctx context.Context, e command.Env, forge func(route int) (ports.For
 			continue
 		}
 		s := autonomy.Sweeper{Read: log.Records, Record: record, Forge: f, Config: e.Config, Route: r, Protected: e.Config.Protected(), May: may, Watch: !merge, Quiet: Quiet}
-		if r.MayMerge() == 2 {
+		if r.MayMerge() == 2 || r.WantsDark() { // the last merges before the dark ended still need an answer
 			last := question{env: ports.Env{Config: e.Config, Route: r, Record: record, Data: filepath.Join(e.Data, e.Config.Folder(i))}, forge: bare(f)}
 			s.Now = last.ask
 			if x, ok := last.forge.(ports.Guarded); ok {
@@ -263,7 +264,7 @@ func reverted(_ context.Context, e command.Env, args []string) error {
 	if !*practised {
 		for _, u := range autonomy.Replay(recs, false).Units { // a merge of another project in the same repo counts too
 			for _, r := range e.Config.Routes {
-				if u.Job != job || r.MayMerge() < 2 || !(autonomy.Sweeper{Config: e.Config, Route: r}).Here(u) {
+				if u.Job != job || r.MayMerge() < 2 && !r.WantsDark() || !(autonomy.Sweeper{Config: e.Config, Route: r}).Here(u) {
 					continue
 				}
 				if err := autonomy.TurnOff(e.Config, recs, env.Record, job, "reverted "+u.Repo+"#"+u.ID, r, "the change of "+job+" was taken back"); err != nil {

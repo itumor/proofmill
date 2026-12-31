@@ -4,6 +4,7 @@ package govern
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -99,7 +100,10 @@ func wait(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-type server struct{ name, url, token string }
+type server struct {
+	name, url, token string
+	bin              string // instead of the program that all tests share
+}
 
 var (
 	forge     *server
@@ -257,7 +261,7 @@ features:
 }
 
 func (s *server) command(t *testing.T, dir string, args ...string) *exec.Cmd {
-	c := exec.CommandContext(t.Context(), bin, args...)
+	c := exec.CommandContext(t.Context(), cmp.Or(s.bin, bin), args...)
 	c.Dir = dir
 	// No variable, login or home folder of this machine reaches the program under test.
 	c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "DOCKER_HOST=" + dockerHost, "PROOFMILL_E2E_GITEA=" + s.token}

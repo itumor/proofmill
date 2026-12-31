@@ -18,7 +18,10 @@ import (
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/command"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/gates/autonomy"
 )
+
+func init() { autonomy.OpenConditions = open }
 
 // The shares, in percent, that the tickets of the last darkDays must reach before a project counts as ready
 // to run without people.
@@ -82,6 +85,23 @@ func dark(_ context.Context, e command.Env, args []string) error {
 	return tell(os.Stdout, known[i], ready(recs, e.Config, time.Now(), known[i]))
 }
 
+// open is what a project with mode: dark asks before it runs without people: every condition that is not met,
+// with what the log or the settings say. A condition that is not known is open too.
+func open(c *config.Config, i int, recs []audit.Record, now time.Time) (out []string) {
+	project := Name(c.Routes[i])
+	for n, r := range c.Routes {
+		if n != i && strings.EqualFold(Name(r), project) { // the log knows a project by its name
+			return []string{Plain(fmt.Sprintf("Two projects are called %q, so nobody can tell their numbers apart. Give one of them another name.", project))}
+		}
+	}
+	for _, c := range ready(recs, c, now, project) {
+		if c.Answer != met {
+			out = append(out, Plain(fmt.Sprintf("%s: %s. %s", c.Name, c.Found, c.Next)))
+		}
+	}
+	return out
+}
+
 // tell prints the conditions. It returns an error unless all of them are met.
 func tell(w io.Writer, project string, all []condition) error {
 	n := map[answer]int{}
@@ -107,7 +127,7 @@ func ready(recs []audit.Record, c *config.Config, now time.Time, project string)
 		otherReviewer(c),
 		moneyLimits(c),
 		afterMerge(c),
-		scenariosOn(c),
+		scenariosOn(c, project),
 		share("a request at the first try", r.Alone.FirstTry, darkFirstTry, r.Merged, "merged",
 			"Read in `proofmill results` why tickets stopped or needed a repair."),
 		share("checked after the merge", r.Alone.Checked, darkChecked, r.Merged, "merged",
@@ -296,9 +316,14 @@ func afterMerge(c *config.Config) condition {
 	return condition{Name: "after_merge", Answer: notMet, Found: "it is off", Next: "Set `features.after_merge.on: true`."}
 }
 
-func scenariosOn(c *config.Config) condition {
-	f := c.Feature("tests")
-	if on, _ := f.Settings["scenarios"].(bool); on && f.On {
+// scenariosOn asks for the project, because mode: dark turns the scenarios on for its own jobs.
+func scenariosOn(c *config.Config, project string) condition {
+	off := func(r config.Route) bool {
+		f := c.FeatureOf("tests", r)
+		on, _ := f.Settings["scenarios"].(bool)
+		return strings.EqualFold(Name(r), project) && !(on && f.On)
+	}
+	if !slices.ContainsFunc(c.Routes, off) {
 		return condition{Name: "scenarios", Answer: met, Found: "they are on"}
 	}
 	return condition{Name: "scenarios", Answer: notMet, Found: "they are off", Next: "Set `on: true` and `scenarios: true` in `features.tests`."}

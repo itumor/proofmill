@@ -77,16 +77,40 @@ type Route struct {
 	RepairMain bool `json:"repair_main,omitempty"`
 	// AutoMode turns on everything that the factory can do without a person; see Conflicts and Level.
 	AutoMode bool `json:"auto_mode,omitempty"`
+	// Mode is "dark" for a project that asks to run without people. The word alone turns only the
+	// protections on: as long as Dark is false, a person merges, whatever the other switches say.
+	Mode string `json:"mode,omitempty"`
+	// Dark says that an admin turned the mode on and every condition for it is met now. It is never read
+	// from a file. Whoever loads the settings without asking the log leaves it false.
+	Dark bool `json:"-"`
 }
 
+// WantsDark says whether the settings ask for a project without people. Dark says whether it is one.
+func (r Route) WantsDark() bool { return r.Mode == "dark" }
+
+// Alone says whether the factory does everything that it can do without a person. A project that asks for
+// the dark and may not have it does not fall back to auto mode, but to a person.
+func (r Route) Alone() bool {
+	if r.WantsDark() {
+		return r.Dark
+	}
+	return r.AutoMode
+}
+
+// Holds says whether a job waits while an open request of another ticket changes a file of its plan.
+func (r Route) Holds() bool { return r.WantsDark() || r.HoldOverlap }
+
+// StopsRepeats says whether a job ends when its writer makes a refused patch again.
+func (r Route) StopsRepeats() bool { return r.WantsDark() || r.RepeatStop }
+
 // Conflicts says whether the factory solves the merge conflicts of its own open requests.
-func (r Route) Conflicts() bool { return r.AutoMode || r.ResolveConflicts }
+func (r Route) Conflicts() bool { return r.Alone() || r.ResolveConflicts }
 
 // RepairsMain says whether the factory repairs the target branch after a merge of its own broke it.
-func (r Route) RepairsMain() bool { return r.AutoMode || r.RepairMain }
+func (r Route) RepairsMain() bool { return r.Alone() || r.RepairMain }
 
 // Closes says whether the ticket of a job is closed when all its requests are merged.
-func (r Route) Closes() bool { return r.AutoMode || r.CloseTicket == nil || *r.CloseTicket }
+func (r Route) Closes() bool { return r.Alone() || r.CloseTicket == nil || *r.CloseTicket }
 
 // Level returns the autonomy for one change class. auto_now merges without earning it first. Protected classes never rise above propose.
 func (r Route) Level(class string, protected []string) string {
@@ -100,8 +124,10 @@ func (r Route) Level(class string, protected []string) string {
 			level = s
 		}
 	}
-	if r.AutoMode {
+	if r.Alone() {
 		level = "auto_now"
+	} else if r.WantsDark() && (level == "auto" || level == "auto_now") {
+		level = "propose"
 	}
 	if level != "observe" && slices.Contains(protected, class) {
 		return "propose"
@@ -211,7 +237,9 @@ func (c *Config) Chain(role string) []string {
 }
 
 // Failover says whether a call goes to the next model of the chain when the first is not available.
-func (c *Config) Failover() bool { return c.Feature("model_choice").Settings["failover"] == true }
+func (c *Config) Failover() bool {
+	return c.WantsDark() || c.Feature("model_choice").Settings["failover"] == true
+}
 
 // SameModels reports whether every role has the same models in both, the further ones too.
 func (c *Config) SameModels(o *Config) bool {
@@ -379,6 +407,9 @@ func (c *Config) Feature(port string) Feature {
 	if !ok {
 		f.On = slices.Contains(Built[port], "builtin") || slices.Contains(alwaysOn, port)
 	}
+	if port == "breaker" && c.WantsDark() {
+		f.On = true
+	}
 	if port == "sandbox" && f.Settings["provider"] == nil {
 		f.Settings = maps.Clone(f.Settings)
 		if f.Settings == nil {
@@ -386,6 +417,31 @@ func (c *Config) Feature(port string) Feature {
 		}
 		f.Settings["provider"] = "docker"
 	}
+	return f
+}
+
+// WantsDark says whether any project asks to run without people. The breaker and failover belong to the whole
+// factory, so they are on then for every project.
+func (c *Config) WantsDark() bool { return slices.ContainsFunc(c.Routes, Route.WantsDark) }
+
+// FeatureOf is Feature for the jobs of one project. A project that asks for the dark runs the scenarios of
+// its repos and needs a check for each line of a ticket, whatever the file says about them.
+func (c *Config) FeatureOf(port string, r Route) Feature {
+	f := c.Feature(port)
+	name, on := "", any(true)
+	switch port {
+	case "tests":
+		name = "scenarios"
+	case "plan":
+		name, on = "coverage", map[string]any{"on": true}
+	}
+	if name == "" || !r.WantsDark() {
+		return f
+	}
+	if f.Settings = maps.Clone(f.Settings); f.Settings == nil {
+		f.Settings = map[string]any{}
+	}
+	f.Settings[name] = on
 	return f
 }
 
@@ -465,7 +521,7 @@ const MaxRecover = 5
 // Tries says how often a job of r may try again after a failure, all steps together. Auto mode turns
 // a switched off recovery on, with the number for all projects.
 func (c *Config) Tries(r Route) int {
-	if r.Recover != nil && !(r.AutoMode && *r.Recover == 0) {
+	if r.Recover != nil && !(r.Alone() && *r.Recover == 0) {
 		return *r.Recover
 	}
 	return int(c.Limit("repair_rounds"))
@@ -624,13 +680,13 @@ func (c *Config) Problems() []string {
 		if engine, _, _ := strings.Cut(r.Engine, ":"); !slices.Contains(Engines, engine) {
 			add("Route %d uses an external engine, which this version cannot do yet.", n)
 		}
-		if r.Conflicts() && !Can["resolve_conflicts"] {
+		if (r.Conflicts() || r.WantsDark()) && !Can["resolve_conflicts"] {
 			add("Route %d solves merge conflicts, which this version cannot do yet.", n)
 		}
-		if r.atOnce() && !Can["auto_now"] {
+		if r.asksAtOnce() && !Can["auto_now"] {
 			add("Route %d merges as soon as everything passes, which this version cannot do yet.", n)
 		}
-		if r.atOnce() && c.AllowAutoMode != nil && !*c.AllowAutoMode {
+		if r.asksAtOnce() && c.AllowAutoMode != nil && !*c.AllowAutoMode {
 			add("Route %d merges as soon as everything passes, but allow_auto_mode is false.", n)
 		}
 		if m, ok := r.Autonomy.(map[string]any); ok {

@@ -296,7 +296,8 @@ that you can go back there.
 | auto_now | the factory merges as soon as everything passes, without earning it first, see [Merge at once](#merge-at-once) |
 
 `auto_mode: true` in a route means `auto_now` for every class that is not protected, and turns on everything else
-that the factory does without a person, see [Auto mode](../guides/auto-mode.md).
+that the factory does without a person, see [Auto mode](../guides/auto-mode.md). `mode: dark` does the same while an
+admin allows it and every condition is met, and means `propose` otherwise, see [Dark](../guides/dark.md).
 
 `auto` unlocks for one route and one class after 20 right predictions in a row and one practised
 revert (`reverted --practised JOB`). `reverted JOB`, or the button in the panel, puts the class back.
@@ -408,7 +409,7 @@ What the factory cannot see:
 
 The log holds the whole story of each merge: `ticket.origin` (who wrote the text and when the label was set),
 `autonomy.checks`, `autonomy.held` (why it waited), `autonomy.merging` with all reasons, `autonomy.main` (the CI
-afterwards), `autonomy.off` and `autonomy.on`.
+afterwards), `autonomy.off` and `autonomy.on`. A [dark](../guides/dark.md) project adds `dark.on` and `dark.off`.
 
 **What waits, and why:** `autonomy --queue` prints the open requests of each repo in the order in which they were
 opened, each with the reason why it waits, or `nothing waits`:
@@ -476,8 +477,8 @@ tickets/untitled.yaml refused, not compared: a ticket needs a title and an autho
   of it that runs is stopped like one over `usd_per_day`, and the other projects go on. The refused job is
   recorded with the name of the cap. Each usage record names its `project`, and
   `proofmill results --project NAME` prints what the project used today. Records from before this cap
-  existed have no project and do not count towards it, and neither do lesson replays and `review-score`,
-  which belong to no project. The cap goes with the name of the project: projects with the same name
+  existed have no project and do not count towards it, and neither do lesson replays, `proofmill replay` and
+  `review-score`, which belong to no project. The cap goes with the name of the project: projects with the same name
   share it, and a new name starts at 0.
 - Dollars of a way that [says so](../run/README.md#how-models-are-reached) are an estimate. Each record of
   them has `estimated: true`, the pages say "estimate, not billed", and the limits count them all the same.
