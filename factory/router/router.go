@@ -1001,6 +1001,9 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if err != nil {
 		return "refused", err // before anybody is asked and a writer costs money
 	}
+	if state, err := j.relations(ctx); state != "" {
+		return state, err
+	}
 	j.queued = j.route.Orchestrate
 	if state, err := j.approved(ctx, j.ticket); state != "" {
 		return state, err

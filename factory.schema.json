@@ -297,7 +297,7 @@
           "orchestrate": {
             "type": "boolean",
             "default": false,
-            "description": "Start a job only when the order that `proofmill order` shows lets it. Tickets that change the same file with code run one after the other: the second one waits until the first one fails, or until its request is merged or closed. A ticket with the label `after:KEY` waits for the merge of KEY. After a merge that changed files of its plan, a waiting ticket gets a new plan before it starts. Fewer jobs then run side by side. It needs `features.audit`, and neither `auto_mode` nor `mode` turns it on."
+            "description": "Start a job only when the order that `proofmill order` shows lets it. Tickets that change the same file with code run one after the other: the second one waits until the first one fails, or until its request is merged or closed. A ticket with the label `after:KEY` waits for the merge of KEY. The model of the planner also compares the text of each ticket once with the other open ones. A ticket that needs another one, or wants the same as an older one, waits for it, for 24 hours at most and only with a quote from its text. The label `same:KEY` says by hand that two tickets want the same, and `free:KEY` removes what the model said about KEY. After a merge that changed files of its plan, a waiting ticket gets a new plan before it starts. Fewer jobs then run side by side. It needs `features.audit`, and neither `auto_mode` nor `mode` turns it on."
           },
           "parallel": {
             "type": "integer",

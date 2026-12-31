@@ -90,7 +90,8 @@ of its project works. So it starts a few minutes after the other ticket is merge
 `after:KEY`, for [`hold_overlap`](#wait-instead-of-a-conflict) and for [`orchestrate`](#start-the-tickets-in-this-order).
 
 - With more than five such tickets each one is asked less often, and at least about every five minutes, so that the tracker and the forge are not asked too often.
-- A question calls no model, takes no try and writes nothing into the log while the reason stays the same.
+- A question takes no try and writes nothing into the log while the reason stays the same. It calls no model either, except once for a ticket
+  whose text was not [compared](#relations-that-a-model-finds) yet, because no other ticket was open before.
 - Between two questions the ticket has no place. It is only asked when a place is free, after the tickets that have not run yet.
 - Tickets that only wait do not keep a round open. When no other job works, the round ends, and the next one asks all of them. A drain or a stop
   does not wait for them either.
@@ -237,7 +238,7 @@ One after the other, in either order:
 This only informs. It changes no start.
 ```
 
-Each reason ends with its source. There are two relations:
+Each reason ends with its source. There are three relations:
 
 - **needs** comes from a person, with the label `after:KEY`. The command counts it also when `features.after_labels` is off. In
   this order only a merge of KEY ends it. That is stricter than the label today, which also lets a ticket start when KEY
@@ -246,6 +247,10 @@ Each reason ends with its source. There are two relations:
   a file with code, such as `cli.go` or `page.html`, counts also when `features.scheduler.shared` names it. Data files on that
   list, such as `.json`, `.yaml`, `.toml` and `.txt`, and a single Markdown file hold nobody. It ends when the request of the other ticket is merged or closed, or when that
   ticket fails without a request.
+- **same thing** comes from a person, with the label `same:KEY`. The younger of the two tickets waits until the older one is merged, closed or failed.
+
+In a project with `orchestrate`, **needs** and **same thing** can also come from [a model](#relations-that-a-model-finds). Then the source is `model`, and the
+reason has a quote from the ticket.
 
 Of the tickets that wait for nothing, the one goes first that most others need, also through others, then the one with
 fewer files in its plan, then the older one. A ticket goes before all of them when 5 others began to write while it was ready.
@@ -284,6 +289,7 @@ The job writes nothing and keeps its plan. It is [asked again](#when-a-waiting-t
   request is merged or closed. A failed job whose request is open still holds its files.
 - **A ticket with `after:KEY`** waits for the merge of KEY, also when `features.after_labels` is off. When KEY failed, was closed
   or is not in the log, only a person can end the wait, so the job stands among those that need a person. Take the label away to start it.
+- **Tickets that need each other or want the same thing** wait too, because [a model compares their texts](#relations-that-a-model-finds).
 - **A new plan after a merge.** When a merge changed files of the plan since it was made, the job makes a new plan before it
   starts, which costs one more run of the planner. The new plan needs an approval like the first one. Markdown files count here too. A merge of other
   files keeps the plan, and so does a plan that stands in the ticket. Work that a [drain](#after-a-drain) left goes on with its plan.
@@ -300,6 +306,39 @@ commands, run one after the other, and each waits until the request of the one b
 nobody reads holds all tickets behind it. Without the switch they run at the same time, and the later one may get a merge conflict.
 The more tickets need the same file, the more places of `limits.parallel` stay empty. To lose less, split a code file that nearly every ticket
 changes. Taking it off `features.scheduler.shared` does not help: the order counts it in any case, and the scheduler would then wait too.
+
+### Relations that a model finds
+
+In a route with `orchestrate: true`, the model of the planner (`features.plan.model`, or else the role `planner`) compares a ticket with
+the other open tickets, right after its plan is made. It names two relations:
+
+- **needs**: one of the two needs the result of the other one, whichever of them was planned first. It waits until the request of the other
+  ticket is merged. One that already works is not stopped.
+- **same thing**: both want the same. The younger ticket waits until the older one is merged or closed. Then look whether it is still needed,
+  because the factory does not close it.
+
+Each relation comes with a quote, and the factory looks it up. When it does not stand word for word in the ticket that would wait,
+the relation is dropped and holds nobody. The reason of the job shows the quote, such as
+`waits for acme-website-7: needs it, the ticket says "Use the new login page" (orchestrate)`, and `proofmill order` shows it with the source `model`.
+
+Such a wait ends after 24 hours at the latest, counted from the first time that the two tickets were named together. It also ends when the other
+ticket failed or was closed. A relation that would close a circle does not count.
+
+A label on the ticket that waits changes this at once. KEY is the key of the other ticket, as the reason shows it:
+
+| Label | What it does |
+|---|---|
+| `after:KEY` | The ticket needs KEY, without a time limit. |
+| `same:KEY` | The two want the same thing, without a time limit. The younger one waits until the older one is merged, closed or failed. |
+| `free:KEY` | Removes what the model said about KEY. It does not remove `after:KEY` or `same:KEY`. |
+
+Labels of a person go before the model. They count with `orchestrate`, also when `features.after_labels` is off. When you set one on the other ticket, it counts
+from the next plan of that ticket.
+
+- The model is asked once for each text of a ticket, so a ticket that waits costs nothing more. A changed text is compared again. The costs count for the job and its limits.
+- It is not asked when no other ticket with a plan is open, when the role has no model, or for the updates of a bot and a first test. A ticket whose text seems to hold a secret is not compared.
+- When the model fails or gives no usable answer, the log says so in the record `relations`, and the ticket goes on without a relation. It takes no try.
+- Without the switch no model is asked.
 
 ## Recovery
 
