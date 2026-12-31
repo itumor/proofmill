@@ -18,6 +18,7 @@ import (
 const (
 	Person = "person"
 	Files  = "files"
+	Model  = "model"
 )
 
 // passedOver is how often others may start before a ticket that is ready. Then it goes first.
@@ -27,7 +28,7 @@ const passedOver = 5
 type Wait struct {
 	For    string // the key of another ticket, or "" for a person
 	Why    string
-	Source string // Person or Files
+	Source string // Person, Files or Model
 }
 
 // Ticket is one that is under way or still to come.
@@ -75,6 +76,7 @@ func Make(recs []audit.Record, c *config.Config, now time.Time) (*Order, error) 
 			under = append(under, t)
 		}
 	}
+	ts.relate(now)
 	rest, needed, passes := ts.line()
 	entry := func(t *ticket, waits []Wait) Ticket {
 		return Ticket{Key: t.key, Running: t.state == running, NeededBy: needed[t], Size: len(t.areas), Passed: passes[t], Waits: waits}
@@ -88,7 +90,7 @@ func Make(recs []audit.Record, c *config.Config, now time.Time) (*Order, error) 
 
 	waits := map[*ticket][]Wait{}
 	for _, t := range rest {
-		waits[t] = append(ts.held(t), ts.needWaits(t)...)
+		waits[t] = slices.Concat(ts.held(t), ts.needWaits(t), ts.bondWaits(t))
 		for _, u := range under {
 			waits[t] = ts.after(waits[t], t, u)
 		}
@@ -197,6 +199,7 @@ func MayStart(recs []audit.Record, c *config.Config, now time.Time, key string, 
 		switch {
 		case u == t:
 			u.state, u.person, u.needs, u.areas = waiting, "", afterKeys(labels), areas
+			u.same, u.free = labelKeys(labels, sameLabel), labelKeys(labels, freeLabel)
 			if u.planned.IsZero() {
 				u.planned = now
 			}
@@ -206,6 +209,8 @@ func MayStart(recs []audit.Record, c *config.Config, now time.Time, key string, 
 			under = append(under, u)
 		}
 	}
+
+	ts.relate(now)
 
 	s := &Start{Waits: ts.held(t)}
 	s.Person = len(s.Waits) > 0
@@ -217,14 +222,15 @@ func MayStart(recs []audit.Record, c *config.Config, now time.Time, key string, 
 		s.Person = s.Person || u == nil || u.state == failed || u.state == closed
 		s.Waits = append(s.Waits, w)
 	}
+	s.Waits = append(s.Waits, ts.bondWaits(t)...)
 	for _, u := range under {
 		s.Waits = ts.after(s.Waits, t, u)
 	}
 	rest, _, _ := ts.line()
 	var chosen []*ticket // would start before t
 	for _, u := range rest[:slices.Index(rest, t)] {
-		free := u.person == "" && len(u.areas) > 0 && !u.planned.IsZero() && len(ts.held(u)) == 0 && len(ts.needWaits(u)) == 0 &&
-			now.Sub(ts.since(u)) < Patience
+		free := u.person == "" && len(u.areas) > 0 && !u.planned.IsZero() && len(ts.held(u)) == 0 && len(ts.needWaits(u)) == 0 && len(ts.bonds[u]) == 0 &&
+			now.Sub(ts.since(u, now)) < Patience
 		for _, x := range slices.Concat(under, chosen) {
 			free = free && !ts.touch(u.areas, x.areas)
 		}
@@ -238,8 +244,8 @@ func MayStart(recs []audit.Record, c *config.Config, now time.Time, key string, 
 }
 
 // since is when the last thing ended that held t, as far as the log knows it: a ticket with its files, a
-// ticket that it needs, or its own last step.
-func (ts *tickets) since(t *ticket) time.Time {
+// ticket for which a label or the model let it wait, the time of such a relation, or its own last step.
+func (ts *tickets) since(t *ticket, now time.Time) time.Time {
 	last := t.heard
 	later := func(at time.Time) {
 		if at.After(last) {
@@ -247,8 +253,7 @@ func (ts *tickets) since(t *ticket) time.Time {
 		}
 	}
 	for _, u := range ts.all {
-		needs := slices.ContainsFunc(t.needs, func(key string) bool { return ts.find(key) == u })
-		if u == t || !needs && !ts.touch(t.areas, u.areas) {
+		if u == t || !ts.tied(t, u) && !ts.touch(t.areas, u.areas) {
 			continue
 		}
 		for _, s := range u.spans {
@@ -256,6 +261,11 @@ func (ts *tickets) since(t *ticket) time.Time {
 		}
 		if u.state == merged || u.state == closed {
 			later(u.ended) // the factory often sees it later than it was
+		}
+	}
+	for _, x := range ts.said {
+		if end := ts.first[pair(x.waits, x.on)].Add(Trust); x.waits == t && !end.After(now) {
+			later(end)
 		}
 	}
 	return last
@@ -382,8 +392,8 @@ func (ts *tickets) needWaits(t *ticket) (waits []Wait) {
 // stillOpen says whether the needs of t still count. One that is under way waits for nothing any more.
 func stillOpen(t *ticket) bool { return t.state != merged && !t.underway() }
 
-// reach returns the tickets that t needs, also through others, as far as counts allows. t itself is in it
-// only when it is part of a circle.
+// reach returns the tickets that t needs, or for which relate lets it wait, also through others, as far as counts
+// allows. t itself is in it only when it is part of a circle.
 func (ts *tickets) reach(t *ticket, counts func(*ticket) bool) map[*ticket]bool {
 	out := map[*ticket]bool{}
 	todo := []*ticket{t}
@@ -397,6 +407,12 @@ func (ts *tickets) reach(t *ticket, counts func(*ticket) bool) map[*ticket]bool 
 			if u := ts.find(key); u != nil && !out[u] {
 				out[u] = true
 				todo = append(todo, u)
+			}
+		}
+		for _, b := range ts.bonds[at] {
+			if !out[b.on] {
+				out[b.on] = true
+				todo = append(todo, b.on)
 			}
 		}
 	}
@@ -423,6 +439,9 @@ func (ts *tickets) ready(t, x *ticket, at time.Time) bool {
 		if u := ts.find(key); u == nil || u.state != merged || u.merged.After(at) {
 			return false
 		}
+	}
+	if ts.boundAt(t, at) {
+		return false
 	}
 	return !slices.ContainsFunc(ts.all, func(u *ticket) bool {
 		return u != t && u != x && slices.ContainsFunc(u.spans, func(s span) bool { return s.covers(at) }) && ts.touch(t.areas, u.areas)

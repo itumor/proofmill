@@ -53,6 +53,10 @@ type ticket struct {
 	state     state
 	areas     []string // "repo:file" of the plan
 	needs     []string // the keys of its after labels
+	title     string   // with body the text of the last plan; empty when the log leaves it out
+	body      string
+	same      []string // the keys of its same labels
+	free      []string // the keys of its free labels
 	person    string   // what only a person can do before it runs
 	began     time.Time
 	planned   time.Time // since then it can run, as far as the ticket itself goes
@@ -83,14 +87,17 @@ func (t *ticket) underway() bool { return t.state == running || t.state == open 
 // tickets is everything that the log knows, in the order in which the tickets came.
 type tickets struct {
 	all    []*ticket
-	byKey  map[string]*ticket // in lower case, because a label may be written in any case
-	shared any                // features.scheduler.shared
+	byKey  map[string]*ticket      // in lower case, because a label may be written in any case
+	shared any                     // features.scheduler.shared
+	said   []said                  // what a model said and could quote, the newest answer about each ticket
+	first  map[[2]string]time.Time // when the model named a pair for the first time
+	bonds  map[*ticket][]bond      // the waits for others that relate found
 }
 
 func (ts *tickets) find(key string) *ticket { return ts.byKey[strings.ToLower(key)] }
 
 func read(recs []audit.Record, c *config.Config, now time.Time) (*tickets, error) {
-	ts := &tickets{byKey: map[string]*ticket{}, shared: c.Feature("scheduler").Settings["shared"]}
+	ts := &tickets{byKey: map[string]*ticket{}, first: map[[2]string]time.Time{}, shared: c.Feature("scheduler").Settings["shared"]}
 	if _, err := scheduler.Overlap(ts.shared, nil, nil); err != nil { // checked once, so that touch cannot fail
 		return nil, err
 	}
@@ -102,6 +109,9 @@ func read(recs []audit.Record, c *config.Config, now time.Time) (*tickets, error
 	for _, r := range recs {
 		if t := own[r.Job]; t != nil {
 			t.take(r)
+			if r.Action == Compared {
+				ts.hear(t, own, r)
+			}
 		}
 	}
 	for _, j := range jobs {
@@ -182,13 +192,15 @@ func (t *ticket) take(r audit.Record) {
 		}
 	case "plan":
 		t.areas, t.asked, t.thought = nil, false, t.asks
+		t.title, t.body = "", ""
 		for _, c := range d.Plan.Changes {
 			for _, f := range c.Files {
 				t.areas = append(t.areas, c.Repo+":"+f)
 			}
 		}
 		if d.Ticket != nil { // it is left out when its text has a secret
-			t.labels = afterKeys(d.Ticket.Labels)
+			t.title, t.body = d.Ticket.Title, d.Ticket.Body
+			t.labels, t.same, t.free = afterKeys(d.Ticket.Labels), labelKeys(d.Ticket.Labels, sameLabel), labelKeys(d.Ticket.Labels, freeLabel)
 			t.needs = t.labels
 		}
 		if t.planned.IsZero() {
@@ -298,7 +310,7 @@ func (t *ticket) settle(j *results.Job) {
 		return
 	}
 	switch {
-	case byLabel || t.last == "waiting" && strings.Contains(t.reason, "another route"):
+	case byLabel || t.last == "waiting" && !results.InOrder(t.reason) && strings.Contains(t.reason, "another route"): // a quote can say it too
 		t.person = t.reason
 	case t.asked:
 		t.person = "the plan has to be approved"
@@ -309,15 +321,23 @@ func (t *ticket) settle(j *results.Job) {
 	}
 }
 
-const afterLabel = "after:"
+// Labels of a person, each with the key of another ticket behind it.
+const (
+	afterLabel = "after:" // needs it
+	sameLabel  = "same:"  // wants the same thing
+	freeLabel  = "free:"  // whatever the model says about the two does not count
+)
 
-// afterKeys returns the tickets that these labels name, each one once, as the router reads them.
-func afterKeys(labels []string) (keys []string) {
+// afterKeys returns the tickets that the after labels name, as the router reads them.
+func afterKeys(labels []string) []string { return labelKeys(labels, afterLabel) }
+
+// labelKeys returns the tickets that the labels of one kind name, each one once.
+func labelKeys(labels []string, kind string) (keys []string) {
 	for _, l := range labels {
-		if len(l) < len(afterLabel) || !strings.EqualFold(l[:len(afterLabel)], afterLabel) {
+		if len(l) < len(kind) || !strings.EqualFold(l[:len(kind)], kind) {
 			continue
 		}
-		key := strings.TrimSpace(l[len(afterLabel):])
+		key := strings.TrimSpace(l[len(kind):])
 		if key != "" && !slices.ContainsFunc(keys, func(k string) bool { return strings.EqualFold(k, key) }) {
 			keys = append(keys, key)
 		}
