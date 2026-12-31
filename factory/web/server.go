@@ -60,6 +60,7 @@ type server struct {
 	start    func(ctx context.Context, actor, role string) error
 	look     func(ctx context.Context, e command.Env, o afterwards.Options) error
 	doctor   func(ctx context.Context, e command.Env, n int) []string
+	notes    func(ctx context.Context, e command.Env, n int) []string
 	undo     func(ctx context.Context, e command.Env, job string, practised bool) ([]afterwards.Reverted, error)
 	undoing  sync.Mutex
 	pages    *template.Template
@@ -116,7 +117,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, doctor: Doctor, checking: map[string]bool{}, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local, lists: newLists()}
+	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, doctor: Doctor, notes: Notes, checking: map[string]bool{}, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local, lists: newLists()}
 	s.first = local && e.File != "" && config.Missing(e.File)
 	s.reload()
 	p, err := s.policy()

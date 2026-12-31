@@ -72,11 +72,13 @@ type Router struct {
 	program   string // which build of this program runs
 	ledger    *ledger.Ledger
 
-	mu      sync.Mutex
-	results []Result
-	working int
-	last    time.Time // when the last job ended
-	blocked error     // why a job could not start
+	mu         sync.Mutex
+	results    []Result
+	working    int
+	last       time.Time // when the last job ended
+	blocked    error     // why a job could not start
+	noBaseline bool      // the project wants no setup request with a first test
+	lacking    string    // why every job but the setup jobs waits, see Baseline
 	// Seen is shared by the routes of one run and says which route had a ticket first.
 	Seen *sync.Map
 	// Trace is the data folder of the factory, for the steps and the transcripts of its jobs. Empty: none.
@@ -102,9 +104,9 @@ type Router struct {
 
 // New makes the providers of one route. data is a private folder of the route.
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
-	project := results.Name(route)
-	route.Name, route.CloseTicket = "", nil // neither makes new work out of a finished ticket
-	r := &Router{cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data,
+	project, off := results.Name(route), !route.Baseline()
+	route.Name, route.CloseTicket, route.BaselineTest = "", nil, nil // none makes new work out of a finished ticket
+	r := &Router{noBaseline: off, cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data,
 		program: cmp.Or(binary(), time.Now().String())} // now, because an update may replace the file while this process runs
 	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
 	var err error
@@ -461,7 +463,7 @@ type job struct {
 	made    string         // what the plan depends on
 	settled bool           // the ledger knew the answer
 	open    bool           // the answer depends on who asks or on another ticket, so the ledger must not keep it
-	named   bool           // the answer comes from an after label
+	named   bool           // the answer comes from an after label, or the ticket waits for a baseline test
 	worked  bool           // a worker ran
 	second  bool           // another route had this ticket before, in the same run
 	place   bool           // it holds one of the places of open_requests
@@ -622,6 +624,9 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 		j.held = strings.HasSuffix(asked, overlaps)
 	}
 	if ready == nil { // finished work is delivered, whatever its labels say now
+		if state, err := j.unproven(); state != "" {
+			return state, err
+		}
 		if state, err := j.after(ctx); state != "" {
 			return state, err
 		}
@@ -709,6 +714,9 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if j.update != nil && j.update.Major && level != "observe" {
 		level = "propose" // whatever the project allows, a person looks at a new major version
 	}
+	if isBaseline(j.ticket.Key) && level != "observe" {
+		level = "propose" // everything later relies on this test, so a person looks at it
+	}
 	if level == "observe" {
 		return "planned", errors.New("autonomy is observe, so the job ends with the plan")
 	}
@@ -734,7 +742,9 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	if state, err := j.prepare(ctx); state != "" {
 		return state, err
 	}
-	if state, err := j.tester(ctx); state != "" {
+	if isBaseline(j.ticket.Key) { // a second model has nothing to test in a change that is a test
+		j.probes, j.tested = nil, true
+	} else if state, err := j.tester(ctx); state != "" {
 		return state, err
 	}
 	j.apart = len(together) > 0
@@ -886,7 +896,7 @@ func (j *job) checkIn(u *unit, w ports.Worker) ports.CheckIn {
 	own := j.plan
 	own.AcceptanceChecks = own.ChecksOf(u.repo)
 	return ports.CheckIn{Job: j.ticket.Key, Ticket: j.ticket, Plan: own, Repo: u.repo, Clone: u.clone, Patch: u.patch,
-		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart, Before: u.evidence}
+		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart, Baseline: isBaseline(j.ticket.Key), Before: u.evidence}
 }
 
 // mayStart chooses the writer by the labels of the ticket and asks the policy whether this person may

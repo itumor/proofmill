@@ -74,6 +74,8 @@ type Route struct {
 	HoldOverlap bool `json:"hold_overlap,omitempty"`
 	// RepeatStop ends a job when its writer makes a patch again that was refused before.
 	RepeatStop bool `json:"repeat_stop,omitempty"`
+	// BaselineTest is false for a project that gets no setup request with a first test; see Baseline.
+	BaselineTest *bool `json:"baseline_test,omitempty"`
 	// RepairMain lets the factory repair the target branch when the checks fail after a merge of its own.
 	RepairMain bool `json:"repair_main,omitempty"`
 	// AutoMode turns on everything that the factory can do without a person; see Conflicts and Level.
@@ -103,6 +105,9 @@ func (r Route) Holds() bool { return r.WantsDark() || r.HoldOverlap }
 
 // StopsRepeats says whether a job ends when its writer makes a refused patch again.
 func (r Route) StopsRepeats() bool { return r.WantsDark() || r.RepeatStop }
+
+// Baseline says whether a new project whose packs find no test gets a setup request with one, before its other jobs.
+func (r Route) Baseline() bool { return r.BaselineTest == nil || *r.BaselineTest }
 
 // Conflicts says whether the factory solves the merge conflicts of its own open requests.
 func (r Route) Conflicts() bool { return r.Alone() || r.ResolveConflicts }

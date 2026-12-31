@@ -15,6 +15,10 @@ import (
 // out of its texts.
 var Doctor func(ctx context.Context, e command.Env, n int) []string
 
+// Notes returns what the doctor command says about that project and is no problem, such as a repo without a test.
+// It ends when ctx does. Without it the panel shows no notes.
+var Notes func(ctx context.Context, e command.Env, n int) []string
+
 // A person waits for the answer, and many proxies in front of a panel give up after a minute. First
 // the questions end, so that the page names the server that is silent. What ignores that is left alone.
 const (
@@ -49,9 +53,13 @@ func (s *server) checkProject(v *visit) {
 	}
 	// Not the context of the request: the read timeout of the server ends that one earlier.
 	ctx, stop := context.WithTimeout(s.life, doctorAsks)
-	found := make(chan []string, 1)
+	type answer struct{ problems, notes []string }
+	found := make(chan answer, 1)
 	go func() {
-		out := s.doctor(ctx, e, n)
+		out := answer{problems: s.doctor(ctx, e, n)}
+		if s.notes != nil {
+			out.notes = s.notes(ctx, e, n)
+		}
 		stop()
 		s.mu.Lock()
 		delete(s.checking, who) // only now, so that nobody piles up checks that do not end
@@ -62,7 +70,8 @@ func (s *server) checkProject(v *visit) {
 	defer late.Stop()
 	data := map[string]any{"N": n, "Route": n + 1}
 	select {
-	case data["Problems"] = <-found:
+	case out := <-found:
+		data["Problems"], data["Notes"] = out.problems, out.notes
 	case <-late.C:
 		data["Late"] = true
 	}

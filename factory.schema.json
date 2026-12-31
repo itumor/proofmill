@@ -299,6 +299,11 @@
             "default": false,
             "description": "End a job as `failed` when its writer makes a patch again that was refused before, also when only whitespace differs, instead of starting the writer once more. The reason names the earlier try. The ticket stays as it is, and repairs of an open request do not count."
           },
+          "baseline_test": {
+            "type": "boolean",
+            "default": true,
+            "description": "Give a new project a first test: when a pack finds no test on the main branch of a repo, open one small request that adds one, and let the other tickets of the project wait until a person merged it. Without a test every check of the pack is skipped, and no request merges by itself. A project with tests or with merged requests notices nothing. `false` turns the step off."
+          },
           "repair_main": {
             "type": "boolean",
             "default": false,
