@@ -114,3 +114,31 @@ func TestAPartTakesTheLabelsAway(t *testing.T) {
 		}
 	}
 }
+
+// A webhook stores the ticket as a file. A plan without the field must not come back with an empty one.
+func TestAWebhookKeepsWhatIsLeft(t *testing.T) {
+	for name, c := range map[string]struct {
+		field, want string
+		refused     bool
+	}{
+		"none":  {},
+		"text":  {field: `,"remaining":"the second step"`, want: "the second step"},
+		"empty": {field: `,"remaining":""`, refused: true},
+		"null":  {field: `,"remaining":null`, refused: true},
+	} {
+		dir := t.TempDir()
+		event := []byte(`{"key":"1","title":"t","author":"a","plan":{"scope":"s","files":["a"]` + c.field + `}}`)
+		for i := range 2 { // the same event again is no other ticket
+			if created, err := (receiver{dir: dir}).store(event); err != nil || created != (i == 0) {
+				t.Fatal(name, i, created, err)
+			}
+		}
+		tk, err := readTicket(filepath.Join(dir, "webhook_1.json"))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if p, err := tk.plan([]string{"a/b"}); (err != nil) != c.refused || err == nil && p.Remaining != c.want {
+			t.Errorf("%s: %+v %v", name, p, err)
+		}
+	}
+}

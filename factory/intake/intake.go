@@ -54,7 +54,7 @@ type planText struct {
 	Behaviour        string            `yaml:"behaviour" json:"behaviour"` // unchanged, or empty
 	// What is left of the ticket, as it stands there: a text would not tell an empty field from none.
 	Remaining     yaml.Node       `yaml:"remaining" json:"-"`
-	RemainingJSON json.RawMessage `yaml:"-" json:"remaining"`
+	RemainingJSON json.RawMessage `yaml:"-" json:"remaining,omitempty"` // a webhook stores the plan, and none has to stay none
 }
 
 // remaining refuses a blank text, because without the field the merge closes the ticket.

@@ -715,7 +715,7 @@ check of the plan has only its number there: its name can come from the ticket. 
 same reasons as a proposal, writes nothing and opens no request. Save it, add what you know, and pass the
 file to `lesson propose`. For a job that did not stop it prints `no failure to learn from`.
 
-A replay repeats the job of the lesson from the same base commit. The lesson stays only when more runs
+A replay repeats the job of the lesson from the same base commit, and its planner sees no later commit. The lesson stays only when more runs
 pass with it than without it, and most runs with it pass. Otherwise, also when it makes no
 difference, the command drafts a request that removes it, and a person decides. Three runs show a
 clear effect only. Like a job, it gives the writer the text of the packs and hides

@@ -213,7 +213,7 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 		return out, used, err
 	}
 	defer os.RemoveAll(dir)
-	if err := p.clone(ctx, dir, in.Repos); err != nil {
+	if err := p.clone(ctx, dir, in.Repos, in.Base); err != nil {
 		return out, used, err
 	}
 	if p.env.Config.Feature("clarify").On {
@@ -398,7 +398,10 @@ func openTerm(ctx context.Context, dir string, open []string) (string, error) {
 }
 
 // clone fetches each repo. The sandbox leaves out .git, so no address or credential goes in.
-func (p planner) clone(ctx context.Context, dir string, repos []string) error {
+func (p planner) clone(ctx context.Context, dir string, repos []string, old string) error {
+	if old != "" && len(repos) != 1 {
+		return errors.New("an old commit to plan on needs exactly one repo")
+	}
 	f, err := router.Forge(p.env)
 	if err != nil {
 		return err
@@ -416,6 +419,21 @@ func (p planner) clone(ctx context.Context, dir string, repos []string) error {
 			return err
 		}
 		url, env, _ := f.Remote(r)
+		if old != "" { // the planner must not find the later commits, because they can hold what it is asked for
+			all, err := os.MkdirTemp("", "proofmill-plan-old-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(all)
+			if _, err := patch.Git(ctx, all, env, nil, "clone", "--quiet", "--bare", "--no-tags", "--", url, "."); err != nil {
+				return err
+			}
+			base = "proofmill-old"
+			if _, err := patch.Git(ctx, all, nil, nil, "branch", "--force", base, old); err != nil {
+				return err
+			}
+			url, env = "file://"+all, nil
+		}
 		if _, err := patch.Git(ctx, dir, env, nil, "clone", "--quiet", "--depth", "1", "--no-tags", "--branch", base, "--", url, to); err != nil {
 			return err
 		}
