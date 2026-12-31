@@ -127,3 +127,13 @@ func TestSkippedBecauseBrokenBefore(t *testing.T) {
 		t.Errorf("flaky: %+v", e)
 	}
 }
+
+// The tests of this repo run wrap too, and a job on this repo runs them inside of wrap.
+func TestWrapInsideOfWrap(t *testing.T) {
+	cmd := exec.Command("sh", "-c", wrap, "sh", `echo '--- PASS: TestEarly (0s)'; sh -c "$INNER" sh true "" INNER 60 40960; echo '--- PASS: TestLate (0s)'`, "--- PASS: ", "OUTER", "60", "40960")
+	cmd.Env = append(cmd.Environ(), "INNER="+wrap)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "\nOUTER 2\n") {
+		t.Errorf("%v: %s", err, out)
+	}
+}

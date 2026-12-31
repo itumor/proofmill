@@ -199,13 +199,61 @@ func described(m config.Model) string {
 	return cmp.Or(spoken[m.Harness], m.Harness) + " with " + cmp.Or(spoken[m.Provider], m.Provider)
 }
 
+// thinking is the effort of role in words, or empty for a role without a model.
+func thinking(c *config.Config, role string) string {
+	if _, ok := c.Models[role]; !ok {
+		return ""
+	}
+	return cmp.Or(c.Efforts[role], "default of the model")
+}
+
+// level is one choice in the list "Thinking".
+type level struct {
+	Value, Text string
+	On          bool
+}
+
+// efforts lists the levels that role can have. The harness is a choice of the same form, so without levels of
+// the way these are those of every harness, and a level that not all of them have says whose it is.
+func efforts(c *config.Config, role, now string) (out []level) {
+	names := ports.WayOf(ports.Env{Config: c}, c.Way(role)).Efforts
+	have, all := map[string][]string{}, 0
+	if len(names) == 0 {
+		seen := ""
+		for _, p := range config.Pairs() { // sorted by harness
+			list := config.Levels(p[0])
+			if p[0] == seen || len(list) == 0 {
+				continue
+			}
+			seen, all = p[0], all+1
+			for _, name := range list {
+				if have[name] == nil {
+					names = append(names, name)
+				}
+				have[name] = append(have[name], cmp.Or(spoken[p[0]], p[0]))
+			}
+		}
+	}
+	if now != "" && !slices.Contains(names, now) {
+		names = append(names, now) // a choice that is wrong must not go away without a word
+	}
+	for _, name := range names {
+		x := level{name, name, name == now}
+		if n := len(have[name]); n > 0 && n < all {
+			x.Text += ", only with " + strings.Join(have[name], " and ")
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
 func (s *server) modelsForm(v *visit) {
 	if c, rev, ok := s.open(v); ok {
-		s.models(v, http.StatusOK, c, rev, roles(c), c.Models, "")
+		s.models(v, http.StatusOK, c, rev, roles(c), c.Models, c.Efforts, "")
 	}
 }
 
-func (s *server) models(v *visit, status int, c *config.Config, rev string, names []string, all map[string]config.Model, wrong string) {
+func (s *server) models(v *visit, status int, c *config.Config, rev string, names []string, all map[string]config.Model, effort map[string]string, wrong string) {
 	type choice struct {
 		Value, Text string
 		On          bool
@@ -216,11 +264,12 @@ func (s *server) models(v *visit, status int, c *config.Config, rev string, name
 		Kept      bool // the key is a file or a command
 		M         config.Model
 		Kinds     []choice
+		Efforts   []level
 	}
 	var list []role
 	for n, name := range names {
 		m := all[name]
-		x := role{N: n, Role: name, M: m, Key: variable(m.Key), Kept: m.Key != "" && !strings.HasPrefix(m.Key, "env:")}
+		x := role{N: n, Role: name, M: m, Efforts: efforts(c, name, effort[name]), Key: variable(m.Key), Kept: m.Key != "" && !strings.HasPrefix(m.Key, "env:")}
 		if x.Kept {
 			x.Key = ""
 		}
@@ -242,7 +291,7 @@ func (s *server) modelsChange(v *visit) {
 		return
 	}
 	rev, step := v.r.PostFormValue("revision"), v.r.PostFormValue("step")
-	want, names := map[string]config.Model{}, []string{}
+	want, effort, names := map[string]config.Model{}, map[string]string{}, []string{}
 	for n := range 50 {
 		i := strconv.Itoa(n)
 		role := field(v, "role"+i)
@@ -260,10 +309,10 @@ func (s *server) modelsChange(v *visit) {
 		} else if old := c.Models[role].Key; !strings.HasPrefix(old, "env:") {
 			m.Key = old // a file or a command that the config names stays
 		}
-		want[role] = m
+		want[role], effort[role] = m, field(v, "effort"+i)
 	}
 	if step == "back" {
-		s.models(v, http.StatusOK, c, rev, names, want, "")
+		s.models(v, http.StatusOK, c, rev, names, want, effort, "")
 		return
 	}
 	var d *config.Draft
@@ -274,19 +323,29 @@ func (s *server) modelsChange(v *visit) {
 		}
 	}
 	if err == nil {
-		d, err = config.EditModels(s.current().File, rev, want, s.changes())
+		d, err = config.EditEfforts(s.current().File, rev, want, effort, s.changes())
+	}
+	if err == nil {
+		for _, role := range slices.Sorted(maps.Keys(d.New.Efforts)) {
+			if d.Old.Efforts[role] == d.New.Efforts[role] && d.Old.Models[role] == d.New.Models[role] {
+				continue
+			}
+			if err = ports.CheckEffort(ports.Env{Config: d.New}, role); err != nil {
+				break
+			}
+		}
 	}
 	if errors.Is(err, config.ErrChanged) {
 		s.say(v.w, http.StatusConflict, sentence(err))
 		return
 	} else if err != nil {
-		s.models(v, http.StatusUnprocessableEntity, c, rev, names, want, sentence(err))
+		s.models(v, http.StatusUnprocessableEntity, c, rev, names, want, effort, sentence(err))
 		return
 	}
 	var notes []string
 	for _, role := range slices.Sorted(maps.Keys(d.New.Models)) {
 		was, is := d.Old.Models[role], d.New.Models[role]
-		if was == is {
+		if was == is && d.Old.Efforts[role] == d.New.Efforts[role] {
 			continue
 		}
 		if more := d.New.Further[role]; len(more) > 0 {
@@ -362,7 +421,7 @@ func (s *server) review(v *visit, d *config.Draft, title, action string, notes [
 	for _, role := range names {
 		was, is := old.Models[role], d.New.Models[role]
 		title := strings.ToUpper(role[:1]) + role[1:]
-		rows = append(rows, diff{title + ", reached", wayTitle(old, role), wayTitle(d.New, role)}, diff{title + ", model", was.Model, is.Model}, diff{title + ", further models", strings.Join(old.Further[role], ", "), strings.Join(d.New.Further[role], ", ")}, diff{title + ", runs in", described(was), described(is)},
+		rows = append(rows, diff{title + ", reached", wayTitle(old, role), wayTitle(d.New, role)}, diff{title + ", model", was.Model, is.Model}, diff{title + ", thinking", thinking(old, role), thinking(d.New, role)}, diff{title + ", further models", strings.Join(old.Further[role], ", "), strings.Join(d.New.Further[role], ", ")}, diff{title + ", runs in", described(was), described(is)},
 			diff{title + ", server", was.Home(), is.Home()}, diff{title + ", variable with the key", variable(was.Key), variable(is.Key)})
 		if was.Home() == is.Home() && was.URL != is.URL {
 			rows = append(rows, diff{title + ", address", "another path on this server", cmp.Or(is.URL, "the usual one")})
@@ -420,6 +479,9 @@ func tuned(c *config.Config) map[string]any {
 		said := map[string]string{"harness": m.Harness, "provider": m.Provider, "model": m.Model, "server": m.Home(), "key": variable(m.Key)}
 		if more := c.Further[role]; len(more) > 0 {
 			said["further"] = strings.Join(more, ", ")
+		}
+		if level := c.Efforts[role]; level != "" {
+			said["effort"] = level
 		}
 		models[role] = said
 	}

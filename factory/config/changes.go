@@ -228,19 +228,41 @@ func EditLimits(file, revision string, want map[string]float64, changes ...strin
 	})
 }
 
-// EditModels sets the model of every role. A role that is not in want has no model afterwards.
+// EditModels sets the model of every role. A role that is not in want has no model afterwards. Each role keeps
+// its further models and its effort.
 func EditModels(file, revision string, want map[string]Model, changes ...string) (*Draft, error) {
+	return editModels(file, revision, want, nil, changes)
+}
+
+// EditEfforts is EditModels that also sets how hard each model thinks. A role that is not in efforts uses the
+// default of its model afterwards.
+func EditEfforts(file, revision string, want map[string]Model, efforts map[string]string, changes ...string) (*Draft, error) {
+	return editModels(file, revision, want, func(role string) string { return efforts[role] }, changes)
+}
+
+func editModels(file, revision string, want map[string]Model, effort func(role string) string, changes []string) (*Draft, error) {
 	return tune(file, revision, changes, func(old *Config) (delta, error) {
 		models := map[string]any{}
 		for _, role := range slices.Sorted(maps.Keys(want)) {
 			m, was := want[role], old.Models[role]
-			if m == was {
+			level := old.Efforts[role]
+			if effort != nil {
+				level = effort(role)
+			}
+			if m == was && level == old.Efforts[role] {
 				continue
+			}
+			allowed := Levels(m.Harness)
+			if old.Way(role) != "builtin" && levelName.MatchString(level) {
+				allowed = []string{level} // the way may have levels of its own, and ports.CheckEffort knows them
+			}
+			if err := CheckEffort(m.Harness, level, allowed); err != nil {
+				return nil, fmt.Errorf("%s: %w", role, err)
 			}
 			if err := old.safeModel(role, was, m, want); err != nil {
 				return nil, fmt.Errorf("%s: %w", role, err)
 			}
-			models[role] = old.block(role, m)
+			models[role] = old.block(role, m, level)
 		}
 		for role := range old.Models {
 			if _, ok := want[role]; !ok {
@@ -365,7 +387,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 						put(all, name, text(v))
 					case map[string]any:
 						m := section(all, name)
-						for _, k := range []string{"harness", "provider", "model", "url", "key"} {
+						for _, k := range []string{"harness", "provider", "model", "url", "key", "effort"} {
 							s, _ := v[k].(string)
 							put(m, k, text(s))
 						}
@@ -390,7 +412,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 	}
 	for _, c := range []*Config{d.Old, d.New} {
 		for role := range c.Models {
-			if _, asked := models[role]; !asked && (d.Old.Models[role] != d.New.Models[role] || !slices.Equal(d.Old.Further[role], d.New.Further[role])) {
+			if _, asked := models[role]; !asked && (d.Old.Models[role] != d.New.Models[role] || d.Old.Efforts[role] != d.New.Efforts[role] || !slices.Equal(d.Old.Further[role], d.New.Further[role])) {
 				return nil, errByHand
 			}
 		}
@@ -405,7 +427,7 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 		if v == nil && there {
 			return nil, fmt.Errorf("the company file sets the %s, so it cannot be empty here", role)
 		}
-		if there != (v != nil) || there && !equal(d.New.block(role, got), v) {
+		if there != (v != nil) || there && !equal(d.New.block(role, got, d.New.Efforts[role]), v) {
 			return nil, errByHand
 		}
 	}
@@ -425,11 +447,11 @@ func tune(file, revision string, changes []string, edit func(old *Config) (delta
 	return d, nil
 }
 
-// block is m as the file has it for role, without empty settings. The panel does not change the further
+// block is m with its effort as the file has it for role, without empty settings. The panel does not change the further
 // models, so they are those of c.
-func (c *Config) block(role string, m Model) map[string]any {
+func (c *Config) block(role string, m Model, effort string) map[string]any {
 	out := map[string]any{}
-	for k, v := range map[string]string{"harness": m.Harness, "provider": m.Provider, "model": m.Model, "url": m.URL, "key": m.Key} {
+	for k, v := range map[string]string{"harness": m.Harness, "provider": m.Provider, "model": m.Model, "url": m.URL, "key": m.Key, "effort": effort} {
 		if v != "" {
 			out[k] = v
 		}

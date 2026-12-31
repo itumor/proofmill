@@ -85,7 +85,7 @@ func (l *running) newest() *config.Config {
 			return l.c
 		}
 		next := *with
-		next.Models, next.Further, next.Limits, next.Features = c.Models, c.Further, c.Limits, l.c.WithWays(c)
+		next.Models, next.Further, next.Efforts, next.Limits, next.Features = c.Models, c.Further, c.Efforts, c.Limits, l.c.WithWays(c)
 		if err = usable(&next, l.c); err == nil {
 			// A change that is not in the log must not count.
 			if _, err = l.log.Append(l.who, "config.used", "", shown(&next)); err == nil {
@@ -126,6 +126,9 @@ func shown(c *config.Config) map[string]any {
 	}
 	for role, m := range c.Models {
 		models[role] = strings.Join(append([]string{m.Harness + " " + m.Provider + "/" + m.Model}, c.Further[role]...), ", then ")
+		if level := c.Efforts[role]; level != "" {
+			models[role] += ", effort " + level
+		}
 	}
 	automation := map[string]config.Automation{}
 	for i, r := range c.Routes {

@@ -47,7 +47,9 @@ const (
 //
 // Of a command that failed, the lines of the whole output that name failed tests come first, between two
 // lines with $3, because the end of a long output often shows only tests that passed.
-const wrap = `log=/tmp/proofmill.log
+//
+// Its files have the process in their name, because the tests of this repo run wrap inside of wrap.
+const wrap = `log=/tmp/proofmill.$$.log
 t=
 command -v timeout >/dev/null 2>&1 && t="timeout -s KILL $4"
 $t sh -c "$1" >"$log" 2>&1 </dev/null
@@ -58,9 +60,9 @@ if [ $rc != 0 ]; then
 fi
 tail -c 20000 "$log"
 if [ -n "$2" ]; then
-	grep -E -- "$2" "$log" | grep -viE ' # (skip|todo)' >/tmp/proofmill.passed
-	printf '\n%s %s\n' "$3" "$(grep -c '' /tmp/proofmill.passed)"
-	z=$(sed -E 's/^.*(--- PASS: )/\1/; s/ *\([0-9.]+m?s\)//; s/^( *)ok [0-9]+/\1ok/; s/ # time=.*//; s/ *\[ *[0-9]+%\]//; s/^([A-Za-z0-9_]+) \(([^()]*\.)?([^.()]+\.[^.()]+)\)/\1 (\3)/; s/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|[0-9a-f]{12,}|[0-9]{4,}/#/g' /tmp/proofmill.passed | gzip -9 2>/dev/null | base64 2>/dev/null | tr -d '\n')
+	grep -E -- "$2" "$log" | grep -viE ' # (skip|todo)' >/tmp/proofmill.$$.passed
+	printf '\n%s %s\n' "$3" "$(grep -c '' /tmp/proofmill.$$.passed)"
+	z=$(sed -E 's/^.*(--- PASS: )/\1/; s/ *\([0-9.]+m?s\)//; s/^( *)ok [0-9]+/\1ok/; s/ # time=.*//; s/ *\[ *[0-9]+%\]//; s/^([A-Za-z0-9_]+) \(([^()]*\.)?([^.()]+\.[^.()]+)\)/\1 (\3)/; s/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|[0-9a-f]{12,}|[0-9]{4,}/#/g' /tmp/proofmill.$$.passed | gzip -9 2>/dev/null | base64 2>/dev/null | tr -d '\n')
 	[ ${#z} -gt $5 ] || printf '%s\n' "$z"
 else
 	printf '\n%s 0\n' "$3"
