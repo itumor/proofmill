@@ -576,7 +576,7 @@ which job runs.
 
 | Way to the model | What it reports |
 |---|---|
-| Claude Code with a subscription, through a provider of your own | the event `rate_limit_event` in `stream-json`: the window (5 hours, week, week for Opus or Sonnet, extra usage), when it starts again, and mostly only near the limit the share. It comes when the state of a limit changes, so not in every job. A refusal without a share counts as 100 % |
+| Claude Code with a subscription, through a provider of your own | the event `rate_limit_event` in `stream-json`: the window (5 hours, week, week for Opus or Sonnet, extra usage), when it starts again, and mostly only near the limit the share. Newer versions send the 5 hours and the week together, each with its share and its own time. The event comes when the state of a limit changes, so not in every job. A refusal without a share counts as 100 % |
 | Codex with a subscription | nothing: the events of `codex exec --json` hold tokens and no limits |
 | `builtin` with `anthropic` | the headers `anthropic-ratelimit-*` of each answer: requests and tokens, for each model. These are limits for a minute, never for a week |
 | `builtin` with `openai` | the headers `x-ratelimit-*` of each answer: requests and tokens, for each model. OpenAI does not say in them how long the window is |
