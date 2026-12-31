@@ -146,8 +146,9 @@ Each reason ends with its source. There are two relations:
 - **needs** comes from a person, with the label `after:KEY`. The command counts it also when `features.after_labels` is off. In
   this order only a merge of KEY ends it. That is stricter than the label today, which also lets a ticket start when KEY
   is closed. A KEY that is not in the log is named as unknown.
-- **same place** comes from the files of the two plans, compared as in the [scheduler](#scheduler), so a single Markdown file and
-  `features.scheduler.shared` hold nobody. It ends when the request of the other ticket is merged or closed, or when that
+- **same place** comes from the files of the two plans, compared as in the [scheduler](#scheduler), with one difference:
+  a file with code, such as `cli.go` or `page.html`, counts also when `features.scheduler.shared` names it. Data files on that
+  list, such as `.json`, `.yaml`, `.toml` and `.txt`, and a single Markdown file hold nobody. It ends when the request of the other ticket is merged or closed, or when that
   ticket fails without a request.
 
 Of the tickets that wait for nothing, the one goes first that most others need, also through others, then the one with
@@ -162,6 +163,12 @@ Two tickets with the same place never start together, and `limits.parallel` is t
 `proofmill order --past` looks at the merge conflicts in the log and says how many of them this order would have avoided. A
 conflict counts as avoided only when merged tickets explain it and the order would have kept each of them apart from the
 ticket with the conflict. Each line says why, or that the log does not show the cause.
+
+**What the order would cost.** When it is used to start jobs, fewer of them work side by side. Tickets that change the same
+shared code file, such as the one with all commands, would run one after the other, and each waits until the request of the one
+before is merged or closed. Today they run at the same time, and the later one may get a merge conflict. The more tickets
+need the same file, the more places of `limits.parallel` stay empty. To lose less, split a code file that nearly every ticket
+changes. Taking it off `features.scheduler.shared` does not help: the order counts it in any case, and the scheduler would then wait too.
 
 ## Recovery
 

@@ -1,0 +1,1 @@
+- Each change writes its changelog entry into its own file in `changelog.d/`, so two changes no longer conflict in `CHANGELOG.md`. `sh scripts/changelog.sh` joins the files into `[Unreleased]` at a release.

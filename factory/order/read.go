@@ -6,6 +6,7 @@ package order
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -266,10 +267,23 @@ func afterKeys(labels []string) (keys []string) {
 	return keys
 }
 
-// touch says whether two lists of areas hold each other, in the way in which the scheduler decides it.
+// touch says whether two lists of areas hold each other. The scheduler decides it, but a file with code counts
+// also when it is a shared one: jobs need not wait for each other there, and still conflict.
 func (ts *tickets) touch(a, b []string) bool {
-	yes, _ := scheduler.Overlap(ts.shared, a, b) // read has checked the only thing that can be wrong
+	if yes, _ := scheduler.Overlap(ts.shared, a, b); yes { // read has checked the only thing that can be wrong
+		return true
+	}
+	yes, _ := scheduler.Overlap(nil, slices.DeleteFunc(slices.Clone(a), data), b)
 	return yes
+}
+
+// data says whether an area is a file that holds data and no code, by its name. In doubt it is code.
+func data(area string) bool {
+	switch strings.ToLower(path.Ext(area)) {
+	case ".json", ".jsonl", ".yaml", ".yml", ".toml", ".txt", ".csv", ".ini", ".xml", ".svg", ".lock", ".mod", ".sum":
+		return true
+	}
+	return false
 }
 
 // both names the files because of which two tickets hold each other.
@@ -280,10 +294,11 @@ func (ts *tickets) both(a, b *ticket) string {
 			if !ts.touch([]string{x}, []string{y}) {
 				continue
 			}
+			narrow := x // the narrower one says more
 			if strings.HasSuffix(x, "/") || strings.ContainsAny(x, `*?[\`) {
-				x = y // the narrower one says more
+				narrow = y
 			}
-			_, file, _ := strings.Cut(x, ":")
+			_, file, _ := strings.Cut(narrow, ":")
 			if !slices.Contains(files, file) {
 				files = append(files, file)
 			}

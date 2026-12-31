@@ -27,7 +27,8 @@ An agent orchestrator that ships as one statically-linked binary with no runtime
 
 - Read the architecture section your task touches before implementing. Drift from the spec is a bug.
 - Implement adapter integrations as new packages behind the existing Go interface — additive only. When a shared mechanism lacks what the adapter needs, extend it with an optional hook (for a per-turn kind, an `agentcore.ForkPerTurnHooks` field) instead of copying it.
-- Keep documentation true in the same change. Whenever a spec, plan or code change alters the API or behavior (a feature, a fix, a refactor that changes a contract), find every document it makes wrong (architecture sections, `docs/workflow-reference.md`, adapter notes, guides, env and config references, event and API schemas, `CHANGELOG.md`) and update it in that change. A task that never mentions docs, or names only some of them, does not exempt the rest. Accepted ADRs in `docs/decisions/*.md` keep their Ask-first protection: report them as stale instead of editing them.
+- Keep documentation true in the same change. Whenever a spec, plan or code change alters the API or behavior (a feature, a fix, a refactor that changes a contract), find every document it makes wrong (architecture sections, `docs/workflow-reference.md`, adapter notes, guides, env and config references, event and API schemas) and update it in that change. A task that never mentions docs, or names only some of them, does not exempt the rest. Accepted ADRs in `docs/decisions/*.md` keep their Ask-first protection: report them as stale instead of editing them.
+- Write the changelog entry of a change into its own new file `changelog.d/<ticket>-<topic>.<added|changed|deprecated|removed|fixed|security>.md`, not into `CHANGELOG.md`; `changelog.d/README.md` says how. A plan names that file, never the whole folder.
 
 ### Ask first
 
