@@ -43,3 +43,18 @@ Yes, with a stub model on 2026-12-28. The stub knew the answers to seven issues,
 - **What it does not say:** one run for each model can be luck, and 20 planted cases are not real work.
 
 [Measure a reviewer](docs/factory/judge/README.md#measure-a-reviewer) explains the settings and every step.
+
+## One whole job with Codex as the reviewer
+
+On 2026-12-31 the factory worked on [ticket 297](https://github.com/itumor/proofmill/issues/297) of this repo, with a model of one company as the writer and a model of the other one as the reviewer. The project was at level `propose`, so a person decides about the merge.
+
+| Role | Model | Cost, as an estimate at list price |
+|---|---|---|
+| Planner | `anthropic/claude-opus-5-6` | 0.59 US dollars |
+| Writer | `anthropic/claude-opus-5-6` | 0.72 US dollars |
+| Reviewer | `openai/gpt-6.2-sol` in Codex 0.180.0 | 0.02 US dollars |
+
+- **Result:** [request 298](https://github.com/itumor/proofmill/pull/298) at the first try, without a repair. Codex approved the change and reported nothing. The person who read it afterwards found no mistake either.
+- **How it ran:** in the same private build as the score above, with a person's own plans and not with an API key. Codex answered outside the container of the factory, which is why it was only the reviewer.
+- **Not tried:** Codex as the writer, a failover from one company to the other, and the way with an API key in `docs/factory/guides/codex.md`. All three need a key of OpenAI, and the failover needs a gateway too.
+- **What it does not say:** one job is no measurement. In the 20 cases above the same model raised 5 false alarms, so Claude stays the reviewer of this repo.

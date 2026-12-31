@@ -2,7 +2,7 @@
 
 One company's model writes and the other one's reviews, so a mistake that one of them does not see has a second chance to be found. This guide adds Codex to a factory that already works, first as the reviewer and then as the writer.
 
-**Nobody has run this with a real model yet.** The tests run the real Codex 0.180.0 in the sandbox against a stand-in server. They show that the settings, the key, the commands and the cost work together. They say nothing about how well a model of OpenAI reviews or writes, what a job costs, or how the real server answers. The names, options and prices below come from the documentation of OpenAI on 2026-12-30.
+**Nobody has run the steps of this guide with a real key yet.** On 2026-12-31 a real model of OpenAI reviewed 20 test cases and one whole job in another way, with a person's own plan in a private build: `RESULTS.md` has the numbers, and 5 false alarms are among them. The tests run the real Codex 0.180.0 in the sandbox against a stand-in server. They show that the settings, the key, the commands and the cost work together. They say nothing about how well a model of OpenAI writes, what a job with a key costs, or how the real server answers. The names, options and prices below come from the documentation of OpenAI on 2026-12-30.
 
 You need Docker, Go, `make`, a clone of Proofmill, and a `factory.yaml` that works, for example from the [GitHub guide](github.md).
 
