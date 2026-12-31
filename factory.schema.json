@@ -1310,7 +1310,7 @@
           "model": {
             "type": "string",
             "minLength": 1,
-            "description": "Name of the model, as the server calls it."
+            "description": "Name of the model, as the server calls it. The page \"Change the models\" offers a list of them in the panel: from `GET /v1/models` of `anthropic`, `openai` and `openai-compatible` when `key` is an `env:` variable that is set for the panel, else the models with a known price. A name that is not in the list works too."
           },
           "models": {
             "type": "array",

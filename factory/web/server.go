@@ -79,6 +79,7 @@ type server struct {
 	broken    bool            // the settings file has a mistake, and env.Config is the last good one
 	first     bool            // there is no settings file yet, and this panel writes it
 
+	lists  *lists     // the models that the providers offer
 	saving sync.Mutex // one change of the settings after the other
 	enter  string     // the unused word of the link, only with --local
 	local  bool
@@ -115,7 +116,7 @@ func newServer(ctx context.Context, e command.Env, public string, local bool) (*
 	if err != nil {
 		return nil, err
 	}
-	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, doctor: Doctor, checking: map[string]bool{}, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local}
+	s := &server{env: e, log: log, public: u, start: Start, look: afterwards.Look, undo: afterwards.Undo, doctor: Doctor, checking: map[string]bool{}, life: ctx, sessions: map[string]session{}, key: []byte(random()), local: local, lists: newLists()}
 	s.first = local && e.File != "" && config.Missing(e.File)
 	s.reload()
 	p, err := s.policy()

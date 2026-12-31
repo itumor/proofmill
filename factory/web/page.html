@@ -481,13 +481,16 @@
 <div class="cards">
 {{range .Roles}}<fieldset><legend>{{t .Role}}</legend><input type="hidden" name="role{{.N}}" value="{{.Role}}">
 <p><label for="kind{{.N}}">Runs in</label><select id="kind{{.N}}" name="kind{{.N}}"><option value="">No model</option>{{range .Kinds}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Text}}</option>{{end}}</select></p>
-<p><label for="model{{.N}}">Name of the model</label><input id="model{{.N}}" name="model{{.N}}" value="{{.M.Model}}" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="h-model{{.N}}"><small id="h-model{{.N}}">As the server calls it.</small></p>
+<p><label for="model{{.N}}">Name of the model</label><select id="model{{.N}}" name="model{{.N}}" aria-describedby="h-model{{.N}}">{{range .Groups}}<optgroup label="{{t .Title}}">{{range .Options}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{t .Text}}</option>{{end}}</optgroup>{{end}}<option value=""{{if not .Listed}} selected{{end}}>Another name</option></select>
+<span class="other"><label for="other{{.N}}">Another name</label><input id="other{{.N}}" name="other{{.N}}" value="{{.Other}}" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="h-other{{.N}}"><small id="h-other{{.N}}">As the server calls it. It counts only with the choice "Another name".</small></span>
+<small id="h-model{{.N}}">Choose one of the provider under "Runs in".{{with .From}} {{t .}}{{end}}{{with .Price}} <b>{{t .}}</b>{{end}}</small></p>
 <p><label for="effort{{.N}}">Thinking</label><select id="effort{{.N}}" name="effort{{.N}}" aria-describedby="h-effort{{.N}}"><option value="">Default of the model</option>{{range .Efforts}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Text}}</option>{{end}}</select><small id="h-effort{{.N}}">How hard the model thinks. More takes longer and costs more. OpenCode takes no level.</small></p>
 <p><label for="key{{.N}}">Variable that holds the key</label><input id="key{{.N}}" name="key{{.N}}" value="{{.Key}}" placeholder="PROOFMILL_MODEL_KEY" autocomplete="off" spellcheck="false" aria-describedby="h-key{{.N}}"><small id="h-key{{.N}}">Only the name, never the key itself. It starts with PROOFMILL_ and is set where the factory runs.{{if .Kept}} The key comes from a file or a command now. Leave this empty to keep that.{{end}}</small></p>
 <p><label for="url{{.N}}">Address of the server</label><input id="url{{.N}}" name="url{{.N}}" type="url" value="{{.M.URL}}" placeholder="https://" aria-describedby="h-url{{.N}}"><small id="h-url{{.N}}">Empty for Anthropic and OpenAI themselves. The others need one.</small></p>
 </fieldset>
 {{end}}</div>
-<div class="bar"><button name="step" value="check">Review the change</button> <a href="/setup">Cancel</a></div>
+<p>The lists come from the saved servers with the saved keys, and an answer counts for an hour. A model with "no known price" needs one in <code>model_choice.prices</code> before a job can use it.</p>
+<div class="bar"><button name="step" value="check">Review the change</button> <button name="step" value="list" class="quiet" formnovalidate>Read the list again</button> <a href="/setup">Cancel</a></div>
 </form>
 {{template "bottom"}}{{end}}
 

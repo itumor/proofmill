@@ -576,9 +576,14 @@ func init() {
 		Roles:     []string{"writer"}, // empty: every role
 		Sandbox:   "ours",             // empty: the one of features.sandbox
 		Needs:     func(e ports.Env) []string { return nil }, // what still has to happen, one sentence each
+		Offers:    listModels,         // the models to choose from in the panel; nil: the providers are asked
 	})
 }
 ```
+
+`Offers` returns a `[]ports.Offer`, each with a name and, when it is known, the thinking levels. The panel
+shows at most 200 of them, waits 5 seconds and keeps the list for an hour. When it fails, the page shows the
+models with a known price and not the error.
 
 Leave `features.sandbox.provider` at `docker` or `kubernetes`: the roles of this way get its sandbox by
 themselves, and the checks and all other roles keep the usual one. Such a sandbox can show
@@ -712,6 +717,15 @@ open at the same time.
 | `prices` | USD per million tokens for each model: `input`, `output`, `cache_read`, `cache_write` |
 
 A model of a paid provider without a known price is refused, because its limit could not work.
+
+**Where the list of models comes from.** The page **Setup, Change the models** asks the provider with
+`GET /v1/models`, for `anthropic`, `openai` and `openai-compatible`. It uses the saved address, or the
+provider's own when none is set, and the saved key, when that is an `env:` variable that is set for the
+process of the panel. What somebody only typed into the form is never asked. An answer counts for an hour,
+a failure for a minute, and the button **Read the list again** asks at once. Without such a key, without a
+usable answer in 5 seconds, and always for `bedrock` and `vertex`, the list shows the models with a known
+price, and one line says why. A key in a `file:` or from an `exec:` command counts as no key here. When the
+provider reports the thinking levels of a model, the list "Thinking" offers only those.
 
 `make -C deploy harness` builds the images of OpenCode (MIT) and Codex (Apache-2.0). Claude Code has
 commercial terms that each user accepts, so there is no recipe for it here: build your own image and

@@ -214,8 +214,9 @@ type level struct {
 }
 
 // efforts lists the levels that role can have. The harness is a choice of the same form, so without levels of
-// the way these are those of every harness, and a level that not all of them have says whose it is.
-func efforts(c *config.Config, role, now string) (out []level) {
+// the way these are those of every harness, and a level that not all of them have says whose it is. A level that
+// the provider does not report for the chosen model is left out.
+func efforts(c *config.Config, role, now string, chosen ports.Offer) (out []level) {
 	names := ports.WayOf(ports.Env{Config: c}, c.Way(role)).Efforts
 	have, all := map[string][]string{}, 0
 	if len(names) == 0 {
@@ -234,6 +235,7 @@ func efforts(c *config.Config, role, now string) (out []level) {
 			}
 		}
 	}
+	names = chosen.Levels(names)
 	if now != "" && !slices.Contains(names, now) {
 		names = append(names, now) // a choice that is wrong must not go away without a word
 	}
@@ -249,11 +251,12 @@ func efforts(c *config.Config, role, now string) (out []level) {
 
 func (s *server) modelsForm(v *visit) {
 	if c, rev, ok := s.open(v); ok {
-		s.models(v, http.StatusOK, c, rev, roles(c), c.Models, c.Efforts, "")
+		s.models(v, http.StatusOK, c, rev, roles(c), c.Models, c.Efforts, "", false)
 	}
 }
 
-func (s *server) models(v *visit, status int, c *config.Config, rev string, names []string, all map[string]config.Model, effort map[string]string, wrong string) {
+// models shows the form. With fresh it asks the providers for their models at once.
+func (s *server) models(v *visit, status int, c *config.Config, rev string, names []string, all map[string]config.Model, effort map[string]string, wrong string, fresh bool) {
 	type choice struct {
 		Value, Text string
 		On          bool
@@ -265,11 +268,14 @@ func (s *server) models(v *visit, status int, c *config.Config, rev string, name
 		M         config.Model
 		Kinds     []choice
 		Efforts   []level
+		choices
 	}
 	var list []role
+	groups := s.groups(v, c, names, fresh)
 	for n, name := range names {
 		m := all[name]
-		x := role{N: n, Role: name, M: m, Efforts: efforts(c, name, effort[name]), Key: variable(m.Key), Kept: m.Key != "" && !strings.HasPrefix(m.Key, "env:")}
+		chosen := choose(c, name, groups[name], m)
+		x := role{N: n, Role: name, M: m, choices: chosen, Efforts: efforts(c, name, effort[name], chosen.offer), Key: variable(m.Key), Kept: m.Key != "" && !strings.HasPrefix(m.Key, "env:")}
 		if x.Kept {
 			x.Key = ""
 		}
@@ -292,6 +298,8 @@ func (s *server) modelsChange(v *visit) {
 	}
 	rev, step := v.r.PostFormValue("revision"), v.r.PostFormValue("step")
 	want, effort, names := map[string]config.Model{}, map[string]string{}, []string{}
+	filled := map[string]config.Model{} // also what stands beside "No model"
+	levels := map[string]string{}
 	for n := range 50 {
 		i := strconv.Itoa(n)
 		role := field(v, "role"+i)
@@ -299,20 +307,21 @@ func (s *server) modelsChange(v *visit) {
 			break
 		}
 		names = append(names, role)
-		m := config.Model{Model: field(v, "model"+i), URL: field(v, "url"+i)}
+		m := config.Model{Model: modelName(v, i), URL: field(v, "url"+i)}
 		var chosen bool
-		if m.Harness, m.Provider, chosen = strings.Cut(field(v, "kind"+i), " "); !chosen {
-			continue // no model
-		}
+		m.Harness, m.Provider, chosen = strings.Cut(field(v, "kind"+i), " ")
 		if key := field(v, "key"+i); key != "" {
 			m.Key = "env:" + key
 		} else if old := c.Models[role].Key; !strings.HasPrefix(old, "env:") {
 			m.Key = old // a file or a command that the config names stays
 		}
-		want[role], effort[role] = m, field(v, "effort"+i)
+		filled[role], levels[role] = m, field(v, "effort"+i)
+		if chosen { // or no model
+			want[role], effort[role] = m, levels[role]
+		}
 	}
-	if step == "back" {
-		s.models(v, http.StatusOK, c, rev, names, want, effort, "")
+	if step == "back" || step == "list" {
+		s.models(v, http.StatusOK, c, rev, names, filled, levels, "", step == "list")
 		return
 	}
 	var d *config.Draft
@@ -339,7 +348,7 @@ func (s *server) modelsChange(v *visit) {
 		s.say(v.w, http.StatusConflict, sentence(err))
 		return
 	} else if err != nil {
-		s.models(v, http.StatusUnprocessableEntity, c, rev, names, want, effort, sentence(err))
+		s.models(v, http.StatusUnprocessableEntity, c, rev, names, filled, levels, sentence(err), false)
 		return
 	}
 	var notes []string
@@ -347,6 +356,9 @@ func (s *server) modelsChange(v *visit) {
 		was, is := d.Old.Models[role], d.New.Models[role]
 		if was == is && d.Old.Efforts[role] == d.New.Efforts[role] {
 			continue
+		}
+		if note := s.unreported(v, c, role, is, d.New.Efforts[role]); note != "" {
+			notes = append(notes, note)
 		}
 		if more := d.New.Further[role]; len(more) > 0 {
 			notes = append(notes, fmt.Sprintf("The %s keeps its further models: %s. They go to the same server with the same key, and only factory.yaml changes them.", role, strings.Join(more, ", ")))
