@@ -382,10 +382,15 @@ func (f *Forge) Merge(ctx context.Context, repo, id, expectedHead string) error 
 					return ports.NotAsked(fmt.Errorf("not merged after a wait for the forge: %w", err))
 				}
 			}
-			err := f.merge(ctx, repo, id, expectedHead)
+			if err := ctx.Err(); err != nil {
+				return said(err)
+			}
+			// From here on nobody may hang up. Gitea stops its own push when the caller is gone: then the change is in
+			// the target branch, the request stays open, and Gitea refuses it for ever. The client has its own time limit.
+			err := f.merge(context.WithoutCancel(ctx), repo, id, expectedHead)
 			var h *httpError
 			if err != nil && (!errors.As(err, &h) || h.code >= 500) { // no clear answer, for example a lost connection
-				if now, again := f.get(patient, repo, id); again == nil && now.state == "merged" && now.Head == expectedHead {
+				if now, again := f.get(context.WithoutCancel(patient), repo, id); again == nil && now.state == "merged" && now.Head == expectedHead {
 					return nil
 				}
 			}

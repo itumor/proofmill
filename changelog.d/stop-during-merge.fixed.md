@@ -1,0 +1,1 @@
+- When the factory is stopped in the middle of a merge, it waits for the answer of the forge first, for two minutes at most. Before, Gitea could stop halfway: the change was in the target branch, but the request stayed open and could never be merged.
