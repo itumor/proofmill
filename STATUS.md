@@ -30,7 +30,7 @@ States: `todo`, `working`, `proven`, `failed`, `UNPROVEN`. `proven` means: a sep
 | 10 | Memory | proven | `learn` TestMemoryKeepsTheUsefulLessonAndRemovesTheHarmfulOne with a scripted worker | With a real model: a model key |
 | 11 | Gates and roles | proven | `govern` TestPanel, TestAutonomyOnGitea, TestUnsafe; `factory/web` TestLogin, TestRolesAndForms, TestApprovals, TestLine, TestLive, TestSetupShowsNoSecret | Entra, Okta or Google as the login: Dex is proven (`govern` TestNumberedTicketWithRealLogin) |
 | 12 | Audit and cost | proven | `govern` TestRunOverItsLimitIsStopped, TestOpenTelemetryCollector; `run` TestALimitStopsAHarnessBetweenTwoCalls; `factory/audit` TestHiddenChanges, TestTampering | |
-| 13 | Model choice | proven | `run` TestJobWithHarness with OpenCode and Codex on a stub model, TestPlannerWriterAndReviewerInOneJob, TestModelChoiceOff | Real calls to any provider: a model key. Claude Code: its terms accepted by a person |
+| 13 | Model choice | proven | `run` TestJobWithHarness with OpenCode and Codex on a stub model, TestPlannerWriterAndReviewerInOneJob, TestModelChoiceOff | Real models of Anthropic and OpenAI worked together in one job, but not with an API key (`RESULTS.md`). Codex as the writer and a failover between companies: a key of OpenAI. Claude Code: its terms accepted by a person |
 | 14 | Self-host | proven | `run` TestComposeWithoutInternet, TestChart (kind) | |
 | 15 | Own GitLab | proven | `connect` TestGitLab against GitLab CE 19.6.4 | GitHub Enterprise Server: `PROOFMILL_GHES_*` |
 | 16 | Jira Data Center | proven | `factory/intake` TestJiraDataCenterContract, TestJiraDataCenterControls against the public API docs | A real server: `PROOFMILL_JIRA_DC_*` |
