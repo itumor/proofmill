@@ -241,7 +241,7 @@ This only informs. It changes no start.
 Each reason ends with its source. There are three relations:
 
 - **needs** comes from a person, with the label `after:KEY`. The command counts it also when `features.after_labels` is off. In
-  this order only a merge of KEY ends it. That is stricter than the label today, which also lets a ticket start when KEY
+  this order only a merge of KEY ends it, or a KEY that [another merge solved](#a-ticket-that-another-merge-solved). That is stricter than the label today, which also lets a ticket start when KEY
   is closed. A KEY that is not in the log is named as unknown.
 - **same place** comes from the files of the two plans, compared as in the [scheduler](#scheduler), with one difference:
   a file with code, such as `cli.go` or `page.html`, counts also when `features.scheduler.shared` names it. Data files on that
@@ -314,8 +314,8 @@ the other open tickets, right after its plan is made. It names two relations:
 
 - **needs**: one of the two needs the result of the other one, whichever of them was planned first. It waits until the request of the other
   ticket is merged. One that already works is not stopped.
-- **same thing**: both want the same. The younger ticket waits until the older one is merged or closed. Then look whether it is still needed,
-  because the factory does not close it.
+- **same thing**: both want the same. The younger ticket waits until the older one is merged or closed. After the merge the factory
+  looks whether it is [solved already](#a-ticket-that-another-merge-solved).
 
 Each relation comes with a quote, and the factory looks it up. When it does not stand word for word in the ticket that would wait,
 the relation is dropped and holds nobody. The reason of the job shows the quote, such as
@@ -339,6 +339,29 @@ from the next plan of that ticket.
 - It is not asked when no other ticket with a plan is open, when the role has no model, or for the updates of a bot and a first test. A ticket whose text seems to hold a secret is not compared.
 - When the model fails or gives no usable answer, the log says so in the record `relations`, and the ticket goes on without a relation. It takes no try.
 - Without the switch no model is asked.
+
+### A ticket that another merge solved
+
+When a ticket waited because of **same thing**, from the label `same:KEY` or from the model, and the request of the other ticket was merged since its plan
+was made, its job first runs the acceptance checks of its own plan in the sandbox. Each check runs once on the newest commit of the target branch and once
+on the commit before that merge. No model is asked, and no writer runs.
+
+| What the checks say | What happens |
+|---|---|
+| every one passes now, and at least one failed before the merge | The ticket is closed. Its comment names the request and shows each check before and now. |
+| one still fails | The ticket stays open and gets a new plan. A plan that stands in the ticket stays as it is. |
+| every one passed before the merge too | That proves nothing, so the ticket stays open and the job goes on as usual. |
+
+A check that passed before is listed in the comment as no proof. The job ends as `solved`, and `proofmill results` counts it as closed without a merge. The record
+`solved` in the audit log holds the two commits, the request and each check. A ticket that waits with `after:` for the solved one can start then.
+
+- The same plan is compared once with the same merges, also after a restart. When the tracker does not answer, the job fails, and the next run closes the ticket with the same proof.
+- When you want more, open the ticket again and give it back its first status. The job then starts like any other.
+- Nothing is closed when somebody changed, moved or closed the ticket, when `close_ticket: false` stands in the route, when the tickets are files, when a
+  [drain](#after-a-drain) left work of the job, or when `features.tests.together` applies to a plan of several repos.
+- The forge has to say how the request was merged. An external program that serves as the forge does not, and then the job goes on as usual. In a plan of
+  several repos the other ticket needs a merged request in each of them.
+- The approval of the plan comes first, so a plan that waits for a person is not compared yet.
 
 ## Recovery
 

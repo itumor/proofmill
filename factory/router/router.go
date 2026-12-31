@@ -40,7 +40,7 @@ import (
 
 type Result struct {
 	Ticket   string   `json:"ticket"`
-	State    string   `json:"state"` // opened, exists, planned, waiting, checked, refused, failed
+	State    string   `json:"state"` // opened, exists, planned, waiting, checked, solved, refused, failed
 	Requests []string `json:"requests,omitempty"`
 	Reason   string   `json:"reason,omitempty"`
 	Warning  string   `json:"warning,omitempty"` // unsafe mode
@@ -60,6 +60,7 @@ type Router struct {
 	cfg         *config.Config
 	route       config.Route
 	project     string // the name of the route for people, under which its money is booked
+	closes      bool   // whether the route may close a ticket
 	log         *audit.Log
 	actor, role string
 
@@ -297,9 +298,9 @@ func (s *Shared) begin(key, data string) (end func(), ok bool) {
 
 // New makes the providers of one route. data is a private folder of the route.
 func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data string) (*Router, error) {
-	project, off := results.Name(route), !route.Baseline()
+	project, off, closes := results.Name(route), !route.Baseline(), route.Closes()
 	route.Name, route.CloseTicket, route.BaselineTest = "", nil, nil // none makes new work out of a finished ticket
-	r := &Router{noBaseline: off, cfg: c, route: route, project: project, log: log, actor: actor, role: role, data: data,
+	r := &Router{noBaseline: off, cfg: c, route: route, project: project, closes: closes, log: log, actor: actor, role: role, data: data,
 		program: cmp.Or(binary(), time.Now().String())} // now, because an update may replace the file while this process runs
 	env := ports.Env{Config: c, Route: route, Data: data, Record: r.record}
 	var err error
@@ -409,7 +410,7 @@ func (r *Router) newest() *Router {
 	if c == now.cfg {
 		return now
 	}
-	n := &Router{cfg: c, route: r.route, project: r.project, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
+	n := &Router{cfg: c, route: r.route, project: r.project, closes: r.closes, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
 		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, program: r.program, ledger: r.ledger}
 	if err := n.provide(ports.Env{Config: c, Route: r.route, Data: r.data, Record: r.record}); err != nil {
 		fmt.Fprintln(os.Stderr, "the new settings cannot be used, so the ones before stay:", err)
@@ -1015,6 +1016,11 @@ func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) 
 	j.queued = j.route.Orchestrate
 	if state, err := j.approved(ctx, j.ticket); state != "" {
 		return state, err
+	}
+	if len(together) == 0 { // else the checks need all repos side by side, and nobody knows which state of each was before
+		if state, err := j.solvedBefore(ctx, given == nil); state != "" {
+			return state, err
+		}
 	}
 	if state, err := j.turn(ctx, given == nil); state != "" {
 		return state, err

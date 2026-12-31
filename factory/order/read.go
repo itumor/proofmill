@@ -25,7 +25,7 @@ const (
 	running              // it works, and takes one of the parallel places
 	open                 // its request waits for a merge, which takes no place
 	merged
-	closed // by a person, without a merge
+	closed // without a merge
 	failed
 )
 
@@ -289,6 +289,9 @@ func (t *ticket) settle(j *results.Job) {
 		if t.merged = j.Merged; t.merged.IsZero() {
 			t.merged = j.Last
 		}
+	case j.Outcome == results.Closed && t.last == "solved":
+		// Another merge brought what it wanted, so whoever needs it goes on. It changed no file itself.
+		t.state, t.merged, t.ended, t.areas = merged, j.Last, j.Last, nil
 	case j.Outcome == results.Closed:
 		t.state = closed
 	case j.Outcome == results.Running && (t.live || !t.requested):
