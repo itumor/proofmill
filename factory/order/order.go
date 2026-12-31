@@ -2,11 +2,15 @@ package order
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
+	"github.com/itumor/proofmill/factory/results"
+	"github.com/itumor/proofmill/factory/scheduler"
 )
 
 // Sources of a relation.
@@ -40,7 +44,8 @@ type Pair struct{ A, B, Why string }
 
 // Order is what the relations of the open tickets say.
 type Order struct {
-	Parallel int // limits.parallel
+	Parallel int      // limits.parallel
+	Starts   []string // the projects whose jobs start in this order; the others only show it
 	Underway []Ticket
 	Next     []Ticket // would start now, all at once, the first one first
 	Ready    []Ticket // waits for nothing but a free place
@@ -56,23 +61,19 @@ func Make(recs []audit.Record, c *config.Config, now time.Time) (*Order, error) 
 		return nil, err
 	}
 	o := &Order{Parallel: int(c.Limit("parallel"))}
-	free := o.Parallel
-	needed, passes := map[*ticket]int{}, map[*ticket]int{}
-	var under, rest []*ticket
-	for _, t := range ts.all {
-		switch {
-		case t.underway():
-			under = append(under, t)
-		case t.state == waiting:
-			rest = append(rest, t)
-			passes[t] = ts.passes(t)
-			for u := range ts.reach(t, stillOpen) {
-				if u != t {
-					needed[u]++
-				}
-			}
+	for _, r := range c.Routes {
+		if r.Orchestrate {
+			o.Starts = append(o.Starts, results.Name(r))
 		}
 	}
+	free := o.Parallel
+	var under []*ticket
+	for _, t := range ts.all {
+		if t.underway() {
+			under = append(under, t)
+		}
+	}
+	rest, needed, passes := ts.line()
 	entry := func(t *ticket, waits []Wait) Ticket {
 		return Ticket{Key: t.key, Running: t.state == running, NeededBy: needed[t], Size: len(t.areas), Passed: passes[t], Waits: waits}
 	}
@@ -90,11 +91,6 @@ func Make(recs []audit.Record, c *config.Config, now time.Time) (*Order, error) 
 			waits[t] = ts.after(waits[t], t, u)
 		}
 	}
-	// ponytail: a folder in a plan counts like one file, because the log does not say what is in it.
-	slices.SortStableFunc(rest, func(a, b *ticket) int {
-		first := func(t *ticket) int { return min(passes[t]/passedOver, 1) }
-		return cmp.Or(cmp.Compare(first(b), first(a)), cmp.Compare(needed[b], needed[a]), cmp.Compare(len(a.areas), len(b.areas)), older(a, b))
-	})
 
 	var chosen []*ticket // hold their place from now on, also when no parallel place is free yet
 	for _, t := range rest {
@@ -135,6 +131,198 @@ func Make(recs []audit.Record, c *config.Config, now time.Time) (*Order, error) 
 		o.Waiting = append(o.Waiting, entry(t, waits[t]))
 	}
 	return o, nil
+}
+
+// line returns the waiting tickets, the one that goes first before all others, with how many open tickets need
+// each one and how often it was passed over.
+func (ts *tickets) line() (rest []*ticket, needed, passes map[*ticket]int) {
+	needed, passes = map[*ticket]int{}, map[*ticket]int{}
+	for _, t := range ts.all {
+		if t.state != waiting {
+			continue
+		}
+		rest = append(rest, t)
+		passes[t] = ts.passes(t)
+		for u := range ts.reach(t, stillOpen) {
+			if u != t {
+				needed[u]++
+			}
+		}
+	}
+	// ponytail: a folder in a plan counts like one file, because the log does not say what is in it.
+	slices.SortStableFunc(rest, func(a, b *ticket) int {
+		first := func(t *ticket) int { return min(passes[t]/passedOver, 1) }
+		return cmp.Or(cmp.Compare(first(b), first(a)), cmp.Compare(needed[b], needed[a]), cmp.Compare(len(a.areas), len(b.areas)), older(a, b))
+	})
+	return rest, needed, passes
+}
+
+// Patience is how long a ticket that could start, and does not, holds the ones behind it. The orchestrator
+// offers a waiting ticket again within a few minutes. One that nobody offers any more must not hold others for ever.
+const Patience = 10 * time.Minute
+
+// Start is the answer to the question whether one ticket may start now.
+type Start struct {
+	Waits  []Wait // empty: it may start
+	Person bool   // only a person can end one of these waits
+
+	// Merged are the tickets whose merge changed Files of the plan after the planner began with it.
+	Merged, Files []string
+}
+
+// MayStart says whether the ticket key may start now. labels and areas ("repo:file" of its plan) are those that
+// it has now, because the log may know older ones. Unlike in Make, a ticket that works holds others only
+// once the log says that its plan was let through: until then it asks this question too.
+func MayStart(recs []audit.Record, c *config.Config, now time.Time, key string, labels, areas []string) (*Start, error) {
+	ts, err := read(recs, c, now)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(ts.all, func(t *ticket) bool { return t.key == key })
+	if i < 0 {
+		i = len(ts.all)
+		ts.all = append(ts.all, &ticket{key: key, began: now})
+	}
+	t := ts.all[i]
+	ts.byKey[strings.ToLower(key)] = t
+	for _, state := range t.requests {
+		if state == "open" { // its files are its own already
+			return &Start{}, nil
+		}
+	}
+	var under []*ticket
+	for _, u := range ts.all {
+		switch {
+		case u == t:
+			u.state, u.person, u.needs, u.areas = waiting, "", afterKeys(labels), areas
+			if u.planned.IsZero() {
+				u.planned = now
+			}
+		case u.state == running && u.now() == nil:
+			u.state = waiting
+		case u.underway():
+			under = append(under, u)
+		}
+	}
+
+	s := &Start{Waits: ts.held(t)}
+	s.Person = len(s.Waits) > 0
+	for _, w := range ts.needWaits(t) {
+		u := ts.find(w.For)
+		if u == t { // held has said it already
+			continue
+		}
+		s.Person = s.Person || u == nil || u.state == failed || u.state == closed
+		s.Waits = append(s.Waits, w)
+	}
+	for _, u := range under {
+		s.Waits = ts.after(s.Waits, t, u)
+	}
+	rest, _, _ := ts.line()
+	var chosen []*ticket // would start before t
+	for _, u := range rest[:slices.Index(rest, t)] {
+		free := u.person == "" && len(u.areas) > 0 && !u.planned.IsZero() && len(ts.held(u)) == 0 && len(ts.needWaits(u)) == 0 &&
+			now.Sub(ts.since(u)) < Patience
+		for _, x := range slices.Concat(under, chosen) {
+			free = free && !ts.touch(u.areas, x.areas)
+		}
+		if free {
+			chosen = append(chosen, u)
+			s.Waits = ts.after(s.Waits, t, u)
+		}
+	}
+	ts.outdated(t, s)
+	return s, nil
+}
+
+// since is when the last thing ended that held t, as far as the log knows it: a ticket with its files, a
+// ticket that it needs, or its own last step.
+func (ts *tickets) since(t *ticket) time.Time {
+	last := t.heard
+	later := func(at time.Time) {
+		if at.After(last) {
+			last = at
+		}
+	}
+	for _, u := range ts.all {
+		needs := slices.ContainsFunc(t.needs, func(key string) bool { return ts.find(key) == u })
+		if u == t || !needs && !ts.touch(t.areas, u.areas) {
+			continue
+		}
+		for _, s := range u.spans {
+			later(s.to)
+		}
+		if u.state == merged || u.state == closed {
+			later(u.ended) // the factory often sees it later than it was
+		}
+	}
+	return last
+}
+
+// outdated puts into s which merges changed files of the plan of t since the planner began with it. A document
+// counts too: it holds nobody, but the plan was made for its old text.
+func (ts *tickets) outdated(t *ticket, s *Start) {
+	if t.thought.IsZero() {
+		return
+	}
+	for _, u := range ts.all {
+		if u == t {
+			continue
+		}
+		found := false
+		for _, l := range u.landed {
+			if !l.at.After(t.thought) {
+				continue
+			}
+			for _, area := range u.changes(l.repo) {
+				if !slices.ContainsFunc(t.areas, func(a string) bool {
+					yes, _ := scheduler.Overlap(nil, []string{a}, []string{area})
+					return yes || strings.EqualFold(a, area)
+				}) {
+					continue
+				}
+				found = true
+				if _, file, _ := strings.Cut(area, ":"); !slices.Contains(s.Files, file) {
+					s.Files = append(s.Files, file)
+				}
+			}
+		}
+		if found {
+			s.Merged = append(s.Merged, u.key)
+		}
+	}
+}
+
+// changes returns the areas that the last change of t in repo touched. An older log does not say it, and then the plan counts.
+func (t *ticket) changes(repo string) (areas []string) {
+	for _, f := range t.changed[repo] {
+		areas = append(areas, repo+":"+f)
+	}
+	if len(areas) > 0 {
+		return areas
+	}
+	return slices.DeleteFunc(slices.Clone(t.areas), func(a string) bool { return !strings.HasPrefix(a, repo+":") })
+}
+
+// Reason says in one line for what the ticket waits.
+func (s *Start) Reason() string {
+	var out []string
+	for _, w := range s.Waits {
+		if w.For == "" {
+			out = append(out, w.Why)
+		} else {
+			out = append(out, "waits for "+w.For+": "+w.Why)
+		}
+	}
+	return results.Plain(strings.Join(out, "; "))
+}
+
+// Outdated says in one line why the plan is not right any more, or "".
+func (s *Start) Outdated() string {
+	if len(s.Merged) == 0 {
+		return ""
+	}
+	return results.Plain(fmt.Sprintf("the merge of %s changed %s", some(s.Merged), some(s.Files)))
 }
 
 // after adds that t waits for the files of u, unless it waits for u already: a person counts before the files.

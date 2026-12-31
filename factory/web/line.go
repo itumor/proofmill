@@ -272,14 +272,19 @@ func (j *row) Rework() (n int) {
 // Group sorts the jobs into what a person wants to know first.
 func (j *row) Group() string {
 	switch {
-	case j.State == "waiting":
+	case j.State == "waiting" && !j.turn():
 		return "waiting"
-	case j.State == "running" || j.State == "approved":
+	case j.State == "waiting" || j.State == "running" || j.State == "approved":
 		return "running"
 	case j.State == "refused" || j.State == "failed" || j.State == "reverted":
 		return "stopped"
 	}
 	return "done"
+}
+
+// turn says that the job waits for another ticket and not for a person.
+func (j *row) turn() bool {
+	return j.State == "waiting" && results.InOrder(j.Reason) && !results.ByPerson(j.Reason)
 }
 
 // Where names the station of a job that has not left the line.
@@ -432,12 +437,16 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		var p struct {
 			Plan, Limit int
 			Cause       string
+			Outdated    bool
 		}
 		read(&p)
-		note := fmt.Sprintf("new plan %d of %d", p.Plan, p.Limit)
+		note, why := fmt.Sprintf("new plan %d of %d", p.Plan, p.Limit), "no change for the old one got through"
+		if p.Outdated {
+			note, why = "new plan", "the old one is out of date"
+		}
 		j.Marks = [len(stations)]mark{atStart: j.Marks[atStart]}
 		j.set(atPlan, "now", note)
-		j.State, j.Reason = "running", "N"+note[1:]+", because no change for the old one got through: "+p.Cause
+		j.State, j.Reason = "running", "N"+note[1:]+", because "+why+": "+p.Cause
 		j.Rounds = append(j.Rounds, round{Try: note, Refused: p.Cause, At: r.At})
 	case "ticket.gone":
 		read(&d)
@@ -616,6 +625,14 @@ func (j *row) end(r audit.Record, state string) {
 			j.Marks[j.at] = mark{"failed", j.Reason}
 		}
 	case "waiting":
+		if results.InOrder(j.Reason) { // its plan is approved, also when an earlier run said so
+			for i := atPlan; i < atBuild; i++ {
+				if j.Marks[i].State != "passed" {
+					j.Marks[i] = mark{"passed", ""}
+				}
+			}
+			j.at = atBuild
+		}
 		j.Marks[j.at] = mark{"waiting", j.Reason}
 	default: // planned, checked: the config asks for no more
 		if j.Marks[j.at].State == "now" {

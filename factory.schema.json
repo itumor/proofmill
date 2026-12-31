@@ -294,6 +294,11 @@
             "default": false,
             "description": "Let a job wait while an open request of another ticket changes a file or folder of its plan. The job writes nothing, names that request, and starts in a later run once it is merged or closed. Single Markdown files and the files in `features.scheduler.shared` do not count."
           },
+          "orchestrate": {
+            "type": "boolean",
+            "default": false,
+            "description": "Start a job only when the order that `proofmill order` shows lets it. Tickets that change the same file with code run one after the other: the second one waits until the first one fails, or until its request is merged or closed. A ticket with the label `after:KEY` waits for the merge of KEY. After a merge that changed files of its plan, a waiting ticket gets a new plan before it starts. Fewer jobs then run side by side. It needs `features.audit`, and neither `auto_mode` nor `mode` turns it on."
+          },
           "repeat_stop": {
             "type": "boolean",
             "default": false,

@@ -298,7 +298,9 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 			j.repaired, j.at = true, atBuild
 		}
 	case "replan":
-		j.repaired, j.at = true, atPlan
+		var n struct{ Outdated bool }
+		read(&n)
+		j.repaired, j.at = j.repaired || !n.Outdated, atPlan // nothing was wrong with a plan that is only too old
 	case "ticket.kept":
 		j.hands = true
 		return false
@@ -460,6 +462,9 @@ func (j *Job) end(r audit.Record, state string, at time.Time) {
 	}
 	json.Unmarshal(r.Detail, &d)
 	j.state, j.ended = state, true
+	if state == "waiting" && InOrder(d.Result.Reason) { // its plan is approved, also when an earlier run said so
+		j.at = atBuild
+	}
 	if j.label = d.After; j.label { // it did not begin, even when an earlier run had a plan
 		j.at = atStart
 	}
@@ -686,6 +691,18 @@ var address = regexp.MustCompile(`https?://\S+`)
 // noRequest is the next step of a job that did all it may: its change passed every check. compare knows it by this text.
 const noRequest = "The change passed its checks, but opening requests is switched off."
 
+// ordered and stuck end the reasons of a job that waits for its turn, as the router writes them. The second one
+// says that only a person can end the wait.
+const (
+	ordered = "(orchestrate)"
+	stuck   = ", so a person has to look " + ordered
+)
+
+// InOrder reports whether a job with this reason waits for its turn among the tickets, and ByPerson whether
+// only a person can end that.
+func InOrder(reason string) bool  { return strings.HasSuffix(reason, ordered) }
+func ByPerson(reason string) bool { return strings.HasSuffix(reason, stuck) }
+
 // waits says what a person has to do.
 func (j *Job) waits(c *config.Config, now time.Time) {
 	switch j.state {
@@ -740,6 +757,10 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 		}
 	default:
 		switch {
+		case ByPerson(j.reason):
+			j.Next = "Read the reason. Then see to the ticket that it names, or take away the after: label."
+		case InOrder(j.reason):
+			j.Note = "it starts by itself when the order of the tickets lets it, and nobody has to do anything now"
 		case strings.Contains(j.reason, "limit open_requests"):
 			j.Next = "Merge or close some open requests. Then start a run."
 		case strings.Contains(j.reason, "(hold_overlap)"):
@@ -757,7 +778,7 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 
 // Needs says whether a person has to do something for this job.
 func (j *Job) Needs() bool {
-	return j.Outcome == Waiting || j.Outcome == Stopped && !j.goesOn() || j.Outcome == Broke && !j.Healing
+	return j.Outcome == Waiting && (!InOrder(j.reason) || ByPerson(j.reason)) || j.Outcome == Stopped && !j.goesOn() || j.Outcome == Broke && !j.Healing
 }
 
 // goesOn says that only the end of the run stopped the job, so the next one goes on with its ticket.

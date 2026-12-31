@@ -72,6 +72,8 @@ type Route struct {
 	KeepBoth []string `json:"keep_both,omitempty"`
 	// HoldOverlap lets a job wait while an open request of another ticket changes a file of its plan.
 	HoldOverlap bool `json:"hold_overlap,omitempty"`
+	// Orchestrate lets a job start only when the order of the open tickets says that it may.
+	Orchestrate bool `json:"orchestrate,omitempty"`
 	// RepeatStop ends a job when its writer makes a patch again that was refused before.
 	RepeatStop bool `json:"repeat_stop,omitempty"`
 	// RepairMain lets the factory repair the target branch when the checks fail after a merge of its own.
@@ -739,6 +741,9 @@ func (c *Config) Problems() []string {
 		}
 		if (r.Conflicts() || r.WantsDark()) && !Can["resolve_conflicts"] {
 			add("Route %d solves merge conflicts, which this version cannot do yet.", n)
+		}
+		if r.Orchestrate && !c.Feature("audit").On {
+			add("Route %d has orchestrate, which reads the order of the tickets from the audit log, but features.audit is off.", n)
 		}
 		if r.asksAtOnce() && !Can["auto_now"] {
 			add("Route %d merges as soon as everything passes, which this version cannot do yet.", n)

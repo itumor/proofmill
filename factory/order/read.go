@@ -1,6 +1,6 @@
 // Package order finds which tickets depend on each other or change the same place, and in which order they
-// would run. It is a pure function of the audit log, the settings and the time: it starts nothing, holds
-// nothing and writes nothing. `proofmill order` shows what it returns.
+// run. It is a pure function of the audit log, the settings and the time: it starts nothing, holds nothing and
+// writes nothing. `proofmill order` shows what it returns, and the router asks it for a route with orchestrate.
 package order
 
 import (
@@ -42,6 +42,12 @@ type conflict struct {
 	files    []string // empty when git solved it alone
 }
 
+// landing is a merge into a repo.
+type landing struct {
+	repo string
+	at   time.Time
+}
+
 type ticket struct {
 	key       string
 	state     state
@@ -53,10 +59,17 @@ type ticket struct {
 	merged    time.Time
 	spans     []span
 	conflicts []conflict
+	heard     time.Time           // its last record
+	thought   time.Time           // when the planner began with the last plan
+	changed   map[string][]string // by repo: the files of its last change that passed
+	landed    []landing
+	ended     time.Time         // when the log heard of the last merge or close of a request
+	requests  map[string]string // the state of each one by its address, as far as the forge said it
 
 	// While the log is read.
-	labels    []string // the needs that the last plan named
-	last      string   // the last end of a run, such as "waiting"
+	asks      time.Time // when the run began, or when its old plan was dropped
+	labels    []string  // the needs that the last plan named
+	last      string    // the last end of a run, such as "waiting"
 	reason    string
 	after     bool // an after label gave that end
 	asked     bool // the plan waits for a person
@@ -84,7 +97,7 @@ func read(recs []audit.Record, c *config.Config, now time.Time) (*tickets, error
 	jobs := results.Of(recs, c, now)
 	own := map[string]*ticket{} // a job is called exactly so
 	for _, j := range jobs {
-		own[j.Key] = &ticket{key: j.Key, began: j.Began}
+		own[j.Key] = &ticket{key: j.Key, began: j.Began, changed: map[string][]string{}, requests: map[string]string{}}
 	}
 	for _, r := range recs {
 		if t := own[r.Job]; t != nil {
@@ -113,6 +126,7 @@ func older(a, b *ticket) int {
 // take reads one record of the ticket. What does not fit stays empty, because another version may have written it.
 func (t *ticket) take(r audit.Record) {
 	at, _ := time.Parse(time.RFC3339Nano, r.At)
+	t.heard = at
 	var d struct {
 		Allow, Approve, After bool
 		Plan                  contract.Plan
@@ -127,11 +141,47 @@ func (t *ticket) take(r audit.Record) {
 	json.Unmarshal(r.Detail, &d)
 	switch r.Action {
 	case "gate.start":
+		t.asks = at
 		if d.Allow { // it got past its labels
 			t.live, t.after, t.needs = true, false, t.labels
 		}
+	case "replan":
+		t.asks = at
+	case "round":
+		var n struct{ Refused string }
+		json.Unmarshal(r.Detail, &n)
+		if n.Refused == "" {
+			t.changed[d.Repo] = d.Files
+		}
+	case "request.state":
+		var q struct {
+			URL, State string
+			Reverts    bool
+			MergedAt   time.Time `json:"merged_at"`
+		}
+		json.Unmarshal(r.Detail, &q)
+		if q.State == "merged" || q.State == "closed" {
+			t.ended = at
+		}
+		if q.State == "merged" {
+			when := at // the forge may have another clock, and nobody plans after a merge that is still to come
+			if !q.MergedAt.IsZero() && q.MergedAt.Before(at) {
+				when = q.MergedAt
+			}
+			t.landed = append(t.landed, landing{d.Repo, when})
+		}
+		if !q.Reverts {
+			t.requests[q.URL] = q.State
+		}
+	case "autonomy.outcome":
+		var o struct{ Merged bool }
+		json.Unmarshal(r.Detail, &o)
+		t.ended = at
+		if o.Merged && !slices.ContainsFunc(t.landed, func(l landing) bool { return l.repo == d.Repo }) {
+			t.landed = append(t.landed, landing{d.Repo, at})
+		}
 	case "plan":
-		t.areas, t.asked = nil, false
+		t.areas, t.asked, t.thought = nil, false, t.asks
 		for _, c := range d.Plan.Changes {
 			for _, f := range c.Files {
 				t.areas = append(t.areas, c.Repo+":"+f)
@@ -143,6 +193,9 @@ func (t *ticket) take(r audit.Record) {
 		}
 		if t.planned.IsZero() {
 			t.planned = at
+		}
+		if t.thought.IsZero() {
+			t.thought = at
 		}
 	case "approval.wanted":
 		t.asked, t.live = true, false
@@ -175,6 +228,11 @@ func (t *ticket) take(r audit.Record) {
 			return
 		}
 		t.live, t.last, t.reason, t.after = false, end, d.Result.Reason, d.After
+		for _, u := range d.Result.Requests {
+			if t.requests[u] == "" {
+				t.requests[u] = "open"
+			}
+		}
 		t.requested = t.requested || len(d.Result.Requests) > 0 || end == "opened" || end == "exists"
 		if keys, ok := strings.CutPrefix(t.reason, "waits for "); ok && t.after && end == "waiting" {
 			t.needs = strings.Split(keys, " and ") // newer than the labels of any plan

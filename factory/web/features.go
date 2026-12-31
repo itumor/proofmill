@@ -56,6 +56,8 @@ var entries = []entry{
 		Of: func(c *config.Config, r config.Route) bool { return c.Feature("after_merge").On && r.RepairsMain() }},
 	{Group: alone, Name: "Waits for an overlapping request", Setting: "routes[].hold_overlap", Off: "A job waits while an open request changes the same files.", Guide: "run/README.md#wait-instead-of-a-conflict",
 		Of: func(_ *config.Config, r config.Route) bool { return r.Holds() }},
+	{Group: alone, Name: "Starts the tickets in their order", Setting: "routes[].orchestrate", Off: "Tickets that change the same code file run one after the other.", Guide: "run/README.md#start-the-tickets-in-this-order",
+		Of: func(_ *config.Config, r config.Route) bool { return r.Orchestrate }},
 	{Group: alone, Name: "Stops a writer that repeats itself", Setting: "routes[].repeat_stop", Off: "Ends a job that makes a refused change again.", Guide: "run/README.md#stop-a-repeated-patch",
 		Of: func(_ *config.Config, r config.Route) bool { return r.StopsRepeats() }},
 	{Group: alone, Name: "Takes the failed requests of bots", Setting: "routes[].bots", Off: "Repairs updates of bots such as Renovate when their CI fails.", Guide: "connect/README.md#updates-from-renovate-and-dependabot",
