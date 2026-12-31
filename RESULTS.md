@@ -27,18 +27,19 @@ Yes, with a stub model on 2026-12-28. The stub knew the answers to seven issues,
 
 ## Review agent
 
-**UNPROVEN: not measured with a real model yet.** The measurement itself is proven with stub models only. It needs a model key, and a person runs it in the root of the repo:
+**Proven for the reviewer that checks the jobs of this repo today.** The target is at least 8 of 10 planted defects found, and at most 2 false alarms on 10 clean changes. Two models got the same 20 changes and the same built-in prompt, once each:
 
-```bash
-make review-score
-```
+| Field | Reviewer of today | For comparison |
+|---|---|---|
+| Model | `anthropic/claude-sonnet-5-6` in Claude Code | `openai/gpt-6.2-sol` in Codex 0.180.0 |
+| Date | 2026-12-31 | 2026-12-31 |
+| Score | **10 of 10 found, 0 false alarms** | 10 of 10 found, **5 false alarms: target missed** |
+| Cost, as an estimate at list price | 0.73 US dollars, 921871 input and 31602 output tokens | 0.28 US dollars, 1051833 input and 5812 output tokens |
+| Cases without a usable answer | 0 | 0 |
+| Misses | none | false alarms in `01-retry-delivery`, `11-loyalty-points`, `13-release-cleanup`, `16-agent-install` and `18-journal-trim` |
 
-[Measure a reviewer](docs/factory/judge/README.md#measure-a-reviewer) explains the settings and every step. The target is at least 8 of 10 planted defects found, and at most 2 false alarms on 10 clean changes.
+- **What the false alarms are:** mostly rare edge cases that the model calls `major` or `blocker`, such as a counter that overflows after the largest number of retries, or cents above 9007199254740991. In a job each of them would send a good change back.
+- **How it was measured:** `proofmill review-score e2e/judge/testdata/review` with the settings of the factory that works on this repo. Both programs were logged in with a person's own plan, in a private build that is not part of Proofmill. So nothing was billed, and the way with an API key, `make review-score`, is still not measured.
+- **What it does not say:** one run for each model can be luck, and 20 planted cases are not real work.
 
-| Field | Result |
-|---|---|
-| Model | not measured |
-| Date | not measured |
-| Score | not measured |
-| Cost | not measured |
-| Misses | not measured |
+[Measure a reviewer](docs/factory/judge/README.md#measure-a-reviewer) explains the settings and every step.
