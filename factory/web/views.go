@@ -177,10 +177,12 @@ func (s *server) approvals(v *visit) {
 // chart is a bar for each day, with the geometry worked out here because the pages allow no style
 // inside the HTML.
 type chart struct {
-	W, H, Base int
-	Bars       []bar
-	Ticks      []tick
-	LimitY     int // 0: far above the bars, so only the text names it
+	W, H, Base  int
+	Left, Right int // where the lines start and end
+	TickX       int // where the numbers beside the lines end
+	Bars        []bar
+	Ticks       []tick
+	LimitY      int // 0: far above the bars, so only the text names it
 }
 
 type bar struct {
@@ -194,8 +196,8 @@ type bar struct {
 }
 
 type tick struct {
-	Y   int
-	USD float64
+	Y    int
+	Text string
 }
 
 const days = 30
@@ -208,7 +210,7 @@ func money(v float64) string {
 }
 
 func costChart(byDay map[string]*spend, today time.Time, limit float64) chart {
-	c := chart{W: 790, H: 220, Base: 190}
+	c := chart{W: 790, H: 220, Base: 190, Left: 48, Right: 750, TickX: 42}
 	top, highest := 0.0, -1
 	for i := range days {
 		b := bar{Day: today.AddDate(0, 0, i-days+1).Format(time.DateOnly), W: 16, X: 56 + i*23, Name: (days-1-i)%7 == 0}
@@ -237,14 +239,23 @@ func costChart(byDay map[string]*spend, today time.Time, limit float64) chart {
 	}
 	top = math.Ceil(top/step-1e-9) * step
 	y := func(usd float64) int { return c.Base - int(math.Round(usd/top*float64(c.Base-24))) }
-	for v := 0.0; v <= top+step/2; v += step {
-		c.Ticks = append(c.Ticks, tick{y(v), v})
+	format, longest := "%.0f", 0
+	if step < 1 {
+		format = "%.2f"
 	}
+	for v := 0.0; v <= top+step/2; v += step {
+		text := fmt.Sprintf(format, v)
+		longest = max(longest, len(text))
+		c.Ticks = append(c.Ticks, tick{y(v), text})
+	}
+	more := max(0, 8*longest-c.TickX) // 8 units hold one character of the font of the chart
+	c.W, c.Left, c.Right, c.TickX = c.W+more, c.Left+more, c.Right+more, c.TickX+more
 	if near {
 		c.LimitY = y(limit)
 	}
 	for i := range c.Bars {
 		b := &c.Bars[i]
+		b.X += more
 		if b.Y = y(b.USD); b.USD > 0 {
 			b.Y = min(b.Y, c.Base-2) // a little is not nothing
 		}
