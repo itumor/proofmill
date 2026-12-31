@@ -44,6 +44,11 @@ func TestOutgoingRealGitleaks(t *testing.T) {
 			}
 		})
 	}
+	t.Run("in a file named like a picture", func(t *testing.T) {
+		f := contentNew(t, contentCode, contentFix+` && echo '`+outgoingToken+`' > logo.svg`,
+			contentIssue(1, "wrong", contentPlan("code", "Multiply", []string{"times.sh", "logo.svg"})))
+		f.refused(t, 1, f.run(t), "rule "+outgoingRule+" in logo.svg, line 1")
+	})
 	t.Run("in the plan of a ticket", func(t *testing.T) {
 		f := contentNew(t, contentCode, contentFix, contentIssue(1, "wrong", contentPlan("code", "Use "+outgoingToken, []string{"times.sh"},
 			contract.Check{Name: "unit test", Command: "sh test.sh"})))

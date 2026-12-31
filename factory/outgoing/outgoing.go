@@ -406,6 +406,22 @@ func (g *Gate) History(ctx context.Context, url string, env []string, branch str
 			of = append(of, Finding{What: "the commit message", Line: i + 1, Commit: id})
 		}
 	}
+	// A tag can have a message of its own. The commit is the one that it names.
+	tags, err := r.git(ctx, nil, "for-each-ref", "--format=%(objecttype) %(*objectname)%0a%(contents)%00", "refs/tags")
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range strings.Split(string(tags), "\x00") {
+		head, message, _ := strings.Cut(strings.TrimPrefix(m, "\n"), "\n")
+		id, own := strings.CutPrefix(head, "tag ")
+		if !own {
+			continue
+		}
+		for i, l := range strings.Split(message, "\n") {
+			text.WriteString(l + "\n")
+			of = append(of, Finding{What: "the message of a tag", Line: i + 1, Commit: id})
+		}
+	}
 	if err := b.put("", []byte(text.String()), of); err != nil {
 		return nil, err
 	}
@@ -679,11 +695,15 @@ func (b *bundle) names(names []string) error {
 
 var special = regexp.MustCompile(`(?i)gitleaks\.toml|\.gitleaksignore`)
 
+// passed are the endings of pictures, fonts, documents and programs, which the rules of gitleaks itself pass over
+// whatever the file holds. A name must not decide whether a text is looked at.
+var passed = regexp.MustCompile(`(?i)\.(bmp|gif|jpe?g|png|svg|tiff?|eot|[ot]tf|woff2?|docx?|xlsx?|pdf|bin|socket|vsidx|v2|suo|wsuo|dll|pdb|exe|gltf|zip)$`)
+
 // keeps reports whether a file may lie in the sandbox under its own name, which the rules for paths need. The
 // settings of gitleaks must not be found there, .git does not reach the sandbox, and a tar of a small system loses
 // long names and other letters, so that one file could take the place of another.
 func keeps(name string) bool {
-	return name != "" && len(name) < 100 && filepath.IsLocal(name) && !special.MatchString(name) &&
+	return name != "" && len(name) < 100 && filepath.IsLocal(name) && !special.MatchString(name) && !passed.MatchString(name) &&
 		!strings.ContainsFunc(name, func(c rune) bool { return c < ' ' || c > '~' || c == '\\' }) &&
 		!slices.ContainsFunc(strings.Split(name, "/"), func(p string) bool { return strings.EqualFold(p, ".git") })
 }

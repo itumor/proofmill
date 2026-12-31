@@ -1636,9 +1636,12 @@ func (j *job) planless(ctx context.Context, said string) error {
 	if j.update == nil { // the request of a bot has no ticket
 		j.comment = "Proofmill: " + Inert(err.Error())
 	}
-	// The log repeats the reason. The comment is looked at once more before it is sent, and then not sent.
-	if found := outgoing.Is(j.scan.Texts(ctx, outgoing.Target{}, outgoing.Text{What: "the answer of the planner", Text: why})); found != nil {
-		err = &ports.NoPlan{Reason: "[text withheld: gitleaks finds a secret: " + found.List() + "]"}
+	// The log repeats the reason, so without a scan it does not get it either. The comment is looked at once more before
+	// it is sent, and then not sent.
+	if bad := j.scan.Texts(ctx, outgoing.Target{}, outgoing.Text{What: "the answer of the planner", Text: why}); outgoing.Is(bad) != nil {
+		err = &ports.NoPlan{Reason: "[text withheld: gitleaks finds a secret: " + outgoing.Is(bad).List() + "]"}
+	} else if bad != nil {
+		err = &ports.NoPlan{Reason: "[text withheld: " + j.withheld(oneLine(bad.Error())) + "]"}
 	}
 	if limit := audit.Limit(ctx); limit != nil { // the answer reached it, and stays an answer
 		return fmt.Errorf("%w; %w", limit, err)

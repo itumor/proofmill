@@ -391,6 +391,19 @@ func TestNothingIsSentWhenTheScanHangs(t *testing.T) {
 	closed(t, &stand{fail: context.DeadlineExceeded}, context.DeadlineExceeded.Error())
 }
 
+// The answer of the planner goes into the log too, so nobody writes it there before a scan has looked at it.
+func TestAnAnswerThatNobodyLookedAtIsWithheld(t *testing.T) {
+	scanner(t, &stand{ready: errors.New("the image of gitleaks is missing")})
+	p := &planless{plant: &plant{}, reason: "the ticket holds " + planted}
+	r := p.do(t, p)
+	if r.State != "refused" || !strings.Contains(r.Reason, "text withheld") || !strings.Contains(r.Reason, "the image of gitleaks is missing") || len(p.said) != 0 {
+		t.Errorf("%s: %s, %q", r.State, r.Reason, p.said)
+	}
+	if strings.Contains(p.everything(t), planted) {
+		t.Error("the log holds the value")
+	}
+}
+
 func TestPlantedTokenIsInNoLogAuditOrFeedback(t *testing.T) {
 	screen, err := os.Create(filepath.Join(t.TempDir(), "screen"))
 	if err != nil {

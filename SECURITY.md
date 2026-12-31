@@ -31,7 +31,7 @@ gitleaks looks at every push: the first one, a repair, a solved conflict, a reve
 - **When it cannot look,** nothing is sent either: the image is missing, the sandbox does not start, or the scan takes too long. The job says why. [How to get the image](docs/factory/connect/README.md#secrets-gitleaks).
 - **A false alarm** is allowed only by `.gitleaks.toml` or `.gitleaksignore` on the target branch. A change of these files has the class `factory_policy`, so a person merges it. A comment `gitleaks:allow` has no effect.
 - **Old secrets.** The first run of a project looks once at the whole history of each repo. `proofmill doctor` and the page "Setup" of the panel list rule, file and commit. They stop no new change. Revoke these secrets: who has a clone still has them.
-- **Its limits.** gitleaks knows many forms of secrets and not all. Its own rules pass over some files, for example images and lock files. Our fixed patterns and the check for the credentials of the factory still look at every change. What a forge or a tracker sends to the factory, such as a CI log, is not looked at by gitleaks before it stands in the log on this machine.
+- **Its limits.** gitleaks knows many forms of secrets and not all. Its own rules pass over some files, such as lock files and the code of others in `node_modules` and `vendor`. In the history of a repo they also pass over pictures, fonts and documents; in what the factory sends, they do not. Our fixed patterns and the check for the credentials of the factory still look at every change. What a forge or a tracker sends to the factory, such as a CI log, is not looked at by gitleaks before it stands in the log on this machine.
 
 ## What it does not protect
 

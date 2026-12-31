@@ -190,7 +190,7 @@ Before the factory sends anything to a forge or a tracker, gitleaks looks at it 
 
 **Get the image first.** `proofmill packs images` lists it while `deeper_checks` is on ([how to pull the list](../guides/github.md)). With `deeper_checks` off it is not in the list, so pull the image that `proofmill doctor` names as missing. Without it nothing is pushed and no request opens. To take it from a registry of your own, set `deeper_checks: { images: { gitleaks: ... } }`. That block may stay switched off.
 
-**The history of a repo.** The first run of a project looks once at the whole history of each repo: all branches, tags and commit messages. `proofmill doctor` and the page "Setup" of the panel show what it finds, with rule, file and commit and never the value. These findings stop no new change. Revoke each secret, because everybody with a clone has it. When the scan does not work, the next run tries again. It needs the feature `audit`, which keeps the result.
+**The history of a repo.** The first run of a project looks once at the whole history of each repo: all branches and tags, with the messages of commits and tags. `proofmill doctor` and the page "Setup" of the panel show what it finds, with rule, file and commit and never the value. These findings stop no new change. Revoke each secret, because everybody with a clone has it. When the scan does not work, the next run tries again. It needs the feature `audit`, which keeps the result.
 
 **A false alarm.** Allow it on the target branch, in one of two files at the top of the repo:
 

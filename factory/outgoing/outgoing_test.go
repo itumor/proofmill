@@ -274,12 +274,24 @@ func TestNoFileGetsPast(t *testing.T) {
 		"in .gitleaksignore":    {map[string]string{".gitleaksignore": "# " + planted}, ".gitleaksignore", 1},
 		"no ASCII in the name":  {map[string]string{"größe.txt": planted}, "größe.txt", 1},
 		"a long name":           {map[string]string{strings.Repeat("d/", 80) + "x": planted}, strings.Repeat("d/", 80) + "x", 1},
+		"named like a picture":  {map[string]string{"logo.svg": planted}, "logo.svg", 1},
+		"named like a document": {map[string]string{"d/a.PDF": "x\n" + planted}, "d/a.PDF", 2},
 		"no end of the line":    {map[string]string{"x": "a\nb\n" + planted}, "x", 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t, map[string]string{"a": "one\n"})
 			w.stopped(w.push2(c.files), Finding{File: c.file, Line: c.line, Commit: w.git("rev-parse", "HEAD")})
 		})
+	}
+}
+
+// gitleaks itself passes over these names, so they must not reach it. The names that its rules need stay.
+func TestNamesThatGitleaksPassesOver(t *testing.T) {
+	for name, want := range map[string]bool{"logo.svg": false, "a/b.PNG": false, "a.pdf": false, "a.docx": false, "a.woff2": false, "a.zip": false,
+		"main.go": true, "svg": true, "a.svg.go": true, "go.sum": true} {
+		if keeps(name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
 	}
 }
 
@@ -471,12 +483,14 @@ func TestHistoryFindsWhatIsGone(t *testing.T) {
 	said := w.commit("use "+planted, map[string]string{"b": "x\n"})
 	w.git("checkout", "-q", "main")
 	w.git("merge", "-q", "--no-ff", "-m", "merge", "side")
-	w.git("push", "-q", w.url, "main", "side")
+	w.git("tag", "light", first)
+	w.git("tag", "-a", "-m", "release\n\nwith "+planted, "v1", first)
+	w.git("push", "-q", w.url, "main", "side", "light", "v1")
 	list, err := w.gate.History(t.Context(), w.url, nil, "main")
-	if err != nil || len(list) != 2 {
+	if err != nil || len(list) != 3 {
 		t.Fatalf("%+v %v", list, err)
 	}
-	for _, want := range []Finding{{File: "a", Commit: first}, {What: "the commit message", Commit: said}} {
+	for _, want := range []Finding{{File: "a", Commit: first}, {What: "the commit message", Commit: said}, {What: "the message of a tag", Commit: first}} {
 		if !slices.ContainsFunc(list, func(f Finding) bool {
 			return f.Rule == "made-up-token" && f.File == want.File && f.What == want.What && f.Commit == want.Commit
 		}) {
