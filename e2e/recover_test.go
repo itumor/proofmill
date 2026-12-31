@@ -66,9 +66,9 @@ func TestRecover(t *testing.T) {
 			s.newRepo(t, repo)
 			j := newJob(t, bin, s, repo, ticket, fix, "")
 			project(j, c.tries, "")
-			// A docker that cannot create the first two containers of this job.
+			// A docker that cannot create the first two containers of this job, beside those of gitleaks, which come first.
 			shim := t.TempDir()
-			script := "#!/bin/sh\nif [ \"$1\" = create ] && [ ! -e " + shim + "/2 ]; then\n  [ -e " + shim + "/1 ] && : > " + shim + "/2\n  : > " + shim + "/1\n" +
+			script := "#!/bin/sh\ncase \"$*\" in *gitleaks*) exec " + real + " \"$@\";; esac\nif [ \"$1\" = create ] && [ ! -e " + shim + "/2 ]; then\n  [ -e " + shim + "/1 ] && : > " + shim + "/2\n  : > " + shim + "/1\n" +
 				"  echo 'Error response from daemon: try later' >&2; exit 1\nfi\nexec " + real + " \"$@\"\n"
 			if err := os.WriteFile(filepath.Join(shim, "docker"), []byte(script), 0o700); err != nil {
 				t.Fatal(err)

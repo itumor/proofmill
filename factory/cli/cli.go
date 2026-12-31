@@ -36,6 +36,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/intake"
 	"github.com/itumor/proofmill/factory/model"
+	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
 	"github.com/itumor/proofmill/factory/results"
@@ -885,6 +886,10 @@ func round(ctx context.Context, now *running, data, role string, engine Engine, 
 		go func() {
 			defer close(ready)
 			defer func() { failed = recover() }()
+			// Also before the first job, so that it happens once and in quiet.
+			if err := r.History(turn); err != nil && turn.Err() == nil {
+				fmt.Fprintln(os.Stderr, "the scan of the history:", err)
+			}
 			if err := r.Baseline(turn, func() (func(), bool) { return beside, g.enter(turn) }); err != nil && turn.Err() == nil {
 				fmt.Fprintln(os.Stderr, "the baseline test:", err)
 			}
@@ -1182,6 +1187,11 @@ func doctor(ctx context.Context, c *config.Config, data string, offline bool) er
 	if recs, err := audit.Read(audit.File(data)); err == nil { // else the lines of the breaker say it
 		for _, b := range results.BrokenBefore(recs, c) {
 			fmt.Println("note:", b)
+		}
+		for _, h := range results.Histories(recs, c) {
+			for _, line := range h.Lines() {
+				fmt.Println("note:", line)
+			}
 		}
 	}
 	for _, line := range afterwards.DriftLines(c, data) {
@@ -1481,6 +1491,9 @@ func live(ctx context.Context, c *config.Config, only ...int) (out []string) {
 			out = append(out, err.Error())
 		} else {
 			out = append(out, others(ctx, c, m, s, w)...)
+			if err := outgoing.New(env, s).Ready(ctx); err != nil {
+				out = append(out, fmt.Sprintf("Route %d can send nothing, because gitleaks has to look at it first: %v", i+1, err))
+			}
 		}
 		if err := inTime(ctx, func() error { return reachTracker(ctx, env) }); err != nil {
 			out = append(out, fmt.Sprintf("Route %d cannot read tickets from %s: %v.", i+1, r.From.Connection, err))
