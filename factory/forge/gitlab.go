@@ -76,6 +76,10 @@ func (m mergeRequest) request() request {
 
 func (g gitlab) path() string { return "/-/merge_requests/" }
 
+func (g gitlab) comments(repo, id string) (string, bool) {
+	return project(repo) + "/merge_requests/" + id + "/notes", true
+}
+
 // project is the address of a repo in the API. Groups can be nested, so the slashes are escaped.
 func project(repo string) string { return "/projects/" + url.PathEscape(repo) }
 

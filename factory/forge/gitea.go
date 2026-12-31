@@ -64,6 +64,11 @@ func (p giteaPull) request() request {
 
 func (g gitea) path() string { return "/pulls/" }
 
+// comments has no pages: Gitea answers with the whole list, whatever page somebody asks for.
+func (g gitea) comments(repo, id string) (string, bool) {
+	return "/repos/" + repo + "/issues/" + id + "/comments", false
+}
+
 type giteaRepo struct {
 	DefaultBranch string `json:"default_branch"`
 	Permissions   struct {

@@ -272,6 +272,13 @@ type Guarded interface {
 	MainCI(ctx context.Context, repo, id string) (state, link string, err error)
 }
 
+// Noter is an optional part of a Forge. Without it a request does not show what only one of two reviews found.
+type Noter interface {
+	// Note writes a comment on a request and changes nothing else. It writes nothing when the same comment is
+	// there already, because the answer to an earlier call can get lost.
+	Note(ctx context.Context, repo, id, text string) error
+}
+
 // BotRequests is an optional part of a Forge. Without it the setting `bots` of a route finds nothing.
 type BotRequests interface {
 	// BotRequests returns the open requests of repo itself, not of a fork, whose author is exactly one of
@@ -355,7 +362,23 @@ type CheckIn struct {
 	Baseline bool
 	// Before is the evidence of the checks that ran before this one. External programs do not get it.
 	Before []contract.Evidence
+	// Approved is the earlier approval of a change in which a merge conflict was solved since. Nil: the change is
+	// judged as a whole. External programs do not get it.
+	Approved *Approved
 }
+
+// Approved says what a review approved and what is different now. Outside of the files in conflict the change adds
+// and removes the same lines as before.
+type Approved struct {
+	Patch     []byte
+	Findings  string   // the log of that review
+	Different []byte   // from the approved state to the one of now, in the files of the change
+	Conflict  []string // the files that were in conflict
+	Target    []string // the other files that the target branch changed since
+}
+
+// Doubted is the end of a line in the log of a review whose finding a second review did not share.
+const Doubted = " (minor, because a second review did not agree)"
 
 // Memory returns lessons for a repo (feature 10).
 type Memory interface {

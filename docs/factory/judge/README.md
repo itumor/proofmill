@@ -7,7 +7,7 @@ What happens to a change before anybody sees it, and how to add your own rules.
 1. **Plan.** A person writes it in the ticket, or the model with the role `planner` does. It names files, risk class, acceptance checks and the expected result.
 2. **Tests.** The acceptance checks, then the tests of the packs, then the repo's own tests, then its [scenarios](#scenarios).
 3. **Deeper checks.** Risk class of the patch, policy, infrastructure plan, manifests, browser, security scan.
-4. **Review.** Another model reads the ticket and the diff, and nothing else but the [planted mistakes](#would-the-checks-notice-a-mistake) that survived, when that setting is on.
+4. **Review.** Another model reads the ticket and the diff, and nothing else but the [planted mistakes](#would-the-checks-notice-a-mistake) that survived, when that setting is on. After a solved merge conflict it also gets [what was approved before](../run/README.md#what-was-approved-before), and a second review checks its serious findings on files that were not in conflict.
 5. **Tests from the ticket.** Off by default. A model that never sees the plan or the change wrote them before the writer started, see [What the tester sees](#what-the-tester-sees).
 
 The first check of steps 2 to 4 that fails stops the round. Its output goes back to the worker until no try is left ([Recovery](../run/README.md#recovery)). A change with a secret goes back too, with the file, the line and the kind of the secret, and never its value. Only a
@@ -297,6 +297,7 @@ features:
 - `skipped` means that a person reads the finding and decides. No machine merges such a change, and the writer cannot mark a finding.
 - Only the name of the file is compared, not the line. A leading `./`, `a/` or `b/` does not count, and a finding without a file name is never unverified.
 - An unverified finding can still be right, for example when the change breaks a caller in another file. That is why the review does not pass.
+- After a solved merge conflict, a finding that a [second review](../run/README.md#what-was-approved-before) shares counts like one on a file of the diff. One that it does not share is minor and stays unverified, so a person still decides.
 - Only the provider `builtin` does this. `review-score` does not use the setting.
 
 ## Evidence that says "skipped"

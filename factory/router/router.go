@@ -729,6 +729,7 @@ type job struct {
 	box     *box           // the finished work, once it is on disk
 	saving  bool           // a writer ran, so the tries are on disk before there is finished work
 	mending bool           // its requests are open since an earlier run, and one of them has a conflict
+	edited  bool           // the ticket has another text now than the finished work was made for
 	ruled   bool           // no person looked at the plan
 	plans   int            // how many plans of this run did not work
 	refused string         // these plans, and why their changes were refused
@@ -784,8 +785,10 @@ type unit struct {
 
 	joined  bool      // tree is the change with the newest base in it, and no writer worked on that yet
 	merging *Conflict // that the work in hand solves
-	back    *effort   // the finished writer of an earlier run, whose files are in tree
-	known   *effort   // back, when its evidence is about the same patch on the same base
+
+	approval *boxUnit // the work before this conflict, when a review approved it
+	back     *effort  // the finished writer of an earlier run, whose files are in tree
+	known    *effort  // back, when its evidence is about the same patch on the same base
 }
 
 func (j *job) branch() string { return branchOf(j.ticket.Key) }
@@ -1997,6 +2000,10 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 		return "", nil
 	}
 	u.evidence = []contract.Evidence{{Name: "patch", Result: "passed", Summary: fmt.Sprintf("%d files in scope, no secret found, within size limits", len(u.files))}}
+	approved, err := j.standing(ctx, u)
+	if err != nil {
+		return "", err
+	}
 	before := 0 // checks that passed before a drain
 	if names := j.checkNames(); known != nil && len(known.Checks) <= len(names) && slices.Equal(known.Checks, names[:len(known.Checks)]) {
 		before, u.evidence = len(known.Checks), slices.Clone(known.Evidence)
@@ -2013,9 +2020,11 @@ func (j *job) judge(ctx context.Context, u *unit, w ports.Worker) (string, error
 			}
 		}
 		var ev []contract.Evidence
+		in := j.checkIn(u, w)
+		in.Approved = approved
 		if err := j.attempt(ctx, "checks", func() (err error) {
 			var used contract.Usage
-			ev, used, err = c.Check(ctx, j.checkIn(u, w))
+			ev, used, err = c.Check(ctx, in)
 			return j.spent(ctx, used, err)
 		}); err != nil {
 			return "", err
@@ -2067,6 +2076,8 @@ type boxUnit struct {
 	Kept  bool      `json:",omitempty"` // a person solves the conflict of this request
 
 	Guessed bool `json:",omitempty"` // From was HEAD of Git, which can be the work itself
+
+	Notes []string `json:",omitempty"` // comments that the request does not have yet
 }
 
 // unpacked returns the finished work of an earlier run, or nil.
@@ -2292,7 +2303,8 @@ func (j *job) publish(ctx context.Context, level string) (string, error) {
 // deliver pushes every repo and opens the requests in merge order. It skips what an earlier run did.
 func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 	j.box, j.probes, j.hung = b, nil, b.Hung
-	if j.cfg.Tester() { // else somebody switched it off since the work was finished
+	j.edited = !sameText(j.ticket, b.Ticket) // before a repair takes the ticket of the finished work
+	if j.cfg.Tester() {                      // else somebody switched it off since the work was finished
 		j.probes = b.Tests
 	}
 	clear(j.did)
@@ -2388,6 +2400,9 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			}
 		} else if err != nil {
 			return j.barred(err)
+		}
+		if err := j.remark(ctx, b, i, id); err != nil {
+			return "failed", err
 		}
 		var mine *unit
 		if !later {

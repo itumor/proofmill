@@ -96,6 +96,8 @@ type kind interface {
 	approve(ctx context.Context, c *client, repo string, r request) error
 	// merge must let the forge itself compare the head, so that a push in between is caught.
 	merge(ctx context.Context, repo, id, head string) error
+	// comments is the address in the API of the comments on a request. paged says that the list comes in pages.
+	comments(repo, id string) (address string, paged bool)
 	// path is the part of a request's address between the repo and the number.
 	path() string
 }
