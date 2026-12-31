@@ -565,7 +565,8 @@ one of the places of `limits.parallel`. When it could not work on a conflict, th
    with a conflict mark, or without a file that both sides have, is refused. The marks have a length that no line of
    the repo has, so a line below a heading is never taken for one.
 3. Every check and the review run on the result as on a new change: the whole change of the request on the
-   newest base. It has to stay inside the files and the risk class of the plan.
+   newest base. It has to stay inside the files and the risk class of the plan. The review also knows
+   [what was approved before](#what-was-approved-before).
 4. Only then the merge commit is pushed, and the CI of the request has to pass again.
 
 Each attempt to solve a conflict of the request is one try of the job, also when git solves it alone. The clean join
@@ -583,13 +584,49 @@ keeps one side without a mark, and the other one would be lost. The request stay
 was, the job ends as `opened` with the reason, and the factory does not touch this conflict again.
 
 The records are `conflict.found` with the files, `conflict.solved` with the merge commit and who solved it, and
-`conflict.kept` with the reason. The page of the job shows them with each try.
+`conflict.kept` with the reason. The page of the job shows them with each try. `review.note` says that a comment about
+a finding was written on the request, that it waits and why, or that it was withheld because of a secret.
 
 While the factory can still solve a conflict, the page Results says to wait for the next round. When the forge tells of
 a conflict but the base has nothing new, no job starts.
 
 It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
 person.
+
+### What was approved before
+
+Solving a conflict does not reopen what the review had accepted. After a solved conflict the built-in reviewer gets, besides
+the whole change, the change that was approved, the findings of that review, what is different now in the files of the
+change, and the names of the files that were in conflict or that the base changed. It judges what is different, and what
+the newest base means for the rest.
+
+A serious finding (`blocker` or `major`) on a file that was not in conflict is asked once more. A second review, in a new
+session of the same model, gets the ticket, the change and the finding as a claim. It does not learn who made the claim or
+that the change was approved before, and it only answers whether the claim is right.
+
+| Finding | What happens |
+|---|---|
+| on a file that was in conflict, or without a file name | it counts, as in any other review |
+| on another file, and the second review agrees | it counts, and the log of the review says that a second review agreed |
+| on another file, and the second review does not agree | it is minor and holds nothing back. The log says so, and the request gets a comment with it |
+
+A file that the change does not touch is one that was not in conflict. A finding that counts goes to the writer as after
+any other review: a normal round, with the whole repo on the newest base and all files of the plan. It takes a try.
+
+The earlier approval counts only when all of this is true. Otherwise the review judges the change as a whole:
+
+- the stored work of the request has a passed review;
+- the text of the ticket and the plan are the same as then;
+- each file that was not in conflict still has the same added and removed lines. Line numbers and the lines around them may
+  differ. So a repair that changes such a file ends the approval too.
+
+Tests, linters, the search for secrets, the protected classes, the CI and the rules for merging do not change. With
+[`unverified`](../judge/README.md#findings-outside-the-diff) a finding outside the diff that the second review does not
+share still leaves the decision to a person. An external reviewer (`exec:`) gets what it got before, and nobody asks it twice.
+
+The approval comes from the stored work, so it also counts after a restart. A comment that the forge does not take waits
+there too, and the factory tries again when it looks at the open requests. It never fails the job. gitleaks looks at the
+comment first, and one with a secret is not sent.
 
 ### A red CI on an older base
 
