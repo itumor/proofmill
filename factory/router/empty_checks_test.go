@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/itumor/proofmill/factory/config"
@@ -36,6 +37,7 @@ type swapping struct {
 	asked   [][]ports.EmptyCheck
 	shown   []contract.Plan // to the gate
 	written []contract.Plan // what the writer got
+	mu      sync.Mutex      // two checks can run at the same time
 	ran     []string        // the commands of the checks
 	early   int             // how many of them ran before the writer
 	request ports.OpenIn
@@ -87,7 +89,9 @@ type benchOf struct {
 
 func (benchOf) Ready(context.Context, string) error { return nil }
 func (b benchOf) Run(ctx context.Context, r ports.Run) (ports.Outcome, error) {
+	b.s.mu.Lock()
 	b.s.ran = append(b.s.ran, r.Command[4]) // behind sh, -c, the wrapper and its name
+	b.s.mu.Unlock()
 	c := exec.CommandContext(ctx, "sh", "-c", r.Command[4])
 	c.Dir = r.Source
 	out, err := c.CombinedOutput()
