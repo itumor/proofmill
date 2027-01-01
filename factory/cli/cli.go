@@ -720,6 +720,7 @@ func jobs(ctx context.Context, c *config.Config, load func() (*config.Config, er
 		return err
 	}
 	defer free()
+	defer renew(ctx, now, data)()
 	// A run that fails at its start must not renew the sign, so only the orchestrator and the waiting in round give it.
 	ctx = signing(ctx, func() error { return control.Sign(data) })
 	_, err = round(ctx, now, data, role, engine, false)

@@ -309,6 +309,11 @@
             "default": false,
             "description": "Try the acceptance checks of a plan before a writer starts. A check that passes on the base, in an empty folder and with nonsense in every file proves nothing, and after the writer it would hold the merge for a person. So the planner is asked once more to replace each such check or to leave it out. The new plan goes through every rule again, and the first plan stays when the answer changes anything else or still has such a check. A check with `regression: true`, the last check that can fail and a plan that a person wrote or approved stay as they are. It needs `features.tests` and the built-in planner, and neither `auto_mode` nor `mode` turns it on."
           },
+          "reserve_tickets": {
+            "type": "boolean",
+            "default": false,
+            "description": "Share the project with another factory that has a data folder of its own. Before the planner starts, a job reserves its ticket with a small empty commit under `refs/proofmill/tickets/` in the first repo of `to.repos`. Only one factory gets it, and the other one does nothing for that ticket and looks again in a later round. The owner renews the reservation every 5 minutes, and another factory takes the ticket over after 30 minutes without a renewal. Right before each push, each opening of a request and each merge the factory checks that the ticket is still its own. Turn it on in both factories. It is tested on Gitea, and not proven for GitHub and GitLab."
+          },
           "parallel": {
             "type": "integer",
             "minimum": 1,

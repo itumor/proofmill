@@ -156,6 +156,69 @@ Waits for a place now (Shop has 2, Website has 4):
 A new number in `routes[].parallel` or `limits.parallel` counts from the next job on. A new project, another connection or another feature counts from the
 next round. So that this round comes, the factory takes no new tickets after such a change, until those that it knows have ended.
 
+### Two factories on one project
+
+Two factories with a data folder each, such as one on each of two machines, can share one project. Set `reserve_tickets` in the route of **both** of them:
+
+```yaml
+routes:
+  - name: Shop
+    from: { connection: gh, labels: [factory], path: acme/shop }
+    to:   { connection: gh, repos: [acme/shop] }
+    reserve_tickets: true
+```
+
+It is off by default. A factory without it does not look at the reservations of the other one, so the setting helps only when both have it. Both need the same
+first repo in `repos`, because the reservations are there. Turn it on while no request of the project is open: a request from before has no reservation.
+
+**What happens**
+
+- Before a job asks the memory, the planner or any model, it pushes a small empty commit to `refs/proofmill/tickets/KEY` in the first repo of the project. The commit
+  holds only the key of the ticket and a random name of the factory. The server takes it only when nobody else was faster, and nothing is ever forced or deleted.
+- The factory renews the reservation every 5 minutes, also between two rounds, during a pause and while a request is open. Directly before each push of a change, each new request and
+  each merge it renews it once more. When that fails, for whatever reason, the step is not done.
+- The other factory says that another factory has the ticket, looks again in each round, and does nothing else for it. Nobody has to do anything then.
+- When the ticket is closed after the merge, when the request is closed, or when the job has ended for good without a request, the ticket is given back. So is one that no job has asked for during a whole day.
+  After that, the other factory may take it: a ticket that one factory refused can be planned once more by the other one. Take the label away when you do not want that.
+
+**When a factory dies**, the other one takes its tickets over after 30 minutes without a new commit, which is the time of six renewals. So a restart of the
+server or a short loss of the network costs no ticket. It measures the time with its own clock, from its own first look, so the clocks of the two machines need not agree.
+
+- When the old factory left an open request or a branch, the job of the new one stops before the planner, and the reason names what was left. Nobody here knows which checks that work passed, so
+  a person merges the request, or closes it, removes the branch and starts the ticket again.
+- When the old factory comes back, it finds that the ticket is lost. It pushes, opens and merges nothing for it, and the job uses no try.
+
+**What the two do not share**
+
+- The files of running jobs. Two tickets that change the same file can run at the same time, one in each factory, and the second request may get a conflict.
+- The signal that the main branch is broken, the budget of the day, `open_requests`, the number of jobs, the lessons and the audit log. Each factory has its own, so together they can spend twice the limit.
+- Reverts and lessons, which are no work on a reserved ticket.
+
+**What to know**
+
+- Never copy the data folder to a second machine. It holds the name of the factory in `reserve/name`, and two factories with one name take each other for themselves.
+- A single `proofmill run` without `--watch` renews only while it runs. When the next run starts more than 30 minutes later, the other factory may have the tickets by then.
+- The account of the factory needs the right to push to `refs/proofmill/tickets/`. When the server refuses that, the job fails with the reason of the server.
+  It is tested with plain git servers. Whether GitHub and GitLab take a ref outside of `refs/heads/` with the rules of your organization has not been proven here, so try it with one ticket first.
+- Changing the setting makes no finished, refused or failed ticket run again.
+
+**See whether it works**
+
+```bash
+git ls-remote https://github.com/acme/shop 'refs/proofmill/tickets/*'     # one line for each ticket that was ever reserved
+grep '"action":"reservation\.' data/audit.jsonl                            # what this factory knows
+```
+
+| Record | Meaning |
+|---|---|
+| `reservation.taken` | The server confirmed the ticket for this factory. |
+| `reservation.refused` | Another factory has the ticket. It is written once for each other factory. |
+| `reservation.taken_over` | The other factory gave no sign for the whole wait, so the ticket is ours now. |
+| `reservation.lost` | The ticket was ours, and another factory has taken it over. |
+| `reservation.given_back` | The ticket is free. |
+
+To turn it off, remove the line in both factories, or stop one of them first. The refs stay, and do no harm. To remove them, use `git push --delete` by hand while no factory runs.
+
 ### Move a project into this factory
 
 A project that has a factory of its own can move into this one. The two factories do not know of each other, so make sure that never both of them

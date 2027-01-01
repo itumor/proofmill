@@ -27,6 +27,7 @@ import (
 	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/reserve"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
@@ -163,7 +164,123 @@ func Look(ctx context.Context, e command.Env, o Options) error {
 			}
 		}
 	}
-	return errors.Join(append(errs, ledger.Replace(askedFile(e.Data), known), s.pick(o.Job))...)
+	return errors.Join(append(errs, ledger.Replace(askedFile(e.Data), known), s.pick(o.Job), l.giveBack(ctx))...)
+}
+
+// giveBack frees the tickets of this factory whose requests are merged or closed, and those that somebody closed in
+// the tracker, so that another factory of the project need not wait for a sign.
+func (l *look) giveBack(ctx context.Context) error {
+	if !slices.ContainsFunc(l.Config.Routes, func(r config.Route) bool { return r.ReserveTickets }) {
+		return nil
+	}
+	recs, err := l.log.Records() // again, because this look may have seen the merge
+	if err != nil {
+		return err
+	}
+	_, all := gather(recs)
+	var errs []error
+	for i, r := range l.Config.Routes {
+		if !r.ReserveTickets {
+			continue
+		}
+		store, err := router.Reservations(l.RouteEnv(i))
+		if err != nil {
+			return err
+		}
+		list, err := store.Mine()
+		if errs = append(errs, err); len(list) == 0 {
+			continue
+		}
+		forge, err := l.forge(i)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, repo := range r.To.Repos {
+			place := router.PlaceOf(forge, repo)
+			for _, st := range list {
+				if st.Where != reserve.Where(place.URL) || l.Job != "" && l.Job != st.Key || ctx.Err() != nil {
+					continue
+				}
+				over, err := l.over(ctx, forge, r, st, all[st.Key])
+				if err == nil && over {
+					err = store.Free(ctx, place, st.Key)
+				}
+				if err != nil {
+					_, _, secrets := forge.Remote(repo)
+					errs = append(errs, fmt.Errorf("the reservation of %s: %s", st.Key, short(err, secrets)))
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// over reports whether nothing of a reserved ticket is left to do for this factory.
+func (l *look) over(ctx context.Context, forge ports.Forge, r config.Route, st reserve.State, f *facts) (bool, error) {
+	if f != nil && f.running {
+		return false, nil
+	}
+	if !st.Open {
+		return f != nil && f.gone, nil
+	}
+	if f != nil {
+		if what := f.due(); (what == "close" || what == "part") && len(f.repos) > 0 && !l.untold[st.Key] {
+			return false, nil // or the other factory would find the ticket as if nobody had done it
+		}
+		if len(f.requests) > 0 && !slices.ContainsFunc(f.requests, func(u string) bool { return f.state[u].State == "" }) {
+			return !slices.ContainsFunc(f.requests, func(u string) bool { return f.state[u].State == "open" }), nil
+		}
+	}
+	open, err := router.StillOpen(ctx, forge, r, st.Key) // the request can be from the factory before this one
+	return !open && err == nil, err
+}
+
+// reserved asks, directly before a merge, whether the ticket of the request is still ours. Any error means no merge.
+func (l *look) reserved(ctx context.Context, route int, forge ports.Forge, repo, id string) error {
+	r := l.Config.Routes[route]
+	if !r.ReserveTickets {
+		return nil
+	}
+	store, place, key, err := l.reservation(route, forge, repo, id)
+	if err != nil {
+		return err
+	}
+	if err := store.Keep(ctx, place, key); err != nil {
+		return err
+	}
+	return store.Opened(ctx, place, key)
+}
+
+// taken reports whether this factory knows already that another one has the ticket. It asks nobody.
+func (l *look) taken(route int, forge ports.Forge, repo, id string) bool {
+	if !l.Config.Routes[route].ReserveTickets {
+		return false
+	}
+	store, place, key, err := l.reservation(route, forge, repo, id)
+	if err != nil {
+		return false // the merge says it
+	}
+	st, err := store.State(place, key)
+	return err == nil && !st.Mine() && st.Seen != ""
+}
+
+// reservation finds the reservation behind a request.
+func (l *look) reservation(route int, forge ports.Forge, repo, id string) (store *reserve.Store, p reserve.Place, key string, err error) {
+	recs, err := l.log.Records()
+	if err != nil {
+		return nil, p, "", err
+	}
+	for _, u := range autonomy.Replay(recs, false).Units {
+		if u.ID == id && strings.EqualFold(u.Repo, repo) && u.Route == autonomy.RouteID(l.Config, l.Config.Routes[route]) {
+			key = u.Job
+		}
+	}
+	if key == "" {
+		return nil, p, "", errors.New("the log does not say which ticket the request belongs to, so nobody knows whether it is reserved")
+	}
+	store, err = router.Reservations(l.RouteEnv(route))
+	return store, router.PlaceOf(forge, router.ReservedIn(l.Config.Routes[route], key, repo)), key, err
 }
 
 // pick records which merged jobs a person looks at afterwards, each once. Everything that could merge has
@@ -292,10 +409,12 @@ const soon = 20 * time.Second
 type remembering struct {
 	ports.Forge
 	got  map[string]remembered
-	down bool                        // it gave no answer about the checks of a commit
-	late *late                       // shared by all routes of the connection
-	may  func() error                // directly before a merge
-	off  func(repo, id string) error // the same for a lock, which another process can write during a sweep
+	down bool                                             // it gave no answer about the checks of a commit
+	late *late                                            // shared by all routes of the connection
+	may  func() error                                     // directly before a merge
+	off  func(repo, id string) error                      // the same for a lock, which another process can write during a sweep
+	ours func(ctx context.Context, repo, id string) error // the same for the reservation of the ticket, as the last one
+	lost func(repo, id string) bool                       // the log knows already that it is not ours
 }
 
 type remembered struct {
@@ -335,6 +454,10 @@ func (r *remembering) Merge(ctx context.Context, repo, id, head string) error {
 	if err := cmp.Or(r.may(), r.off(repo, id)); err != nil {
 		return ports.NotAsked(err)
 	}
+	if err := r.ours(ctx, repo, id); err != nil {
+		_, _, secrets := r.Remote(repo)
+		return ports.NotAsked(errors.New(short(err, secrets)))
+	}
 	delete(r.got, repo+" "+id)
 	if err := r.Forge.Merge(ctx, repo, id, head); err != nil {
 		return err
@@ -349,7 +472,7 @@ type merging struct{ *remembering }
 
 func (m merging) State(ctx context.Context, repo, id string) (ports.RequestState, error) {
 	st, err := m.remembering.State(ctx, repo, id)
-	if st.State == "open" && m.may() != nil {
+	if st.State == "open" && (m.may() != nil || m.lost(repo, id)) {
 		st.CI = ""
 	}
 	return st, err
@@ -363,6 +486,7 @@ type look struct {
 
 	all     map[string]*facts // by job
 	repairs map[string]bool   // the addresses of the tickets that repair a target branch
+	untold  map[string]bool   // by job: no tracker takes the end of its ticket
 }
 
 func (l *look) forge(route int) (*remembering, error) {
@@ -412,7 +536,8 @@ func (l *look) forge(route int) (*remembering, error) {
 				return errors.New("merging without a person was turned off a moment ago: " + off.Why)
 			}
 			return nil
-		}}
+		}, ours: func(ctx context.Context, repo, id string) error { return l.reserved(ctx, route, f, repo, id) },
+			lost: func(repo, id string) bool { return l.taken(route, f, repo, id) }}
 	}
 	return l.forges[route], nil
 }
@@ -438,6 +563,7 @@ type facts struct {
 	halted   bool   // the last run stopped, and the log knows no end of the ticket since
 	running  bool   // a run began, and the log knows no end of it
 	newer    bool   // a run began or ended after the one that ended with the requests
+	gone     bool   // somebody closed the ticket, and no run began since
 }
 
 // stuck reports whether the job stopped without a request, so that only its ticket can say whether
@@ -519,9 +645,9 @@ func gather(recs []audit.Record) (keys []string, all map[string]*facts) {
 				}
 			}
 		case r.Action == "gate.start":
-			f.halted, f.running, f.newer = false, true, true
+			f.halted, f.running, f.newer, f.gone = false, true, true, false
 		case r.Action == "ticket.gone":
-			f.halted = false
+			f.halted, f.gone = false, true
 		case r.Action == "ticket.closed":
 			f.closed, f.failed = true, ""
 		case r.Action == "ticket.parted":
@@ -694,6 +820,10 @@ func (l *look) ticket(ctx context.Context, key, what string, f *facts) error {
 	} else {
 		var asked bool
 		if asked, kept, secrets, err = l.tell(ctx, what, e, f); !asked {
+			if l.untold == nil {
+				l.untold = map[string]bool{}
+			}
+			l.untold[key] = true
 			return nil // it is switched off, or the tickets are files
 		}
 	}
