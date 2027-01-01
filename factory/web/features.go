@@ -64,6 +64,8 @@ var entries = []entry{
 		Of: func(_ *config.Config, r config.Route) bool { return r.Orchestrate }},
 	{Group: alone, Name: "Replaces checks that prove nothing", Setting: "routes[].replace_empty_checks", Off: "Asks the planner once for a better check before the writer starts.", Guide: "judge/README.md#checks-in-a-plan",
 		Of: func(c *config.Config, r config.Route) bool { return c.Feature("tests").On && r.ReplaceEmptyChecks }},
+	{Group: alone, Name: "Shares a project with another factory", Setting: "routes[].reserve_tickets", Off: "Reserves each ticket at the forge, so that two factories do not work on the same one.", Guide: "run/README.md#two-factories-on-one-project",
+		Of: func(_ *config.Config, r config.Route) bool { return r.ReserveTickets }},
 	{Group: alone, Name: "Works on several projects at the same time", Setting: "features.scheduler.side_by_side", Off: "The projects take turns. With it they share the places.", Guide: "run/README.md#several-projects-side-by-side",
 		All: (*config.Config).SideBySide},
 	{Group: alone, Name: "Stops a writer that repeats itself", Setting: "routes[].repeat_stop", Off: "Ends a job that makes a refused change again.", Guide: "run/README.md#stop-a-repeated-patch",

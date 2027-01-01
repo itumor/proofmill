@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/memory"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/reserve"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/internal/domain"
@@ -373,6 +375,47 @@ func call(ctx context.Context, now *running, data string) (end func()) {
 	return func() { cancel(); <-over }
 }
 
+// renewEvery is how often the factory renews the reservations of its tickets.
+var renewEvery = reserve.Pause
+
+// renew starts the care for the reserved tickets beside the rounds, so that a long job, a pause or a stop loses none
+// of them. The returned function ends it. It does nothing while no project has reserve_tickets.
+func renew(ctx context.Context, now *running, data string) (end func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		tick := time.NewTicker(renewEvery)
+		defer tick.Stop()
+		told := map[string]string{} // by project, so that a server that is away is no news each time
+		for ctx.Err() == nil {
+			c := now.last()
+			for i, r := range c.Routes {
+				if !r.ReserveTickets || ctx.Err() != nil {
+					continue
+				}
+				problem, name := "", c.Folder(i)
+				env := ports.Env{Config: c, Route: r, Data: filepath.Join(data, name), Record: func(action, job string, detail any) error {
+					_, err := now.log.Append(now.who, action, job, detail)
+					return err
+				}}
+				if err := router.Renewals(ctx, env); err != nil && ctx.Err() == nil {
+					problem = err.Error()
+				}
+				if problem != "" && problem != told[name] {
+					fmt.Fprintln(os.Stderr, "the reservations of the tickets, tried again soon:", router.Visible(problem))
+				}
+				told[name] = problem
+			}
+			select {
+			case <-ctx.Done():
+			case <-tick.C:
+			}
+		}
+	}()
+	return func() { cancel(); <-over }
+}
+
 // last returns the settings in use without a look at the file.
 func (l *running) last() *config.Config {
 	l.mu.Lock()
@@ -401,6 +444,7 @@ func keep(ctx context.Context, c *config.Config, load func() (*config.Config, er
 	defer free()
 	now.every = every
 	defer call(ctx, now, data)()
+	defer renew(ctx, now, data)()
 	// Not before begin: a factory that cannot start gives no sign. The alarm runs beside the rounds and gets none.
 	ctx = signing(ctx, k.Sign)
 	say := func(change func(w *control.Watch)) {

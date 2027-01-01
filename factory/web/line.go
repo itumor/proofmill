@@ -290,9 +290,9 @@ func (j *row) Group() string {
 	return "done"
 }
 
-// turn says that the job waits for another ticket and not for a person.
+// turn says that the job waits for another ticket or another factory and not for a person.
 func (j *row) turn() bool {
-	return j.State == "waiting" && results.InOrder(j.Reason) && !results.ByPerson(j.Reason)
+	return j.State == "waiting" && (results.Elsewhere(j.Reason) || results.InOrder(j.Reason) && !results.ByPerson(j.Reason))
 }
 
 // Where names the station of a job that has not left the line.
@@ -627,6 +627,10 @@ func (j *row) end(r audit.Record, state string) {
 			j.Marks[atMerge] = mark{"person", note}
 		}
 	case "refused", "failed":
+		if results.Elsewhere(j.Reason) { // its work goes on there, or begins again here when that factory is silent
+			j.State, j.Marks[j.at] = "waiting", mark{"waiting", j.Reason}
+			break
+		}
 		if results.Withdrawn(j.Reason) {
 			j.State = "closed"
 		}

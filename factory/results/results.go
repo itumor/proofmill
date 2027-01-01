@@ -593,10 +593,12 @@ func (j *Job) settle(c *config.Config, now time.Time) {
 		j.Outcome, j.Note = Closed, cmp.Or(j.reason, "another merge solved it already")
 	case (j.state == "refused" || j.state == "failed") && len(j.Requests) == 0 && (j.gone != "" || Withdrawn(j.reason)):
 		j.Outcome, j.Note = Closed, cmp.Or(j.gone, "somebody closed the ticket or took its label while the factory worked on it")
-	case j.state == "refused" || j.state == "failed":
+	case (j.state == "refused" || j.state == "failed") && !Elsewhere(j.reason):
 		j.Outcome, j.Step, j.Reason = Stopped, j.at, j.reason
 		if j.Cause = j.why(); j.label {
 			j.Cause = wrongLabel
+		} else if c := ofReservation(j.reason); c != nil {
+			j.Cause = c
 		}
 		if !j.goesOn() {
 			j.Next = j.Cause.Next
@@ -818,6 +820,34 @@ const (
 func InOrder(reason string) bool  { return strings.HasSuffix(reason, ordered) }
 func ByPerson(reason string) bool { return strings.HasSuffix(reason, stuck) }
 
+// elsewhere are the two reasons of a job whose ticket another factory has, as the package reserve writes them: it
+// had the ticket first, or it took it over. Both come only from a commit of that factory.
+var elsewhere = regexp.MustCompile(`^another factory has this ticket\..*\(reserve_tickets\)$|(^|: )the reservation is lost, because another factory has taken the ticket over .*\(reserve_tickets\)`)
+
+// Elsewhere reports whether a job ended with this reason because another factory has its ticket.
+func Elsewhere(reason string) bool {
+	return elsewhere.MatchString(reason) && ofReservation(reason) == nil
+}
+
+const unreserved = "the server does not accept the reservation of the ticket: "
+
+var (
+	notReserved = &Cause{Trouble, "the forge does not accept the reservation of the ticket", "Read the reason. Let the account of the factory push to refs/proofmill/tickets/ in the first repo of the project, or switch reserve_tickets off." + again}
+	leftBehind  = &Cause{Person, "another factory had the ticket before and left work behind", "Look at the request or the branch that the reason names. Merge the request, or close it and remove the branch." + again}
+)
+
+// ofReservation is the cause of a job that stopped because of the reservation of its ticket, or nil. The rest of
+// the reason can be the words of a server, so only its beginning counts.
+func ofReservation(reason string) *Cause {
+	switch {
+	case strings.HasPrefix(reason, unreserved):
+		return notReserved
+	case strings.HasPrefix(reason, "another factory worked on this ticket before and left "):
+		return leftBehind
+	}
+	return nil
+}
+
 // waits says what a person has to do.
 func (j *Job) waits(c *config.Config, now time.Time) {
 	switch j.state {
@@ -895,6 +925,8 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 		}
 	default:
 		switch {
+		case Elsewhere(j.reason):
+			j.Note = "another factory has this ticket, and nobody has to do anything here"
 		case ByPerson(j.reason):
 			j.Next = "Read the reason. Then see to the ticket that it names, or take away the after: label."
 		case InOrder(j.reason):
@@ -926,7 +958,7 @@ func (j *Job) undecided() (out []Conflict) {
 
 // Needs says whether a person has to do something for this job.
 func (j *Job) Needs() bool {
-	return j.Outcome == Waiting && (!InOrder(j.reason) || ByPerson(j.reason)) || j.Outcome == Stopped && !j.goesOn() || j.Outcome == Broke && !j.Healing
+	return j.Outcome == Waiting && !Elsewhere(j.reason) && (!InOrder(j.reason) || ByPerson(j.reason)) || j.Outcome == Stopped && !j.goesOn() || j.Outcome == Broke && !j.Healing
 }
 
 // goesOn says that only the end of the run stopped the job, so the next one goes on with its ticket.

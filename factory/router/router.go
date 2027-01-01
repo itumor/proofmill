@@ -29,6 +29,7 @@ import (
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/plan/risk"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/reserve"
 	"github.com/itumor/proofmill/factory/results"
 	"github.com/itumor/proofmill/factory/scheduler"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
@@ -79,6 +80,7 @@ type Router struct {
 	guide     string // what the packs tell the writer
 	program   string // which build of this program runs
 	ledger    *ledger.Ledger
+	reserved  *reserve.Store // nil: the project shares its tickets with no other factory
 
 	mu         sync.Mutex
 	results    []Result
@@ -325,7 +327,10 @@ func New(c *config.Config, route config.Route, log *audit.Log, actor, role, data
 	}
 	r.guide = packs.Text(list, "write")
 	// The forge is needed to read the repo, also when feature request is off.
-	r.forge, err = Forge(env)
+	if r.forge, err = Forge(env); err != nil {
+		return r, err
+	}
+	r.reserved, err = reservationsOf(env, r.scan)
 	return r, err
 }
 
@@ -411,7 +416,7 @@ func (r *Router) newest() *Router {
 		return now
 	}
 	n := &Router{cfg: c, route: r.route, project: r.project, closes: r.closes, log: r.log, actor: r.actor, role: r.role, data: r.data, Seen: r.Seen, Trace: r.Trace,
-		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, program: r.program, ledger: r.ledger}
+		Intake: r.Intake, scheduler: r.scheduler, memory: r.memory, forge: r.forge, guide: r.guide, program: r.program, ledger: r.ledger, reserved: r.reserved}
 	if err := n.provide(ports.Env{Config: c, Route: r.route, Data: r.data, Record: r.record}); err != nil {
 		fmt.Fprintln(os.Stderr, "the new settings cannot be used, so the ones before stay:", err)
 		return now
@@ -533,6 +538,9 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			err = limit // it says more than "context canceled"
 		}
 	}
+	if reserve.IsLost(err) { // it says nothing about the ticket, so the ledger does not keep it, and the work stays on disk
+		state, j.open, j.settled = "failed", true, false
+	}
 	drained := err != nil && j.isDrained(ctx, err)
 	if drained {
 		if state = "waiting"; !errors.As(err, new(drain)) { // the time limit ended the step, or somebody the wait
@@ -593,6 +601,9 @@ func (j *job) work(ctx context.Context, err error, run func(context.Context) (st
 			if err := j.tell(outer); err != nil { // the last step, so that no later run says it again
 				return used, err
 			}
+		}
+		if !stopped {
+			j.giveBack(outer, state)
 		}
 	}
 	if state != "opened" && state != "exists" { // without a request the ticket must not move on in the tracker
@@ -753,6 +764,9 @@ type job struct {
 
 	back func(context.Context) error // set while the job rests
 
+	mine bool   // this run has the reservation of the ticket
+	in   string // the repo of a job for an update or a first test that goes on with open requests
+
 	did     map[string]*effort // the last finished writer of each repo
 	granted *waiting           // the noted conflict that a person wants solved now
 	left    *saved             // what a drain left of an earlier run and this one has not taken up yet
@@ -838,7 +852,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	}
 	route := j.route
 	route.Parallel = 0
-	route.ResolveConflicts, route.WaitWithConflicts, route.RepairMain, route.HoldOverlap, route.Orchestrate, route.ReplaceEmptyChecks, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.WaitWithConflicts, route.RepairMain, route.HoldOverlap, route.Orchestrate, route.ReplaceEmptyChecks, route.ReserveTickets, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
 	print := func(features map[string]config.Feature) string {
 		return ledger.Print(text, given, route, features, j.cfg.Models, limits, j.cfg.ExtraProtected)
 	}
@@ -917,6 +931,10 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 			return state, err
 		}
 	}
+	defer j.leave()
+	if state, err := j.reserve(ctx, ready, ready == nil || len(missing) == len(ready.Units)); state != "" {
+		return state, err
+	}
 	if state, err := j.mayStart(); state != "" {
 		return state, err
 	}
@@ -989,6 +1007,9 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 
 // change makes a plan, lets the writer carry it out and hands the result over.
 func (j *job) change(ctx context.Context, given *contract.Plan) (string, error) {
+	if err := j.takenOver(); err != nil {
+		return "failed", err
+	}
 	if state, err := j.makePlan(ctx, given); state != "" {
 		return state, err
 	}
@@ -1200,15 +1221,19 @@ func (j *job) checkIn(u *unit, w ports.Worker) ports.CheckIn {
 		Packs: j.route.Pack, Image: w.Image, WriterModel: w.Model, Sandbox: j.sandbox, Models: j.models, Apart: j.apart, Baseline: isBaseline(j.ticket.Key), Before: u.evidence}
 }
 
-// mayStart chooses the writer by the labels of the ticket and asks the policy whether this person may
-// start a job. An empty state means yes.
+// mayBegin asks the policy whether this person may start a job.
+func (j *job) mayBegin() ports.Decision {
+	return j.gates.Authorize(ports.AuthRequest{Actor: j.actor, Role: j.role, Action: "start", Job: j.ticket.Key})
+}
+
+// mayStart chooses the writer by the labels of the ticket and records what the policy says. An empty state means yes.
 func (j *job) mayStart() (string, error) {
 	var err error
 	if j.profile, err = j.cfg.Writer(j.ticket.Labels); err != nil {
 		j.open = true // a label is not part of the print, and the ticket has to run once one is gone
 		return "refused", err
 	}
-	d := j.gates.Authorize(ports.AuthRequest{Actor: j.actor, Role: j.role, Action: "start", Job: j.ticket.Key})
+	d := j.mayBegin()
 	if ok, err := j.allowed(d, "start"); err != nil {
 		return "failed", err
 	} else if !ok {
@@ -1397,7 +1422,7 @@ func (j *job) approved(ctx context.Context, t contract.Ticket) (string, error) {
 // ponytail: counted for the repos of the route, or of all projects while they work side by side. A job in several
 // repos takes one place until its requests are open.
 func (j *job) room(ctx context.Context) (string, error) {
-	if !j.cfg.Feature("request").On {
+	if !j.cfg.Feature("request").On || j.place { // the reservation took one already
 		return "", nil
 	}
 	r := j.top
@@ -1455,6 +1480,9 @@ func (j *job) opened(b *box, i int, open ports.Request) error {
 				q.Files = c.Files
 			}
 		}
+	}
+	if err := j.hasRequest(context.Background()); err != nil {
+		return err
 	}
 	j.top.places.Lock()
 	defer j.top.places.Unlock()
@@ -1940,6 +1968,9 @@ func (j *job) build(ctx context.Context, u *unit, w ports.Worker, step, source, 
 	if err := j.ask(); err != nil {
 		return "", err
 	}
+	if err := j.takenOver(); err != nil {
+		return "", err
+	}
 	if did := j.did[u.repo]; did != nil {
 		did.Paid = true // the try after it begins now
 	}
@@ -2236,7 +2267,7 @@ func (j *job) push(ctx context.Context, dir string, b *box, i int) error {
 			j.units[i].pushed = u.Commit
 		}
 	}
-	return j.scan.Push(ctx, outgoing.Push{Dir: git, Env: env, URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()}) // the same commit again changes nothing
+	return j.send(ctx, outgoing.Push{Dir: git, Env: env, URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()}) // the same commit again changes nothing
 }
 
 // base is the commit of the target branch that the work belongs to, as the gate wants it. It is empty when nobody
@@ -2407,6 +2438,9 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 				git := filepath.Join(dir, u.Git)
 				if err := j.scan.Texts(ctx, outgoing.Target{Dir: git, Env: []string{"GIT_DIR=" + git}, Commit: u.base()},
 					outgoing.Text{What: requestTitle, Text: b.Title}, outgoing.Text{What: requestText, Text: text}); err != nil {
+					return err
+				}
+				if err := j.stillMine(ctx); err != nil {
 					return err
 				}
 				opened[i], err = j.forge.Open(ctx, ports.OpenIn{Repo: u.Repo, Base: u.Base, Branch: j.branch(), Title: b.Title, Body: text, DependsOn: slices.Clone(j.res.Requests),
@@ -2732,7 +2766,7 @@ func (j *job) ci(ctx context.Context, u *unit, id string, b *box, i int) (state 
 			return "failed", false, err
 		}
 		if err := j.attempt(ctx, "request", func() error {
-			return j.scan.Push(ctx, outgoing.Push{Dir: u.clone, Env: u.env, URL: u.url, Commit: u.pushed, Branch: j.branch(), Base: b.Units[i].base()})
+			return j.send(ctx, outgoing.Push{Dir: u.clone, Env: u.env, URL: u.url, Commit: u.pushed, Branch: j.branch(), Base: b.Units[i].base()})
 		}); err != nil {
 			return "failed", false, err
 		}
@@ -2821,7 +2855,7 @@ func (j *job) lateCI(ctx context.Context, dir string, u *boxUnit, id string) (e 
 		if follows {
 			url, env, _ := j.forge.Remote(u.Repo)
 			if err := j.attempt(ctx, "request", func() error {
-				return j.scan.Push(ctx, outgoing.Push{Dir: git, Env: append([]string{"GIT_DIR=" + git}, env...), URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()})
+				return j.send(ctx, outgoing.Push{Dir: git, Env: append([]string{"GIT_DIR=" + git}, env...), URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()})
 			}); err != nil {
 				return e, false, false, err
 			}

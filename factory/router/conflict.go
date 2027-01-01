@@ -22,6 +22,7 @@ import (
 	"github.com/itumor/proofmill/factory/outgoing"
 	"github.com/itumor/proofmill/factory/patch"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/reserve"
 	"github.com/itumor/proofmill/factory/scheduler/ledger"
 	"github.com/itumor/proofmill/factory/scratch"
 )
@@ -216,8 +217,8 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 	}
 	if err := j.landed(ctx, b, i, id); errors.Is(err, errMoved) {
 		return err.Error(), nil
-	} else if errors.Is(err, errAway) || errors.As(err, new(drain)) {
-		return "", err // nobody can ask it now
+	} else if errors.Is(err, errAway) || errors.As(err, new(drain)) || reserve.IsLost(err) {
+		return "", err // nobody can ask it now, or the branch belongs to another factory
 	} else if err != nil {
 		if there, unknown := j.tip(ctx, u.repo, j.branch()); unknown == nil && there != c.Head && there != c.Commit {
 			return errForeign.Error(), nil
@@ -445,7 +446,7 @@ func (j *job) landed(ctx context.Context, b *box, i int, id string) error {
 		url, env, _ := j.forge.Remote(u.Repo)
 		git := filepath.Join(j.ledger.Outbox(j.ticket.Key), u.Git)
 		if err := j.attempt(ctx, "request", func() error {
-			return j.scan.Push(ctx, outgoing.Push{Dir: git, Env: append([]string{"GIT_DIR=" + git}, env...), URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()})
+			return j.send(ctx, outgoing.Push{Dir: git, Env: append([]string{"GIT_DIR=" + git}, env...), URL: url, Commit: u.Commit, Branch: j.branch(), Base: u.base()})
 		}); err != nil {
 			return err
 		}
@@ -913,7 +914,16 @@ func (r *Router) mend(ctx context.Context, b *box) (state string) {
 	defer r.busy(-1)
 	j := r.job(b.Ticket.Key)
 	j.ticket, j.print, j.mending, j.public = b.Ticket, b.Print, true, true
+	if len(b.Units) > 0 {
+		j.in = b.Units[0].Repo
+	}
 	j.work(ctx, nil, func(ctx context.Context) (string, error) {
+		if state, err := j.reserve(ctx, b, false); state != "" {
+			return state, err
+		}
+		if err := j.hasRequest(ctx); err != nil {
+			return "failed", err
+		}
 		if state, err := j.mayStart(); state != "" {
 			return state, err
 		}

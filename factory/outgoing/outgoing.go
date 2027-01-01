@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -281,6 +282,9 @@ type Push struct {
 	// what it holds is no news to the forge. When it is empty or not there, the whole push is looked at, with the rules
 	// of gitleaks. So never put a guess here, such as HEAD of a folder that can hold the work already.
 	Base string
+	// Ask is the last question, directly before the push and after the scan, which can take minutes. With an error
+	// nothing is sent. Nil: nobody has to be asked.
+	Ask func(context.Context) error
 }
 
 // Check looks at every commit that the forge does not have yet, and at its message. commit is the full name of p.Commit.
@@ -349,8 +353,99 @@ func (g *Gate) Push(ctx context.Context, p Push) error {
 	if err != nil {
 		return err
 	}
+	if p.Ask != nil {
+		if err := p.Ask(ctx); err != nil {
+			return err
+		}
+	}
 	_, err = patch.Git(ctx, p.Dir, p.Env, nil, "push", "--quiet", p.URL, commit+":refs/heads/"+p.Branch)
 	return err
+}
+
+// Reservation is the commit that says which factory works on a ticket. It has no file, and its message holds only
+// the key of the ticket and the random name of the factory.
+type Reservation struct {
+	Dir    string   // the git folder that has the commit and the one before it
+	Env    []string // for git, also the credential
+	URL    string
+	Commit string
+	Key    string // of the ticket
+	Name   string // the random name of the factory; empty: the ticket is free
+	After  string // the commit on the server that this one follows; empty: there is none
+}
+
+var (
+	reserved  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`) // what the intake allows as a key
+	nameless  = regexp.MustCompile(`^([0-9a-f]{16})?$`)
+	rejection = regexp.MustCompile(`\[(remote )?rejected\]`)
+)
+
+// reservedBy stands for the author of each reservation. The date is fixed too, because the clock and the time zone of
+// a computer say something about it.
+const reservedBy = "proofmill <proofmill@localhost> 946684800 +0000"
+
+// Text is the whole commit as git stores it. tree is the name of the tree without a file.
+func (p Reservation) Text(tree string) string {
+	after, message := "", p.Key
+	if p.After != "" {
+		after = "parent " + p.After + "\n"
+	}
+	if p.Name != "" {
+		message += " " + p.Name
+	}
+	return "tree " + tree + "\n" + after + "author " + reservedBy + "\ncommitter " + reservedBy + "\n\n" + message + "\n"
+}
+
+// ErrRefused marks the error of a reservation that the server answered with no: somebody else was faster, or it does
+// not accept the ref.
+var ErrRefused = errors.New("the server refused the reservation")
+
+type refusedError struct{ error }
+
+func (refusedError) Is(target error) bool { return target == ErrRefused }
+func (e refusedError) Unwrap() error      { return e.error }
+
+// scannedOnce holds the texts of reservations in which gitleaks found nothing, because a renewal sends the same text
+// every few minutes.
+var scannedOnce sync.Map
+
+// Reserve pushes a reservation to the ref of its ticket, and nothing but a reservation. The server takes it only when
+// the ref still shows After. With unclear, no answer came, so the server may have it all the same.
+func (g *Gate) Reserve(ctx context.Context, p Reservation) (unclear bool, err error) {
+	if !reserved.MatchString(p.Key) || !nameless.MatchString(p.Name) {
+		return false, ports.Final(errors.New("a reservation holds only the key of a ticket and the random name of a factory"))
+	}
+	r := repo{p.Dir, p.Env}
+	commit, err := r.line(ctx, "rev-parse", "--verify", p.Commit+"^{commit}")
+	if err != nil {
+		return false, err
+	}
+	tree, err := r.line(ctx, "hash-object", "-t", "tree", "--stdin")
+	if err != nil {
+		return false, err
+	}
+	if raw, err := r.git(ctx, nil, "cat-file", "commit", commit); err != nil {
+		return false, err
+	} else if string(raw) != p.Text(tree) {
+		return false, ports.Final(errors.New("the commit is no plain reservation, so it was not sent"))
+	}
+	image := ""
+	if g != nil {
+		image = g.image
+	}
+	message := p.Text("")
+	message = message[strings.Index(message, "\n\n")+2:]
+	if _, done := scannedOnce.Load(image + "\n" + message); !done {
+		if err := g.Texts(ctx, Target{}, Text{What: "the reservation of the ticket", Text: message}); err != nil {
+			return false, err
+		}
+		scannedOnce.Store(image+"\n"+message, true)
+	}
+	_, err = patch.Git(ctx, p.Dir, p.Env, nil, "push", "--quiet", "--", p.URL, commit+":refs/proofmill/tickets/"+p.Key)
+	if err != nil && rejection.MatchString(err.Error()) {
+		return false, refusedError{err}
+	}
+	return err != nil, err
 }
 
 // ErrEmpty says that a repo has no commit yet.

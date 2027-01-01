@@ -99,7 +99,8 @@ now refuse unknown fields, wrong versions, wrong states and missing rights (`285
   opens, `run` ends well, and the ticket keeps its label; only a warning in the log of the run says so.
 - A plan in a folded section (`<details>`) counts. An older test wants it so; a reader may miss it.
 - Of two routes with the same tracker, the same labels and other repos, only the first one works, without a word.
-- Two factories with a data folder each on one repo can open two requests for one ticket at the same moment.
+- Two factories with a data folder each on one repo can open two requests for one ticket at the same moment, unless both have
+  `reserve_tickets: true`. See [Two factories on one project](../run/README.md#two-factories-on-one-project).
 - The place of a wrong name in `factory.yaml` is left out, because the schema library reports a wrong one.
 
 ## Show it again
