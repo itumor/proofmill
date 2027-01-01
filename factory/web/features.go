@@ -62,6 +62,8 @@ var entries = []entry{
 		Of: func(_ *config.Config, r config.Route) bool { return r.Holds() }},
 	{Group: alone, Name: "Starts the tickets in their order", Setting: "routes[].orchestrate", Off: "Tickets that change the same code file run one after the other.", Guide: "run/README.md#start-the-tickets-in-this-order",
 		Of: func(_ *config.Config, r config.Route) bool { return r.Orchestrate }},
+	{Group: alone, Name: "Replaces checks that prove nothing", Setting: "routes[].replace_empty_checks", Off: "Asks the planner once for a better check before the writer starts.", Guide: "judge/README.md#checks-in-a-plan",
+		Of: func(c *config.Config, r config.Route) bool { return c.Feature("tests").On && r.ReplaceEmptyChecks }},
 	{Group: alone, Name: "Works on several projects at the same time", Setting: "features.scheduler.side_by_side", Off: "The projects take turns. With it they share the places.", Guide: "run/README.md#several-projects-side-by-side",
 		All: (*config.Config).SideBySide},
 	{Group: alone, Name: "Stops a writer that repeats itself", Setting: "routes[].repeat_stop", Off: "Ends a job that makes a refused change again.", Guide: "run/README.md#stop-a-repeated-patch",

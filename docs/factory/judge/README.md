@@ -144,6 +144,30 @@ A check has to be able to fail. If a check passes before the change, it also run
 
 A check runs in the image of the writer (`model_choice.images`, or `sandbox.image` for a writer without a model), so a check with `node` needs an image that has it. In `files`, a folder ends with a slash: `web/`, not `web`.
 
+### Replace a check that proves nothing
+
+A check with "proves nothing" is found only after the writer, and then a person has to merge, although nothing in the change is wrong. With `replace_empty_checks: true` in a route, off by default, the factory looks for such checks before the writer starts:
+
+```yaml
+routes:
+  - name: website
+    replace_empty_checks: true
+```
+
+1. When the planner has written a plan that passes every rule, each acceptance check runs on the newest base and, if it passes there, with nonsense in every file and in an empty folder. The sandbox, the limits and the rules are those of the judge, also with `features.tests.together`. The results are kept, so the judge does not run the same again on the same base.
+2. When a check proves nothing in a repo where it runs, the planner is asked once more. It gets the name, the command and the reason of each such check, and replaces its command or leaves the check out. A check that can fail in another repo may only be replaced, so that no repo loses a proof. Its tokens and its cost count for the job.
+3. The new plan goes through every rule for plans again, and its checks are tried too. Only then does it take the place of the first one.
+
+The job goes on with the first plan, as without the setting, when the answer
+
+- still has a check that proves nothing, or breaks another rule,
+- changes anything else, also the name or the order of a check,
+- changes or leaves out a check with `regression: true`,
+- leaves out a check that can fail in another repo,
+- leaves a repo without a check that can fail.
+
+All this happens before the plan is stored and before a person sees it. A plan that a person wrote or approved, and one that an earlier run stored, stays as it is. The request names below the plan the checks that were replaced or left out, and the audit log has one record `plan.checks` with the same names, or with the reason why the first plan stays. A check that is `skipped` after the writer still leaves the merge to a person. The setting needs the built-in provider of `plan` and of `tests`: an external planner is not asked a second time.
+
 ### A check that was killed
 
 A check that ends with exit code 137 ran out of time or memory, and maybe the machine was only busy. The command of an acceptance check, or of a test of a pack or of the repo, then runs once more with the same limits, after the run beside it has ended, so that it is alone among the checks of the job. This holds for the run with the change, with the new tests and in the base, and for those in an empty folder and with nonsense in every file.

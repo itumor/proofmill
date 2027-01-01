@@ -129,6 +129,20 @@ type PlanIn struct {
 	Refused string
 }
 
+// Replacer is an optional part of a Planner: it writes a plan once more, with other checks in place of those that prove
+// nothing. The caller compares the plans, so an answer may be wrong. An external program does not have it.
+type Replacer interface {
+	Replace(ctx context.Context, in PlanIn, first contract.Plan, empty []EmptyCheck) (contract.Plan, contract.Usage, error)
+}
+
+// EmptyCheck is an acceptance check that proves nothing, and why.
+type EmptyCheck struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
+	Repo    string `json:"repo,omitempty"`
+	Reason  string `json:"reason"`
+}
+
 // Scheduler gives one writer at a time each area, for example "team/app:web/" (feature 3).
 type Scheduler interface {
 	Acquire(ctx context.Context, job string, areas []string) (release func(), err error)
@@ -348,6 +362,20 @@ type Solver interface {
 	// in the clone too. It stops after the first check that fails on the last commit. It needs Clone, Plan, Image and Sandbox.
 	Solved(ctx context.Context, in CheckIn, before string) ([]Compared, error)
 }
+
+// Prober is an optional part of a provider of tests: it tries the acceptance checks of a plan before there is a change.
+// Without it nobody knows before the writer starts whether a check proves something. An external program does not have it.
+type Prober interface {
+	// Probe runs each acceptance check on the last commit of each Clone and, when it passes there, with nonsense in
+	// every file and in an empty folder. It takes one entry for each repo and returns one list for each, with the
+	// checks of its plan in their order. together says that the checks run with all repos side by side. An entry needs
+	// Repo, Clone, Plan, Image and Sandbox. Results are kept, so that a later Check or Together on the same base does
+	// not run the same again.
+	Probe(ctx context.Context, repos []CheckIn, together bool) ([][]Probed, error)
+}
+
+// Probed is one acceptance check before there is a change. Empty says why it proves nothing; without a text it can fail.
+type Probed struct{ Check, Empty string }
 
 // Compared is one acceptance check on two commits: Passed, Failed or Unclear on each.
 type Compared struct {

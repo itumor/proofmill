@@ -230,6 +230,11 @@ type state struct {
 	broken        func(text string) (string, error) // makes a folder in which nothing works
 }
 
+// key names what a command of an acceptance check did in the base.
+func (s state) key(in ports.CheckIn, c shell) string {
+	return s.id + "\x00" + in.Image + "\x00" + c.run
+}
+
 // accept runs the acceptance checks of the plan in in, up to the first one that fails. A regression
 // check also fails when it does not pass before the change, and when it would be skipped. ok says that
 // none failed and that at least one of them can fail.
@@ -237,7 +242,7 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 	real := 0
 	for _, k := range in.Plan.AcceptanceChecks {
 		cmd := shell{run: s.start + k.Command}
-		was, o, err := r.pair(ctx, in, s.id+"\x00"+in.Image+"\x00"+cmd.run, s.base, s.now, cmd)
+		was, o, err := r.pair(ctx, in, s.key(in, cmd), s.base, s.now, cmd)
 		if err != nil {
 			return out, false, err
 		}
@@ -251,42 +256,15 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 			return append(out, e), false, nil
 		}
 		if real++; was.exit == 0 || was.exit == killed {
-			// It passed before, or was killed and nobody knows. So ask whether it can fail at all: with
-			// nonsense in every file, and in an empty folder. A check that only the empty folder stops
-			// looks whether a file is there. That is no reason to refuse the change, but it says nothing
-			// about it. A run that is killed here is no failure of the check.
-			before := "it passes before it"
-			if was.exit == killed {
-				before = "memory or time ran out before it"
-			}
-			can, tried := false, 0
-			for _, text := range []string{nonsense, ""} {
-				tried++
-				probe := func() (outcome, error) {
-					return r.before(s.id+"\x00"+text+"\x00"+in.Image+"\x00"+cmd.run, func() (outcome, error) {
-						tree, err := s.broken(text)
-						if err != nil {
-							return outcome{}, err
-						}
-						return r.run(ctx, in, tree, cmd)
-					})
-				}
-				none, err := probe()
-				if err == nil {
-					none, err = second(none, probe)
-				}
-				if err != nil {
-					return out, false, err
-				}
-				if can = none.exit != 0 && none.exit != killed; can {
-					break
-				}
+			can, tried, err := r.canFail(ctx, in, s, cmd)
+			if err != nil {
+				return out, false, err
 			}
 			if can && tried > 1 {
-				e.Result, e.Summary = "skipped", "says nothing about the change: "+before+", and it does not fail with nonsense in every file"+reruns(was, o)
+				e.Result, e.Summary = "skipped", "says nothing about the change: "+before(was)+", and it does not fail with nonsense in every file"+reruns(was, o)
 			} else if !can {
 				real--
-				e.Result, e.Summary = "skipped", "proves nothing: "+before+", and it does not fail in an empty folder and with nonsense in every file"+reruns(was, o)
+				e.Result, e.Summary = "skipped", provesNothing(was)+reruns(was, o)
 			}
 			if k.Regression && e.Result == "skipped" { // it does not show that the behaviour is unchanged
 				e.Result, e.Summary = "failed", "a regression check must not be skipped: "+e.Summary
@@ -299,6 +277,48 @@ func (r tests) accept(ctx context.Context, in ports.CheckIn, s state) (out []con
 		return append(out, failed(s.none, "no check of the plan can fail; every one passes in an empty folder and with nonsense in every file")), false, nil
 	}
 	return out, true, nil
+}
+
+// canFail asks whether a check that passed before the change, or was killed there so that nobody knows, can fail at
+// all: with nonsense in every file, and in an empty folder. A check that only the empty folder stops, so that two
+// were tried, looks whether a file is there. That is no reason to refuse the change, but it says nothing about it. A
+// run that is killed here is no failure of the check.
+func (r tests) canFail(ctx context.Context, in ports.CheckIn, s state, cmd shell) (can bool, tried int, err error) {
+	for _, text := range []string{nonsense, ""} {
+		tried++
+		probe := func() (outcome, error) {
+			return r.before(s.id+"\x00"+text+"\x00"+in.Image+"\x00"+cmd.run, func() (outcome, error) {
+				tree, err := s.broken(text)
+				if err != nil {
+					return outcome{}, err
+				}
+				return r.run(ctx, in, tree, cmd)
+			})
+		}
+		none, err := probe()
+		if err == nil {
+			none, err = second(none, probe)
+		}
+		if err != nil {
+			return false, tried, err
+		}
+		if none.exit != 0 && none.exit != killed {
+			return true, tried, nil
+		}
+	}
+	return false, tried, nil
+}
+
+// before says in a summary how a check ended before the change, when that was no failure.
+func before(was outcome) string {
+	if was.exit == killed {
+		return "memory or time ran out before it"
+	}
+	return "it passes before it"
+}
+
+func provesNothing(was outcome) string {
+	return "proves nothing: " + before(was) + ", and it does not fail in an empty folder and with nonsense in every file"
 }
 
 var testName = regexp.MustCompile(`(?i)(^|[._-])(test|spec)s?[._-][^/]*$`)

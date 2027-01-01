@@ -28,7 +28,7 @@ func (r tests) Together(ctx context.Context, repos []ports.CheckIn) (out [][]con
 	defer remove()
 	out = make([][]contract.Evidence, len(repos))
 	base, now := filepath.Join(dir, "base"), filepath.Join(dir, "new")
-	changes, notes, id := make([]*change, len(repos)), make([]string, len(repos)), "together"
+	changes, notes := make([]*change, len(repos)), make([]string, len(repos))
 	for i, in := range repos {
 		stop := func(e contract.Evidence) ([][]contract.Evidence, contract.Usage, error) {
 			e.Name = ports.OfRepo(in.Repo, e.Name)
@@ -64,9 +64,26 @@ func (r tests) Together(ctx context.Context, repos []ports.CheckIn) (out [][]con
 			return nil, contract.Usage{}, err
 		}
 		changes[i], notes[i] = c, original(edited)
-		id += "\x00" + names[i] + "\x00" + c.baseID
 	}
-	broken := func(text string) (string, error) {
+	for i, in := range repos {
+		s := sideBySide(ctx, dir, base, names, changes, i)
+		s.now, s.note, s.none = now, ", with all repos of the plan together"+notes[i], ports.OfRepo(in.Repo, "acceptance checks")
+		s.name = func(check string) string { return ports.OfRepo(in.Repo, check) }
+		ev, ok, err := r.accept(ctx, in, s)
+		if out[i] = ev; err != nil || !ok {
+			return out, contract.Usage{}, err
+		}
+	}
+	return out, contract.Usage{}, nil
+}
+
+// sideBySide is what the checks of repo i run against before the change, when all repos stand in base.
+func sideBySide(ctx context.Context, dir, base string, names []string, changes []*change, i int) state {
+	s := state{id: "together", base: base, start: "cd " + quote("repos/"+names[i]) + " || exit 1\n"}
+	for i, c := range changes {
+		s.id += "\x00" + names[i] + "\x00" + c.baseID
+	}
+	s.broken = func(text string) (string, error) {
 		all, err := os.MkdirTemp(dir, "all-")
 		if err != nil {
 			return "", err
@@ -82,17 +99,7 @@ func (r tests) Together(ctx context.Context, repos []ports.CheckIn) (out [][]con
 		}
 		return all, nil
 	}
-	for i, in := range repos {
-		ev, ok, err := r.accept(ctx, in, state{id: id, base: base, now: now, broken: broken,
-			start: "cd " + quote("repos/"+names[i]) + " || exit 1\n",
-			note:  ", with all repos of the plan together" + notes[i],
-			none:  ports.OfRepo(in.Repo, "acceptance checks"),
-			name:  func(check string) string { return ports.OfRepo(in.Repo, check) }})
-		if out[i] = ev; err != nil || !ok {
-			return out, contract.Usage{}, err
-		}
-	}
-	return out, contract.Usage{}, nil
+	return s
 }
 
 // folders names the folder of each repo: the last part of its name, or the whole name with a dash for
