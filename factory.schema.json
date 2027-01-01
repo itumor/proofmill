@@ -304,6 +304,11 @@
             "default": false,
             "description": "Start a job only when the order that `proofmill order` shows lets it. Tickets that change the same file with code run one after the other: the second one waits until the first one fails, or until its request is merged or closed. A ticket with the label `after:KEY` waits for the merge of KEY. The model of the planner also compares the text of each ticket once with the other open ones. A ticket that needs another one, or wants the same as an older one, waits for it, for 24 hours at most and only with a quote from its text. The label `same:KEY` says by hand that two tickets want the same, and `free:KEY` removes what the model said about KEY. After a merge that changed files of its plan, a waiting ticket gets a new plan before it starts. Fewer jobs then run side by side. It needs `features.audit`, and neither `auto_mode` nor `mode` turns it on."
           },
+          "replace_empty_checks": {
+            "type": "boolean",
+            "default": false,
+            "description": "Try the acceptance checks of a plan before a writer starts. A check that passes on the base, in an empty folder and with nonsense in every file proves nothing, and after the writer it would hold the merge for a person. So the planner is asked once more to replace each such check or to leave it out. The new plan goes through every rule again, and the first plan stays when the answer changes anything else or still has such a check. A check with `regression: true`, the last check that can fail and a plan that a person wrote or approved stay as they are. It needs `features.tests` and the built-in planner, and neither `auto_mode` nor `mode` turns it on."
+          },
           "parallel": {
             "type": "integer",
             "minimum": 1,

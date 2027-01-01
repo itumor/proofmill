@@ -76,6 +76,9 @@ type Route struct {
 	HoldOverlap bool `json:"hold_overlap,omitempty"`
 	// Orchestrate lets a job start only when the order of the open tickets says that it may.
 	Orchestrate bool `json:"orchestrate,omitempty"`
+	// ReplaceEmptyChecks lets the planner replace, once and before the writer starts, the acceptance checks of its plan
+	// that prove nothing.
+	ReplaceEmptyChecks bool `json:"replace_empty_checks,omitempty"`
 	// Parallel is the most places of limits.parallel that this project uses while projects work side by side; see
 	// Config.SideBySide. 0: only limits.parallel counts.
 	Parallel int `json:"parallel,omitempty"`

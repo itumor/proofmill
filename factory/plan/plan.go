@@ -192,22 +192,47 @@ writer does the work. Any other name is refused.
 
 `
 
-func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan, used contract.Usage, err error) {
-	role := p.role
-	if role == "" {
+// model returns the role and the worker of the planner, and the sandbox for them.
+func (p planner) model() (role string, w ports.Worker, box ports.Sandbox, err error) {
+	if role = p.role; role == "" {
 		role = "planner"
 	}
 	models, ok, err := ports.One[ports.Models](p.env, "model_choice")
 	if err != nil || !ok {
-		return out, used, ports.Final(errors.Join(errors.New("the ticket has no plan, and model choice is off"), err))
+		return role, w, nil, ports.Final(errors.Join(errors.New("the ticket has no plan, and model choice is off"), err))
 	}
-	w, err := models.Worker(role)
+	if w, err = models.Worker(role); err != nil {
+		return role, w, nil, ports.Final(fmt.Errorf("the ticket has no plan: %w", err))
+	}
+	if box, ok, err = ports.One[ports.Sandbox](p.env, "sandbox"); err != nil || !ok {
+		return role, w, nil, ports.Final(errors.Join(errors.New("the planner needs a sandbox"), err))
+	}
+	return role, w, box, nil
+}
+
+// read takes a plan out of an answer and puts it through every rule.
+func (p planner) read(b []byte, in ports.PlanIn) (out contract.Plan, err error) {
+	if err := ask.JSON(b, &out); err != nil {
+		return out, err
+	}
+	if err := blank(b); err != nil {
+		return out, err
+	}
+	if err := contract.ValidatePlan(out); err != nil {
+		return out, err
+	}
+	for _, c := range out.Changes {
+		if !slices.Contains(in.Repos, c.Repo) {
+			return out, fmt.Errorf("repo %q is not in the list", c.Repo)
+		}
+	}
+	return out, p.verify(out, in.Ticket.Body)
+}
+
+func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan, used contract.Usage, err error) {
+	role, w, box, err := p.model()
 	if err != nil {
-		return out, used, ports.Final(fmt.Errorf("the ticket has no plan: %w", err))
-	}
-	box, ok, err := ports.One[ports.Sandbox](p.env, "sandbox")
-	if err != nil || !ok {
-		return out, used, ports.Final(errors.Join(errors.New("the planner needs a sandbox"), err))
+		return out, used, err
 	}
 	dir, remove, err := scratch.Dir("proofmill-plan-")
 	if err != nil {
@@ -269,21 +294,8 @@ func (p planner) write(ctx context.Context, in ports.PlanIn) (out contract.Plan,
 			if none, err = noPlan(b); err != nil || none != "" {
 				return err
 			}
-			if err := ask.JSON(b, &out); err != nil {
-				return err
-			}
-			if err := blank(b); err != nil {
-				return err
-			}
-			if err := contract.ValidatePlan(out); err != nil {
-				return err
-			}
-			for _, c := range out.Changes {
-				if !slices.Contains(in.Repos, c.Repo) {
-					return fmt.Errorf("repo %q is not in the list", c.Repo)
-				}
-			}
-			return p.verify(out, in.Ticket.Body)
+			out, err = p.read(b, in)
+			return err
 		}})
 	if errors.Is(err, config.ErrProfile) { // the planner had its second try
 		err = ports.Final(err)

@@ -759,6 +759,7 @@ type job struct {
 	drained bool               // there was something of that kind
 	tested  bool               // the tests of the tester were used, or there are none
 	gone    string             // a sum of the last plan that did not work
+	swapped *swap              // the checks that were replaced in a plan of this run
 
 	// For each repo the sums of its refused patches, one for each try; see repeated.
 	seen map[string][]string
@@ -837,7 +838,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	}
 	route := j.route
 	route.Parallel = 0
-	route.ResolveConflicts, route.WaitWithConflicts, route.RepairMain, route.HoldOverlap, route.Orchestrate, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.WaitWithConflicts, route.RepairMain, route.HoldOverlap, route.Orchestrate, route.ReplaceEmptyChecks, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
 	print := func(features map[string]config.Feature) string {
 		return ledger.Print(text, given, route, features, j.cfg.Models, limits, j.cfg.ExtraProtected)
 	}
@@ -1560,32 +1561,19 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	if state, err := j.sifted(ctx, p, given == nil && j.kept == nil); state != "" {
 		return state, err
 	}
-	if err := contract.ValidatePlan(p); err != nil {
+	if err := j.fits(p); err != nil {
 		return "refused", err
-	}
-	if _, err := j.cfg.ProfileRole(p.Profile); err != nil { // also from an external planner, or a plan that waited
-		return "refused", fmt.Errorf("refused: %w", err)
-	}
-	seen := map[string]bool{}
-	for _, c := range p.Changes {
-		if !slices.Contains(in.Repos, c.Repo) || seen[c.Repo] {
-			return "refused", fmt.Errorf("refused: the plan names repo %q twice or outside the route", c.Repo)
-		}
-		seen[c.Repo] = true
-		if len(p.ChecksOf(c.Repo)) == 0 {
-			return "refused", fmt.Errorf("refused: the plan has no acceptance check for %s", c.Repo)
-		}
-	}
-	for _, c := range p.AcceptanceChecks {
-		if c.Repo != "" && !seen[c.Repo] {
-			return "refused", fmt.Errorf("refused: check %q belongs to repo %q, which the plan does not change", c.Name, c.Repo)
-		}
 	}
 	j.plan = p
 	if j.kept != nil {
 		return "", nil
 	}
-	detail := map[string]any{"plan": p, "lessons": lessonPaths(in.Lessons)}
+	if given == nil { // before the plan is stored, and before a person sees it
+		if state, err := j.replaceEmpty(ctx, in); state != "" {
+			return state, err
+		}
+	}
+	detail := map[string]any{"plan": j.plan, "lessons": lessonPaths(in.Lessons)}
 	// The replay of a lesson needs the ticket as it was, and the tracker only has the text of today.
 	if !j.private && patch.FindSecret([]byte(j.ticket.Title+"\n"+j.ticket.Body), nil) == "" {
 		detail["ticket"] = j.ticket
@@ -1596,8 +1584,35 @@ func (j *job) makePlan(ctx context.Context, given *contract.Plan) (string, error
 	return "", nil
 }
 
+// fits says why a plan breaks a rule that has nothing to do with secrets, or nil.
+func (j *job) fits(p contract.Plan) error {
+	if err := contract.ValidatePlan(p); err != nil {
+		return err
+	}
+	if _, err := j.cfg.ProfileRole(p.Profile); err != nil { // also from an external planner, or a plan that waited
+		return fmt.Errorf("refused: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, c := range p.Changes {
+		if !slices.Contains(j.route.To.Repos, c.Repo) || seen[c.Repo] {
+			return fmt.Errorf("refused: the plan names repo %q twice or outside the route", c.Repo)
+		}
+		seen[c.Repo] = true
+		if len(p.ChecksOf(c.Repo)) == 0 {
+			return fmt.Errorf("refused: the plan has no acceptance check for %s", c.Repo)
+		}
+	}
+	for _, c := range p.AcceptanceChecks {
+		if c.Repo != "" && !seen[c.Repo] {
+			return fmt.Errorf("refused: check %q belongs to repo %q, which the plan does not change", c.Name, c.Repo)
+		}
+	}
+	return nil
+}
+
 // sifted is clean with gitleaks. A plan of an earlier run was looked at when it was made. publish looks at every
-// text once more, with the settings of the target branch, which nobody has here yet.
+// text once more, with the settings of the target branch, which nobody has here yet. other says only whether the
+// planner may be asked for another plan after a finding: the scan is the same without it.
 func (j *job) sifted(ctx context.Context, p contract.Plan, other bool) (string, error) {
 	if j.kept != nil {
 		return "", nil
@@ -1688,18 +1703,22 @@ func lessonPaths(l []ports.Lesson) []string {
 	return out
 }
 
+// mergeOrder returns the repos of the route in the order in which their requests merge.
+func (j *job) mergeOrder() []string {
+	if len(j.route.To.Order) > 0 {
+		return j.route.To.Order
+	}
+	return j.route.To.Repos
+}
+
 // prepare clones every repo of the plan, in merge order, and stops when the job was done before.
 func (j *job) prepare(ctx context.Context) (string, error) {
-	order := j.route.To.Order
-	if len(order) == 0 {
-		order = j.route.To.Repos
-	}
 	var err error
 	if j.tmp, j.remove, err = scratch.Dir("proofmill-job-"); err != nil {
 		return "failed", err
 	}
 	found := 0
-	for _, repo := range order {
+	for _, repo := range j.mergeOrder() {
 		i := slices.IndexFunc(j.plan.Changes, func(c contract.Change) bool { return c.Repo == repo })
 		if i < 0 {
 			continue
@@ -2252,7 +2271,7 @@ func (j *job) title() string {
 
 // text is what the request of u says about p.
 func (j *job) text(p contract.Plan, u *unit, seq int, hash string) string {
-	text := body(j.ticket, p, u, seq, hash)
+	text := page(j.ticket, p, j.swapped.note(p), u, seq, hash)
 	if j.update != nil {
 		text = j.update.note() + text
 	}
@@ -2265,6 +2284,9 @@ func (j *job) text(p contract.Plan, u *unit, seq int, hash string) string {
 // publish commits every repo, stores the result and delivers it.
 func (j *job) publish(ctx context.Context, level string) (string, error) {
 	b := box{Print: j.print, Ticket: j.ticket, Plan: j.plan, Class: j.plan.RiskClass, Level: level, Tries: j.tries, Origin: j.ticket.Origin, Title: j.title(), Tests: j.probes, Hung: j.hung}
+	if err := j.recallSwap(); err != nil {
+		return "failed", err
+	}
 	seq, hash := j.log.Checkpoint()
 	dir := j.ledger.Outbox(j.ticket.Key) + ".new" // the old box stays until this one is complete
 	if err := os.RemoveAll(dir); err != nil {
@@ -2883,6 +2905,11 @@ func Fence(s string) string {
 }
 
 func body(t contract.Ticket, p contract.Plan, u *unit, seq int, hash string) string {
+	return page(t, p, "", u, seq, hash)
+}
+
+// page is body with a note below the plan.
+func page(t contract.Ticket, p contract.Plan, note string, u *unit, seq int, hash string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Opened by %s.\n\n**Ticket and plan**\n\n", proofmill.Name)
 	checks := ""
@@ -2897,7 +2924,7 @@ func body(t contract.Ticket, p contract.Plan, u *unit, seq int, hash string) str
 	}
 	b.WriteString(Fence(fmt.Sprintf("Ticket:   %s (%s)\nScope:    %s\nFiles:    %s\nRisk:     %s\nExpected: %s%s\nRepairs:  %d%s",
 		t.Key, t.URL, oneLine(p.Scope), strings.Join(u.scope, ", "), p.RiskClass, oneLine(p.ExpectedResult), left, u.round, checks)))
-	b.WriteString("\n**Evidence**\n\n")
+	b.WriteString(note + "\n**Evidence**\n\n")
 	for _, e := range u.evidence {
 		s := fmt.Sprintf("%s: %s (%s)", oneLine(e.Name), e.Result, e.Summary)
 		if e.Log != "" {
