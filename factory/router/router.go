@@ -339,7 +339,7 @@ func (noGates) Approved(context.Context, contract.Ticket, contract.Plan) (ports.
 	return open, nil
 }
 func (noGates) Opened(context.Context, ports.Opened) (ports.Decision, error) {
-	return ports.Decision{Reason: "gates are off: a person merges", Policy: "unsafe"}, nil
+	return ports.Decision{Reason: "gates are off: a person merges", Policy: "unsafe", Person: true}, nil
 }
 
 // need makes the provider of a feature without which no job runs.
@@ -754,6 +754,7 @@ type job struct {
 	back func(context.Context) error // set while the job rests
 
 	did     map[string]*effort // the last finished writer of each repo
+	granted *waiting           // the noted conflict that a person wants solved now
 	left    *saved             // what a drain left of an earlier run and this one has not taken up yet
 	drained bool               // there was something of that kind
 	tested  bool               // the tests of the tester were used, or there are none
@@ -836,7 +837,7 @@ func (j *job) run(ctx context.Context, given *contract.Plan) (string, error) {
 	}
 	route := j.route
 	route.Parallel = 0
-	route.ResolveConflicts, route.RepairMain, route.HoldOverlap, route.Orchestrate, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
+	route.ResolveConflicts, route.WaitWithConflicts, route.RepairMain, route.HoldOverlap, route.Orchestrate, route.RepeatStop, route.Bots, route.KeepBoth, route.Mode = false, false, false, false, false, false, nil, nil, "" // none makes new work out of a finished ticket
 	print := func(features map[string]config.Feature) string {
 		return ledger.Print(text, given, route, features, j.cfg.Models, limits, j.cfg.ExtraProtected)
 	}
@@ -2086,6 +2087,9 @@ type boxUnit struct {
 	Merge *Conflict `json:",omitempty"` // Commit is a merge that is stored, and perhaps not pushed or recorded
 	Kept  bool      `json:",omitempty"` // a person solves the conflict of this request
 
+	Person bool     `json:",omitempty"` // the request passed everything, and the gate left the merge to a person
+	Waits  *waiting `json:",omitempty"` // the conflict that waits for that person
+
 	Guessed bool `json:",omitempty"` // From was HEAD of Git, which can be the work itself
 
 	Notes []string `json:",omitempty"` // comments that the request does not have yet
@@ -2445,6 +2449,11 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 				}
 				break
 			}
+			if waits, err := j.leaves(ctx, b, i, mine, id, url); err != nil {
+				return j.barred(err)
+			} else if waits {
+				break
+			}
 			if mine, err = j.clash(ctx, b, i, mine, id, url, hold); err != nil {
 				return j.barred(err)
 			}
@@ -2468,6 +2477,7 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 	if err := j.store(b); err != nil { // a later run may have to solve a conflict, with the tries that are left
 		return "failed", err
 	}
+	marked := false
 	for i, u := range b.Units {
 		if over[i] {
 			continue
@@ -2485,6 +2495,14 @@ func (j *job) deliver(ctx context.Context, b *box) (string, error) {
 			return "failed", err
 		}
 		if err := j.record("gate.merge", j.ticket.Key, d); err != nil {
+			return "failed", err
+		}
+		if person := j.forPerson(u, d); person != u.Person {
+			b.Units[i].Person, marked = person, true
+		}
+	}
+	if marked {
+		if err := j.store(b); err != nil {
 			return "failed", err
 		}
 	}
@@ -2570,6 +2588,7 @@ func (j *job) red() error {
 
 // store writes the box with the tries that the job used so far.
 func (j *job) store(b *box) error {
+	j.regain()
 	b.Tries = j.tries
 	return ledger.Replace(filepath.Join(j.ledger.Outbox(j.ticket.Key), "job.json"), b)
 }
@@ -2633,7 +2652,7 @@ func (j *job) ci(ctx context.Context, u *unit, id string, b *box, i int) (state 
 			}
 		}
 		if clash && u.back == nil { // it takes its own try, and the CI has to run again anyway
-			u.red, b.Units[i].Red = true, true
+			u.red, b.Units[i].Red, b.Units[i].Person = true, true, false
 			return "", true, nil
 		}
 		if begun && u.back == nil { // the repair does not fit any more, and a new writer has its try
@@ -2647,7 +2666,7 @@ func (j *job) ci(ctx context.Context, u *unit, id string, b *box, i int) (state 
 			}
 		}
 		// Before the writer runs, or a job that is killed in each repair would never end.
-		u.red, b.Units[i].Red = true, true
+		u.red, b.Units[i].Red, b.Units[i].Person = true, true, false
 		if err := j.store(b); err != nil {
 			return "failed", false, err
 		}

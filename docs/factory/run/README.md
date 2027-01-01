@@ -616,6 +616,8 @@ routes:
 ```
 
 `keep_both` names files in which both sides are kept without a model, see [Keep both sides](#keep-both-sides).
+`wait_with_conflicts` keeps the tries of a request that only waits for you, see
+[Conflicts while a request waits for you](#conflicts-while-a-request-waits-for-you).
 
 The factory looks while the job waits for the CI of its request, and at the open requests at the start and the
 end of each run and every five minutes between. It solves one conflict at a time beside the tickets, and that takes
@@ -654,6 +656,37 @@ a conflict but the base has nothing new, no job starts.
 
 It works for requests that were opened by a version with this feature. A conflict in an older request stays with a
 person.
+
+### Conflicts while a request waits for you
+
+Each merge of another ticket can bring a new conflict into a request that is finished and only waits for a person. With
+`wait_with_conflicts: true` such a conflict uses no try and starts no writer. It is off by default, and it only counts where
+the project solves conflicts, with `resolve_conflicts` or `auto_mode`.
+
+```yaml
+    resolve_conflicts: true
+    wait_with_conflicts: true
+```
+
+- **When it waits:** the request passed every check, and the gate said that a person has to merge it, because of its class
+  or because of the level of the project. The factory notes the conflict with its files, once for each commit of the
+  request and of the base branch. The page of the job and the list of what needs a person say "waits for you, with a
+  merge conflict" and name the files.
+- **When you decide:** press **Solve the conflict** on the page of the job, or run `proofmill again KEY`. Both need the right
+  to start a job. A running `run --watch` takes it up in its next look at the open requests, and otherwise a run starts. A
+  stopped factory stays stopped.
+- **The try:** your decision uses a try when one is left. When none is left, it allows exactly one attempt more, and a
+  restart gives no second one. When that attempt fails, a person goes on, as below. Without a conflict that waits, a start
+  changes nothing.
+- **After that** every check, the review and the CI run on the new state, and the request waits for you again. When the base
+  moves on once more before the CI has ended, the new conflict waits too. Your start is no approval of the merge.
+
+A request that the factory may merge itself, with the level `auto` or `auto_now` and a class that is not protected or has a second
+review, solves its conflicts as above. So does one whose gate is an external program, because that does not say who merges,
+and one that was opened before the setting was on, until its next conflict is solved. The setting counts from the next
+round of `run --watch`. Once the CI of a request fails after a solved conflict, its repair uses the tries of the job as always.
+
+The records are `conflict.waits` with the files and both commits, and `conflict.asked` with who decided.
 
 ### What was approved before
 

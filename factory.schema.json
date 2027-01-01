@@ -281,6 +281,11 @@
             "default": false,
             "description": "Solve the merge conflicts of open requests that the factory made, with a merge commit. Every check runs again afterwards, and each attempt is one try of `recover`."
           },
+          "wait_with_conflicts": {
+            "type": "boolean",
+            "default": false,
+            "description": "Leave a later merge conflict of a finished request to the person who has to merge it. When the request passed every check and the factory may not merge it, a conflict is only noted, with its files: no writer starts and no try of `recover` is used. The button on the page of the job or `proofmill again KEY` solves it, also when no try is left. It works together with `resolve_conflicts` or `auto_mode`, and changes nothing for a request that the factory may merge itself."
+          },
           "keep_both": {
             "type": "array",
             "items": {

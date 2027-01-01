@@ -37,6 +37,7 @@ import (
 	"github.com/itumor/proofmill/factory/gates/autonomy"
 	"github.com/itumor/proofmill/factory/gates/policy"
 	"github.com/itumor/proofmill/factory/ports"
+	"github.com/itumor/proofmill/factory/router"
 	"github.com/itumor/proofmill/factory/trace"
 )
 
@@ -240,6 +241,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /setup/automation", s.as("read", s.automationForm))
 	mux.HandleFunc("POST /setup/automation", s.as("read", s.automationChange))
 	mux.HandleFunc("POST /start", s.as("start", s.startRun))
+	mux.HandleFunc("POST /again", s.as("start", s.again))
 	mux.HandleFunc("POST /stop", s.as("read", s.stop)) // it asks for the right to cancel itself
 	mux.HandleFunc("POST /check", s.as("start", s.check))
 	mux.HandleFunc("POST /setup/check", s.as("start", s.checkProject))
@@ -417,16 +419,24 @@ func (s *server) startRun(v *visit) {
 		http.Redirect(v.w, v.r, "/", http.StatusSeeOther)
 		return
 	}
+	if !s.launch(v.who) {
+		s.say(v.w, http.StatusConflict, "A run is active already.")
+		return
+	}
+	http.Redirect(v.w, v.r, "/", http.StatusSeeOther)
+}
+
+// launch starts a run for a person, and says no when one is active already.
+func (s *server) launch(who policy.Person) bool {
 	s.mu.Lock()
 	busy := s.running
 	s.running = true
 	s.mu.Unlock()
 	if busy {
-		s.say(v.w, http.StatusConflict, "A run is active already.")
-		return
+		return false
 	}
 	go func() {
-		err := s.start(s.life, v.who.ID, v.who.Role)
+		err := s.start(s.life, who.ID, who.Role)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.running, s.lastRun = false, "The last run ended without an error."
@@ -434,7 +444,37 @@ func (s *server) startRun(v *visit) {
 			s.lastRun = "The last run ended with: " + err.Error()
 		}
 	}()
-	http.Redirect(v.w, v.r, "/", http.StatusSeeOther)
+	return true
+}
+
+// again lets the factory solve the merge conflict of a finished request, because the person who has to merge it asks.
+// It is no approval of the merge, and it lets a stopped factory stay stopped.
+func (s *server) again(v *visit) {
+	job := v.r.PostFormValue("job")
+	s.answering.Lock() // two clicks are one decision
+	defer s.answering.Unlock()
+	if control.Stopped(s.env.Data) != nil {
+		s.say(v.w, http.StatusConflict, "The factory is stopped. Start it again first.")
+		return
+	}
+	watching := control.Watching(s.env.Data) != nil
+	if !watching && s.start == nil {
+		s.say(v.w, http.StatusNotImplemented, "This panel cannot start jobs. Use the command again.")
+		return
+	}
+	n, err := router.StartAgain(s.log, s.config(), v.who.ID, job)
+	if err != nil {
+		s.fail(v.w, err)
+		return
+	}
+	if n == 0 {
+		s.say(v.w, http.StatusConflict, "This job has no merge conflict that waits for you, so nothing changed.")
+		return
+	}
+	if !watching {
+		s.launch(v.who) // an active run takes it up too, or the next one does
+	}
+	http.Redirect(v.w, v.r, "/job?key="+url.QueryEscape(job), http.StatusSeeOther)
 }
 
 // check asks the forge about the requests of one job now.

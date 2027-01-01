@@ -113,6 +113,9 @@ type Job struct {
 	// ByClass are the open requests that wait because of the class of their change, with the place that gave it.
 	ByClass []ByClass `json:"by_class,omitempty"`
 
+	// Conflicts are those of open requests that wait until a person starts the job again; see config.Route.WaitsWithConflicts.
+	Conflicts []Conflict `json:"conflicts,omitempty"`
+
 	Began     time.Time `json:"began,omitzero"`
 	Last      time.Time `json:"last,omitzero"`
 	Requested time.Time `json:"requested,omitzero"`
@@ -146,15 +149,16 @@ type Job struct {
 	recovered     bool
 	restarted     bool
 	red           bool
-	atOnce        bool            // the request was opened to merge without a person and without trust
-	locked        string          // it does not, because a merge went wrong, and this says until when
-	held          string          // the last reason why it did not merge yet
-	guess         float64         // the part of USD that is an estimate
-	lost          float64         // booked for the last worker, which did not say what it used
-	kept          map[string]bool // the requests whose conflict the factory leaves to a person
-	tried         string          // the cause of the last new try of this run
-	gone          string          // why nobody wants the ticket any more
-	mend          string          // the last step to repair the target branch: rerun, ticket or kept
+	atOnce        bool                 // the request was opened to merge without a person and without trust
+	locked        string               // it does not, because a merge went wrong, and this says until when
+	held          string               // the last reason why it did not merge yet
+	guess         float64              // the part of USD that is an estimate
+	lost          float64              // booked for the last worker, which did not say what it used
+	kept          map[string]bool      // the requests whose conflict the factory leaves to a person
+	noted         map[string]*Conflict // by request: the conflict that the factory noted and did not solve
+	tried         string               // the cause of the last new try of this run
+	gone          string               // why nobody wants the ticket any more
+	mend          string               // the last step to repair the target branch: rerun, ticket or kept
 	mended        time.Time
 	unmended      string // why a person has to do it
 	label         bool   // an after label gave the last answer
@@ -169,6 +173,20 @@ type ByClass struct {
 	Request string `json:"request,omitempty"` // empty when the log does not say which one it is
 	Reason  string `json:"reason"`            // with the file and the line
 }
+
+// Conflict is a merge conflict that the factory leaves until a person decides about the request.
+type Conflict struct {
+	Request string   `json:"request"`
+	Repo    string   `json:"repo"`
+	Head    string   `json:"head"` // the commit of the request
+	Base    string   `json:"base"` // the commit of the target branch
+	Files   []string `json:"files,omitempty"`
+
+	asked bool // a person wants it solved now
+}
+
+// WithConflict says where a request with such a conflict is.
+const WithConflict = "waits for you, with a merge conflict"
 
 // verdict is one answer of the gates about a request. Without a record of the request, repo and id are empty.
 type verdict struct {
@@ -221,7 +239,7 @@ func Of(recs []audit.Record, c *config.Config, now time.Time) []*Job {
 			if r.Job == "" || strings.Contains(r.Job, ":") || !begins && !spends {        // such as the replay of a lesson
 				continue
 			}
-			j = &Job{Key: r.Job, state: "running", at: atStart, seen: map[string]followed{}, outcomes: map[string]bool{}, kept: map[string]bool{},
+			j = &Job{Key: r.Job, state: "running", at: atStart, seen: map[string]followed{}, outcomes: map[string]bool{}, kept: map[string]bool{}, noted: map[string]*Conflict{},
 				merging: map[string]string{}, ours: map[string]bool{}, looked: map[string]bool{}}
 			jobs[r.Job] = j
 			out = append(out, j)
@@ -345,7 +363,28 @@ func (j *Job) take(r audit.Record, at time.Time) bool {
 		var n struct{ URL string }
 		read(&n)
 		j.kept[n.URL] = r.Action == "conflict.kept"
+		delete(j.noted, n.URL)
 		return false // it says nothing about where the job is
+	case "conflict.solved":
+		var n struct{ URL string }
+		read(&n)
+		delete(j.noted, n.URL)
+		return false
+	case "conflict.waits", "conflict.asked":
+		var n struct {
+			Repo, URL, Head, Base string
+			Files                 []string
+		}
+		read(&n)
+		if r.Action == "conflict.waits" {
+			j.noted[n.URL] = &Conflict{Request: n.URL, Repo: n.Repo, Head: n.Head, Base: n.Base, Files: n.Files}
+			return false
+		}
+		was := j.noted[n.URL]
+		if was == nil || was.Head != n.Head || was.Base != n.Base {
+			return false
+		}
+		was.asked = true
 	case "ci":
 		var n struct{ CI string }
 		read(&n)
@@ -814,6 +853,7 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 		if len(j.Requests) == 0 {
 			return
 		}
+		solves := slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.WaitsWithConflicts() })
 		j.Link = j.Requests[0]
 		for _, u := range j.Requests { // the first one that is still open
 			f := j.seen[u]
@@ -825,6 +865,9 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 				hand = ""
 			}
 			switch {
+			case f.Conflict && !j.kept[u] && j.noted[u] != nil && j.noted[u].asked && solves:
+				j.Next = "A person asked the factory to solve the conflict with the target branch. It does so in its next round, so wait for that."
+				hand = "the factory solves the conflict with the target branch in its next round, because a person asked for it, and nobody has to do anything now"
 			case f.Conflict && !j.kept[u] && slices.ContainsFunc(c.Routes, func(r config.Route) bool { return Name(r) == j.Project && r.Conflicts() }):
 				j.Next = "The request has a conflict with the target branch. The factory tries to solve it in its next round, so wait for that."
 				hand = "the factory solves the conflict with the target branch in its next round, and nobody has to do anything now"
@@ -834,6 +877,18 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 				j.Next = "The checks of the request fail. Read why, then repair or close it."
 			}
 			break
+		}
+		if j.Conflicts = nil; solves {
+			j.Conflicts = j.undecided()
+		}
+		if len(j.Conflicts) > 0 {
+			w := j.Conflicts[0]
+			j.Link, hand = w.Request, ""
+			j.Next = "The request " + WithConflict
+			if len(w.Files) > 0 {
+				j.Next += " in " + Plain(strings.Join(w.Files, ", "))
+			}
+			j.Next += ". To get it solved, start the job again on its page or with proofmill again " + Plain(j.Key) + ". All checks run again, and then you merge the request. Or close it."
 		}
 		if hand != "" && now.Sub(j.Last) < 24*time.Hour { // after a day of silence somebody should look
 			j.Outcome, j.Next, j.Note = Running, "", hand
@@ -857,6 +912,16 @@ func (j *Job) waits(c *config.Config, now time.Time) {
 			j.Next = "Read the plan, and approve or reject it."
 		}
 	}
+}
+
+// undecided returns the noted conflicts of open requests that no person has decided about yet.
+func (j *Job) undecided() (out []Conflict) {
+	for _, u := range j.Requests {
+		if f, w := j.seen[u], j.noted[u]; w != nil && !w.asked && f.State == "open" && f.Conflict {
+			out = append(out, *w)
+		}
+	}
+	return out
 }
 
 // Needs says whether a person has to do something for this job.

@@ -428,6 +428,10 @@ type Decision struct {
 	Wait   bool   `json:"wait,omitempty"`
 	Reason string `json:"reason"`
 	Policy string `json:"policy"`
+
+	// Person says that a person has to merge the request that was asked about. False: a machine may, or nobody
+	// knows. The log does not get it.
+	Person bool `json:"-"`
 }
 
 // What the reason of an approval begins with when no person looked at the plan.

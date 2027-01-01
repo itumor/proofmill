@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itumor/proofmill/factory/audit"
 	"github.com/itumor/proofmill/factory/config"
 	"github.com/itumor/proofmill/factory/contract"
 	"github.com/itumor/proofmill/factory/outgoing"
@@ -27,7 +28,8 @@ import (
 
 func init() { config.Can["resolve_conflicts"] = true }
 
-// Conflict is the detail of the records conflict.found, conflict.solved and conflict.kept.
+// Conflict is the detail of the records conflict.found, conflict.solved and conflict.kept, and of conflict.waits and
+// conflict.asked, see leaves.
 type Conflict struct {
 	Repo   string   `json:"repo"`
 	URL    string   `json:"url"`
@@ -38,6 +40,7 @@ type Conflict struct {
 	By     string   `json:"by,omitempty"`     // git or writer
 	Commit string   `json:"commit,omitempty"` // the merge commit
 	Reason string   `json:"reason,omitempty"` // why a person goes on
+	Extra  bool     `json:"extra,omitempty"`  // no try was left, and a person asked for it all the same
 }
 
 // A mark is longer than git's own, so that a line of a normal file, such as the one below a heading,
@@ -117,7 +120,7 @@ func (j *job) giveUp(b *box, i int, c Conflict, why string) error {
 		return err
 	}
 	u := &b.Units[i]
-	u.Kept, u.Merge = true, nil
+	u.Kept, u.Merge, u.Waits, j.granted = true, nil, nil, nil
 	u.Evidence = append(own(u.Evidence), contract.Evidence{Name: forgeCI, Result: "skipped", Summary: "not read, because the request has a merge conflict"})
 	j.res.Reason = strings.TrimPrefix(j.res.Reason+"; ", "; ") + "a person has to solve the merge conflict of " + c.URL + ": " + c.Reason
 	return j.store(b)
@@ -182,7 +185,7 @@ func (j *job) unite(ctx context.Context, b *box, i int, u *unit, id string, c *C
 		}
 	}
 	if u.back != nil {
-		c.Files, c.Try, c.By = left.Merge.Files, left.Merge.Try, left.Merge.By
+		c.Files, c.Try, c.By, c.Extra = left.Merge.Files, left.Merge.Try, left.Merge.By, left.Merge.Extra
 		u.good = "" // what was proven on the old base does not count
 		u.round++
 	} else {
@@ -240,7 +243,12 @@ func (j *job) combine(ctx context.Context, u *unit, c *Conflict, from string, le
 		return "", err
 	}
 	if left == nil {
-		if ok, err := j.again(ctx, "conflict", u.repo, "the request has a merge conflict"); err != nil {
+		ok, err := j.again(ctx, "conflict", u.repo, "the request has a merge conflict")
+		if err == nil && !ok {
+			ok, err = j.beyond()
+			c.Extra = ok
+		}
+		if err != nil {
 			return "", err
 		} else if !ok {
 			return "no try is left" + j.used(), nil
@@ -447,7 +455,7 @@ func (j *job) landed(ctx context.Context, b *box, i int, id string) error {
 	if err := j.record("conflict.solved", j.ticket.Key, u.Merge); err != nil {
 		return err
 	}
-	u.Merge = nil
+	u.Merge, u.Waits, j.granted = nil, nil, nil
 	return j.store(b)
 }
 
@@ -811,7 +819,7 @@ func (r *Router) Mend(ctx context.Context, start func() (end func(), ok bool)) e
 		for _, u := range b.Units {
 			s := seen[key][u.Repo]
 			over = over && (s.State == "merged" || s.State == "closed")
-			clash = clash || r.route.Conflicts() && s.State == "open" && s.Conflict && !u.Kept && r.clashes(ctx, u, key)
+			clash = clash || r.route.Conflicts() && s.State == "open" && s.Conflict && !u.Kept && r.clashes(ctx, u, key, recs)
 		}
 		if !over {
 			if !clash && !(r.route.Conflicts() && r.begun(key)) {
@@ -874,8 +882,9 @@ func (r *Router) forget(b *box) error {
 }
 
 // clashes asks the forge itself, because the last look may be some minutes old. A forge can tell of a
-// conflict although the base has nothing new, and then there is nothing to solve.
-func (r *Router) clashes(ctx context.Context, u boxUnit, key string) bool {
+// conflict although the base has nothing new, and then there is nothing to solve. One that is noted already waits
+// for a person.
+func (r *Router) clashes(ctx context.Context, u boxUnit, key string, recs []audit.Record) bool {
 	q, err := r.forge.Find(ctx, u.Repo, u.Base, (&job{ticket: contract.Ticket{Key: key}}).branch())
 	if err != nil {
 		return false // the look tells about a forge that does not answer
@@ -886,7 +895,7 @@ func (r *Router) clashes(ctx context.Context, u boxUnit, key string) bool {
 		return true // a person has to know that the factory leaves it alone
 	}
 	base, err := r.remote(ctx, u.Repo, u.Base)
-	return err == nil && base != u.From
+	return err == nil && base != u.From && !r.undecided(u, key, base, recs)
 }
 
 // begun reports whether finished work of a ticket is not delivered yet.
