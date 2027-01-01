@@ -84,6 +84,14 @@ A drain needs the role that a stop needs: operator or admin. As for every comman
 
 A stop that holds already stays: after a drain of a stopped factory, the next run waits for `proofmill start`.
 
+## Start one ticket again
+
+`proofmill again KEY` and the button **Solve the conflict** on the page of a job let the factory solve a merge conflict that
+waits for the person who has to merge the request, see
+[Conflicts while a request waits for you](../run/README.md#conflicts-while-a-request-waits-for-you). They need the role that a
+start needs: operator or admin. The log says who it was, in `conflict.asked`. It is no approval: the class of the change, the gate
+and who may merge stay as they are. A stopped factory has to be started first.
+
 ## Web panel
 
 **For you alone on one machine:** `proofmill panel --local`. It needs no login server and prints a link

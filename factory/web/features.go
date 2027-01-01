@@ -52,6 +52,8 @@ var entries = []entry{
 		Of: func(c *config.Config, r config.Route) bool { return c.Tries(r) > 0 }},
 	{Group: alone, Name: "Solves merge conflicts", Setting: "routes[].resolve_conflicts", Off: "Brings an open request up to date when the target branch moves on.", Guide: "run/README.md#merge-conflicts", Automation: true,
 		Of: func(_ *config.Config, r config.Route) bool { return r.Conflicts() }},
+	{Group: alone, Name: "Keeps a late conflict for the person who merges", Setting: "routes[].wait_with_conflicts", Off: "A finished request that waits for you uses no tries on merge conflicts.", Guide: "run/README.md#conflicts-while-a-request-waits-for-you",
+		Of: func(_ *config.Config, r config.Route) bool { return r.WaitsWithConflicts() }},
 	{Group: alone, Name: "Gives a new project its first test", Setting: "routes[].baseline_test", Off: "Opens one request with a test when a new repo has none, before the other tickets.", Guide: "govern/README.md#the-first-test-of-a-new-project",
 		Of: func(c *config.Config, r config.Route) bool { return c.Feature("tests").On && r.Baseline() }},
 	{Group: alone, Name: "Repairs the target branch", Setting: "routes[].repair_main", Off: "Repairs the branch when a merge of the factory broke it. It needs the watch after the merge.", Guide: "learn/README.md#repair-the-main-branch", Automation: true,

@@ -129,10 +129,18 @@ func (j *row) conflict(r audit.Record, c router.Conflict) {
 		if c.By == "writer" {
 			f.Title = "Solved by the writer"
 		}
+		if c.Extra {
+			f.Title += ", in one attempt more than the tries of the job, because a person asked for it"
+		}
 		j.set(atRequest, "passed", "")
 	case "conflict.kept":
 		f.Title = "A person has to solve it"
 		j.set(atRequest, "passed", "")
+	case "conflict.waits":
+		f.Title = "It waits for the person who has to merge the request"
+		j.set(atRequest, "passed", "")
+	case "conflict.asked":
+		f.Title = r.Actor + " asked the factory to solve it"
 	}
 	j.Conflicts = append(j.Conflicts, f)
 }
@@ -526,7 +534,7 @@ func (j *row) take(r audit.Record, state string, ended bool) bool {
 		if j.calm != nil {
 			j.calm()
 		}
-	case "conflict.found", "conflict.solved", "conflict.kept":
+	case "conflict.found", "conflict.solved", "conflict.kept", "conflict.waits", "conflict.asked":
 		var c router.Conflict
 		read(&c)
 		j.conflict(r, c)

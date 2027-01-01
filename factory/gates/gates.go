@@ -5,6 +5,7 @@
 package gates
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -113,7 +114,7 @@ func (g *gates) Approved(_ context.Context, t contract.Ticket, p contract.Plan) 
 func diffOf(o ports.Opened) []byte { return o.Patch }
 
 func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error) {
-	d := ports.Decision{Reason: "without an audit log a person merges", Policy: g.policy.ID}
+	d := ports.Decision{Reason: "without an audit log a person merges", Policy: g.policy.ID, Person: true}
 	if g.log == "" {
 		return d, nil
 	}
@@ -122,6 +123,7 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 		return d, err
 	}
 	diff := diffOf(o)
+	d.Person = g.person(o, diff)
 	d.Reason, err = autonomy.OpenAt(func(action, job string, detail any) error {
 		if x, ok := detail.(autonomy.Opened); ok && x.Second != nil {
 			if err := keep(g.env.Data, diff); err != nil {
@@ -131,6 +133,22 @@ func (g *gates) Opened(_ context.Context, o ports.Opened) (ports.Decision, error
 		return g.env.Record(action, job, detail)
 	}, g.env.Config, g.env.Route, o, diff, originOf(recs, o.Job))
 	return d, err
+}
+
+// person reports whether nothing but a person can merge this request. A level at which a machine may merge, now or once
+// it has earned that, is a no, and so is a second review that may decide.
+func (g *gates) person(o ports.Opened, diff []byte) bool {
+	c, r := g.env.Config, g.env.Route
+	if r.MayMerge() == 2 && o.Level != "observe" && slices.ContainsFunc(r.SecondClasses(), r.Asks) {
+		if second, _ := autonomy.SecondFor(c, r, o.Class, diff); second != nil {
+			return false
+		}
+	}
+	if o.Level != "auto" && o.Level != "auto_now" {
+		return true
+	}
+	class := cmp.Or(autonomy.Detect(diff), o.Class)
+	return class == "" || class == "unclassified" || slices.Contains(c.Protected(), class)
 }
 
 // may refuses a command that the role of its caller does not allow.

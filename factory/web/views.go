@@ -218,6 +218,7 @@ func (s *server) job(v *visit) {
 	}
 	data := map[string]any{"Live": live, "Open": s.openings(key), "Local": s.local, "Job": list[i], "Lines": lines, "Stations": stations, "Merges": merges, "Second": secondOf(units, key), "TicketProblem": asked[key].Problem,
 		"MayCheck":  unsettled && len(merges) > 0 && v.may(ports.AuthRequest{Action: "start"}).Allow,
+		"MayAgain":  v.may(ports.AuthRequest{Action: "start"}).Allow,
 		"MayRevert": known && list[i].State != "reverted" && v.may(ports.AuthRequest{Action: "cancel"}).Allow}
 	s.fate(v, key, data)
 	s.show(v, "job", "Job "+key, data)

@@ -174,7 +174,7 @@
 {{$broken := and .Fate (eq .Fate.Outcome "broke")}}
 <section class="result {{.Job.Group}}{{with .Fate}} {{.Outcome}}{{end}}" aria-label="Result">
 <dl>
-<dt class="hidden">State</dt><dd>{{if $broken}}{{template "sign" (sign "failed")}} Broken after merge{{else}}{{t .Job.State}}{{with .Job.Where}} at {{.}}{{end}}{{end}}, <time datetime="{{.Job.Last}}">{{when .Job.Last}}</time></dd>
+<dt class="hidden">State</dt><dd>{{if $broken}}{{template "sign" (sign "failed")}} Broken after merge{{else}}{{if and .Fate .Fate.Conflicts}}waits for you, with a merge conflict{{else}}{{t .Job.State}}{{with .Job.Where}} at {{.}}{{end}}{{end}}{{end}}, <time datetime="{{.Job.Last}}">{{when .Job.Last}}</time></dd>
 {{if .Job.Reason}}<dt>Reason</dt><dd>{{t .Job.Reason}}</dd>{{end}}
 </dl>
 {{with .Fate}}{{if and (eq .Outcome "unchecked") .Note}}<p class="why">After the merge, {{t .Note}}.</p>{{end}}{{end}}
@@ -197,6 +197,11 @@
 {{if .Steps}}<ol>{{range .Steps}}<li><time>{{clock .At}}</time> <span>{{t .Text}}</span></li>{{end}}</ol>{{end}}</section>{{end}}
 {{if $outcome}}<dl class="outcome">
 {{template "after" .}}
+{{with .Fate}}{{if .Conflicts}}<dt>Merge conflict</dt><dd><ul class="asked">{{range .Conflicts}}<li>{{template "sign" (sign "waiting")}}<div><a class="long" href="{{.Request}}" rel="noreferrer">{{t (short .Request)}}</a>
+<b>It waits for you, with a merge conflict.</b>{{if .Files}} <span>In conflict: {{range .Files}}<code>{{t .}}</code> {{end}}</span>{{end}}</div></li>
+{{end}}</ul>{{if $.MayAgain}}<form method="post" action="/again"><input type="hidden" name="job" value="{{.Key}}">
+<p id="again">The factory solves the conflict, and all checks run again. This is no approval: you still merge the request.</p>
+<button aria-describedby="again">Solve the conflict</button></form>{{end}}</dd>{{end}}{{end}}
 {{if .Merges}}<dt>Requests</dt><dd><ul class="asked">{{range .Merges}}<li>{{template "sign" .Mark}}<div>{{if .Reverts}}Takes the change back: {{end}}<a class="long" href="{{.URL}}" rel="noreferrer">{{t (short .URL)}}</a>
 <b>{{t .Text}}.</b>{{if .Age}} <span class="age">Asked {{.Age}}.</span>{{end}}{{with .Problem}}<span class="why">No new answer: {{t .}}</span>{{end}}</div></li>
 {{end}}</ul>{{if .MayCheck}}<form method="post" action="/check"><input type="hidden" name="job" value="{{.Job.Job}}"><button>Check now</button></form>{{end}}</dd>{{end}}

@@ -68,6 +68,8 @@ type Route struct {
 	Bots []string `json:"bots,omitempty"`
 	// ResolveConflicts lets the factory solve the merge conflicts of its own open requests.
 	ResolveConflicts bool `json:"resolve_conflicts,omitempty"`
+	// WaitWithConflicts leaves a later conflict of a finished request to the person who has to merge it.
+	WaitWithConflicts bool `json:"wait_with_conflicts,omitempty"`
 	// KeepBoth are files in which the lines that both sides of a conflict added are kept without the writer.
 	KeepBoth []string `json:"keep_both,omitempty"`
 	// HoldOverlap lets a job wait while an open request of another ticket changes a file of its plan.
@@ -119,6 +121,9 @@ func (r Route) Baseline() bool { return r.BaselineTest == nil || *r.BaselineTest
 
 // Conflicts says whether the factory solves the merge conflicts of its own open requests.
 func (r Route) Conflicts() bool { return r.Alone() || r.ResolveConflicts }
+
+// WaitsWithConflicts says whether a later conflict of a request that a person has to merge waits for that person.
+func (r Route) WaitsWithConflicts() bool { return r.WaitWithConflicts && r.Conflicts() }
 
 // RepairsMain says whether the factory repairs the target branch after a merge of its own broke it.
 func (r Route) RepairsMain() bool { return r.Alone() || r.RepairMain }

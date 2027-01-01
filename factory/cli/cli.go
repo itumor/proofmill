@@ -52,6 +52,8 @@ import (
 const usage = `usage: proofmill [flags] <command>
   doctor             check the config and every connection
   run                handle every waiting ticket once; --watch keeps running
+  again KEY          let the factory solve the merge conflict of a finished request that waits for a person, see
+                     wait_with_conflicts; the running run --watch takes it up, and without one a run starts
   stop               no job starts and nothing merges until start; --now ends running jobs too
   start              let a stopped factory work again
   drain              the running run --watch ends soon: each job ends after the step that it is in, and the
@@ -109,12 +111,12 @@ func run(ctx context.Context, args []string, engine Engine) error {
 	fs.Parse(args)
 	// Flags may also stand behind our own commands. Without this they would be ignored in silence.
 	cmd, what, path := fs.Arg(0), "", ""
-	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "drain", "detect", "tasks", "cleanup", "restore", "alive"}, cmd) {
+	if slices.Contains([]string{"doctor", "run", "audit", "stop", "start", "drain", "detect", "tasks", "cleanup", "restore", "alive", "again"}, cmd) {
 		rest := fs.Args()[1:]
 		if (cmd == "audit" || cmd == "tasks") && len(rest) > 0 {
 			what, rest = rest[0], rest[1:]
 		}
-		if cmd == "tasks" || cmd == "restore" { // flags may stand before and behind the file or folder
+		if cmd == "tasks" || cmd == "restore" || cmd == "again" { // flags may stand before and behind the file, the folder or the key
 			fs.Parse(rest)
 			if rest = fs.Args(); len(rest) > 0 {
 				path, rest = rest[0], rest[1:]
@@ -212,6 +214,21 @@ func run(ctx context.Context, args []string, engine Engine) error {
 			return fmt.Errorf("the config has problems, run doctor: %s", p[0])
 		}
 		return keep(ctx, c, again, *data, logFile, actor(), *role, engine, *every)
+	case "again":
+		if path == "" {
+			return errors.New("again needs the key of one ticket, for example: again acme-app-7")
+		}
+		if _, err := os.Stat(logFile); err != nil { // a wrong folder would get a log
+			return fmt.Errorf("there is no audit log here, so name the data folder with --data: %w", err)
+		}
+		c, err := load()
+		if err != nil {
+			return err
+		}
+		if taken, err := startAgain(c, *data, logFile, actor(), *role, path); err != nil || taken {
+			return err
+		}
+		return start(ctx, c, actor(), *role)
 	case "stop", "start", "drain":
 		c, err := again()
 		if err != nil { // a file with a mistake must not keep anybody from stopping
@@ -527,6 +544,41 @@ func mayStart(c *config.Config, who, role string) error {
 		return errors.New("refused: " + d.Reason)
 	}
 	return nil
+}
+
+// startAgain records that a person wants the merge conflict of a finished request solved. done says that no run has to
+// start for it: nothing waits for a person, or the running factory takes it up.
+func startAgain(c *config.Config, data, logFile, who, role, key string) (done bool, err error) {
+	if err := mayStart(c, who, role); err != nil {
+		return false, err
+	}
+	if err := control.Check(data); err != nil {
+		return false, err
+	}
+	log, err := audit.Open(logFile)
+	if err != nil {
+		return false, err
+	}
+	recs, err := log.Records()
+	if err != nil {
+		return false, err
+	}
+	if !slices.ContainsFunc(recs, func(r audit.Record) bool { return r.Job == key }) {
+		return false, audit.Missing(recs, key, "record")
+	}
+	n, err := router.StartAgain(log, c, who, key)
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		fmt.Printf("%s has no merge conflict that waits for a person, so nothing changed.\n", key)
+		return true, nil
+	}
+	if control.Watching(data) == nil {
+		return false, nil
+	}
+	fmt.Printf("The running factory solves the merge conflict of %s in its next look at the open requests.\n", key)
+	return true, nil
 }
 
 // sweep is the command autonomy. A look that knows a stop and the newest switches does the merges, and
